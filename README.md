@@ -38,9 +38,9 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
   and app-private storage that the core is given in tests.
 - `harness/reference/` is the second, slow and plain implementation of the
   rule book in Python (HARNESS.md layer 3). So far: the line format, the
-  merge, items, the actions on tasks and "does the day fit".
+  merge, items, the actions on tasks, "does the day fit" and undo.
 - `harness/replay/` replays every step of an exported model against an
-  implementation (HARNESS.md layer 2). The Move and Store adapters run
+  implementation (HARNESS.md layer 2). The Move, Store and Undo adapters run
   against the reference today and will run against the core unchanged.
   Set `TLA_JAR` to run them; without it they are skipped (in CI they fail).
   The two largest replays take minutes and run only in CI or with

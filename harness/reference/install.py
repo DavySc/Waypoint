@@ -3,15 +3,20 @@
 It keeps every edit it has applied and recomputes everything from them on
 each question (HARNESS.md layer 3).
 
-In so far: 1.6, 1.11, 1.12 steps 1, 3, 4 and 6, 2.6, 3.1-3.7, 3.9 and
-section 5.  Not in yet: the folder and read passes (1.7-1.10), the timer
-(section 6; `tick` and `delete` refuse while this install's run is set),
-steps, undo, "usually" and section 10.
+In so far: 1.6, 1.11, 1.12 steps 1, 3, 4 and 6, 2.6, 3.1-3.7, 3.9,
+section 5 and 7.1-7.4.  Not in yet: the folder and read passes
+(1.7-1.10), the timer (section 6; `tick` and `delete` refuse while this
+install's run is set), steps, where undo offers are shown (7.5),
+"usually" and section 10.
 """
 
 from harness.reference import items
 from harness.reference.line import LIMIT, Invalid, equal, parse_line, write_line
-from harness.reference.merge import fold, next_stamp
+from harness.reference.merge import fold, greatest_lc, next_stamp
+
+
+def _day(place):
+    return None if place is None else place["day"]
 
 
 class Install:
@@ -22,12 +27,16 @@ class Install:
         self.log = bytearray()          # the own log
         self.edits = []                 # every edit applied, only ever added to
         self._folded = (0, {})
+        self._slot = {}                 # (task, field) -> (before, after, stamp)
+        self._slot_day = None
 
     def clone(self):
         """An independent copy (edits are never changed, so they are shared)."""
         other = type(self)(self.id, self.clock.clone(), self.rng.clone())
         other.log = bytearray(self.log)
         other.edits = list(self.edits)
+        other._slot = dict(self._slot)
+        other._slot_day = self._slot_day
         return other
 
     # ---- state -----------------------------------------------------------
@@ -46,6 +55,15 @@ class Install:
         except Invalid:
             return False
         return True
+
+    def entry(self, item, field):
+        """The stamp of the winning write of a field, or None."""
+        found = self.cache().get((item, field))
+        return None if found is None else found[0].stamp
+
+    def newest_lc(self):
+        """(L, C) of 1.11."""
+        return greatest_lc(self.cache())
 
     def now(self):
         """One clock reading (0.1)."""
@@ -66,7 +84,9 @@ class Install:
         return items.default(item, field)
 
     def edit(self, now, writes):
-        """Make one edit (1.12).  True if a line was written and applied."""
+        """Make one edit (1.12).  Returns (outcome, stamp, writes kept):
+        outcome is "written", "dropped" (step 1 left nothing) or "refused"
+        (step 3)."""
         cache = self.cache()
         kept = []
         for item, field, value in writes:                               # step 1
@@ -75,14 +95,53 @@ class Install:
             if not equal(value, raw):
                 kept.append((item, field, value))
         if not kept:
-            return False
+            return "dropped", None, []
         stamp = next_stamp(cache, now, self.id)                         # step 3
         if stamp is None:
-            return False
+            return "refused", None, []
         line = write_line(stamp[0], stamp[1], stamp[2], kept)           # step 4
         self.log += line                                                # step 5
         self.edits.append(parse_line(line))                             # step 6
-        return True
+        return "written", stamp, kept
+
+    # ---- undo (section 7) ------------------------------------------------
+
+    def _slots(self):
+        """The undo slots, emptied when the local date has changed (7.4)."""
+        if self._slot_day != self.today():
+            self._slot_day = self.today()
+            self._slot = {}
+        return self._slot
+
+    def _act(self, now, writes, creating=False):
+        """A user action's edit, filling undo slots as 7.1 says."""
+        slots = self._slots()
+        before = {(i, f): self.value(i, f) for i, f, _ in writes}
+        outcome, stamp, kept = self.edit(now, writes)
+        for item, field, value in kept:
+            if items.kind_of(item) != "t" or field not in ("place", "len", "deleted"):
+                continue
+            was = before[item, field]
+            if field == "place" and (creating or _day(was) == _day(value)):
+                slots.pop((item, field), None)
+            else:
+                slots[item, field] = (was, value, stamp)
+        return outcome
+
+    def undo_offered(self, task, field):
+        """7.2."""
+        slot = self._slots().get((task, field))
+        entry = self.cache().get((task, field))
+        return (slot is not None and entry is not None
+                and entry[0].stamp == slot[2] and equal(entry[1].value, slot[1]))
+
+    def undo(self, task, field):
+        """7.3."""
+        if not self.undo_offered(task, field):
+            return
+        outcome, _, _ = self.edit(self.now(), [(task, field, self._slots()[task, field][0])])
+        if outcome != "refused":
+            del self._slots()[task, field]
 
     # ---- items -----------------------------------------------------------
 
@@ -114,30 +173,30 @@ class Install:
         if day is not None:
             writes.append((task, "place",
                            {"day": day, "part": part, "start": None, "at": now}))
-        self.edit(now, writes)
+        self._act(now, writes, creating=True)
         return task
 
     def set_length(self, task, minutes):
         """3.3."""
-        self.edit(self.now(), [(task, "len", min(max(minutes, 0), 1440))])
+        self._act(self.now(), [(task, "len", min(max(minutes, 0), 1440))])
 
     def tick(self, task):
         """3.4."""
         self._timer_rule(task)
         now = self.now()
-        self.edit(now, [(task, "done", now)])
+        self._act(now, [(task, "done", now)])
 
     def untick(self, task):
-        self.edit(self.now(), [(task, "done", None)])
+        self._act(self.now(), [(task, "done", None)])
 
     def delete(self, task):
         """3.5."""
         self._timer_rule(task)
-        self.edit(self.now(), [(task, "deleted", True)])
+        self._act(self.now(), [(task, "deleted", True)])
 
     def put_on_todo(self, task):
         """3.6."""
-        self.edit(self.now(), [(task, "place", None)])
+        self._act(self.now(), [(task, "place", None)])
 
     def put_on_day(self, task, day, part):
         """3.6."""
@@ -148,7 +207,7 @@ class Install:
         if start is not None and items.part_of(start) != part:
             start = None
         now = self.now()
-        self.edit(now, [(task, "place",
+        self._act(now, [(task, "place",
                          {"day": day, "part": part, "start": start, "at": now})])
 
     def set_start(self, task, start):
@@ -157,7 +216,7 @@ class Install:
         if place is None:
             return
         part = place["part"] if start is None else items.part_of(start)
-        self.edit(self.now(), [(task, "place",
+        self._act(self.now(), [(task, "place",
                                 {"day": place["day"], "part": part,
                                  "start": start, "at": place["at"]})])
 
@@ -165,7 +224,7 @@ class Install:
         """3.9.  `index` 0 is Monday."""
         budget = list(self.value("settings", "budget"))
         budget[index] = min(max(minutes, 0), 1440)
-        self.edit(self.now(), [("settings", "budget", budget)])
+        self._act(self.now(), [("settings", "budget", budget)])
 
     # ---- does the day fit (section 5) -----------------------------------
 
@@ -230,6 +289,6 @@ class Install:
             return
         place = self.value(task, "place")
         now = self.now()
-        self.edit(now, [(task, "place",
+        self._act(now, [(task, "place",
                          {"day": items.day_after(day), "part": place["part"],
                           "start": None, "at": now})])

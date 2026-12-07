@@ -14,6 +14,7 @@ from harness.reference.line import Invalid, parse_line, write_line
 from harness.replay.move import MoveAdapter
 from harness.replay.replay import parse_action, replay
 from harness.replay.store import StoreAdapter
+from harness.replay.undo import UndoAdapter
 from harness.tlc.export import export
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
@@ -100,6 +101,65 @@ def test_move_replay_catches_planted_bugs(graphs, planted):
     graph = graphs("WaypointMove", "WaypointMove_3days")
     with pytest.raises(AssertionError):
         replay(graph, MoveAdapter(planted, [1, 1, 2]))
+
+
+# ---- WaypointUndo ----------------------------------------------------------
+
+def test_undo(graphs):
+    graph = graphs("WaypointUndo", "WaypointUndo")
+    assert replay(graph, UndoAdapter(Install)) == 87525
+
+
+class OfferIgnoresStamp(Install):
+    def undo_offered(self, task, field):
+        slot = self._slots().get((task, field))
+        entry = self.cache().get((task, field))
+        return slot is not None and entry is not None and entry[1].value == slot[1]
+
+
+class OfferIgnoresValue(Install):
+    def undo_offered(self, task, field):
+        slot = self._slots().get((task, field))
+        entry = self.cache().get((task, field))
+        return slot is not None and entry is not None and entry[0].stamp == slot[2]
+
+
+class SlotSurvivesMidnight(Install):
+    def _slots(self):
+        return self._slot
+
+
+class MoveWithinDayFillsSlot(Install):
+    def _act(self, now, writes, creating=False):
+        return super()._act(now, [(i, f, v) for i, f, v in writes], creating=False) \
+            if not any(f == "place" for _, f, _ in writes) else self._fill(now, writes)
+
+    def _fill(self, now, writes):
+        before = self.value(writes[0][0], "place")
+        outcome, stamp, kept = self.edit(now, writes)
+        for item, field, value in kept:
+            self._slots()[item, field] = (before, value, stamp)
+        return outcome
+
+
+# Not planted: an Undo that leaves its slot filled.  The slot's stamp can
+# never match the field again, so nothing shown differs.
+
+
+class UndoRestoresDefault(Install):
+    def undo(self, task, field):
+        if self.undo_offered(task, field):
+            self.edit(self.now(), [(task, field, None if field == "place" else 10)])
+            del self._slots()[task, field]
+
+
+@pytest.mark.parametrize("planted", [
+    OfferIgnoresStamp, OfferIgnoresValue, SlotSurvivesMidnight,
+    MoveWithinDayFillsSlot, UndoRestoresDefault])
+def test_undo_replay_catches_planted_bugs(graphs, planted):
+    graph = graphs("WaypointUndo", "WaypointUndo")
+    with pytest.raises(AssertionError):
+        replay(graph, UndoAdapter(planted))
 
 
 # ---- WaypointStore ---------------------------------------------------------
