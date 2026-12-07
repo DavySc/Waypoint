@@ -153,10 +153,35 @@ typedef struct wp_day {
 enum { WP_PART_ANYTIME = 0, WP_PART_MORNING, WP_PART_AFTERNOON, WP_PART_EVENING,
        WP_PART_COUNT };
 
-/* A number field (0.7): what the field holds after the user's input
-   `typed` (any bytes) is added to its content `field`.  `out` gets at
-   most four digits and a NUL. */
-void wp_number_field_input(const char *field, const char *typed, char out[5]);
+/* ---- Fields (0.7) ---------------------------------------------------------- */
+
+/* The core keeps each field's content and which field is dirty.  A shell
+   reports every change the user makes to a field and every Enter, and
+   draws the content the screen gives back (a number field's content is
+   filtered by the core).  The core commits a dirty field before any other
+   action by itself; a shell never commits or discards. */
+
+typedef enum wp_field_kind {
+    WP_FIELD_TITLE = 0,         /* of the open task (3.3) */
+    WP_FIELD_LENGTH,            /* of the open task (3.3) */
+    WP_FIELD_STEP_TITLE,        /* `item` is the step (3.8) */
+    WP_FIELD_BUDGET,            /* `index` is the weekday, 0 Monday (3.9) */
+    WP_FIELD_CREATE_TASK,       /* `index` is the part; To-do view: 0 (3.2) */
+    WP_FIELD_CREATE_STEP,       /* of the open task (3.8) */
+    WP_FIELD_MINUTES_SPENT      /* 6.5 */
+} wp_field_kind;
+
+typedef struct wp_field {
+    wp_field_kind kind;
+    wp_id item;                 /* all zero unless the kind says otherwise */
+    int index;                  /* 0 unless the kind says otherwise */
+} wp_field;
+
+/* The user changed the field; `content` is what an ordinary text field
+   would now hold. */
+wp_status wp_field_changed(wp_core *core, wp_field field, const char *content);
+/* The user pressed Enter in the field. */
+wp_status wp_field_enter(wp_core *core, wp_field field);
 
 /* ---- Moving between views (10.2) ----------------------------------------- */
 
@@ -176,17 +201,12 @@ void wp_close_note(wp_core *core);
 /* ---- User actions --------------------------------------------------------- */
 
 /* Each is one edit (1.12).  WP_OK also when the rule book says the action
-   does nothing or 1.12 stops without writing.  A number-field argument is
-   the field's content (0.7); an empty field makes the action do nothing. */
+   does nothing or 1.12 stops without writing.  Creating a task or step
+   and changing a title, length or budget go through the fields above. */
 
-/* 3.2.  `part` is one of WP_PART_*: the part of the shown day the input
-   belongs to in the Day view; ignored in the To-do view. */
-wp_status wp_create_task(wp_core *core, const char *text, int part);
 /* 3.3. */
-wp_status wp_set_title(wp_core *core, wp_id task, const char *text);
 wp_status wp_set_icon(wp_core *core, wp_id task, const char *icon);
 wp_status wp_set_priority(wp_core *core, wp_id task, int prio);
-wp_status wp_set_length(wp_core *core, wp_id task, const char *field);
 /* 3.4, 3.5. */
 wp_status wp_tick(wp_core *core, wp_id task);
 wp_status wp_untick(wp_core *core, wp_id task);
@@ -198,14 +218,10 @@ wp_status wp_put_on_day(wp_core *core, wp_id task, wp_day day, int part);
 wp_status wp_set_start(wp_core *core, wp_id task, int start);
 wp_status wp_clear_start(wp_core *core, wp_id task);
 /* 3.8.  `index` counts the task's visible steps from 0 (4.3). */
-wp_status wp_create_step(wp_core *core, wp_id task, const char *text);
-wp_status wp_set_step_title(wp_core *core, wp_id step, const char *text);
 wp_status wp_tick_step(wp_core *core, wp_id step);
 wp_status wp_untick_step(wp_core *core, wp_id step);
 wp_status wp_delete_step(wp_core *core, wp_id step);
 wp_status wp_move_step(wp_core *core, wp_id step, size_t index);
-/* 3.9.  `weekday` 0 is Monday. */
-wp_status wp_set_budget(wp_core *core, int weekday, const char *field);
 /* 3.10.  WP_RESTART when the folder was changed. */
 wp_status wp_change_folder(wp_core *core, const char *folder);
 /* 5.6: a tap on Move in the open panel. */
@@ -213,10 +229,9 @@ wp_status wp_move_to_next_day(wp_core *core, wp_id task);
 /* 6.1, 6.2. */
 wp_status wp_start_timer(wp_core *core, wp_id task);
 wp_status wp_stop_timer(wp_core *core);
-/* 6.5: "Still working", and "Save" with the field's content.
-   "Stop now" is wp_stop_timer. */
+/* 6.5: "Still working" and "Save".  "Stop now" is wp_stop_timer. */
 wp_status wp_still_working(wp_core *core);
-wp_status wp_save_minutes_spent(wp_core *core, const char *field);
+wp_status wp_save_minutes_spent(wp_core *core);
 /* 7.3. */
 typedef enum wp_undo_field { WP_UNDO_PLACE = 0, WP_UNDO_LENGTH, WP_UNDO_DELETED } wp_undo_field;
 wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field);
@@ -271,7 +286,7 @@ typedef struct wp_group {
 
 typedef struct wp_step {
     wp_id step;
-    const char *title;
+    const char *title;              /* content of its title field */
     bool ticked;
 } wp_step;
 
@@ -297,10 +312,13 @@ typedef struct wp_screen {
     /* WP_VIEW_TODO (4.1): only the groups that have a task. */
     const wp_group *groups;
     size_t group_count;
+    /* Content of the create-task inputs: one per part in the Day view,
+       the first only in the To-do view. */
+    const char *create_task[WP_PART_COUNT];
     wp_undo_offer move_undo;        /* 7.5, top of the day or To-do list */
 
     /* WP_VIEW_SETTINGS. */
-    const char *budgets[7];         /* number-field contents, Monday first */
+    const char *budgets[7];         /* field contents, Monday first */
     const char *folder;
     const char *damaged_lines;      /* 1.9, or NULL */
     const char *clock_warning;      /* 1.14, or NULL */
@@ -310,7 +328,9 @@ typedef struct wp_screen {
 
     /* The task view (10.7), when open. */
     const wp_card *task;            /* NULL when closed */
-    const char *task_length;        /* number-field content */
+    const char *task_title;         /* field content */
+    const char *task_length;        /* field content */
+    const char *create_step;        /* field content */
     bool task_has_start_control;    /* 3.7 */
     int task_start;                 /* time of day, or -1 */
     const wp_step *steps;
@@ -326,6 +346,7 @@ typedef struct wp_screen {
 
     /* 6.5: show "Did you forget this timer?". */
     bool forgotten_timer;
+    const char *minutes_spent;      /* field content */
 } wp_screen;
 
 const wp_screen *wp_screen_now(wp_core *core);
