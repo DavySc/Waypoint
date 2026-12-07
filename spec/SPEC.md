@@ -1,0 +1,846 @@
+# Waypoint specification
+
+The rule book for the implementation. Implement exactly what is written; where
+something is not covered, stop and ask rather than guess. Visual layout is on
+the design canvas, not here.
+
+Tags: **[checked]** the guarantee is stated in a TLA+ model in this folder
+and verified by the TLC model checker for the sizes in section 11.
+**[assumed]** something the guarantees rely on and the models do not verify.
+Everything else is a definition: implement it as written.
+
+## 0. Conventions
+
+0.1 A **time** is an integer: milliseconds since 1970-01-01T00:00:00 UTC, read
+from the device's system clock. "now" is one clock reading taken at the
+start of the user action or read pass; every "now" inside that action is
+that same reading. Where a rule about what is shown uses "now", it is the
+clock at the moment the display is refreshed. A clock reading below 0 or not below 2^53 is replaced
+by 0. User actions and read passes run one at a time, each to completion;
+none starts while another is in progress. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
+device's current local date, or 1970-01-01 or 9999-12-31 when the
+device's date is before or after that range. Weekday and "next day" are plain calendar
+arithmetic on the date. Tasks stay on the day they were put on; nothing rolls
+over. Weekday names are English: Monday … Sunday.
+
+0.2 **Minutes** are whole integers. A time of day is minutes after midnight,
+0 to 1439.
+
+0.3 An **item id** is a string. Generated ids are one lowercase letter (the
+kind) followed by 16 lowercase hex digits from 8 random bytes. Strings
+compare by their UTF-8 bytes. Wherever an order ends with "then id", ids
+are in ascending order, whatever the direction of the keys before it.
+Text that enters the app (typed or pasted) is first turned into a sequence
+of Unicode scalar values; an unpaired surrogate is dropped. Then every
+code point below U+0020 and every code point from U+007F to U+009F (line
+breaks and tabs included) is replaced by U+0020.
+
+0.4 **N as text** (every N that is a number of minutes in a text this rule
+book defines: "N free", "N over", "usually N", "Use N", "Keep N",
+"took N", "Now · N" and so on; a count, as in 1.9, is written in plain
+decimal digits): under 60
+is `"<m> min"` (so 0 is "0 min"); otherwise a multiple of 60 is `"<h> h"`;
+otherwise `"<h> h <m>"`.
+
+0.5 A **character** is a Unicode code point. **White space** is any code
+point with the Unicode White_Space property, as given by the Unicode
+library bundled with the app (8.1). When byte strings are compared, a
+string that is a prefix of another is the smaller.
+
+0.6 JSON is RFC 8259. In a value, an **integer** is a JSON number written
+as an optional `-` followed by digits with no leading zero (`0` itself is
+allowed); no fraction, no exponent. `1.0`, `1e3` and `-0` are not integers.
+Two JSON values are **equal** when they are both `null`, the same boolean,
+numbers written with exactly the same characters, strings of the same code points,
+arrays of the same length with equal elements in order, or objects with
+the same set of member names and equal values (member order does not
+matter).
+
+0.7 A **number field** accepts only the digits 0–9, at most four of them.
+Its value is that decimal number; an empty field has no value, and an
+action that needs the value then does nothing. A field that edits an
+existing number of minutes (a length, a budget) starts out showing it in
+plain decimal digits ("480"). Lengths (3.3), budgets (3.9) and the `m`
+of 6.5 are entered in number fields.
+
+## 1. Storage and sync (`WaypointStore.tla`)
+
+The design in one sentence: the state of an install is a pure function of
+the *set of valid lines* it has read from the log files, so the order of
+reading, the file a line came from, reading a line twice, damaged lines and
+crashes cannot make two installs that have read the same lines disagree.
+
+### Files
+
+1.1 The app works in one **folder** chosen in Settings. The default is the
+folder `logs` in app-private storage (1.2). At every start, if the stored
+folder is this default and it does not exist, the app creates it. A file in it is a **log** when its name
+starts with 16 lowercase hex digits and ends with `.log`. This includes the
+conflict copies a sync tool creates (`<16 hex>.sync-conflict-….log`). All
+other files are ignored. Subfolders are not read.
+
+1.2 An install has an **install id**: 16 lowercase hex digits, generated
+randomly at first run and kept in app-private storage outside the folder.
+Its **own log** is `<install id>.log`. App-private storage holds exactly:
+the install id, the path of the folder, the snooze (6.5), the lock file
+(1.13), the cache, and the default folder `logs` (1.1).
+
+1.3 A log is a sequence of bytes. A **line** is the bytes up to and
+including a `\n` byte. A line is **valid** when, with the final `\n`
+removed, it is 8 lowercase hex digits, one space, then bytes `J`, and all
+of the following hold. Every other line is **invalid** and is skipped;
+reading continues with the next line.
+
+- (a) The 8 hex digits are the CRC-32 (IEEE 802.3) of the bytes of `J`.
+- (b) `J` is valid UTF-8, does not start with a byte order mark, and is a
+  JSON text by the grammar of RFC 8259 with nothing added (no comments, no
+  trailing commas, no other extensions).
+- (b2) Every string in `J`, after its escapes are decoded, is a sequence
+  of Unicode scalar values: a `\u` escape for a surrogate is allowed only
+  as a high surrogate directly followed by a low surrogate.
+- (c) No object anywhere in `J` has two members with the same name. Names
+  are compared after decoding escapes, code point by code point, so
+  `"a"` and `"\u0061"` are the same name.
+- (d) `J` is an object with members `l`, `c`, `d`, `w`. Other members are
+  allowed and ignored.
+- (e) `l` and `c` are integers (0.6) with 0 ≤ value < 2^53.
+- (f) `d` is a string of exactly 16 lowercase hex digits.
+- (g) `w` is a non-empty array. Each element is an array of exactly three
+  entries `[item, field, value]`: `item` and `field` strings, `value` any
+  JSON value. No two elements have the same `(item, field)` (compared
+  after decoding escapes).
+
+Bytes after the last `\n` of a log are not a line and are not processed.
+The validity test must be implemented by the app's own parser, the same
+code on every platform (see `STACK.md`).
+
+1.4 A valid line is an **edit**. Each element of `w` is a **write** of
+`value` to field `field` of item `item`. All writes of an edit carry the
+edit's **stamp** `(l, c, d)`.
+
+### Merge
+
+1.5 The **cache** (the local database) holds, for every `(item, field)` any
+applied write has named, one winning `(stamp, value)`. **Applying a write**:
+if the cache has nothing for its `(item, field)`, store it. Otherwise
+compare the new `(stamp, value)` with the stored one: by `l`, then `c`, then
+`d` (as strings), then by the UTF-8 bytes of the value's JSON text as it
+appeared in the line; store the new one only if it is greater. **Applying
+an edit** applies all its writes in one database transaction. Applying the
+same edit twice changes nothing.
+
+1.6 This is the only merge rule. Writes to items or fields this version does
+not know are stored in the cache like any other. A field with no entry has
+its default (section 2). A value that is not allowed for its field
+(section 2) stays in the cache as it is. The **effective value** of a
+field is its cache value if that is allowed, otherwise its default. Every
+rule in sections 2–11 that reads a field reads its effective value. The
+only places that use the raw cache value are 1.5, 1.12 step 1 and 7.2.
+
+### Reading
+
+1.7 A **read pass** processes the logs in the folder in this order: the
+own log; then every other log whose name starts with the install id
+(conflict copies of the own log and copies made by 3.10; with the own log
+these are the **own-id logs**), by name; then all remaining logs, by
+name. For each log name the cache remembers `pos`, the number of bytes
+processed (always the position just after a `\n`, or 0), and `head`, the CRC-32 of the log's
+first `pos` bytes (the CRC-32 of no bytes is 0). **Resume test** for a
+log: it **passes** when the log has at least `pos` bytes and the CRC-32 of
+its first `pos` bytes equals `head`; a log the cache has no entry for
+passes with `pos` = 0. A log that passes is processed from `pos`. Each
+line is tested (1.3); a valid one is applied (1.5). `pos` and `head`
+advance past each line, valid or not, in the same database transaction as
+applying it.
+
+A log whose resume test fails has its `pos` and `head` set to 0 and is
+processed again from its first byte (applying a line twice changes
+nothing). A log that is in the folder and cannot be opened or read during
+a pass is left for the next pass; if it is an own-id log, the pass stops
+there and 1.10 applies. A log that is no longer in the folder is ignored,
+the own log included: the lines read from it stay in the cache. Nothing ever takes a line out of the cache
+except deleting the whole cache (1.9).
+
+1.8 **Startup**, in this order, before anything is shown: take the lock
+(1.13); create the default folder if 1.1 says so; **repair** the own log: open it for appending, creating it empty
+if it does not exist; if it is not empty and its last byte is not `\n`,
+append one `\n` byte and flush; then run a read pass.
+Afterwards a read pass runs whenever a file in the folder changes or 30
+seconds have passed. The rules that say "after a read pass" (6.3) are
+evaluated as the last step of the read pass itself: with the same "now",
+and before any user action that was waiting.
+
+The repair turns bytes left by an interrupted write into a complete line
+(valid or not) that the read pass then handles, before the user can make
+another edit.
+
+1.9 The cache records the install id it was built for and the number N
+below. If the cache is missing, unreadable, records another install id,
+or a cache transaction fails, the cache is deleted and a read pass
+rebuilds it from empty. If that rebuild fails with a cache error too, the
+app shows "Cannot open local data" and exits. Settings shows "N damaged
+lines skipped" ("1 damaged line skipped" when N is 1), N = the number of
+invalid lines met in the most recent read pass that started from an empty
+cache; the line is not shown when N = 0.
+
+1.10 **Folder unavailable.** The app enters this mode when the folder
+cannot be listed or (the default folder) created, the own log cannot be
+opened or created, an own-id log that is in the folder cannot be read, or
+an append or flush to the own log fails (1.12). In this mode: the banner
+"Folder unavailable" is shown; the cache is shown as it is; no read pass
+runs except the attempts below; no edit is made, so every control that
+would make an edit is disabled and the question of 6.5 is not shown.
+Settings stays usable for choosing another folder (3.10). Every 30 seconds
+the app makes an **attempt**: the startup steps of 1.8 from "create the
+default folder" on. The attempt's read pass is an ordinary read pass. If
+the repair succeeded and the pass did not stop at an own-id log, the mode
+ends before the pass's last step, so 6.3 is evaluated in that same pass.
+(The repair opens the own log for appending, so a folder that can be read
+but not written stays in this mode.)
+
+### Writing
+
+1.11 `(L, C)` is the greatest `(l, c)` over all entries in the cache. It is
+never stored separately. An empty cache gives `(0, 0)`.
+
+1.12 **Making an edit** (every user action that changes data is exactly one
+edit, even when it writes several fields):
+
+1. Drop each write whose value equals (0.6) the raw cache value of its
+   `(item, field)`; a field with no cache entry counts as holding its
+   default. If no write remains, stop: nothing is written.
+2. The own log must be **caught up**: the resume test (1.7) on the own log
+   passes and `pos` equals the log's length (a missing own log has length
+   0). If it is not caught up, stop: nothing is written, the action has no
+   effect, and the app runs "repair" and "read pass" of 1.8 as soon as
+   the current action or read pass has ended. (An
+   edit is only ever made by an install that has applied every line of
+   its own log.)
+3. Let `w` be the action's "now" (0.1). If `w > L` the stamp is
+   `(w, 0, install id)`, otherwise `(L, C + 1, install id)`. If `l` or `c`
+   of the stamp would be 2^53 or more, stop: nothing is written and the
+   action has no effect.
+4. Build the line (1.3). `J` is written with no white space between
+   tokens; members in the order `l`, `c`, `d`, `w`; the writes inside `w`
+   in the order the action's rule names them, with the writes of a timer
+   end (6.2) last: the segment, then `run`; inside a write `item`,
+   `field`, `value`; object values with their members in the order
+   section 2 lists them; integers as in 0.6; strings as raw UTF-8 with
+   only `"`, `\` and code points below U+0020 escaped (`\"`, `\\`,
+   `\u00XX` with lowercase hex).
+5. Append the line to the own log (creating the file if it does not
+   exist) in one write call and flush to disk. If
+   the append or the flush fails or writes fewer bytes than the line, the
+   app treats the action as not done: the cache is not changed, no undo
+   slot is filled, and the app enters "Folder unavailable" (1.10). If the
+   whole line did reach the file, the repair and read pass that end that
+   mode apply it like any other line.
+6. Apply the edit to the cache (1.5) and advance the own log's `pos` and
+   `head` past the line, in one transaction. If the transaction fails,
+   1.9 applies (the rebuild reads the line from the log) and no undo slot
+   is filled.
+
+Steps 2–6 run without a read pass in between. An install never changes any
+byte already in a log and never writes to another install's log.
+
+1.13 Only one process of an install may run: it holds an exclusive lock on a
+file in app-private storage; a second process exits.
+
+1.14 Settings shows the line "A device clock looks wrong" whenever `L`
+(1.11) is more than 600000 ahead of the device clock, and at no other
+time.
+
+| | Guarantee | |
+|---|---|---|
+| S1 | The cache equals what applying the lines read since it was last empty gives, whatever the reading order, whatever lines were damaged, even when two devices share an install id. The cache can be deleted at any time; installs that have read the same lines show the same thing | checked |
+| S2 | `(L, C)` is at least the `(l, c)` of every line the install has read | checked |
+| S3 | An edit, once applied by the install that made it, is what that install shows: also when another device's clock is ahead, and when the app died between writing the line and applying it. Not between two devices that share an install id, and not after the known limit on lost own lines | checked; fails without 1.12 step 2 or with a read pass inside 1.12; fails with the bare clock as stamp |
+| S4 | When edits stop and every install eventually reads every line, all installs end up identical and stay so | checked |
+| S5 | An edit is applied completely or not at all | holds by 1.4–1.5: one line, one transaction |
+
+**[assumed]** The sync tool does not lose lines: every valid line an install
+has flushed eventually appears, in some log, in every install's folder. With
+one writer per file this is plain file sync. If two devices do end up with
+the same install id (cloned or restored app data), the sync tool keeps both
+versions as conflict copies, which 1.1 reads.
+
+Known limits.
+
+- A line damaged on disk after it was written is skipped by everyone who
+  reads the damaged copy; the edit survives only in caches that applied it
+  before, until those caches are rebuilt.
+- Two devices with the same install id are one install as far as section 6
+  is concerned: the timer guarantees do not hold between them. They can
+  also produce two different edits with the same stamp; 1.5 then picks the
+  one with the greater value bytes on every device. The model has each
+  such device's lines in a file of its own; in reality the sync tool puts
+  one device's version in a conflict copy, which 1.7 reads right after the
+  own log. If one of them dies between writing a line and applying it,
+  and the other's line for the same field has the same or a greater stamp,
+  the first one's edit may never be shown (S3 does not hold between them).
+- If lines this install made are in no log in the folder any more (its
+  own log was lost, or was left out at a folder change) and its cache is
+  then rebuilt, the install no longer knows those lines. It can give a
+  new edit a stamp it already used, and start a timer before the end of
+  one of its own earlier segments. If the lost lines come back later, or
+  other installs still hold them, an older edit of its own can replace a
+  newer one and two of its segments can overlap: S3 and T3 do not hold
+  for it. Measured minutes are not inflated, since 6.4 takes the union.
+- Lines from a log that later disappears from the folder, or is replaced
+  by a different one, stay in this install's cache until the cache is
+  rebuilt; another install that never read them does not have them.
+- Every read pass computes a CRC-32 over each log up to its read position,
+  and every edit over the own log. At about 150 bytes per edit this is
+  reading a few megabytes after years of use.
+- A device whose clock is far in the future makes its edits win. Once such a
+  line has spread, every install's `L` is pinned to it until real time
+  catches up; meanwhile later edits to the same field are ordered by `c`,
+  which no longer reflects real time across devices. Nothing corrects this;
+  1.14 warns about it.
+- An edit refused by 1.12 step 3 (stamp limit reached) is lost; this needs
+  a line with `l` or `c` near 2^53, which no working install writes.
+- Logs are never compacted (about 150 bytes per edit).
+
+## 2. Items
+
+The kind of an item is decided by its whole id: `t`, `s`, `g` or `r`
+followed by exactly 16 lowercase hex digits is a task, step, segment or
+run; exactly `settings` is the settings item. Items with any other id, and
+fields not listed for an item's kind, are kept in the cache and never
+used. For each field the table gives the allowed values and the default
+(1.6).
+
+In this section: a **time** is an integer (0.6) with 0 ≤ t < 2^53. A
+**day** is a 10-character string `YYYY-MM-DD` that names a real date of
+the Gregorian calendar with year 1970–9999 (`2026-02-30` is not a day).
+A **time of day** is an integer 0–1439. "16 hex" is a string of exactly 16
+lowercase hex digits. An object is allowed only if it has exactly the
+members listed, no more and no fewer, each with an allowed value.
+
+2.1 **Task**, id `t` + 16 hex.
+
+| Field | Allowed | Default |
+|---|---|---|
+| `title` | string of 1–200 characters with no white space at either end | `""` |
+| `created` | time | 0 |
+| `icon` | one of the icon names (10.6) | `"task"` |
+| `prio` | integer: 0 none, 1 low, 2 medium, 3 high | 0 |
+| `place` | `null`, or an object `{"day": day, "part": integer 0–3, "start": null or time of day, "at": time}` in which, if `start` is not null, `part` is `partOf(start)` | `null` |
+| `len` | integer 0–1440: planned minutes, 0 = no planned length | 0 |
+| `done` | `null` or a time | `null` |
+| `kept` | integer 0–1440; see 8.5 | 0 |
+| `deleted` | `true` or `false` | `false` |
+
+`place = null` means the task is on the To-do list. `part`: 0 anytime,
+1 morning, 2 afternoon, 3 evening. `partOf(start)` is 1 for 0–719, 2 for
+720–1079, 3 for 1080–1439. `at` is the "now" of the last action of 3.2,
+3.6 or 5.6 that placed the task; 3.7 does not change it. Day, part and start are one value, so a start time can never
+exist without a day on any device.
+
+2.2 **Step**, id `s` + 16 hex.
+
+| Field | Allowed | Default |
+|---|---|---|
+| `task` | a string | `""` |
+| `title` | as for a task | `""` |
+| `pos` | integer 0 ≤ pos < 2^53 | 0 |
+| `done` | `true` or `false` | `false` |
+| `deleted` | `true` or `false` | `false` |
+
+2.3 **Segment**, id `g` + 16 hex. One field `seg`: an object
+`{"task": string, "by": 16 hex, "start": time, "end": time}` with
+`end > start`. Default `null` (no segment). Written once, never changed.
+"A segment" in section 6 means a segment item whose effective `seg` is not
+`null`.
+
+2.4 **Run**, id `r` + install id. One field `run`: `null`, or an object
+`{"task": string, "start": time}`. Default `null`. "This install's run" is
+the effective `run` of the item `r` + its own install id; "another
+install's run" is the effective `run` of any other run item.
+
+2.5 **Settings**, id `settings`. Field `budget`: an array of exactly 7
+integers 0–1440, index 0 = Monday. Default `[480,480,480,480,480,480,480]`.
+
+2.6 A task is **visible** when its `title` is not `""` and `deleted` is
+`false`. A step is visible when its own `title` is not `""`, its `deleted`
+is `false`, and its `task` is the id of a visible task. Everything below
+uses visible tasks and steps only, except where a rule says otherwise
+(6.3 rule 1, 7.5). Edits to a deleted task are stored and stay hidden.
+
+## 3. User actions
+
+Each action is one edit (1.12), with its writes in the order the rule
+names them. If 1.12 stops without writing, the action has no effect of
+any kind (the two exceptions are in 7.3 and 8.5). "Timer rule" means: if this install's timer
+is on this task, the edit also ends the timer as in 6.2.
+
+3.1 **Clean a title**: remove white space at both ends; if longer than 200
+characters keep the first 200 and remove white space at the end again.
+
+3.2 **Create a task** with typed text: clean it; if empty do nothing.
+Otherwise generate an id and write `created = now`, `title`; and, if it was
+created inside a part of a day view, `place = {day, part, start: null,
+at: now}`.
+
+3.3 **Edit** title (clean it; empty: do nothing), icon, priority, or length
+(integer minutes; values below 0 become 0, above 1440 become 1440): write
+that field.
+
+3.4 **Tick** a task: write `done = now`; timer rule. **Un-tick**: write
+`done = null`. Segments stay.
+
+3.5 **Delete** a task: write `deleted = true`; timer rule. No confirmation
+is asked.
+
+3.6 **Put a task somewhere** (drag and drop; done tasks too):
+
+- onto the To-do list: `place = null`;
+- onto part `p` of day `D`: if the task is already on `D` in part `p`, do
+  nothing; otherwise `place = {day: D, part: p, start: s, at: now}` where
+  `s` is the task's current `start` if that is not null and
+  `partOf(start) = p`, else `null`.
+
+Tasks cannot be reordered by hand inside a part or inside a To-do group;
+the order is 4.1–4.2.
+
+3.7 **Set a start time** `s` on a task that is on a day: `place` with
+`start = s`, `part = partOf(s)`, `day` and `at` unchanged. **Clear** it:
+`start = null`, everything else unchanged. A task on the To-do list has no
+start-time control.
+
+3.8 **Steps**. Create (clean the title; empty: do nothing): generate an
+id and write `task`, `title`, and `pos` = 1 + the largest `pos` among the
+task's visible steps (at most 2^53 − 1), or 1 if there are none. Edit
+title (clean it; empty: do nothing). Tick / un-tick: `done = true /
+false`. Delete: `deleted = true`. **Move** a step to a new place in the
+list of 4.3: one edit that writes `pos` = 1, 2, 3, … to the task's visible
+steps, in their new order from first to last (1.12 step 1 drops the
+unchanged ones). Steps
+have no Undo.
+
+3.9 **Change a budget** (integer minutes; values below 0 become 0, above
+1440 become 1440): write the whole `budget` array.
+
+3.10 **Change the folder** to `F` (Settings). In this order:
+
+1. If `F` cannot be listed and written, show "Cannot use this folder" and
+   stop.
+2. Copy every log of the current folder into `F`, in order of name. If `F`
+   already has a file of that name: with identical bytes, skip it; with
+   different bytes, copy it instead under the name
+   `<first 16 characters of the name>.from-<now>-<k>.log` (`<now>` and
+   `<k>` in decimal digits), `k` = the
+   smallest integer ≥ 0 for which no file of that name is in `F`. Flush.
+   If writing a copy fails, show "Cannot use this folder" and stop; the
+   current folder stays in use. A log of the current folder that cannot
+   be read is left out; if the current folder cannot be listed, nothing
+   is copied. A same-name file in `F` that cannot be read counts as having
+   different bytes.
+3. Store `F` as the folder, forget every log's `pos` and `head` (1.7),
+   and restart the app (1.8). The cache is kept.
+
+The old folder is left as it is. Because the cache is kept and every
+readable log is carried over, nothing disappears from this install. Lines
+that were in a log left out are still in this install's cache, and reach
+other installs only if that log gets into `F` some other way.
+
+## 4. Lists
+
+4.1 To-do list: visible tasks with `place = null`, in groups under the
+headings "High", "Medium", "Low", "No priority" (`prio` 3, 2, 1, 0);
+inside a group by `created` ascending, then id. A group with no task is
+not shown.
+
+4.2 A day: visible tasks with `place.day` = that day, in parts 0, 1, 2, 3.
+Inside a part: first tasks with a start time, by `start` ascending, then
+`place.at` ascending, then id; then tasks without one, by `place.at`
+ascending, then id. Done tasks keep their position.
+
+4.3 Steps of a task: visible steps by `pos` ascending, then id.
+
+4.4 A card shows the start time only when `start` is not null, and the
+length only when `len > 0`.
+
+## 5. Does the day fit (`WaypointMove.tla`)
+
+5.1 Budget of a day = `budget[weekday]`. Load = sum of `len` of visible
+tasks on it, done or not. Free = budget − load.
+
+5.2 Day line: free > 0 shows "N free"; free = 0 shows "Fits exactly";
+free < 0 shows "N over" in amber, N = −free.
+
+5.3 On a day D that is today or later and has free < 0, a task is
+**offered** for moving when it is visible, on D, `done` is null, `start` is
+null, `len > 0`, and it is not the task of this install's own run. The
+destination is the calendar day after D (no task is offered when D is
+9999-12-31, which has no day after it). The day total is tappable when at
+least one task is offered; tapping it opens the **panel**, the list of
+offers. Each offer shows the task's title and its length text (10.7),
+then the lines and the button of 5.4. The panel closes when no task is
+offered any more.
+
+5.4 For each offer: `src = free(D) + len`, `dst = free(D + 1) − len`.
+First line: `src > 0` "<weekday of D> then has N free"; `src = 0`
+"<weekday of D> then fits exactly"; `src < 0` "<weekday of D> is still N
+over" in amber. If `dst < 0`, a second amber line "<weekday of D + 1>
+would be N over" (N = −dst). The Move button is primary (blue) when
+`src ≥ 0` and `dst ≥ 0`; otherwise outlined, and still enabled.
+
+5.5 Offers are listed blue first, then by `len` descending, then id.
+
+5.6 The panel is recomputed after every edit and every read pass. A tap on
+Move acts only if the task is still offered at that moment; then it writes
+`place = {day: D + 1, part: unchanged, start: null, at: now}`.
+
+| | Guarantee (all on one device, at the moment of the move) | |
+|---|---|---|
+| M1 | A start time exists only on a task that has a day | holds on every device by 2.1 |
+| M1b | Day totals count every visible task on the day, done or not | checked |
+| M1c | The button is blue exactly when the move would leave both days fitting | checked |
+| M2 | Move only moves a task that is on an over day, not done, without start time, with a length; it lands on the next day; done, start and length are untouched. Every such task is offered, except the task this install is timing, tasks on days before today, and tasks on 9999-12-31 (the first two conditions are not in the model) | checked |
+| M3 | Every offered move makes the over day less over | checked |
+| M4 | Right after a blue move, neither day is over | checked; fails if only the source day is looked at |
+
+Not in the model: 5.5, the `at` value, the "own run" condition, "today or
+later", and visibility (the model has no deleted or untitled task). A move made on another device at the same time can still leave
+D + 1 over.
+
+## 6. Timer and measured time (`WaypointTimer.tla`)
+
+6.1 An install has at most one timer: its own `run` field (2.4).
+**Starting** a timer on task X is allowed when X is visible and its `done`
+is null. If this install's run is already on X, do nothing. If it is on
+another task, that timer is ended (6.2, `x` = now) in the same edit: the
+edit then holds the segment write of 6.2, if there is one, and a single
+`run` write, the new run (6.2's `run = null` is left out). The new run is
+`{task: X, start: max(now, E)}` where `E` is the greatest `end` among
+segments whose `by` is this install id, including the one written by this
+edit if there is one (0 if none). The timer
+keeps running while the app is closed.
+
+6.2 **Ending** this install's timer with wanted end `x`: let
+`e = max(run.start, min(x, now))`. In one edit: if `e > run.start`, write a
+new segment `{task: run.task, by: install id, start: run.start, end: e}`;
+and write `run = null`. A timer ends in exactly these ways:
+
+| Cause | `x` |
+|---|---|
+| The user stops it | now |
+| The user starts a timer on another task here (6.1) | now |
+| The user ticks its task here (3.4), same edit | now |
+| The user deletes its task here (3.5), same edit | now |
+| Correction (6.5) | `run.start + m × 60000` |
+| After a read pass (6.3) | see 6.3 |
+
+6.3 **After a read pass**, if this install's `run` is not null, test in
+this order and end the timer at the first that holds:
+
+1. Its task's `done` is not null (whether or not the task is visible):
+   `x` = that `done` time.
+2. Its task is not visible: `x` = now.
+3. Some other install's `run` is not null and the stamp of that `run` entry
+   in the cache is greater than the stamp of this install's own `run`
+   entry: `x` = the `start` in that other `run` (if several, the one with
+   the greatest stamp).
+
+An install never ends, edits or displays another install's timer. While
+the app is in "Folder unavailable" mode 6.3 is not evaluated; it is
+evaluated in the pass that ends the mode (1.10).
+
+6.4 **Measured minutes** of a task: take all segments whose `task` is its
+id, from all installs; compute the total length in milliseconds of the
+union of their `[start, end)` intervals; divide by 60000 and round down.
+
+6.5 **Forgotten timer.** **Elapsed minutes** of the running timer are
+`max(0, floor((now − run.start) / 60000))`. Threshold `T`, computed from
+the task's `len` each time it is needed: if `len > 0`,
+`max(2 × len, len + 30)`; otherwise 120. The install keeps a **snooze** in
+app-private storage: `null`, or a pair `(start, minutes)`. The snooze
+counts only while `start` equals the current `run.start`; otherwise it is
+treated as `null`. While the timer runs and the app is open, the question
+"Did you forget this timer?" is shown when elapsed minutes ≥ the snooze's
+`minutes`, or ≥ `T` when there is no snooze. It offers:
+
+- "Still working": snooze = `(run.start, elapsed minutes + T)`;
+- "Stop now": end with `x` = now;
+- a number field labelled "Minutes actually spent" with a "Save"
+  control. On "Save", if the field has a value `m` (0.7) with
+  0 ≤ `m` ≤ elapsed minutes at that moment: end with
+  `x = run.start + m × 60000`. Otherwise nothing happens and the question
+  stays.
+
+If the timer ends another way while the question shows, the question is
+dismissed.
+
+| | Guarantee | |
+|---|---|---|
+| T1 | No install that can make edits times a task it knows to be done (rule 1 of 6.3 and the timer rule of 3.4; rule 2, visibility, is not in the model) | checked, also with clocks that jump (two installs, one tick) |
+| T2 | Every segment has positive length | checked, also with clocks that jump |
+| T2b | Every segment ends in its install's past. Every timer end uses exactly the `x` of the 6.2 table: a timer ended by rule 1 of 6.3 does not run past the `done` time, one ended by rule 3 not past the other run's `start`, one ended by a correction not past `run.start + m` minutes; rule 3 fires only for a run with a greater stamp, rule 1 only when the task is done in the cache | checked for clocks that do not jump (rule 2 is not in the model and ends at now) |
+| T3 | One install's segments never overlap (except after the known limit on lost own lines in section 1) | checked, also with tick, un-tick, start again, and with switching tasks. The `max(now, E)` of 6.1 matters only when the clock goes back; that is checked in the three one-install configs with jumping clocks (start again, un-tick, switch) |
+| T4 | For each install and task: recorded time + time taken off by a correction or by an event from another device = time its timer ran (see the known limit on a cache rebuild). So an install never records time its timer did not run | checked for clocks that do not jump |
+| T4b | In purely local use (timers ended only by stopping or ticking here) recorded time is exactly the time the timer ran | checked for clocks that do not jump |
+| T5 | An install's `run` entry always matches its real timer | holds because ending is one edit (S5); checked as a model sanity check |
+| T6 | Once every install has read every other install's latest `run` and can make edits, at most one timer is running | checked, also with clocks that jump |
+| T7 | When device clocks agree, measured minutes of a task never exceed the time a timer really ran on it, even if two devices timed it at once | checked with equal clocks |
+
+**[assumed]** for T2b, T4, T4b, T7: a device's clock does not jump.
+
+Known limits.
+
+- If a clock jumps forward while a timer runs, the segment is too long; 6.5
+  is the safety net. If it jumps back, time is lost.
+- When device clocks disagree by `k`, measured minutes of a task timed on
+  both devices can be off by up to `k` per change of device, in either
+  direction.
+- "Greater stamp" in 6.3 follows device clocks, so a device whose clock is
+  ahead wins. A timer ended by 6.3 rule 3 can lose time when the other
+  device's clock is behind.
+- A timer on an install that is removed, or whose app data is lost, is
+  never ended: its time is lost.
+- While an install is in "Folder unavailable" mode, or its edit is refused
+  by 1.12 step 3, it cannot end its timer; T1 and T6 wait until it can.
+- If the cache is rebuilt (1.9) while a log is missing
+  from the folder or cannot be read, 6.3 is evaluated without that log's
+  lines: a timer can then be ended, and time taken off, by a tick that a
+  missing line had undone or because the task's title is in the missing
+  log. The lines come back at a later pass; the ended timer does not.
+- The result can depend on the order in which lines arrive. Example: C
+  ticks X at 10:05, B starts a timer at 10:20. If A reads B's line first,
+  A's segment runs to 10:20; if it reads C's first, to 10:05. All devices
+  still agree on the outcome, since the segment is itself a line.
+- A task deleted or emptied of its title on another device ends the timer
+  only when this install reads that line, at that moment's "now".
+- In the model, stamps are a logical counter; deletion (6.3 rule 2) and
+  the 6.5 thresholds are left out. The model delivers lines one at a time
+  in every order, so the order of the tests in 6.3 and "the one with the
+  greatest stamp" are one of the orders it covers, not a separate check.
+
+## 7. Undo (`WaypointUndo.tla`)
+
+7.1 There is one undo slot per task for each of the fields `place`, `len`
+and `deleted`. A slot is empty or holds `{before, after, stamp}`. When an
+edit made by a user action of section 3, 5.6 or 8.5 on this install writes
+one of these fields (the write survived 1.12 step 1), the slot is set to
+`before` = the field's effective value just before the edit, `after` = the
+value written, `stamp` = the edit's stamp. One exception: a `place` write
+that does not change the task's day (both `null`, or both the same `day`)
+empties the slot instead; so does a `place` write made by 3.2. If the
+edit wrote nothing for the field, the slot is left as it is. Undo itself
+does not fill a slot.
+
+7.2 Undo is **on offer** for a field when its slot is not empty, the
+stamp of that field's entry in the cache equals the slot's `stamp`, and
+the raw cache value equals (0.6) the slot's `after`. Nothing else is
+tested. So any other write that wins the field, from this or another
+install, takes the offer away; a later write of the same value takes it
+away because its stamp differs.
+
+7.3 Undo is one edit writing the field back to `before`; it empties the
+slot, also when 1.12 step 1 drops the write.
+
+7.4 Slots live in memory only: never on disk, never in the log. They are
+gone when the app closes, and all are emptied when the local date changes.
+
+7.5 Where an offer is shown. `len`, only while the task is visible: on
+the task's card, "Changed from N · Undo" (N = `before` as text, 0.4; when
+`before` is 0, "Changed from no length · Undo"). `place`, only while the
+task is visible: a line at the top of the day (or To-do list) the task
+left, "Moved <title> to <weekday of the new day, or 'To-do'> · Undo"; if
+several are on offer for that day, only the one with the greatest slot
+stamp. `deleted`, only when `before` is `false`: one line at the bottom of
+the screen, "Deleted <title> · Undo", for the delete with the greatest
+slot stamp. This line is about a task that is not visible; it uses the
+task's effective `title`.
+
+| | Guarantee | |
+|---|---|---|
+| U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write | checked, including another write with the same stamp |
+| U2 | Undo restores exactly the value before that change, touches no other field, and is then no longer on offer | checked |
+| U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit went through 1.12 without a failure in step 5 or 6, Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
+| U4 | After the app closes or the date changes, no Undo is on offer | checked |
+
+## 8. "Usually"
+
+8.1 The **key** of a task is its title after: Unicode NFC normalisation;
+replacing each run of white space by one space; replacing every code
+point by its Unicode simple lowercase mapping. Normalisation and
+lowercasing come from the Unicode library bundled with the app
+(`STACK.md`), the same version on every platform, never from the
+operating system. Tasks with equal keys are
+"tasks like this". Keys are computed on the device and never stored or
+synced.
+
+8.2 Samples for a task X: visible tasks other than X with the same key,
+`done` not null, and measured minutes ≥ 1; ordered by `done` descending,
+then id; the first three. With fewer than three, X has no "usually".
+
+8.3 Otherwise sort the three samples' measured minutes; `m` is the middle
+one. "Usually" `U = min(1440, max(5, floor((m + 2) / 5) × 5))`.
+
+8.4 Note on a card, only for a visible task with `done` null and `len > 0`:
+
+- no `U`: "· guess" in grey;
+- `U` exists and `|U − len| < 10`: no note;
+- `U` exists, `|U − len| ≥ 10`, `kept ≠ U`: "· usually N" in amber, tappable;
+- `U` exists, `|U − len| ≥ 10`, `kept = U`: "· usually N" in grey, tappable.
+
+8.5 Tapping the note opens it with "Use N" and "Keep N'" (N' = `len`). N is
+the `U` shown when the note was opened. "Use N" writes `len = N`. "Keep"
+writes `kept = N`. N' is the task's `len` at each moment. The opened note
+closes after either tap, also when 1.12 step 1 drops the write, and
+whenever 8.4 no longer gives the task a "usually" note or the task's card
+becomes the running card.
+
+## 9. Midnight
+
+When the local date changes while the app is open: "today" moves, undo
+slots are emptied (7.4), and everything shown is recomputed with the new
+"today" (so offers of 5.3 on a day now in the past go away). No edit is
+made and the view does not change day.
+
+## 10. What is shown
+
+Layout and styling are on the design canvas. These rules fix the content.
+
+10.1 **Start.** At first run the app generates the install id (1.2) and
+uses the default folder (1.1); nothing is asked. Every start of the app,
+the first and the one after a folder change included, opens the Day view
+on today.
+
+10.2 **Views.** Day view: one day (4.2) with its day line (5.2; "day
+total" in 5.3 is the same line); controls for the previous day, the next
+day and "Today". Days from 1970-01-01 to 9999-12-31 can be reached and no
+others. The day is named by two texts: its weekday (0.1), and
+`<D> <Month> <YYYY>` with the day of the month without a leading zero and
+the English month name ("7 December 2026"). The four parts are always
+shown, in order, under the headings "Anytime", "Morning", "Afternoon",
+"Evening", also when a part has no task. Settings shows the folder as its
+absolute path with a "Change" control. There are controls to go to the
+Day view, the To-do view and Settings, and to close the task view, the
+panel (5.3) and an opened note (8.5). Each part of the Day view and the
+To-do view has an input for creating a task (3.2); one created in the
+To-do view gets no `place`. To-do view: 4.1. Task view: opened from a card (10.7). Settings:
+the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
+
+10.3 **Timer control.** The **running card** is the card of the task this
+install's run is on, while that task's `done` is null. The card of a
+visible task with `done` null has a Start control (6.1); on the running
+card it is a Stop control instead (6.2, `x` = now). No other card shows
+timer state; a done task's card has no timer control and follows 10.5,
+also when this install's run is still on it.
+
+10.4 **Running card.** On the running card (10.3), text 2 of 10.7 is
+always present and is, with `e` = elapsed minutes (6.5)
+and `len` the task's length:
+
+- `len > 0` and `e < len`: "Now · N left", N = `len − e`;
+- `len > 0` and `e = len`: "Now · time is up";
+- `len > 0` and `e > len`: "Now · N over" in amber, N = `e − len`;
+- `len = 0`: "Now · N", N = `e`.
+
+N as text (0.4). The running card, and the task view (10.7) of that
+task, also carry the **large timer display**; nothing else shows it. It shows `M:SS`: whole minutes
+without an upper limit, a colon, two-digit seconds. It counts down
+`len × 60000 − (now − run.start)` while that is positive and `len > 0`;
+otherwise it counts up `max(0, now − run.start)`. Seconds are rounded
+down. Both refresh at least once a second.
+
+The note of 8.4 is not shown on this card while the timer runs.
+
+10.5 **Measured time.** On the card of a visible task whose `done` is not
+null and whose measured minutes (6.4) are N ≥ 1, text 2 of 10.7 is:
+if `len > 0`, the length text followed by " · took N"; if `len = 0`,
+"took N". Measured minutes are shown nowhere else.
+
+10.6 **Icons.** The allowed `icon` values are exactly: `task`, `code`,
+`cards`, `ask`, `run`, `home`, `mail`, `phone`, `shop`, `book`, `health`,
+`people`. Any other value is shown as `task` (1.6). The drawing for each
+name is in the design tokens file (`STACK.md`).
+
+10.7 **Card and task view.** A card shows, for a visible task: its icon;
+its title; a tick control (3.4), ticked when `done` is not null; its
+priority when `prio` > 0, as "High", "Medium" or "Low"; and the texts
+below, in this order, joined by " · " when more than one is present:
+
+1. the **start time text**, when `start` is not null: `HH:MM`, 24-hour,
+   two digits each (`start` 570 is "09:30");
+2. the **length text**, when `len > 0`: `len` as text (0.4). On the
+   running card 10.4 gives this text instead; for a done task with
+   measured time 10.5 gives it instead;
+3. the note of 8.4, written as 8.4 gives it without its leading "· ";
+4. the **step text**, when the task has at least one visible step:
+   "k/n", `n` = its visible steps, `k` = those with `done` true.
+
+The task view shows everything the task's card shows (the texts above,
+the tick control, the timer control of 10.3, the large timer display, and
+the `len` line of 7.5), and in addition controls for 3.3 (title, icon,
+priority, length), 3.7 (start time, only when the task is on a day), 3.5
+(delete), and the task's steps (4.3) with the controls of 3.8. Nothing
+else shows steps. If the task stops being visible while its task view is
+open, the view closes after that edit or read pass.
+
+## 11. What was run
+
+`./run.sh Module Config`, TLC from tla2tools.jar (rolling release tagged
+1.8.0; reports version 2026.12.06). Model checking is exhaustive for these
+sizes only; it is not a proof for all sizes.
+
+| Config | Size and bounds | Guarantees it exercises | Distinct states | Result |
+|---|---|---|---|---|
+| WaypointStore | 2 installs, 2 fields, 2 values, at most 2 lines each, clock 0–1, lines may be lost mid-write or written and not yet applied, any reading order | S1–S4 | 1,307,648 | pass |
+| WaypointStore_clones | 2 devices sharing one install id, each with its own file, 1 field, 2 values, at most 2 lines each, clock 0–1 | S1, S2, S4 (S3 is not claimed between such devices) | 152,580 | pass |
+| WaypointStore_careless | as WaypointStore, without 1.12 step 2 and with reads inside an edit | | | S3 fails |
+| WaypointStore_wallclock | as WaypointStore, bare device clock as stamp | | | S3 fails |
+| WaypointMove | 3 tasks, 2 days (budgets 2 and 3) + To-do, lengths 0–2 | M1b, M1c, M2, M3, M4 | 27,000 | pass |
+| WaypointMove_3days | 2 tasks, 3 days (budgets 1, 1, 2, so two days in a row can be over) + To-do, lengths 0–2 | M2 "lands on the next day" (can fail only with three days), M1b, M1c, M3, M4 | 1,764 | pass |
+| WaypointMove_sourceonly | as WaypointMove, blue looks at the source day only | | | M4 fails |
+| WaypointUndo | 1 task, 2 fields (`place`, `len`), 3 values (for `place`: one day and two places on another day), 3 writes per field, including another write with the same stamp | U1–U4 | 10,440 | pass |
+| WaypointTimer | 2 installs (second clock 2 ahead), 2 tasks, time 0–2, 1 start each, 2 done-changes (tick, un-tick) | T1, T2, T2b, T4, T4b, T5, T6. T3 cannot fail here (one start per install) | 34,394,213 | pass |
+| WaypointTimer_skewB | same, first clock 2 ahead | same | 34,394,213 | pass |
+| WaypointTimer_noskew | same, clocks agree | same, and T7 | 34,394,213 | pass |
+| WaypointTimer_restart | 2 installs (second clock 2 ahead), 1 task, time 0–2, 2 starts each, 1 done-change (tick only) | T1, T2, T2b, T3, T4, T4b, T5, T6 | 42,633,453 | pass |
+| WaypointTimer_untick | 1 install, 1 task, time 0–3, 3 starts, 3 done-changes | T1 (local tick only), T2, T2b, T3 with tick, un-tick, start again, T4, T4b, T5 | 51,059 | pass |
+| WaypointTimer_untick2 | 2 installs (second clock 2 ahead), 1 task, time 0–1, 2 starts each, 2 done-changes | T1, T2, T2b, T3 with tick, un-tick, start again, T4, T4b, T5, T6 | 63,826,019 | pass |
+| WaypointTimer_3dev | 3 installs (clocks 0, 1, 2 ahead), 1 task, time 0–1, 1 start each, no done-changes | T2, T2b, T4, T5, T6. T1 and T3 cannot fail here | 9,101,133 | pass |
+| WaypointTimer_jumps1 | 1 install, clock may jump, 1 task, time 0–3, 3 starts, 1 done-change | T1 (local tick only), T2, T3 including `max(now, E)`, T5 | 4,627,506 | pass |
+| WaypointTimer_jumps2 | 2 installs, clocks may jump, 1 task, time 0–2, 1 start each, no done-changes | T2, T5, T6. T1 and T3 cannot fail here | 6,056,514 | pass |
+| WaypointTimer_jumps3 | 2 installs, clocks may jump, 1 task, time 0–1, 1 start each, 1 done-change | T1, T2, T5, T6 | 24,779,547 | pass |
+| WaypointTimer_switch | 1 install, 2 tasks, time 0–3, 3 starts or switches, 1 done-change | T1 (local tick only), T2, T2b, T3 with switching tasks in one edit, T4, T4b, T5 | 190,178 | pass |
+| WaypointTimer_ticks | 2 installs (second clock 2 ahead), 1 task, time 0–1, 1 start each, 3 done-changes | T1, T2, T2b with several ticks (the winning one decides), T4, T4b, T5, T6 | 1,305,239 | pass |
+| WaypointTimer_jumpsS | 1 install, clock may jump, 2 tasks, time 0–2, 3 starts or switches, no done-changes | T2, T3 with switching and `max(now, E)`, T5 | 3,743,211 | pass |
+| WaypointTimer_twotasks | 1 install, 2 tasks, time 0–2, 2 starts or switches, 2 done-changes | T1 (local tick only), T2, T2b, T3, T4, T4b, T5; ticking or un-ticking the other task leaves the timer alone | 29,915 | pass |
+| WaypointTimer_switch2 | 2 installs (second clock 2 ahead), 2 tasks, time 0–1, 2 starts or switches each, no done-changes | T2, T2b, T3 with switching, T4, T4b, T5, T6 | 9,992,302 | pass |
+| WaypointTimer_jumpsU | 1 install, clock may jump, 1 task, time 0–2, 3 starts, 3 done-changes | T1 (local tick only), T2, T3 with tick, un-tick, start again and `max(now, E)`, T5 | 72,959,370 | pass |
+
+In `WaypointStore` an interrupted write is either a line that never becomes
+valid, or a complete line that is in the log and not yet in the cache.
+The second covers a line that lost only its final `\n` and was completed
+by the repair of 1.8. The repair itself, the resume test, conflict-copy
+file names and failed writes (1.10, 1.12 steps 5–6) are not in the model.
+Deleting a cache (S1's "can be deleted at any time") is not an action of
+the model; it follows from the cache being a function of the lines read.
+`StampFresh` checks that an edit's stamp is above every entry of the
+writer's cache, since the model's edits write one field where the app's
+write several.
+
+Three timer properties are checked only in small configs. A timer ended
+by a tick from another device ends at the winning `done` time
+(`LearnEndsAtWinner`): `_ticks`. A local tick ends only the timer of that
+same task on that same install, and an un-tick ends none
+(`TickEndsOnlyOwn`): `_untick`, `_switch`, `_ticks`, `_twotasks`. A corrected timer ends exactly at `run.start + m`
+(`CorrectEndsAtM`, the correction clause of T2b): `_untick`, `_switch`,
+`_ticks`. After the other timer configs were run, one line of
+the model's `Switch` action was changed (the start of the new run when
+the old one wrote no segment); it can differ only when a clock has gone
+back and two tasks exist, which among the configs is `_jumpsS` alone.
+
+Not in `WaypointUndo`: creating a task (7.1), `before` being the
+effective value (7.1), an Undo whose write is dropped (7.3), and failed
+steps of 1.12. Its `place` value 1 stands for a day or the To-do list.
+
+The timer model records every timer end, also one that writes no segment,
+with the end that was asked for; T2b's second half is checked on that
+record. `WaypointTimer`, `_skewB` and `_noskew` have the same number of states
+because, with every end recorded, the clock offset changes the times in a
+state and not which actions are possible.
