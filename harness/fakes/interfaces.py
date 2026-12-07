@@ -73,6 +73,12 @@ class FakePrivateStorage:
         self.values = {}
         self.locked = False
 
+    def clone(self):
+        other = FakePrivateStorage()
+        other.values = dict(self.values)
+        other.locked = self.locked
+        return other
+
     def get(self, key):
         return self.values.get(key)
 

@@ -4,23 +4,23 @@ It keeps every edit it has applied and recomputes everything from them on
 each question (HARNESS.md layer 3).
 
 In so far: 1.6, 1.11, 1.12 steps 1, 3, 4 and 6, 2.6, 3.1-3.7, 3.9,
-section 5 and 7.1-7.4.  Not in yet: the folder and read passes
-(1.7-1.10), the timer (section 6; `tick` and `delete` refuse while this
-install's run is set), steps, where undo offers are shown (7.5),
-"usually" and section 10.
+section 5, section 6 and 10.3-10.5 (in timer.py) and 7.1-7.4.  Not in
+yet: the folder and read passes (1.7-1.10), steps, where undo offers are
+shown (7.5), "usually" and the rest of section 10.
 """
 
 from harness.reference import items
 from harness.reference.line import LIMIT, Invalid, equal, parse_line, write_line
 from harness.reference.merge import fold, greatest_lc, next_stamp
+from harness.reference.timer import Timer
 
 
 def _day(place):
     return None if place is None else place["day"]
 
 
-class Install:
-    def __init__(self, install_id, clock, rng):
+class Install(Timer):
+    def __init__(self, install_id, clock, rng, private=None):
         self.id = install_id
         self.clock = clock
         self.rng = rng
@@ -29,6 +29,8 @@ class Install:
         self._folded = (0, {})
         self._slot = {}                 # (task, field) -> (before, after, stamp)
         self._slot_day = None
+        self.private = private          # app-private storage, or None
+        self._snooze = None             # the snooze (6.5) of an install without storage
 
     def clone(self):
         """An independent copy (edits are never changed, so they are shared)."""
@@ -37,6 +39,8 @@ class Install:
         other.edits = list(self.edits)
         other._slot = dict(self._slot)
         other._slot_day = self._slot_day
+        other.private = None if self.private is None else self.private.clone()
+        other._snooze = self._snooze
         return other
 
     # ---- state -----------------------------------------------------------
@@ -67,7 +71,8 @@ class Install:
 
     def after_read_pass(self, now):
         """The last step of a read pass (1.8): the rules that say "after a
-        read pass" (6.3).  Nothing here until the timer is in."""
+        read pass" (6.3)."""
+        self.end_after_read_pass(now)
 
     def now(self):
         """One clock reading (0.1)."""
@@ -159,11 +164,6 @@ class Install:
     def own_run(self):
         return self.value("r" + self.id, "run")
 
-    def _timer_rule(self, task):
-        run = self.own_run()
-        if run is not None and run["task"] == task:
-            raise NotImplementedError("the timer rule (6.2) is not in the reference yet")
-
     # ---- user actions (section 3) ---------------------------------------
 
     def create_task(self, text, day=None, part=None):
@@ -186,17 +186,16 @@ class Install:
 
     def tick(self, task):
         """3.4."""
-        self._timer_rule(task)
         now = self.now()
-        self._act(now, [(task, "done", now)])
+        self._act(now, [(task, "done", now)] + self._timer_rule(task, now))
 
     def untick(self, task):
         self._act(self.now(), [(task, "done", None)])
 
     def delete(self, task):
         """3.5."""
-        self._timer_rule(task)
-        self._act(self.now(), [(task, "deleted", True)])
+        now = self.now()
+        self._act(now, [(task, "deleted", True)] + self._timer_rule(task, now))
 
     def put_on_todo(self, task):
         """3.6."""
