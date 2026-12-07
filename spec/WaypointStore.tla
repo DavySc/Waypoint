@@ -90,8 +90,10 @@ Torn(d) == /\ Len(log[d]) < MaxOps
            /\ UNCHANGED <<read, db, wall>>
 
 \* Apply one line: step 2 of an edit, catch-up after a crash, or sync.
+\* A line may be applied again (1.7: a log processed again from its first
+\* byte), also an own line that has lost to a later one since.
 Take(d, e, i) ==
-    /\ <<e, i>> \in Lines /\ <<e, i>> \notin read[d]
+    /\ <<e, i>> \in Lines
     /\ (Careful /\ e # d) => OwnDone(d)                        \* R2
     /\ read' = [read EXCEPT ![d] = @ \cup {<<e, i>>}]
     /\ db'   = IF Good(e, i) THEN [db EXCEPT ![d] = Apply(@, log[e][i])] ELSE db
@@ -127,7 +129,7 @@ ClockCovers == \A d \in Devices : \A op \in Known(d) : ~LessLC(MaxLC(d), op)
 \*     install shows, even if another device's clock is ahead, and even if
 \*     the install crashed between writing the line and applying it.
 WriteWins == [][\A d \in Devices, i \in 1..MaxOps :
-                  (i <= Len(log[d]) /\ Take(d, d, i)) =>
+                  (i <= Len(log[d]) /\ <<d, i>> \notin read[d] /\ Take(d, d, i)) =>
                      (Good(d, i) => db'[d][log[d][i].k] = log[d][i])]_vars
 
 \* 1.12 step 3.  One stamp for the whole edit, taken from the whole

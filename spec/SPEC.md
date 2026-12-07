@@ -816,10 +816,12 @@ To-do view and Settings; the task view, the panel and an opened note are
 shown on top of a view. The Day view keeps the day it last showed while
 another view is shown, and shows it again when the user comes back. A
 control that would go to the view or day already shown does nothing, as
-do "previous day" on 1970-01-01 and "next day" on 9999-12-31, a tap on
-the card of the task whose task view is open, a tap on the day total
+do "previous day" on 1970-01-01 and "next day" on 9999-12-31, the tap
+that opens a task view (10.7) on the card of the task whose task view is
+open, a tap on the day total
 while the panel is open, and a tap on the text of a note that is open
-(its N stays). "Does nothing" here leaves the commit of 0.7 before the
+(its N stays). A task has one note; it is open or not, and is the same
+note whether its text is tapped on the card or in the task view. "Does nothing" here leaves the commit of 0.7 before the
 action as it is.
 
 Going to another day or another view closes the task view, the panel and
@@ -829,7 +831,8 @@ most one task view is open. Opening the panel closes the task
 view and an opened note. Opening a note closes the panel and any other
 opened note, so at most one note is open; it also closes the task view,
 unless the note was tapped in that task view. Closing the task view
-closes a note opened in it. Each part of the Day view and the
+closes a note opened in it. Whatever closes the task view, the panel or
+a note in this paragraph closes it as if the user had. Each part of the Day view and the
 To-do view has an input for creating a task (3.2); one created in the
 To-do view gets no `place`. To-do view: 4.1. Task view: opened from a card (10.7). Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
@@ -889,7 +892,9 @@ the `len` line of 7.5), and in addition controls for 3.3 (title, icon,
 priority, length), 3.6 (the two controls named there), 3.7 (start time,
 only when the task is on a day), 3.5 (delete), and the task's steps (4.3) with the controls of 3.8. Nothing
 else shows steps. If the task stops being visible while its task view is
-open, the view closes after that edit or read pass.
+open, the task view closes after that edit or read pass. A tap on a card
+anywhere but on its tick control, its timer control or the text of its
+note opens the task's task view.
 
 ## 11. What was run
 
@@ -899,7 +904,7 @@ sizes only; it is not a proof for all sizes.
 
 | Config | Size and bounds | Guarantees it exercises | Distinct states | Result |
 |---|---|---|---|---|
-| WaypointStore | 2 installs, 2 fields, 2 values, at most 2 lines each, clock 0–1, lines may be lost mid-write or written and not yet applied, any reading order | S1–S4 | 1,307,648 | pass |
+| WaypointStore | 2 installs, 2 fields, 2 values, at most 2 lines each, clock 0–1, lines may be lost mid-write or written and not yet applied, any reading order, a line may be read again | S1–S4 | 1,307,648 | pass |
 | WaypointStore_clones | 2 devices sharing one install id, each with its own file, 1 field, 2 values, at most 2 lines each, clock 0–1 | S1, S2, S4 (S3 is not claimed between such devices) | 152,580 | pass |
 | WaypointStore_careless | as WaypointStore, without 1.12 step 2 and with reads inside an edit | | | S3 fails |
 | WaypointStore_wallclock | as WaypointStore, bare device clock as stamp | | | S3 fails |
@@ -958,8 +963,8 @@ Not in `WaypointUndo`: creating a task (7.1), `before` being the
 effective value (7.1), an Undo whose write is dropped (7.3), the field
 `deleted` (it follows the same rules as `len`), failed steps of 1.12, and
 a user write of the value the field already has (1.12 step 1 drops it and
-7.1 leaves the slot as it is; in the model that would be a step that
-changes nothing, which TLC cannot tell from no step). Its `place` value 1 stands for a day or the To-do list.
+7.1 leaves the slot as it is; the right behaviour is a step that changes
+nothing, so the model has no action for it). Its `place` value 1 stands for a day or the To-do list.
 
 The timer model records every timer end, also one that writes no segment,
 with the end that was asked for; T2b's second half is checked on that

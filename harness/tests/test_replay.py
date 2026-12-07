@@ -192,13 +192,13 @@ class Merge:
 def test_store(graphs):
     config = os.path.join(ROOT, "harness", "tlc", "configs", "WaypointStore_replay")
     graph = graphs("WaypointStore", config)
-    assert replay(graph, StoreAdapter(Merge)) == 86454
+    assert replay(graph, StoreAdapter(Merge)) == 181966
 
 
 @pytest.mark.slow
 def test_store_with_a_shared_install_id(graphs):
     graph = graphs("WaypointStore", "WaypointStore_clones")
-    assert replay(graph, StoreAdapter(Merge)) == 457916
+    assert replay(graph, StoreAdapter(Merge)) == 1062028
 
 
 class LastLineWins(Merge):
