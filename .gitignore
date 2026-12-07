@@ -4,3 +4,4 @@ __pycache__/
 .hypothesis/
 states/
 *.dot
+.claude/
