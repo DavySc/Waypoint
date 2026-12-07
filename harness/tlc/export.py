@@ -3,6 +3,8 @@
 
     export.py SPEC_DIR MODULE CONFIG OUT.json
 
+CONFIG is the name of a .cfg file in SPEC_DIR, or a path to one elsewhere.
+
 Runs TLC on MODULE with CONFIG.cfg, has it dump the full state graph, and
 writes:
 
@@ -49,10 +51,13 @@ def parse_dot(dot_text: str) -> dict:
 
 
 def run_tlc(spec_dir: str, module: str, config: str, workdir: str) -> str:
-    jar = os.environ.get("TLA_JAR", "tla2tools.jar")
+    jar = os.path.abspath(os.environ.get("TLA_JAR", "tla2tools.jar"))
     for name in os.listdir(spec_dir):
         if name.endswith((".tla", ".cfg")):
             shutil.copy(os.path.join(spec_dir, name), workdir)
+    if os.path.dirname(config):
+        shutil.copy(config + ".cfg", workdir)
+        config = os.path.basename(config)
     dot = os.path.join(workdir, "graph.dot")
     cmd = ["java", "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-deadlock",
            "-metadir", os.path.join(workdir, "states"),
@@ -65,15 +70,19 @@ def run_tlc(spec_dir: str, module: str, config: str, workdir: str) -> str:
         return f.read()
 
 
+def export(spec_dir: str, module: str, config: str) -> dict:
+    config = config.removesuffix(".cfg")
+    with tempfile.TemporaryDirectory() as workdir:
+        graph = parse_dot(run_tlc(spec_dir, module, config, workdir))
+    return {"module": module, "config": os.path.basename(config), **graph}
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 5:
         sys.stderr.write(__doc__)
         return 2
     spec_dir, module, config, out = argv[1:]
-    config = config.removesuffix(".cfg")
-    with tempfile.TemporaryDirectory() as workdir:
-        graph = parse_dot(run_tlc(spec_dir, module, config, workdir))
-    graph = {"module": module, "config": config, **graph}
+    graph = export(spec_dir, module, config)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(graph, f, separators=(",", ":"))
     print(f"{module}/{config}: {len(graph['states'])} states, "

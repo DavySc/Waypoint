@@ -1,0 +1,179 @@
+"""Replay the exported models against the reference (HARNESS.md layer 2).
+
+The same adapters will drive the core.  Each test also plants a bug in
+the implementation and expects the replay to fail (STYLE.md TEST-5).
+"""
+
+import os
+
+import pytest
+
+from harness.reference.install import Install
+from harness.reference.merge import fold, next_stamp
+from harness.reference.line import Invalid, parse_line, write_line
+from harness.replay.move import MoveAdapter
+from harness.replay.replay import parse_action, replay
+from harness.replay.store import StoreAdapter
+from harness.tlc.export import export
+
+ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+SPEC = os.path.join(ROOT, "spec")
+
+
+@pytest.fixture(scope="module")
+def graphs():
+    cache = {}
+
+    def get(module, config):
+        if "TLA_JAR" not in os.environ:
+            if os.environ.get("CI"):
+                pytest.fail("TLA_JAR is not set")
+            pytest.skip("TLA_JAR is not set")
+        if (module, config) not in cache:
+            cache[module, config] = export(SPEC, module, config)
+        return cache[module, config]
+    return get
+
+
+def test_parse_action():
+    assert parse_action("Place(t1,0,FALSE)") == ("Place", ["t1", 0, False])
+    assert parse_action("Next") == ("Next", [])
+
+
+# ---- WaypointMove ----------------------------------------------------------
+
+def test_move_3days(graphs):
+    graph = graphs("WaypointMove", "WaypointMove_3days")
+    assert replay(graph, MoveAdapter(Install, [1, 1, 2])) == 39008
+
+
+@pytest.mark.slow
+def test_move(graphs):
+    graph = graphs("WaypointMove", "WaypointMove")
+    assert replay(graph, MoveAdapter(Install, [2, 3])) == len(graph["edges"])
+
+
+class LoadSkipsDone(Install):
+    def free(self, day):
+        done = sum(self.value(t, "len") for t in self.tasks_on(day)
+                   if self.value(t, "done") is not None)
+        return super().free(day) + done
+
+
+class BlueLooksAtSourceOnly(Install):
+    def offers(self, day):
+        out = super().offers(day)
+        for o in out:
+            o["blue"] = not o["first_amber"]
+        return out
+
+
+class MovesTasksWithStart(Install):
+    def offers(self, day):
+        out = super().offers(day)
+        seen = {o["task"] for o in out}
+        if out:
+            for t in self.tasks_on(day):
+                if t not in seen and self.value(t, "len") > 0 \
+                        and self.value(t, "done") is None:
+                    out.append(dict(out[0], task=t))
+        return out
+
+
+class MoveKeepsStartDay(Install):
+    def move(self, task, day):
+        pass
+
+
+class PutKeepsStart(Install):
+    def put_on_day(self, task, day, part):
+        place = self.value(task, "place")
+        if part == 0 and place is not None and place["start"] is not None:
+            part = place["part"]
+        super().put_on_day(task, day, part)
+
+
+@pytest.mark.parametrize("planted", [
+    LoadSkipsDone, BlueLooksAtSourceOnly, MovesTasksWithStart,
+    MoveKeepsStartDay, PutKeepsStart])
+def test_move_replay_catches_planted_bugs(graphs, planted):
+    graph = graphs("WaypointMove", "WaypointMove_3days")
+    with pytest.raises(AssertionError):
+        replay(graph, MoveAdapter(planted, [1, 1, 2]))
+
+
+# ---- WaypointStore ---------------------------------------------------------
+
+class Merge:
+    """The reference merge behind the three calls the Store adapter uses."""
+
+    def __init__(self, device):
+        self.edits = []
+
+    def clone(self):
+        other = type(self)(None)
+        other.edits = list(self.edits)
+        return other
+
+    def apply_line(self, line):
+        try:
+            self.edits.append(parse_line(line))
+        except Invalid:
+            pass
+
+    def entry(self, item, field):
+        found = fold(self.edits).get((item, field))
+        return None if found is None else found[0].stamp + (found[1].value,)
+
+    def next_stamp(self, now, install_id):
+        return next_stamp(fold(self.edits), now, install_id)
+
+
+def test_store(graphs):
+    config = os.path.join(ROOT, "harness", "tlc", "configs", "WaypointStore_replay")
+    graph = graphs("WaypointStore", config)
+    assert replay(graph, StoreAdapter(Merge)) == 86454
+
+
+@pytest.mark.slow
+def test_store_with_a_shared_install_id(graphs):
+    graph = graphs("WaypointStore", "WaypointStore_clones")
+    assert replay(graph, StoreAdapter(Merge)) == 457916
+
+
+class LastLineWins(Merge):
+    def entry(self, item, field):
+        for e in reversed(self.edits):
+            for w in e.writes:
+                if (w.item, w.field) == (item, field):
+                    return e.stamp + (w.value,)
+        return None
+
+
+class IgnoresCounter(Merge):
+    def next_stamp(self, now, install_id):
+        l, c, d = super().next_stamp(now, install_id)
+        return (l, 0, d)
+
+
+class WallClockStamp(Merge):
+    def next_stamp(self, now, install_id):
+        return (now, 0, install_id)
+
+
+class AppliesTornLines(Merge):
+    def apply_line(self, line):
+        try:
+            parse_line(line)
+        except Invalid:
+            line = write_line(9, 9, "0" * 16, [("t0000000000000000", "torn", 0)])
+        super().apply_line(line)
+
+
+@pytest.mark.parametrize("planted", [
+    LastLineWins, IgnoresCounter, WallClockStamp, AppliesTornLines])
+def test_store_replay_catches_planted_bugs(graphs, planted):
+    config = os.path.join(ROOT, "harness", "tlc", "configs", "WaypointStore_replay")
+    graph = graphs("WaypointStore", config)
+    with pytest.raises(AssertionError):
+        replay(graph, StoreAdapter(planted))

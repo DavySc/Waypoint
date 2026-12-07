@@ -12,34 +12,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest
-      - name: Harness self-tests
-        run: python -m pytest -q harness/tests
-      - name: Rule coverage report
-        # Becomes --strict once the core exists (HARNESS.md layer 6).
-        run: python harness/coverage/rule_coverage.py
-      - name: Build the core with sanitizers
-        run: |
-          cmake -S . -B build -DCMAKE_C_COMPILER=clang -DWAYPOINT_SANITIZE=ON
-          cmake --build build
-
-  models:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - run: pip install pytest
       - name: Get the TLA+ tools
         run: curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-      - name: Export the small models
+      - name: Harness tests, with the model replays
         env:
           TLA_JAR: ${{ github.workspace }}/tla2tools.jar
+        run: python -m pytest -q harness/tests
+      - name: Rule coverage report
+        # Becomes --strict once the core exists (HARNESS.md layer 6).
+        run: python harness/coverage/rule_coverage.py
+      - name: Build with gcc and clang, sanitizers on (STYLE.md TEST-1, TEST-4)
         run: |
-          mkdir -p build/tlc
-          python harness/tlc/export.py spec WaypointMove WaypointMove_3days.cfg build/tlc/move_3days.json
-          python harness/tlc/export.py spec WaypointUndo WaypointUndo.cfg build/tlc/undo.json
+          for cc in gcc clang; do
+            cmake -S . -B build/$cc -DCMAKE_C_COMPILER=$cc -DWAYPOINT_SANITIZE=ON
+            cmake --build build/$cc
+            build/$cc/headers_compile
+          done

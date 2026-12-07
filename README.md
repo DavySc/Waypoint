@@ -7,7 +7,8 @@ A day planner for Windows and Android that works without a server.
 | Folder | What is in it |
 |---|---|
 | `spec/` | The rule book (`SPEC.md`), the TLA+ models it is checked with, the harness plan (`HARNESS.md`) and the technology choices (`STACK.md`) |
-| `core/` | The core library in C: every rule of the rule book. Empty so far |
+| `core/` | The core library in C: every rule of the rule book. Only the draft API header so far |
+| `docs/` | The C style guide |
 | `harness/` | The checks that hold the core to the rule book |
 | `assets/` | The app icon |
 
@@ -35,6 +36,16 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
   and step it found as JSON, for replay against the core.
 - `harness/fakes/` holds fake versions of the clock, folder, random source
   and app-private storage that the core is given in tests.
+- `harness/reference/` is the second, slow and plain implementation of the
+  rule book in Python (HARNESS.md layer 3). So far: the line format, the
+  merge, items, the actions on tasks and "does the day fit".
+- `harness/replay/` replays every step of an exported model against an
+  implementation (HARNESS.md layer 2). The Move and Store adapters run
+  against the reference today and will run against the core unchanged.
+  Set `TLA_JAR` to run them; without it they are skipped (in CI they fail).
+  The two largest replays take minutes and run only in CI or with
+  `WAYPOINT_SLOW=1`.
+- `core/include/waypoint.h` is the draft of the core's API.
 
 ## Build
 

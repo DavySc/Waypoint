@@ -89,7 +89,8 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--spec", default=os.path.join(repo, "spec", "SPEC.md"))
-    ap.add_argument("--tests", nargs="*", default=[os.path.join(repo, "harness", "tests")])
+    ap.add_argument("--tests", nargs="*", default=[os.path.join(repo, "harness", "tests"),
+                             os.path.join(repo, "harness", "replay")])
     ap.add_argument("--exempt", default=os.path.join(here, "not_testable.txt"))
     args = ap.parse_args(argv[1:])
 

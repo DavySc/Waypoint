@@ -19,3 +19,6 @@ else()
 endif()
 
 add_subdirectory(core)
+
+add_executable(headers_compile harness/build_checks/headers_compile.c)
+target_include_directories(headers_compile PRIVATE core/include)

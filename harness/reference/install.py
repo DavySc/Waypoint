@@ -1,0 +1,235 @@
+"""Reference for one install: the rule book read as plainly as possible.
+
+It keeps every edit it has applied and recomputes everything from them on
+each question (HARNESS.md layer 3).
+
+In so far: 1.6, 1.11, 1.12 steps 1, 3, 4 and 6, 2.6, 3.1-3.7, 3.9 and
+section 5.  Not in yet: the folder and read passes (1.7-1.10), the timer
+(section 6; `tick` and `delete` refuse while this install's run is set),
+steps, undo, "usually" and section 10.
+"""
+
+from harness.reference import items
+from harness.reference.line import LIMIT, Invalid, equal, parse_line, write_line
+from harness.reference.merge import fold, next_stamp
+
+
+class Install:
+    def __init__(self, install_id, clock, rng):
+        self.id = install_id
+        self.clock = clock
+        self.rng = rng
+        self.log = bytearray()          # the own log
+        self.edits = []                 # every edit applied, only ever added to
+        self._folded = (0, {})
+
+    def clone(self):
+        """An independent copy (edits are never changed, so they are shared)."""
+        other = type(self)(self.id, self.clock.clone(), self.rng.clone())
+        other.log = bytearray(self.log)
+        other.edits = list(self.edits)
+        return other
+
+    # ---- state -----------------------------------------------------------
+
+    def cache(self):
+        # Recomputed from all edits whenever one was added; kept in between
+        # only to save time.
+        if self._folded[0] != len(self.edits):
+            self._folded = (len(self.edits), fold(self.edits))
+        return self._folded[1]
+
+    def apply_line(self, line):
+        """Apply one line if it is valid (1.3, 1.5); True if it was."""
+        try:
+            self.edits.append(parse_line(line))
+        except Invalid:
+            return False
+        return True
+
+    def now(self):
+        """One clock reading (0.1)."""
+        t = self.clock.now()
+        return t if 0 <= t < LIMIT else 0
+
+    def today(self):
+        date = items.FIRST_DAY.fromordinal(
+            min(max(items.FIRST_DAY.toordinal() + self.clock.local_day(),
+                    items.FIRST_DAY.toordinal()), items.LAST_DAY.toordinal()))
+        return items.to_day(date)
+
+    def value(self, item, field):
+        """The effective value (1.6)."""
+        entry = self.cache().get((item, field))
+        if entry is not None and items.allowed(item, field, entry[1].value):
+            return entry[1].value
+        return items.default(item, field)
+
+    def edit(self, now, writes):
+        """Make one edit (1.12).  True if a line was written and applied."""
+        cache = self.cache()
+        kept = []
+        for item, field, value in writes:                               # step 1
+            entry = cache.get((item, field))
+            raw = entry[1].value if entry else items.default(item, field)
+            if not equal(value, raw):
+                kept.append((item, field, value))
+        if not kept:
+            return False
+        stamp = next_stamp(cache, now, self.id)                         # step 3
+        if stamp is None:
+            return False
+        line = write_line(stamp[0], stamp[1], stamp[2], kept)           # step 4
+        self.log += line                                                # step 5
+        self.edits.append(parse_line(line))                             # step 6
+        return True
+
+    # ---- items -----------------------------------------------------------
+
+    def task_ids(self):
+        return sorted({i for i, _ in self.cache() if items.kind_of(i) == "t"})
+
+    def visible(self, task):
+        """2.6."""
+        return self.value(task, "title") != "" and not self.value(task, "deleted")
+
+    def own_run(self):
+        return self.value("r" + self.id, "run")
+
+    def _timer_rule(self, task):
+        run = self.own_run()
+        if run is not None and run["task"] == task:
+            raise NotImplementedError("the timer rule (6.2) is not in the reference yet")
+
+    # ---- user actions (section 3) ---------------------------------------
+
+    def create_task(self, text, day=None, part=None):
+        """3.2.  Returns the new id, or None when the text is empty."""
+        title = items.clean_title(items.entered_text(text))
+        if title == "":
+            return None
+        now = self.now()
+        task = "t" + self.rng.bytes(8).hex()
+        writes = [(task, "created", now), (task, "title", title)]
+        if day is not None:
+            writes.append((task, "place",
+                           {"day": day, "part": part, "start": None, "at": now}))
+        self.edit(now, writes)
+        return task
+
+    def set_length(self, task, minutes):
+        """3.3."""
+        self.edit(self.now(), [(task, "len", min(max(minutes, 0), 1440))])
+
+    def tick(self, task):
+        """3.4."""
+        self._timer_rule(task)
+        now = self.now()
+        self.edit(now, [(task, "done", now)])
+
+    def untick(self, task):
+        self.edit(self.now(), [(task, "done", None)])
+
+    def delete(self, task):
+        """3.5."""
+        self._timer_rule(task)
+        self.edit(self.now(), [(task, "deleted", True)])
+
+    def put_on_todo(self, task):
+        """3.6."""
+        self.edit(self.now(), [(task, "place", None)])
+
+    def put_on_day(self, task, day, part):
+        """3.6."""
+        place = self.value(task, "place")
+        if place is not None and place["day"] == day and place["part"] == part:
+            return
+        start = place["start"] if place is not None else None
+        if start is not None and items.part_of(start) != part:
+            start = None
+        now = self.now()
+        self.edit(now, [(task, "place",
+                         {"day": day, "part": part, "start": start, "at": now})])
+
+    def set_start(self, task, start):
+        """3.7.  `start` is a time of day, or None to clear it."""
+        place = self.value(task, "place")
+        if place is None:
+            return
+        part = place["part"] if start is None else items.part_of(start)
+        self.edit(self.now(), [(task, "place",
+                                {"day": place["day"], "part": part,
+                                 "start": start, "at": place["at"]})])
+
+    def change_budget(self, index, minutes):
+        """3.9.  `index` 0 is Monday."""
+        budget = list(self.value("settings", "budget"))
+        budget[index] = min(max(minutes, 0), 1440)
+        self.edit(self.now(), [("settings", "budget", budget)])
+
+    # ---- does the day fit (section 5) -----------------------------------
+
+    def tasks_on(self, day):
+        out = []
+        for task in self.task_ids():
+            place = self.value(task, "place")
+            if self.visible(task) and place is not None and place["day"] == day:
+                out.append(task)
+        return out
+
+    def free(self, day):
+        """5.1."""
+        budget = self.value("settings", "budget")[items.to_date(day).weekday()]
+        return budget - sum(self.value(t, "len") for t in self.tasks_on(day))
+
+    def day_line(self, day):
+        """5.2.  Returns (text, amber)."""
+        free = self.free(day)
+        if free > 0:
+            return items.minutes_text(free) + " free", False
+        if free == 0:
+            return "Fits exactly", False
+        return items.minutes_text(-free) + " over", True
+
+    def offers(self, day):
+        """5.3-5.5: the panel of a day, in the order shown."""
+        after = items.day_after(day)
+        if day < self.today() or after is None or self.free(day) >= 0:
+            return []
+        run = self.own_run()
+        out = []
+        for task in self.tasks_on(day):
+            length = self.value(task, "len")
+            if (self.value(task, "done") is not None
+                    or self.value(task, "place")["start"] is not None
+                    or length == 0 or (run is not None and run["task"] == task)):
+                continue
+            src = self.free(day) + length
+            dst = self.free(after) - length
+            name = items.weekday(day)
+            if src > 0:
+                first = "%s then has %s free" % (name, items.minutes_text(src))
+            elif src == 0:
+                first = "%s then fits exactly" % name
+            else:
+                first = "%s is still %s over" % (name, items.minutes_text(-src))
+            second = None
+            if dst < 0:
+                second = "%s would be %s over" % (items.weekday(after),
+                                                  items.minutes_text(-dst))
+            out.append({"task": task, "title": self.value(task, "title"),
+                        "length": items.minutes_text(length), "len": length,
+                        "first": first, "first_amber": src < 0,
+                        "second": second, "blue": src >= 0 and dst >= 0})
+        out.sort(key=lambda o: (not o["blue"], -o["len"], o["task"].encode()))
+        return out
+
+    def move(self, task, day):
+        """5.6: a tap on Move for `task` in the panel of `day`."""
+        if all(o["task"] != task for o in self.offers(day)):
+            return
+        place = self.value(task, "place")
+        now = self.now()
+        self.edit(now, [(task, "place",
+                         {"day": items.day_after(day), "part": place["part"],
+                          "start": None, "at": now})])

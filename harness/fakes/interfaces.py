@@ -20,6 +20,9 @@ class FakeClock:
         self.now_ms = now_ms
         self.utc_offset_min = utc_offset_min
 
+    def clone(self):
+        return FakeClock(self.now_ms, self.utc_offset_min)
+
     def now(self):
         return self.now_ms
 
@@ -43,6 +46,12 @@ class FakeRandom:
     def __init__(self, seed=0):
         self._rng = random.Random(seed)
         self.forced = []
+
+    def clone(self):
+        other = FakeRandom()
+        other._rng.setstate(self._rng.getstate())
+        other.forced = list(self.forced)
+        return other
 
     def force(self, data):
         """Make the next call return these bytes (to give two installs one id)."""
