@@ -80,14 +80,14 @@ class App(Install):
         self._in_last_step = False
         self._due = None
         if not private.take_lock():                         # 1.13
-            super().__init__(None, clock, rng)
+            super().__init__(None, clock, rng, private)
             self.exit = ALREADY_RUNNING
             return
         stored = private.get("install id")
         if stored is None:                                  # first run (1.2)
             stored = rng.bytes(8).hex().encode("ascii")
             private.put("install id", stored)
-        super().__init__(stored.decode("ascii"), clock, rng)
+        super().__init__(stored.decode("ascii"), clock, rng, private)
         self.log = None                 # the own log is a file in the folder
         self.own = self.id + ".log"
         path = private.get("folder")
