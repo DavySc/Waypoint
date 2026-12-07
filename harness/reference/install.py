@@ -11,6 +11,9 @@ install's run is set), steps, where undo offers are shown (7.5),
 """
 
 from harness.reference import items
+from harness.reference.edits import TaskEdits
+from harness.reference.lists import Lists
+from harness.reference.steps import Steps
 from harness.reference.line import LIMIT, Invalid, equal, parse_line, write_line
 from harness.reference.merge import fold, greatest_lc, next_stamp
 
@@ -19,7 +22,7 @@ def _day(place):
     return None if place is None else place["day"]
 
 
-class Install:
+class Install(TaskEdits, Steps, Lists):
     def __init__(self, install_id, clock, rng):
         self.id = install_id
         self.clock = clock
