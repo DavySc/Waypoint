@@ -80,11 +80,12 @@ A field is **committed** when the user presses Enter in it; the field of
 6.5 instead by its "Save" control. In addition, a dirty field that edits
 an existing value is committed immediately before any other user action:
 using any other control, changing the content of another field, going to
-another view or day, closing a view. That commit is a user action of its
+another view or day, closing the task view, the panel or a note. That
+commit is a user action of its
 own (its own "now", its own edit). The other action is then carried out
 only if the commit did not stop at step 2 or 3 of 1.12 and the control
 it used is still shown and enabled after the commit; otherwise it is not
-carried out at all (a view the user wanted to close stays open). An
+carried out at all (a task view the user wanted to close stays open). An
 "Undo" control (7.5) counts as still shown only if it offers the same
 change as before the commit (the same slot `stamp`). So at
 most one field that edits an existing value is dirty at a time.
@@ -815,11 +816,16 @@ To-do view and Settings; the task view, the panel and an opened note are
 shown on top of a view. The Day view keeps the day it last showed while
 another view is shown, and shows it again when the user comes back. A
 control that would go to the view or day already shown does nothing, as
-do "previous day" on 1970-01-01 and "next day" on 9999-12-31.
+do "previous day" on 1970-01-01 and "next day" on 9999-12-31, a tap on
+the card of the task whose task view is open, a tap on the day total
+while the panel is open, and a tap on the text of a note that is open
+(its N stays). "Does nothing" here leaves the commit of 0.7 before the
+action as it is.
 
 Going to another day or another view closes the task view, the panel and
 an opened note, as if the user had closed each. Opening a task view
-closes the panel and an opened note. Opening the panel closes the task
+closes the panel, an opened note and any other open task view, so at
+most one task view is open. Opening the panel closes the task
 view and an opened note. Opening a note closes the panel and any other
 opened note, so at most one note is open; it also closes the task view,
 unless the note was tapped in that task view. Closing the task view
@@ -950,7 +956,10 @@ on the changed model.
 
 Not in `WaypointUndo`: creating a task (7.1), `before` being the
 effective value (7.1), an Undo whose write is dropped (7.3), the field
-`deleted` (it follows the same rules as `len`), and failed steps of 1.12. Its `place` value 1 stands for a day or the To-do list.
+`deleted` (it follows the same rules as `len`), failed steps of 1.12, and
+a user write of the value the field already has (1.12 step 1 drops it and
+7.1 leaves the slot as it is; in the model that would be a step that
+changes nothing, which TLC cannot tell from no step). Its `place` value 1 stands for a day or the To-do list.
 
 The timer model records every timer end, also one that writes no segment,
 with the end that was asked for; T2b's second half is checked on that
