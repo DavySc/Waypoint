@@ -65,6 +65,10 @@ class Install:
         """(L, C) of 1.11."""
         return greatest_lc(self.cache())
 
+    def after_read_pass(self, now):
+        """The last step of a read pass (1.8): the rules that say "after a
+        read pass" (6.3).  Nothing here until the timer is in."""
+
     def now(self):
         """One clock reading (0.1)."""
         t = self.clock.now()
