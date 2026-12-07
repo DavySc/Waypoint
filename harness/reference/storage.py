@@ -1,0 +1,445 @@
+"""Reference for storage: SPEC.md section 1, 3.10 and the first sentence
+of 10.1, on the fake interfaces.
+
+`App` is an `Install` whose own log is a file in a folder and whose cache
+lives in app-private storage.  Making the object is starting the app
+(1.8); a restart is making it again on the same fakes.  After every call
+look at `exit`: when it is not None the app has ended and the object does
+nothing more.
+
+The cache of this reference (1.5, 1.9) is the list of the valid lines read
+since it was last empty, with `pos` and `head` per log, the install id it
+was built for and the damaged-line count N.  Everything shown is
+recomputed from that list (HARNESS.md layer 3).
+
+A change to the cache is one transaction: `_transaction()` first, which
+raises when the transaction fails, then the change, which cannot fail.
+"""
+
+import re
+
+from harness.fakes.interfaces import CacheError, FolderError
+from harness.reference import items
+from harness.reference.install import Install
+from harness.reference.line import Invalid, crc32, equal, parse_line, write_line
+from harness.reference.merge import next_stamp
+
+# Values of `App.exit`.
+ALREADY_RUNNING = "already running"         # 1.13; the rule book gives no text
+NO_LOCAL_DATA = "Cannot open local data"    # 1.9
+RESTART = "restart"                         # 3.10 step 3
+
+CANNOT_USE = "Cannot use this folder"       # 3.10
+BANNER = "Folder unavailable"               # 1.10
+CLOCK_WARNING = "A device clock looks wrong"    # 1.14
+
+_LOG = re.compile(r"[0-9a-f]{16}.*\.log", re.DOTALL)
+
+
+def is_log(name):
+    """1.1: the name starts with 16 lowercase hex digits and ends with .log."""
+    return _LOG.fullmatch(name) is not None
+
+
+def by_name(names):
+    """Names in ascending order of their UTF-8 bytes (0.3)."""
+    return sorted(names, key=lambda name: name.encode("utf-8"))
+
+
+def resume_passes(data, pos, head):
+    """The resume test of 1.7 on the bytes of a log."""
+    return len(data) >= pos and crc32(data[:pos]) == head
+
+
+class Cache:
+    """What the reference keeps as its cache."""
+
+    def __init__(self, install_id):
+        self.install_id = install_id    # the install it was built for (1.9)
+        self.damaged = 0                # N of 1.9
+        self.lines = []                 # the valid lines read, as Edits
+        self.logs = {}                  # log name -> (pos, head) (1.7)
+
+    def empty(self):
+        # SPEC? 1.9 "a read pass that started from an empty cache".  Taken
+        # as: the cache holds no line and no byte of any log has been
+        # processed into it.  The other reading is "the first pass after
+        # the cache was created".  They differ when earlier passes found
+        # nothing to read.
+        return not self.lines and all(pos == 0 for pos, _ in self.logs.values())
+
+
+class App(Install):
+    def __init__(self, clock, rng, private, disk):
+        """Start-up (1.8, 10.1)."""
+        self.private = private
+        self.disk = disk
+        self.exit = None
+        self.unavailable = False        # "Folder unavailable" mode (1.10)
+        self.store = None               # the cache this process has open
+        self._in_last_step = False
+        self._due = None
+        if not private.take_lock():                         # 1.13
+            super().__init__(None, clock, rng)
+            self.exit = ALREADY_RUNNING
+            return
+        stored = private.get("install id")
+        if stored is None:                                  # first run (1.2)
+            stored = rng.bytes(8).hex().encode("ascii")
+            private.put("install id", stored)
+        super().__init__(stored.decode("ascii"), clock, rng)
+        self.log = None                 # the own log is a file in the folder
+        self.own = self.id + ".log"
+        path = private.get("folder")
+        if path is None:
+            # SPEC? 10.1 says the first run uses the default folder.  A
+            # missing folder path with an install id present is not
+            # covered; it is treated the same way.
+            path = private.default_folder.encode("utf-8")
+            private.put("folder", path)
+        self.folder_path = path.decode("utf-8")
+        rebuilding = not self._open_cache()
+        if rebuilding and not self._new_cache():
+            self.exit = NO_LOCAL_DATA
+            return
+        self._open_folder(rebuilding)
+
+    def clone(self):
+        raise NotImplementedError(
+            "an App is copied by starting another on copies of its fakes")
+
+    def apply_line(self, line):
+        raise NotImplementedError("a line reaches an App through its folder")
+
+    # ---- the cache (1.9) -------------------------------------------------
+
+    def _use(self, store):
+        self.store = store
+        self.edits = store.lines
+        self._folded = (-1, {})         # nothing folded from this list yet
+
+    def _open_cache(self):
+        """Use the cache in app-private storage.  False when 1.9 says it
+        must be deleted: missing, unreadable or built for another id."""
+        try:
+            store = self.private.open_cache()
+        except CacheError:
+            return False
+        if store is None or store.install_id != self.id:
+            return False
+        self._use(store)
+        return True
+
+    def _new_cache(self):
+        """Delete the cache and start an empty one (1.9).  False when that
+        fails."""
+        self.private.delete_cache()
+        store = Cache(self.id)
+        try:
+            self.private.commit_cache()
+        except CacheError:
+            return False
+        self.private.cache = store
+        self._use(store)
+        return True
+
+    def _transaction(self):
+        """The start of a cache transaction.  Raises CacheError when it
+        fails; also when the cache has been deleted behind the app."""
+        if self.private.cache is not self.store:
+            raise CacheError("the cache is missing")
+        self.private.commit_cache()
+
+    def _rebuild(self):
+        """1.9 after a failed transaction."""
+        if not self._new_cache():
+            self.exit = NO_LOCAL_DATA
+            return
+        self._read_pass(rebuilding=True)
+
+    # ---- start-up, repair and read pass (1.7, 1.8) -----------------------
+
+    def _folder(self):
+        return self.disk.folder(self.folder_path)
+
+    def _open_folder(self, rebuilding=False):
+        """The start-up steps of 1.8 from "create the default folder" on.
+        This is also the attempt of 1.10: it stops at its first step that
+        fails."""
+        if self.folder_path == self.private.default_folder \
+                and not self.disk.exists(self.folder_path):         # 1.1
+            try:
+                self.disk.create(self.folder_path)
+            except FolderError:
+                self.unavailable = True
+                return
+        if not self._repair():
+            self.unavailable = True
+            return
+        self._read_pass(rebuilding)
+
+    def _repair(self):
+        """Repair the own log (1.8).  False when it failed."""
+        try:
+            folder = self._folder()
+            folder.create(self.own)     # open for appending; create if missing
+            size = folder.size(self.own)
+            if size > 0 and folder.read(self.own, size - 1, 1) != b"\n":
+                folder.append(self.own, b"\n")
+                folder.flush(self.own)
+        except FolderError:
+            return False
+        return True
+
+    def _read_pass(self, rebuilding=False):
+        """One read pass (1.7) with its last step (1.8).  `rebuilding`: this
+        pass rebuilds a cache that 1.9 has just deleted."""
+        now = self.now()
+        try:
+            if self.private.cache is not self.store:
+                raise CacheError("the cache is missing")
+            complete = self._read_logs()
+        except CacheError:
+            # SPEC? 1.9 "if that rebuild fails with a cache error too".
+            # Taken as: any pass that rebuilds from a cache just deleted,
+            # whatever the reason it was deleted for (missing at start-up
+            # included).  The other reading is: only a rebuild that itself
+            # follows a cache error.
+            # SPEC? The pass that met the error ends here, without its last
+            # step; the rebuild is a new read pass with its own "now".
+            if rebuilding:
+                self.exit = NO_LOCAL_DATA
+            else:
+                self._rebuild()
+            return
+        if not complete:
+            self.unavailable = True                                 # 1.10
+            return
+        self.unavailable = False        # 1.10: before the pass's last step
+        self._in_last_step = True
+        self.after_read_pass(now)
+        self._in_last_step = False
+        self._run_due()
+
+    def _read_logs(self):
+        """Process the logs in the order of 1.7.  False when the pass
+        stopped: the folder cannot be listed or an own-id log cannot be
+        read (1.10)."""
+        try:
+            folder = self._folder()
+            logs = [name for name in folder.list() if is_log(name)]
+        except FolderError:
+            return False
+        own_id = [n for n in logs if n.startswith(self.id) and n != self.own]
+        rest = [n for n in logs if not n.startswith(self.id)]
+        order = [n for n in logs if n == self.own] + by_name(own_id) + by_name(rest)
+        counting = self.store.empty()                               # 1.9
+        if counting and self.store.damaged != 0:
+            self._transaction()
+            self.store.damaged = 0
+        for name in order:
+            try:
+                data = folder.read(name, 0, folder.size(name))
+            except FolderError:
+                if name.startswith(self.id):
+                    return False
+                continue                # left for the next pass
+            self._read_log(name, data, counting)
+        return True
+
+    def _read_log(self, name, data, counting):
+        """Process one log from its `pos` (1.7).  `data` is all its bytes."""
+        pos, head = self.store.logs.get(name, (0, 0))
+        if not resume_passes(data, pos, head):
+            self._transaction()
+            self.store.logs[name] = (0, 0)
+            pos = 0
+        while b"\n" in data[pos:]:      # bytes after the last \n are no line
+            end = data.index(b"\n", pos) + 1
+            try:
+                edit = parse_line(data[pos:end])
+            except Invalid:
+                edit = None
+            self._transaction()
+            if edit is not None:
+                self.store.lines.append(edit)
+            elif counting:
+                self.store.damaged += 1
+            self.store.logs[name] = (end, crc32(data[:end]))
+            pos = end
+
+    def _after_this(self, what):
+        """Something to run as soon as the current action or read pass has
+        ended (1.12 step 2).  Outside the last step of a read pass the
+        caller of edit() does nothing more for its action, so that is now."""
+        self._due = what
+        if not self._in_last_step:
+            self._run_due()
+
+    def _run_due(self):
+        due, self._due = self._due, None
+        if due == "catch up":           # "repair" and "read pass" of 1.8
+            if self._repair():
+                self._read_pass()
+            else:
+                self.unavailable = True
+        elif due == "rebuild":
+            self._rebuild()
+
+    def read_pass(self):
+        """A file in the folder has changed (1.8).  In "Folder unavailable"
+        mode no read pass runs except the attempts (1.10)."""
+        if self.exit is None and not self.unavailable:
+            self._read_pass()
+
+    def thirty_seconds_passed(self):
+        """30 seconds have passed since the last read pass (1.8) or, in
+        "Folder unavailable" mode, since the mode was entered or since its
+        last attempt (1.10)."""
+        if self.exit is not None:
+            return
+        if self.unavailable:
+            self._open_folder()
+        else:
+            self._read_pass()
+
+    # ---- making an edit (1.12) -------------------------------------------
+
+    def _own_log(self):
+        """All bytes of the own log; b"" when it is not in the folder
+        (1.12 step 2); None when that cannot be found out."""
+        try:
+            folder = self._folder()
+            if self.own not in folder.list():
+                return b""
+            return folder.read(self.own, 0, folder.size(self.own))
+        except FolderError:
+            return None
+
+    def edit(self, now, writes):
+        """Make one edit (1.12), all six steps.  Returns (outcome, stamp,
+        writes kept) as Install.edit does.  More outcomes, each with no
+        stamp and no writes kept:
+          "disabled"  no edit is made in "Folder unavailable" mode (1.10)
+          "behind"    step 2: the own log is not caught up
+          "failed"    step 5: the append or the flush failed
+          "rebuilt"   step 6: the transaction failed and 1.9 applied
+        After "behind" and "rebuilt" a read pass has run before this
+        returns, unless the edit was made in the last step of a read pass:
+        then it runs when that pass has ended."""
+        if self.exit is not None or self.unavailable:
+            return "disabled", None, []
+        cache = self.cache()
+        kept = []
+        for item, field, value in writes:                               # step 1
+            entry = cache.get((item, field))
+            raw = entry[1].value if entry else items.default(item, field)
+            if not equal(value, raw):
+                kept.append((item, field, value))
+        if not kept:
+            return "dropped", None, []
+        log = self._own_log()                                           # step 2
+        pos, head = self.store.logs.get(self.own, (0, 0))
+        # SPEC? Step 2 does not say what holds when the own log is in the
+        # folder and cannot be read.  Taken as: the resume test does not
+        # pass, so the log is not caught up.
+        if log is None or not resume_passes(log, pos, head) or pos != len(log):
+            self._after_this("catch up")
+            return "behind", None, []
+        stamp = next_stamp(cache, now, self.id)                         # step 3
+        if stamp is None:
+            return "refused", None, []
+        line = write_line(stamp[0], stamp[1], stamp[2], kept)           # step 4
+        try:                                                            # step 5
+            folder = self._folder()
+            folder.create(self.own)
+            folder.append(self.own, line)
+            folder.flush(self.own)
+        except FolderError:
+            self.unavailable = True
+            return "failed", None, []
+        try:                                                            # step 6
+            self._transaction()
+        except CacheError:
+            self._after_this("rebuild")
+            return "rebuilt", None, []
+        self.store.lines.append(parse_line(line))
+        self.store.logs[self.own] = (pos + len(line), crc32(log + line))
+        return "written", stamp, kept
+
+    # ---- Settings (1.9, 1.10, 1.14, 3.10) --------------------------------
+
+    def banner(self):
+        """1.10."""
+        return BANNER if self.unavailable else None
+
+    def damaged_text(self):
+        """The Settings line of 1.9, or None when it is not shown."""
+        n = self.store.damaged
+        if n == 0:
+            return None
+        return "1 damaged line skipped" if n == 1 else "%d damaged lines skipped" % n
+
+    def clock_warning(self):
+        """The Settings line of 1.14, or None when it is not shown."""
+        return CLOCK_WARNING if self.newest_lc()[0] - self.now() > 600000 else None
+
+    def _copy_name(self, target, there, name, data, now):
+        """3.10 step 2: the name under which a log with these bytes is
+        copied into the new folder, whose file names are `there`; None
+        when the new folder has it already."""
+        if name not in there:
+            return name
+        try:
+            if target.read(name, 0, target.size(name)) == data:
+                return None
+        except FolderError:
+            pass                        # counts as having different bytes
+        k = 0
+        while "%s.from-%d-%d.log" % (name[:16], now, k) in there:
+            k += 1
+        return "%s.from-%d-%d.log" % (name[:16], now, k)
+
+    def change_folder(self, path):
+        """3.10.  Returns RESTART, and then `exit` is RESTART too, or
+        CANNOT_USE."""
+        if self.exit is not None:
+            return None
+        now = self.now()
+        try:                                                            # step 1
+            target = self.disk.folder(path)
+            there = set(target.list())
+            if not target.can_write():
+                return CANNOT_USE
+        except FolderError:
+            return CANNOT_USE
+        try:                                                            # step 2
+            source = self._folder()
+            logs = by_name(name for name in source.list() if is_log(name))
+        except FolderError:
+            logs = []                   # nothing is copied
+        for name in logs:
+            try:
+                data = source.read(name, 0, source.size(name))
+            except FolderError:
+                continue                # left out
+            to_name = self._copy_name(target, there, name, data, now)
+            if to_name is None:
+                continue
+            try:
+                target.create(to_name)
+                target.append(to_name, data)
+                target.flush(to_name)
+            except FolderError:
+                return CANNOT_USE
+            there.add(to_name)
+        self.private.put("folder", path.encode("utf-8"))               # step 3
+        try:
+            self._transaction()
+            self.store.logs.clear()
+        except CacheError:
+            # 1.9: the cache is deleted; the read pass of the restart
+            # rebuilds it.
+            self.private.delete_cache()
+        self.exit = RESTART
+        return RESTART

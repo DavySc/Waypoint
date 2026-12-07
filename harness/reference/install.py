@@ -90,7 +90,8 @@ class Install:
     def edit(self, now, writes):
         """Make one edit (1.12).  Returns (outcome, stamp, writes kept):
         outcome is "written", "dropped" (step 1 left nothing) or "refused"
-        (step 3)."""
+        (step 3).  With a folder (storage.py) there are more outcomes; for
+        every outcome but "written" no stamp and no writes are returned."""
         cache = self.cache()
         kept = []
         for item, field, value in writes:                               # step 1
@@ -122,6 +123,10 @@ class Install:
         slots = self._slots()
         before = {(i, f): self.value(i, f) for i, f, _ in writes}
         outcome, stamp, kept = self.edit(now, writes)
+        if outcome != "written":
+            # Nothing was written: no slot is filled or emptied (1.12
+            # steps 5 and 6, section 3 intro).
+            return outcome
         for item, field, value in kept:
             if items.kind_of(item) != "t" or field not in ("place", "len", "deleted"):
                 continue
@@ -144,7 +149,10 @@ class Install:
         if not self.undo_offered(task, field):
             return
         outcome, _, _ = self.edit(self.now(), [(task, field, self._slots()[task, field][0])])
-        if outcome != "refused":
+        # The slot is emptied also when step 1 dropped the write (7.3); it
+        # is kept when 1.12 stopped at step 2 or 3 or failed in step 5 or
+        # 6 (section 3 intro).
+        if outcome in ("written", "dropped"):
             del self._slots()[task, field]
 
     # ---- items -----------------------------------------------------------

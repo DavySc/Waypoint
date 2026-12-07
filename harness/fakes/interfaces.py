@@ -13,6 +13,16 @@ class FolderError(Exception):
     """A folder call failed, as a real one can."""
 
 
+class CacheError(Exception):
+    """A cache call failed, as a real database call can."""
+
+
+class Died(Exception):
+    """The app's process died inside this call.  Nothing of the app runs
+    after it: a test lets it pass through, drops the app object and starts
+    a new one on the same fakes."""
+
+
 class FakeClock:
     """Time in milliseconds since 1970 UTC, and the offset to local time."""
 
@@ -67,11 +77,43 @@ class FakeRandom:
 
 
 class FakePrivateStorage:
-    """App-private storage: small named values, and the one-instance lock."""
+    """App-private storage: small named values, the one-instance lock, the
+    path of the default folder, and the cache.
+
+    `cache` is whatever the implementation keeps as its local database;
+    None when there is none.  Faults:
+      cache_unreadable = True   the cache is there and cannot be opened
+      fail_cache = n            the next n cache transactions fail
+      fail_cache_after = k      before that, k transactions still succeed
+    """
 
     def __init__(self):
         self.values = {}
         self.locked = False
+        self.default_folder = "/private/logs"
+        self.cache = None
+        self.cache_unreadable = False
+        self.fail_cache = 0
+        self.fail_cache_after = 0
+
+    def open_cache(self):
+        """The cache as it was left, or None when there is none."""
+        if self.cache_unreadable:
+            raise CacheError("cannot open the cache")
+        return self.cache
+
+    def commit_cache(self):
+        """The implementation calls this as it commits a cache transaction;
+        when it raises, the transaction has changed nothing."""
+        if self.fail_cache > 0 and self.fail_cache_after > 0:
+            self.fail_cache_after -= 1
+        elif self.fail_cache > 0:
+            self.fail_cache -= 1
+            raise CacheError("cache transaction failed")
+
+    def delete_cache(self):
+        self.cache = None
+        self.cache_unreadable = False
 
     def get(self, key):
         return self.values.get(key)
@@ -100,10 +142,16 @@ class FakeFolder:
       available = False       every call fails
       read_only = True        the write test, create and append fail
       unreadable = {names}    read of these files fails
+      unopenable = {names}    these files cannot be opened at all: create
+                              (which opens for appending), size, read,
+                              append and flush fail; list still names them
       fail_append = n         the next n appends fail, writing nothing
       fail_flush = n          the next n flushes fail
       tear_append = k         the next append writes only its first k bytes,
-                              then fails (the app died during the append)
+                              then fails (a short write)
+      die_in_append = k       the next append writes only its first k bytes
+                              (k < 0: all but the last -k), then the app dies
+      die_after_flush = True  the next flush succeeds, then the app dies
     """
 
     def __init__(self):
@@ -114,11 +162,16 @@ class FakeFolder:
         self.fail_append = 0
         self.fail_flush = 0
         self.tear_append = None
+        self.unopenable = set()
+        self.die_in_append = None
+        self.die_after_flush = False
         self.flushed = {}
 
-    def _check(self):
+    def _check(self, name=None):
         if not self.available:
             raise FolderError("folder unavailable")
+        if name in self.unopenable:
+            raise FolderError("cannot open: " + name)
 
     def list(self):
         self._check()
@@ -129,19 +182,19 @@ class FakeFolder:
         return not self.read_only
 
     def create(self, name):
-        self._check()
+        self._check(name)
         if self.read_only:
             raise FolderError("folder is read-only")
         self.files.setdefault(name, bytearray())
 
     def size(self, name):
-        self._check()
+        self._check(name)
         if name not in self.files:
             raise FolderError("no such file: " + name)
         return len(self.files[name])
 
     def read(self, name, offset, length):
-        self._check()
+        self._check(name)
         if name not in self.files:
             raise FolderError("no such file: " + name)
         if name in self.unreadable:
@@ -149,7 +202,7 @@ class FakeFolder:
         return bytes(self.files[name][offset:offset + length])
 
     def append(self, name, data):
-        self._check()
+        self._check(name)
         if self.read_only:
             raise FolderError("folder is read-only")
         if name not in self.files:
@@ -161,14 +214,21 @@ class FakeFolder:
             k, self.tear_append = self.tear_append, None
             self.files[name] += data[:k]
             raise FolderError("append torn after %d bytes" % k)
+        if self.die_in_append is not None:
+            k, self.die_in_append = self.die_in_append, None
+            self.files[name] += data[:k]
+            raise Died("during an append")
         self.files[name] += data
 
     def flush(self, name):
-        self._check()
+        self._check(name)
         if self.fail_flush > 0:
             self.fail_flush -= 1
             raise FolderError("flush failed")
         self.flushed[name] = len(self.files[name])
+        if self.die_after_flush:
+            self.die_after_flush = False
+            raise Died("after a flush")
 
     def copy_to(self, name, other):
         """Copy one file into another folder, replacing it there."""
@@ -191,3 +251,29 @@ class FakeFolder:
 
     def damage(self, name, offset, byte):
         self.files[name][offset] = byte
+
+
+class FakeDisk:
+    """The folders one device can reach: absolute path to FakeFolder.
+
+    A path that is not in `folders` does not exist.  Fault:
+      fail_create = True      creating a folder fails
+    """
+
+    def __init__(self):
+        self.folders = {}
+        self.fail_create = False
+
+    def exists(self, path):
+        return path in self.folders
+
+    def folder(self, path):
+        if path not in self.folders:
+            raise FolderError("no such folder: " + path)
+        return self.folders[path]
+
+    def create(self, path):
+        """Create the folder, empty, if it does not exist."""
+        if self.fail_create:
+            raise FolderError("cannot create: " + path)
+        self.folders.setdefault(path, FakeFolder())
