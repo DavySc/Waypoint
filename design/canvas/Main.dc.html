@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Today</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Fraunces:opsz,wght@9..144,400&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:var(--muted);text-decoration:none}a:hover{color:var(--text)}
+button,input{font:inherit}button{cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</helmet>
+<div style="--bg: {{ t.bg }}; --well: {{ t.well }}; --card: {{ t.card }}; --raised: {{ t.raised }}; --text: {{ t.text }}; --muted: {{ t.muted }}; --line: {{ t.line }}; --accent: {{ t.accent }}; --warn: {{ t.warn }}; --edge: {{ t.edge }}; --onacc: {{ t.onacc }}; --pa: {{ t.pa }}; --pm: {{ t.pm }}; --pf: {{ t.pf }}; --pe: {{ t.pe }}; --t1b: {{ t.t1b }}; --t1f: {{ t.t1f }}; --t2b: {{ t.t2b }}; --t2f: {{ t.t2f }}; --t3b: {{ t.t3b }}; --t3f: {{ t.t3f }}; --t4b: {{ t.t4b }}; --t4f: {{ t.t4f }}; width: 390px; height: {{ h }}; box-sizing: border-box; background: var(--bg); color: var(--text); font-family: Figtree, system-ui, sans-serif; font-size: 14px; line-height: 20px; display: flex; flex-direction: column; gap: 16px; padding: 28px 20px 20px">
+<svg width="0" height="0" style="position: absolute" aria-hidden="true"><symbol id="i-work" viewBox="0 0 24 24"><path d="M4 8h16v11H4zM9 8V5h6v3"/></symbol><symbol id="i-run" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol><symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></symbol><symbol id="i-cards" viewBox="0 0 24 24"><path d="M4 8h12v12H4zM8 8V4h12v12h-4"/></symbol><symbol id="i-ask" viewBox="0 0 24 24"><path d="M12 17v.01M9 9a3 3 0 1 1 4.5 2.6c-1 .6-1.5 1.2-1.5 2.4"/></symbol><symbol id="i-cal" viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/></symbol><symbol id="i-sunrise" viewBox="0 0 24 24"><path d="M3 18h18M7 18a5 5 0 0 1 10 0M12 6v3M5 10l2 2M19 10l-2 2"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10z"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/></symbol><symbol id="i-side" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM9 5v14"/></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol><symbol id="i-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol><symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol></svg>
+<header style="display: flex; align-items: center; gap: 12px">
+<div style="flex-grow: 1"><h1 style="margin: 0; font-size: 30px; line-height: 36px; font-family: Fraunces, Georgia, serif; font-weight: 400">Monday</h1><div style="color: var(--muted)">7 December · {{ doneText }} · <span style="color: {{ d0.fitColor }}; font-weight: 600">{{ d0.fitS }}<button type="button" onClick="{{ d0.toggleMv }}" aria-expanded="{{ d0.mvOpen }}" style="display: {{ d0.fitBtn }}; border: 0; background: transparent; padding: 4px 0; font-weight: 600; color: var(--warn); text-decoration: underline dotted; text-underline-offset: 3px">{{ d0.fitB }}</button></span></div></div>
+<button type="button" aria-label="Add a task" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--edge); background: var(--card); color: var(--text); display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-plus"/></svg></button>
+</header>
+<div role="group" aria-label="Week" style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px"><button type="button" aria-label="Monday 7 December" aria-current="date" style="min-height: 52px; padding: 5px 0; border-radius: 12px; border: 1px solid var(--edge); background: var(--card); color: var(--text); display: flex; flex-direction: column; align-items: center"><span style="font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em; color: var(--text)">MON</span><span style="font-size: 22px; line-height: 26px; font-family: Fraunces, Georgia, serif; font-weight: 400">07</span></button><button type="button" aria-label="Tuesday 8 December" style="min-height: 52px; padding: 5px 0; border-radius: 12px; border: 1px solid transparent; background: transparent; color: var(--text); display: flex; flex-direction: column; align-items: center"><span style="font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em; color: var(--muted)">TUE</span><span style="font-size: 22px; line-height: 26px; font-family: Fraunces, Georgia, serif; font-weight: 400">08</span></button><button type="button" aria-label="Wednesday 9 December" style="min-height: 52px; padding: 5px 0; border-radius: 12px; border: 1px solid transparent; background: transparent; color: var(--text); display: flex; flex-direction: column; align-items: center"><span style="font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em; color: var(--muted)">WED</span><span style="font-size: 22px; line-height: 26px; font-family: Fraunces, Georgia, serif; font-weight: 400">09</span></button><button type="button" aria-label="Thursday 10 December" style="min-height: 52px; padding: 5px 0; border-radius: 12px; border: 1px solid transparent; background: transparent; color: var(--text); display: flex; flex-direction: column; align-items: center"><span style="font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em; color: var(--muted)">THU</span><span style="font-size: 22px; line-height: 26px; font-family: Fraunces, Georgia, serif; font-weight: 400">10</span></button><button type="button" aria-label="Friday 11 December" style="min-height: 52px; padding: 5px 0; border-radius: 12px; border: 1px solid transparent; background: transparent; color: var(--text); display: flex; flex-direction: column; align-items: center"><span style="font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em; color: var(--muted)">FRI</span><span style="font-size: 22px; line-height: 26px; font-family: Fraunces, Georgia, serif; font-weight: 400">11</span></button><button type="button" aria-label="Saturday 12 December" style="min-height: 52px; padding: 5px 0; border-radius: 12px; border: 1px solid transparent; background: transparent; color: var(--text); display: flex; flex-direction: column; align-items: center"><span style="font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em; color: var(--muted)">SAT</span><span style="font-size: 22px; line-height: 26px; font-family: Fraunces, Georgia, serif; font-weight: 400">12</span></button><button type="button" aria-label="Sunday 13 December" style="min-height: 52px; padding: 5px 0; border-radius: 12px; border: 1px solid transparent; background: transparent; color: var(--text); display: flex; flex-direction: column; align-items: center"><span style="font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em; color: var(--muted)">SUN</span><span style="font-size: 22px; line-height: 26px; font-family: Fraunces, Georgia, serif; font-weight: 400">13</span></button></div>
+<main style="display: flex; flex-direction: column; gap: 12px">
+<sc-for list="{{ days }}" as="day" hint-placeholder-count="1">
+<div style="display: {{ day.mvPanel }}; grid-column: 1 / -1; flex-direction: column; gap: 8px; border-radius: 14px; padding: 8px 12px 12px; background: var(--card); border: 1px solid var(--warn)">
+<div style="display: flex; align-items: center; gap: 8px"><span style="flex-grow: 1"><span style="font-weight: 600">{{ day.mvTitle }}</span><br><span style="font-size: 13px; line-height: 18px; color: var(--muted)">Moving one of these would help</span></span><button type="button" onClick="{{ day.toggleMv }}" aria-label="Close" style="width: 44px; height: 44px; flex-shrink: 0; border: 0; background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+<sc-for list="{{ day.moves }}" as="mo" hint-placeholder-count="2">
+<div style="display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--edge); padding-top: 8px"><span style="flex-grow: 1; min-width: 0"><span style="font-weight: 600">{{ mo.title }}</span><br><span style="font-size: 13px; line-height: 18px; color: var(--muted)">{{ mo.sub }}</span><br><span style="font-size: 12px; line-height: 16px; font-weight: 600; color: {{ mo.rc }}">{{ mo.result }}</span><span style="display: {{ mo.wd }}; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--warn)">{{ mo.warn }}</span></span><button type="button" onClick="{{ mo.move }}" aria-label="{{ mo.label }}" style="min-height: 44px; flex-shrink: 0; padding: 0 16px; border-radius: 22px; font-weight: 600; border: 1px solid {{ mo.bd }}; background: {{ mo.bg }}; color: {{ mo.fg }}">Move</button></div>
+</sc-for>
+</div>
+<div style="display: {{ day.mvNote }}; grid-column: 1 / -1; font-size: 12px; line-height: 16px; color: var(--muted); padding: 0 2px">{{ day.mvNoteText }} · <button type="button" onClick="{{ day.undoMv }}" style="border: 0; background: transparent; padding: 4px 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px">Undo</button></div>
+<sc-for list="{{ day.parts }}" as="part" hint-placeholder-count="4">
+<div style="border-radius: 14px; overflow: hidden; background: var(--card); border: 1px solid var(--edge)">
+<h2 style="margin: 0; display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; line-height: 20px; font-weight: 600; letter-spacing: 0.08em; background: {{ part.hb }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-{{ part.icon }}"/></svg>{{ part.name }}</h2>
+<sc-for list="{{ part.items }}" as="item" hint-placeholder-count="2">
+<div style="border-top: 1px solid var(--edge); background: {{ item.bg }}">
+<div style="display: flex; align-items: center; gap: 12px; padding: 6px 2px 6px 12px">
+<span style="width: 36px; height: 36px; flex-shrink: 0; box-sizing: border-box; border-radius: 18px; background: {{ item.tb }}; color: {{ item.tf }}; border: 2px solid {{ item.bd }}; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-{{ item.icon }}"/></svg></span>
+<span style="flex-grow: 1; min-width: 0"><span style="font-weight: 600; line-height: 20px; color: {{ item.fg }}; text-decoration: {{ item.deco }}">{{ item.title }}</span><br><span style="font-size: 13px; line-height: 18px; color: {{ item.subColor }}">{{ item.sub }}{{ item.hint }}<button type="button" onClick="{{ item.openMt }}" aria-expanded="{{ item.mtOpen }}" style="display: {{ item.mtBtn }}; border: 0; background: transparent; padding: 4px 0; color: {{ item.hintColor }}; text-decoration: underline dotted; text-underline-offset: 3px">{{ item.usualText }}</button></span></span>
+<button type="button" onClick="{{ item.toggle }}" aria-label="{{ item.label }}" aria-pressed="{{ item.pressed }}" style="width: 44px; height: 44px; flex-shrink: 0; border: 0; background: transparent; display: flex; align-items: center; justify-content: center"><span style="width: 20px; height: 20px; box-sizing: border-box; border-radius: 10px; border: 2px solid {{ item.fg }}; background: {{ item.ringBg }}"></span></button>
+</div>
+<div style="display: {{ item.stepsDisplay }}; align-items: center; gap: 8px; padding: 0 14px 8px 60px; font-size: 12px; line-height: 16px; color: var(--muted)"><span style="width: 56px; height: 6px; border-radius: 3px; background: var(--well); overflow: hidden"><span style="display: block; height: 6px; border-radius: 3px; width: {{ item.stepsPct }}; background: var(--accent)"></span></span>{{ item.stepsText }}</div>
+<div style="display: {{ item.mtPanel }}; flex-direction: column; gap: 6px; padding: 0 12px 10px 60px">
+<span style="font-size: 13px; line-height: 18px; color: var(--muted)">Last three times: {{ item.runs }}</span>
+<span style="font-size: 12px; line-height: 16px; font-weight: 600; color: {{ item.afterColor }}">{{ item.after }}</span>
+<div style="display: flex; gap: 8px; margin-top: 2px"><button type="button" onClick="{{ item.useMt }}" style="min-height: 44px; padding: 0 14px; border-radius: 22px; font-weight: 600; border: 0; background: var(--accent); color: var(--onacc)">Use {{ item.usual }}</button><button type="button" onClick="{{ item.keepMt }}" style="min-height: 44px; padding: 0 14px; border-radius: 22px; font-weight: 600; border: 1px solid var(--line); background: transparent; color: var(--text)">Keep {{ item.own }}</button></div>
+</div>
+<div style="display: {{ item.mtUndo }}; padding: 0 12px 8px 60px; font-size: 12px; line-height: 16px; color: var(--muted)">Changed from {{ item.own }} · <button type="button" onClick="{{ item.undoMt }}" style="border: 0; background: transparent; padding: 4px 0; color: var(--text); text-decoration: underline; text-underline-offset: 3px">Undo</button></div>
+</div>
+</sc-for>
+<div style="display: {{ part.emptyDisplay }}; padding: 14px 12px; text-align: center; font-size: 13px; color: var(--muted)">Nothing planned</div>
+</div>
+</sc-for>
+</sc-for>
+</main>
+<nav style="margin-top: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; background: var(--well); border-radius: 26px; padding: 4px">
+<a href="Todo.dc.html" style="color: var(--muted); text-align: center; padding: 11px 0; border-radius: 22px">To-do</a>
+<a href="Main.dc.html" style="background: var(--card); color: var(--text); font-weight: 600; text-align: center; padding: 11px 0; border-radius: 22px">Today</a>
+<a href="Focus.dc.html" style="color: var(--muted); text-align: center; padding: 11px 0; border-radius: 22px">Focus</a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"mt":{"editor":"enum","options":["none","open","used"],"default":"none"},"mv":{"editor":"enum","options":["none","open","done"],"default":"none"},"h":{"editor":"number","default":900},"$preview":{"width":390,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+var themes = {
+dark: { bg: '#17181c', well: '#101114', card: '#23252b', raised: '#2a2d35', text: '#e4e5ea', muted: '#b1b4c0', line: '#8a8d99', accent: '#8eaadc', warn: '#d8b27a', edge: '#2c2e35', onacc: '#17181c',
+ pa: '#2a2c33', pm: '#4b452f', pf: '#42354a', pe: '#2d3350', t1b: '#2c3443', t1f: '#a9bfe6', t2b: '#2a362e', t2f: '#a5c9ae', t3b: '#352f3e', t3f: '#c6b3da', t4b: '#303239', t4f: '#bcbfc9' },
+light: { bg: '#f3f3f1', well: '#e6e6e3', card: '#ffffff', raised: '#e9eef8', text: '#1d1e22', muted: '#555862', line: '#7b7e88', accent: '#3b5ea8', warn: '#8a5a12', edge: '#e4e4e0', onacc: '#ffffff',
+ pa: '#ecece9', pm: '#fbe8e0', pf: '#e5e9fa', pe: '#eae3f8', t1b: '#dbe5f6', t1f: '#2f4f94', t2b: '#d9eadd', t2f: '#2a6339', t3b: '#e8dff1', t3f: '#67428f', t4b: '#e2e2df', t4f: '#4d5059' } };
+var t = themes[this.props.theme] || themes.light;
+var self = this, st = this.state || {}, done = st.done || { '0job': true, '0run': true };
+var view = 'day';
+var J = function (k) { return { k: k, title: 'Day job', sub: '09:00 · 3 h', c: 4, icon: 'work' }; };
+var A = function (k) { return { k: k, title: 'Anki reviews', sub: '15 min', c: 3, icon: 'cards' }; };
+var data = [
+{ dow: 'MON', label: 'Monday 7 December', num: '07', free: -40, parts: [
+[{ k: '0kitty', title: 'Decide the kittymax rewrite', sub: '20 min', min: 20, c: 4, icon: 'ask', guess: true }],
+[J('0job'), { k: '0run', title: 'Run', sub: '45 min', c: 2, icon: 'run' }],
+[{ k: '0frames', title: 'Frames: one ready() per frame', sub: 'Now · 40 min left', c: 1, icon: 'code', now: true, steps: [2, 3] }, { k: '0caps', title: 'All-caps [ID] names', pre: '', own: '1 h 30', c: 1, icon: 'code', usual: '2 h 10', min: 90, umin: 130, runs: '2 h 05 · 2 h 20 · 2 h 10' }],
+[A('0anki')] ] },
+{ dow: 'TUE', label: 'Tuesday 8 December', num: '08', free: 150, parts: [
+[],
+[J('1job'), { k: '1run', title: 'Intervals, 6 × 800 m', sub: '12:00 · 1 h', c: 2, icon: 'run' }],
+[{ k: '1diag', title: 'Diagnostics: undercurl face', pre: '', own: '30 min', c: 1, icon: 'code', usual: '50 min', min: 30, umin: 50, runs: '45 min · 55 min · 50 min' }],
+[A('1anki')] ] },
+{ dow: 'WED', label: 'Wednesday 9 December', num: '09', free: 20, parts: [
+[{ k: '2shoes', title: 'Order new running shoes', sub: '10 min', c: 2, icon: 'cal', guess: true }],
+[J('2job'), { k: '2run', title: 'Easy run', sub: '40 min', c: 2, icon: 'run' }],
+[{ k: '2fmt', title: '-- fmt: offset is read as fmt: off', pre: '14:00 · ', own: '45 min', c: 1, icon: 'code', steps: [0, 4], usual: '1 h 10', min: 45, umin: 70, fixed: true, runs: '1 h 05 · 1 h 15 · 1 h 10' }],
+[A('2anki')] ] }
+];
+var P = [['ANYTIME', 'clock', 'var(--pa)'], ['MORNING', 'sunrise', 'var(--pm)'], ['AFTERNOON', 'sun', 'var(--pf)'], ['EVENING', 'moon', 'var(--pe)']];
+var mt = st.mt || (this.props.mt && this.props.mt !== 'none' ? { '0caps': this.props.mt } : {});
+var setMt = function (k, v) { return function () { var nx = {}; for (var x in mt) nx[x] = mt[x]; nx[k] = v; self.setState({ mt: nx }); }; };
+var pmv = this.props.mv;
+var mv = st.mv || (pmv === 'open' ? { 0: 'open' } : {}), moved = st.moved || (pmv === 'done' ? { '0caps': 1 } : {});
+var fmt = function (n) { var h = Math.floor(n / 60), mm = n % 60; return h && mm ? h + ' h ' + mm : h ? h + ' h' : mm + ' min'; };
+var fitText = function (f) { return f < 0 ? fmt(-f) + ' over' : f > 0 ? fmt(f) + ' free' : 'Fits exactly'; };
+var names = data.map(function (dy) { return dy.label.split(' ')[0]; });
+var len = function (it) { return it.usual && mt[it.k] === 'used' ? it.umin : it.min; };
+var home = {}, free = data.map(function (dy) { return dy.free; });
+if (this.props.tue) free[1] = Number(this.props.tue);
+data.forEach(function (dy, i) { dy.parts.forEach(function (items, j) { items.forEach(function (it) { home[it.k] = { d: i, p: j, it: it }; }); }); });
+var where = function (k) { return moved[k] !== undefined ? moved[k] : home[k].d; };
+Object.keys(home).forEach(function (k) { var h = home[k], it = h.it;
+if (it.usual && mt[k] === 'used') free[where(k)] -= it.umin - it.min;
+if (moved[k] !== undefined) { free[h.d] += it.min; free[moved[k]] -= it.min; } });
+var partsOf = function (i) { return data[i].parts.map(function (items, j) {
+var here = items.filter(function (it) { return moved[it.k] === undefined; });
+Object.keys(moved).forEach(function (k) { if (moved[k] === i && home[k].p === j) here.push(home[k].it); });
+return here; }); };
+var copy = function (o, k, v) { var nx = {}; for (var x in o) nx[x] = o[x]; if (v === undefined) delete nx[k]; else nx[k] = v; return nx; };
+var row = function (it, di) {
+var nf = it.usual ? free[di] - (it.umin - it.min) : 0;
+var m = it.usual ? (mt[it.k] || 'none') : '', sub = it.usual ? it.pre + (m === 'used' ? it.usual : it.own) : it.sub;
+var d = !!done[it.k], hot = it.now && !d, fg = d ? 'var(--muted)' : 'var(--text)';
+return { hint: !d && it.guess ? ' · guess' : !d && it.usual && m !== 'used' ? ' · ' : '', usualText: 'usually ' + it.usual, hintColor: m === 'kept' ? 'var(--muted)' : 'var(--warn)',
+mtBtn: !d && it.usual && m !== 'used' ? 'inline' : 'none', mtOpen: m === 'open' ? 'true' : 'false', mtPanel: !d && m === 'open' ? 'flex' : 'none', mtUndo: !d && m === 'used' ? 'block' : 'none',
+usual: it.usual, own: it.own, runs: it.runs, after: names[di] + (nf < 0 ? ' would be ' + fmt(-nf) + ' over' : ' would have ' + fmt(nf) + ' free'), afterColor: nf < 0 ? 'var(--warn)' : 'var(--muted)',
+openMt: setMt(it.k, m === 'open' ? 'none' : 'open'), useMt: setMt(it.k, 'used'), keepMt: setMt(it.k, 'kept'), undoMt: setMt(it.k, 'none'),
+title: it.title, sub: sub, icon: d ? 'check' : it.icon,
+tb: 'var(--t' + it.c + 'b)', tf: 'var(--t' + it.c + 'f)', bd: hot ? 'var(--accent)' : 'var(--t' + it.c + 'b)',
+bg: hot ? 'var(--raised)' : 'transparent', fg: fg, subColor: hot ? 'var(--accent)' : 'var(--muted)', deco: d ? 'line-through' : 'none',
+ringBg: d ? fg : 'transparent', pressed: d ? 'true' : 'false', label: 'Done: ' + it.title,
+stepsDisplay: it.steps ? 'flex' : 'none', stepsPct: it.steps ? Math.round(100 * it.steps[0] / it.steps[1]) + '%' : '0', stepsText: it.steps ? it.steps[0] + ' / ' + it.steps[1] + ' steps' : '',
+toggle: function () { var nx = {}; for (var x in done) nx[x] = done[x]; nx[it.k] = !d; self.setState({ done: nx }); } };
+};
+var days = (view === 'day' ? data.slice(0, 1) : data).map(function (dy, i) {
+var parts = partsOf(i), f = free[i];
+var cands = [].concat.apply([], parts).filter(function (it) { return it.min && !it.now && !it.fixed && !done[it.k] && i + 1 < data.length; }).map(function (it) {
+var l = len(it), dest = i + 1;
+var after = f + l, da = free[dest] - l, good = after >= 0 && da >= 0;
+return { good: good, l: l, title: it.title, sub: fmt(l) + ' · to ' + names[dest], label: 'Move ' + it.title + ' to ' + names[dest],
+result: names[i] + (after < 0 ? ' is still ' + fmt(-after) + ' over' : after > 0 ? ' then has ' + fmt(after) + ' free' : ' then fits exactly'), rc: after >= 0 ? 'var(--muted)' : 'var(--warn)', wd: da < 0 ? 'block' : 'none', warn: da < 0 ? names[dest] + ' would be ' + fmt(-da) + ' over' : '',
+bg: good ? 'var(--accent)' : 'transparent', fg: good ? 'var(--onacc)' : 'var(--text)', bd: good ? 'var(--accent)' : 'var(--line)',
+move: function () { self.setState({ moved: copy(moved, it.k, dest), mv: copy(mv, i) }); } };
+}).sort(function (a, b) { return (b.good - a.good) || (b.l - a.l); });
+var can = f < 0 && cands.length > 0, open = can && mv[i] === 'open';
+var out = Object.keys(moved).filter(function (k) { return home[k].d === i; });
+return { fitS: can ? '' : fitText(f), fitB: fitText(f), fitBtn: can ? 'inline' : 'none', fitColor: f < 0 ? 'var(--warn)' : 'var(--muted)', mvOpen: open ? 'true' : 'false',
+toggleMv: function () { self.setState({ mv: copy(mv, i, open ? undefined : 'open') }); },
+mvPanel: open ? 'flex' : 'none', mvTitle: names[i] + ' is ' + fmt(-f) + ' over', moves: open ? cands : [],
+mvNote: out.length && !open ? 'block' : 'none', mvNoteText: out.length ? 'Moved ' + home[out[0]].it.title + ' to ' + names[moved[out[0]]] : '',
+undoMv: function () { var nx = copy(moved, out[0]); self.setState({ moved: nx }); },
+dow: dy.dow, num: dy.num, label: dy.label, hb: i === 0 ? 'var(--card)' : 'transparent', he: i === 0 ? 'var(--edge)' : 'transparent',
+parts: parts.map(function (items, j) { return { name: P[j][0] + ' (' + items.length + ')', icon: P[j][1], hb: P[j][2], items: items.map(function (it) { return row(it, i); }), emptyDisplay: items.length ? 'none' : 'block' }; }) };
+});
+var stack = 'display: flex; flex-direction: column; gap: 12px';
+var L = {
+three: { outer: 'display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start', day: stack, head: 'display: flex; flex-direction: column; align-items: center; gap: 4px', parts: stack },
+agenda: { outer: 'display: flex; flex-direction: column; gap: 18px', day: 'display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 14px; align-items: start', head: 'display: flex; flex-direction: column; align-items: center; gap: 4px', parts: 'display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start' },
+day: { outer: 'display: flex; justify-content: center', day: stack + '; width: 100%; max-width: 480px', head: 'display: flex; align-items: center; gap: 12px', parts: stack } }[view] || {};
+var views = [['day', 'Day'], ['three', '3 days'], ['agenda', 'Agenda']].map(function (v) {
+var on = v[0] === view;
+return { name: v[1], on: on ? 'true' : 'false', bg: on ? 'var(--card)' : 'transparent', fg: on ? 'var(--text)' : 'var(--muted)', fw: on ? 600 : 400, pick: function () { self.setState({ view: v[0] }); } };
+});
+var pool = [
+{ k: 's1', title: 'Run the frame tests', why: 'Next step of Frames', c: 1, icon: 'code' },
+{ k: 's2', title: 'Long run', why: 'Usual on Sundays', c: 2, icon: 'run' },
+{ k: 's3', title: 'Plan tomorrow', why: 'Usual in the evening', c: 4, icon: 'cal' },
+{ k: 's4', title: 'All-caps [ID] names', why: 'Moved on twice already', c: 1, icon: 'code' },
+{ k: 's5', title: 'Anki reviews on Thursday', why: 'Missing from Thursday', c: 3, icon: 'cards' },
+{ k: 's6', title: 'Stretch', why: 'Usual after a run', c: 2, icon: 'run' } ];
+var pg = st.sug || 0, added = st.added || {};
+var sugs = pool.slice(pg * 3, pg * 3 + 3).map(function (sg) {
+var on = !!added[sg.k];
+return { title: sg.title, why: sg.why, icon: sg.icon, tb: 'var(--t' + sg.c + 'b)', tf: 'var(--t' + sg.c + 'f)', btn: on ? 'check' : 'plus', bb: on ? 'transparent' : 'var(--line)', bf: on ? 'var(--muted)' : 'var(--text)',
+label: (on ? 'Added to To-do: ' : 'Add to To-do: ') + sg.title, add: function () { var nx = {}; for (var x in added) nx[x] = added[x]; nx[sg.k] = !on; self.setState({ added: nx }); } };
+});
+var side = st.side === undefined ? true : st.side;
+var all0 = [].concat.apply([], data[0].parts), dn = all0.filter(function (it) { return done[it.k]; }).length;
+return { h: (+this.props.h || 900) + 'px', d0: days[0], doneText: dn + ' of ' + all0.length + ' done', w: (+this.props.w || 1280) + 'px', cols: side ? '300px minmax(0, 1fr)' : 'minmax(0, 1fr)', sideDisplay: side ? 'flex' : 'none', sideOn: side ? 'true' : 'false', toggleSide: function () { self.setState({ side: !side }); }, sugs: sugs, refresh: function () { self.setState({ sug: (pg + 1) % 2 }); }, t: t, days: days, views: views, outerStyle: L.outer, dayStyle: L.day, headStyle: L.head, partsStyle: L.parts, focusDisplay: view === 'day' ? 'flex' : 'none', themeIcon: this.props.theme === 'dark' ? 'moon' : 'sun' };
+}
+}
+</script>
+</body>
+</html>

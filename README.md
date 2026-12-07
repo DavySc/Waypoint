@@ -6,6 +6,7 @@ A day planner for Windows and Android that works without a server.
 
 | Folder | What is in it |
 |---|---|
+| `design/` | The design canvas: every screen and flow as images, with their source |
 | `spec/` | The rule book (`SPEC.md`), the TLA+ models it is checked with, the harness plan (`HARNESS.md`) and the technology choices (`STACK.md`) |
 | `core/` | The core library in C: every rule of the rule book. Only the draft API header so far |
 | `docs/` | The C style guide |

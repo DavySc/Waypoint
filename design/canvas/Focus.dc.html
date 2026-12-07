@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Focus</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Fraunces:opsz,wght@9..144,400&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:var(--muted);text-decoration:none}a:hover{color:var(--text)}
+button,input{font:inherit}button{cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</helmet>
+<div style="--bg: {{ t.bg }}; --well: {{ t.well }}; --card: {{ t.card }}; --raised: {{ t.raised }}; --text: {{ t.text }}; --muted: {{ t.muted }}; --line: {{ t.line }}; --accent: {{ t.accent }}; --warn: {{ t.warn }}; --edge: {{ t.edge }}; --onacc: {{ t.onacc }}; --pa: {{ t.pa }}; --pm: {{ t.pm }}; --pf: {{ t.pf }}; --pe: {{ t.pe }}; --t1b: {{ t.t1b }}; --t1f: {{ t.t1f }}; --t2b: {{ t.t2b }}; --t2f: {{ t.t2f }}; --t3b: {{ t.t3b }}; --t3f: {{ t.t3f }}; --t4b: {{ t.t4b }}; --t4f: {{ t.t4f }}; width: 390px; height: 844px; box-sizing: border-box; background: var(--bg); color: var(--text); font-family: Figtree, system-ui, sans-serif; font-size: 14px; line-height: 20px; display: flex; flex-direction: column; gap: 20px; padding: 28px 20px 20px">
+<header><div style="color: var(--muted)">Now until 15:00</div><h1 style="margin: 0; font-size: 22px; line-height: 28px; font-family: Fraunces, Georgia, serif; font-weight: 400">Frames: one ready() per frame</h1></header>
+<div style="display: flex; justify-content: center; padding: 8px 0"><svg width="240" height="240" viewBox="0 0 240 240" role="img" aria-label="40 minutes left"><circle cx="120" cy="120" r="106" fill="none" stroke-width="16" style="stroke: var(--card)"/><circle cx="120" cy="120" r="106" fill="none" stroke-width="16" stroke-linecap="round" stroke-dasharray="444 666" transform="rotate(-90 120 120)" style="stroke: var(--accent)"/><text x="120" y="126" text-anchor="middle" font-size="44" font-weight="600" font-family="Figtree, system-ui, sans-serif" style="fill: var(--text); font-variant-numeric: tabular-nums">40:00</text><text x="120" y="152" text-anchor="middle" font-size="14" font-family="Figtree, system-ui, sans-serif" style="fill: var(--muted)">minutes left</text></svg></div>
+<div style="text-align: center; font-size: 13px; line-height: 20px; color: var(--muted)">You planned 1 h. <span style="color: var(--warn)">Tasks like this usually take you 1 h 20.</span></div>
+<ul style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px"><li style="display: flex; align-items: center; gap: 12px; border-radius: 22px; padding: 0 6px 0 16px; min-height: 44px; background: var(--card)"><span style="flex-grow: 1; color: var(--muted); text-decoration: line-through">Find every ready() call</span><span style="width: 22px; height: 22px; margin: 0 5px; box-sizing: border-box; border-radius: 11px; border: 2px solid var(--muted); background: var(--muted)"></span></li><li style="display: flex; align-items: center; gap: 12px; border-radius: 22px; padding: 0 6px 0 16px; min-height: 44px; background: var(--card)"><span style="flex-grow: 1; color: var(--muted); text-decoration: line-through">Move the call into the frame loop</span><span style="width: 22px; height: 22px; margin: 0 5px; box-sizing: border-box; border-radius: 11px; border: 2px solid var(--muted); background: var(--muted)"></span></li><li style="display: flex; align-items: center; gap: 12px; border-radius: 22px; padding: 0 6px 0 16px; min-height: 44px; background: var(--card)"><span style="flex-grow: 1; color: var(--text); text-decoration: none">Run the frame tests</span><span style="width: 22px; height: 22px; margin: 0 5px; box-sizing: border-box; border-radius: 11px; border: 2px solid var(--text); background: transparent"></span></li></ul>
+<div style="display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px"><button type="button" style="min-height: 48px; border-radius: 24px; border: 0; background: var(--accent); color: var(--onacc); font-weight: 600">Done</button><button type="button" style="min-height: 48px; border-radius: 24px; background: transparent; color: var(--text); border: 1px solid var(--line)">Pause</button><button type="button" style="min-height: 48px; border-radius: 24px; background: transparent; color: var(--text); border: 1px solid var(--line)">+10</button></div>
+<div style="color: var(--muted); text-align: center">Next: All-caps [ID] names, 1 h 30</div>
+<nav style="margin-top: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; background: var(--well); border-radius: 26px; padding: 4px">
+<a href="Todo.dc.html" style="color: var(--muted); text-align: center; padding: 11px 0; border-radius: 22px">To-do</a>
+<a href="Main.dc.html" style="color: var(--muted); text-align: center; padding: 11px 0; border-radius: 22px">Today</a>
+<a href="Focus.dc.html" style="background: var(--card); color: var(--text); font-weight: 600; text-align: center; padding: 11px 0; border-radius: 22px">Focus</a>
+</nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() {
+var themes = {
+dark: { bg: '#17181c', well: '#101114', card: '#23252b', raised: '#2a2d35', text: '#e4e5ea', muted: '#b1b4c0', line: '#8a8d99', accent: '#8eaadc', warn: '#d8b27a', edge: '#2c2e35', onacc: '#17181c',
+ pa: '#2a2c33', pm: '#4b452f', pf: '#42354a', pe: '#2d3350', t1b: '#2c3443', t1f: '#a9bfe6', t2b: '#2a362e', t2f: '#a5c9ae', t3b: '#352f3e', t3f: '#c6b3da', t4b: '#303239', t4f: '#bcbfc9' },
+light: { bg: '#f3f3f1', well: '#e6e6e3', card: '#ffffff', raised: '#e9eef8', text: '#1d1e22', muted: '#555862', line: '#7b7e88', accent: '#3b5ea8', warn: '#8a5a12', edge: '#e4e4e0', onacc: '#ffffff',
+ pa: '#ecece9', pm: '#fbe8e0', pf: '#e5e9fa', pe: '#eae3f8', t1b: '#dbe5f6', t1f: '#2f4f94', t2b: '#d9eadd', t2f: '#2a6339', t3b: '#e8dff1', t3f: '#67428f', t4b: '#e2e2df', t4f: '#4d5059' } };
+var t = themes[this.props.theme] || themes.light;
+return { t: t };
+}
+}
+</script>
+</body>
+</html>
