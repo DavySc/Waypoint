@@ -70,6 +70,7 @@ def main(argv: list[str]) -> int:
         sys.stderr.write(__doc__)
         return 2
     spec_dir, module, config, out = argv[1:]
+    config = config.removesuffix(".cfg")
     with tempfile.TemporaryDirectory() as workdir:
         graph = parse_dot(run_tlc(spec_dir, module, config, workdir))
     graph = {"module": module, "config": config, **graph}
