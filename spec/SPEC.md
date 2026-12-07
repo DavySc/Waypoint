@@ -311,8 +311,17 @@ time.
 **[assumed]** The sync tool does not lose lines: every valid line an install
 has flushed eventually appears, in some log, in every install's folder. With
 one writer per file this is plain file sync. If two devices do end up with
-the same install id (cloned or restored app data), the sync tool keeps both
-versions as conflict copies, which 1.1 reads.
+the same install id (app data cloned, or restored onto another device),
+the sync tool keeps both versions as conflict copies, which 1.1 reads.
+
+**[assumed]** App-private storage is not put back to an older state. If
+it is (app data restored from a backup onto the same device), the cache
+is the older cache again, without a rebuild. Wherever this rule book
+speaks of the lines read "since the cache was last empty" (S1, S2), read
+"up to the state the cache was put back to, and since"; wherever it says
+something lasts "until the cache is rebuilt" or happens when it "is
+rebuilt" (1.7, the known limits here and in section 6), a restore counts
+as a rebuild.
 
 Known limits.
 
@@ -801,9 +810,20 @@ shown, in order, under the headings "Anytime", "Morning", "Afternoon",
 "Evening", also when a part has no task. Settings shows the folder as its
 absolute path with a "Change" control. There are controls to go to the
 Day view, the To-do view and Settings, and to close the task view, the
-panel (5.3) and an opened note (8.5). Going to another day or another
-view closes the task view, the panel and an opened note, as if the user
-had closed each. Each part of the Day view and the
+panel (5.3) and an opened note (8.5). The **views** are the Day view, the
+To-do view and Settings; the task view, the panel and an opened note are
+shown on top of a view. The Day view keeps the day it last showed while
+another view is shown, and shows it again when the user comes back. A
+control that would go to the view or day already shown does nothing, as
+do "previous day" on 1970-01-01 and "next day" on 9999-12-31.
+
+Going to another day or another view closes the task view, the panel and
+an opened note, as if the user had closed each. Opening a task view
+closes the panel and an opened note. Opening the panel closes the task
+view and an opened note. Opening a note closes the panel and any other
+opened note, so at most one note is open; it also closes the task view,
+unless the note was tapped in that task view. Closing the task view
+closes a note opened in it. Each part of the Day view and the
 To-do view has an input for creating a task (3.2); one created in the
 To-do view gets no `place`. To-do view: 4.1. Task view: opened from a card (10.7). Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
