@@ -122,9 +122,11 @@ without jumps; T7 only in runs with equal clocks); U1, U2, U3, U4. Each
 is asserted only where `SPEC.md` claims it: S3 and the timer guarantees
 not between installs sharing an id; T1 and T6 not for an install that
 cannot make edits; U3 not for an edit that failed in 1.12 step 5 or 6;
-S3, T3 and T4 not for an install whose cache was rebuilt while lines it
-had read could not be read from the folder (a log missing, unreadable,
-shrunk, replaced or left out at a folder change, or a damaged line). At the end of a run, after all lines are
+S3, T3, T4 and T4b not for an install whose cache was rebuilt while lines
+it had read could not be read from the folder (a log missing, unreadable,
+shrunk, replaced or left out at a folder change, or a damaged line), nor
+for one that changed the folder leaving its own log out while a line in
+that log was written and not yet applied. At the end of a run, after all lines are
 delivered, it asserts all installs are equal (S4) and at most one timer runs
 (T6); these two only in runs where no fault destroyed a line (no damaged
 line, no replaced or shrunk log, no log left out at a folder change),
@@ -158,6 +160,9 @@ UndefinedBehaviorSanitizer and fails on any report. The log-line parser
 ## Not covered
 
 - Layout and visual design: reviewed against the design canvas by eye.
+- That each interface reports what the user did (the text now in a field,
+  Enter, a tap, a drop and its target) to the core faithfully. The rules
+  for fields (`SPEC.md` 0.7) are in the core and are tested there.
 - The real sync tool and the real file system: layer 4 fakes them. The
   assumption in `SPEC.md` section 1 (the sync tool does not lose lines)
   stays an assumption.

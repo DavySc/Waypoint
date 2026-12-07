@@ -326,6 +326,9 @@ NoDoubleCount == \A t \in Tasks : Measured(t) <= real[t]
 \* State constraint of the _jumpsR config only: the second install publishes
 \* one run value, the first at most three.
 BoundR == Len(hist[2]) <= 1 /\ Len(hist[1]) <= 3
+\* State constraint of the _jumpsD config only: the second install publishes
+\* no run value (it only ticks), the first at most three.
+BoundD == Len(hist[2]) = 0 /\ Len(hist[1]) <= 3
 
 MCSkewA == <<0, 2>>
 MCSkewB == <<2, 0>>

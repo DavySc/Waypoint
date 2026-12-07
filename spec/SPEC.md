@@ -57,23 +57,41 @@ the same set of member names and equal values (member order does not
 matter).
 
 0.7 **Fields.** A **number field** holds only the digits 0–9, at most
-four of them; any other character typed or pasted is dropped, and so is
-every digit after the fourth. Its value is that decimal number; an empty
+four of them. After every change the user makes to it (typing, pasting,
+deleting, at any cursor position), its content is: the content an
+ordinary text field would then have, with every character that is not a
+digit removed, cut to its first four characters. Its value is that decimal number; an empty
 field has no value, and an action that needs the value then does nothing.
 A field that edits an existing number of minutes (a length, a budget)
-starts out showing it in plain decimal digits ("480"); the field of 6.5
-starts out empty. Lengths (3.3), budgets (3.9) and the `m` of 6.5 are
+shows it in plain decimal digits ("480"). Lengths (3.3), budgets (3.9) and the `m` of 6.5 are
 entered in number fields. Titles (3.2, 3.3, 3.8) are entered in text
 fields.
 
-Typing in a field makes no edit. A field makes its action once, when it
-is **committed**: when the user presses Enter in it, or when a field that
-edits an existing value (title, step title, length, budget) loses focus
-or the user closes its view. When the app itself closes a view (10.7) or
-the app closes, what was typed and not committed is discarded. The inputs that create a task or a step are committed
-by Enter only and are emptied by it; the field of 6.5 is committed by its
-"Save" control only. After a commit, a field that edits an existing value
-shows that value again, as it then is.
+Typing in a field makes no edit. A field is **dirty** from the moment the
+user changes its content until it is committed or discarded. A field that
+edits an existing value (title, step title, length, budget) and is not
+dirty shows that value as it is at every refresh; the inputs that create
+a task or a step and the field of 6.5 are empty whenever they are not
+dirty. A dirty field keeps its content, whatever a read pass brings.
+
+A field is **committed** when the user presses Enter in it; the field of
+6.5 instead by its "Save" control. In addition, a dirty field that edits
+an existing value is committed immediately before any other user action:
+using any other control, changing the content of another field, going to
+another view or day, closing a view. That commit is a user action of its
+own (its own "now", its own edit); the other action then runs on what the
+commit left. A dirty create input or 6.5 field is left alone by other
+user actions.
+
+Committing a field that is not dirty does nothing. Committing a dirty
+field makes its action (3.2, 3.3, 3.8, 3.9, 6.5) once, with its content.
+After that the field is not dirty, with one exception: when 1.12 stopped
+at step 2 or 3, the field stays dirty with its content.
+
+A dirty field is **discarded** (its content is dropped and it is not
+committed) when the app itself closes its view (10.7), when the question
+of 6.5 stops being shown, when the app enters "Folder unavailable" mode (1.10),
+and when the app closes. The app going to the background changes nothing.
 
 ## 1. Storage and sync (`WaypointStore.tla`)
 
@@ -203,7 +221,8 @@ an append or flush to the own log fails (the repair of 1.8, or 1.12 step
 "Folder unavailable" is shown; the cache is shown as it is; no read pass
 runs except the attempts below; no edit is made, so every control that
 would make an edit is disabled and the question of 6.5 is not shown.
-Settings stays usable for choosing another folder (3.10). Every 30 seconds
+Settings stays usable for choosing another folder (3.10). Every 30 seconds,
+counted from entering the mode,
 the app makes an **attempt**: the startup steps of 1.8 from "create the
 default folder" on. An attempt stops at its first step that fails (the
 default folder cannot be created, the repair fails, the folder cannot be
@@ -231,7 +250,7 @@ edit, even when it writes several fields):
    effect, and the app runs "repair" and "read pass" of 1.8 as soon as
    the current action or read pass has ended. (An
    edit is only ever made by an install that has applied every line of
-   its own log.)
+   its own log in the current folder.)
 3. Let `w` be the action's "now" (0.1). If `w > L` the stamp is
    `(w, 0, install id)`, otherwise `(L, C + 1, install id)`. If `l` or `c`
    of the stamp would be 2^53 or more, stop: nothing is written and the
@@ -296,13 +315,18 @@ Known limits.
   the first one's edit may never be shown (S3 does not hold between them).
 - If lines this install made can no longer be read from any log in the
   folder (its own log was lost, shrunk, replaced or left out at a folder
-  change, or a line in it was damaged) and its cache is
-  then rebuilt, the install no longer knows those lines. It can give a
+  change, or a line in it was damaged), the install no longer knows those
+  lines once its cache is rebuilt. It never knew a line that it had
+  written and not yet applied (the app died between steps 5 and 6 of
+  1.12, or step 5 failed after the whole line reached the file) when the
+  folder was then changed without that log (3.10 step 2). In both cases
+  it goes on without those lines. It can give a
   new edit a stamp it already used, and start a timer before the end of
   one of its own earlier segments. If the lost lines come back later, or
   other installs still hold them, an older edit of its own can replace a
-  newer one and two of its segments can overlap: S3 and T3 do not hold
-  for it. Measured minutes are not inflated, since 6.4 takes the union.
+  newer one and two of its segments can overlap: S3, T3, T4 and T4b do
+  not hold for it. Measured minutes are not inflated, since 6.4 takes the
+  union.
 - Lines from a log that later disappears from the folder, or is replaced
   by a different one, stay in this install's cache until the cache is
   rebuilt; another install that never read them does not have them.
@@ -388,10 +412,12 @@ uses visible tasks and steps only, except where a rule says otherwise
 
 Each action is one edit (1.12), with its writes in the order the rule
 names them. If 1.12 stops without writing, the action has no effect of
-any kind. The two exceptions are in 7.3 and 8.5, and they are for a
+any kind (what then happens to the field that was committed is in 0.7).
+The two exceptions are in 7.3 and 8.5, and they are for a
 write dropped by 1.12 step 1 only: when 1.12 stops at step 2 or 3, or
-fails in step 5 or 6, the undo slot and the opened note stay as they
-were. "Timer rule" means: if this install's timer
+fails in step 5 or 6, the tap itself does not empty the undo slot or
+close the opened note (8.5 can still close the note for its other
+reasons). "Timer rule" means: if this install's timer
 is on this task, the edit also ends the timer as in 6.2.
 
 3.1 **Clean a title**: remove white space at both ends; if longer than 200
@@ -464,9 +490,11 @@ have no Undo.
    and restart the app (1.8). The cache is kept.
 
 The old folder is left as it is. Because the cache is kept and every
-readable log is carried over, nothing disappears from this install. Lines
-that were in a log left out are still in this install's cache, and reach
-other installs only if that log gets into `F` some other way.
+readable log is carried over, nothing shown disappears from this install.
+Lines that were in a log left out and had been applied are still in this
+install's cache, and reach other installs only if that log gets into `F`
+some other way. A line of the own log that was left out before it was
+applied is the case of the known limit on lost own lines in section 1.
 
 ## 4. Lists
 
@@ -590,8 +618,8 @@ treated as `null`. While the timer runs and the app is open, the question
 - a number field labelled "Minutes actually spent" with a "Save"
   control. On "Save", if the field has a value `m` (0.7) with
   0 ≤ `m` ≤ elapsed minutes at that moment: end with
-  `x = run.start + m × 60000`. Otherwise nothing happens and the question
-  stays.
+  `x = run.start + m × 60000`. Otherwise no edit is made and the question
+  stays; the field is then empty (0.7).
 
 If the timer ends another way while the question shows, the question is
 dismissed.
@@ -601,9 +629,9 @@ dismissed.
 | T1 | No install that can make edits times a task it knows to be done (rule 1 of 6.3 and the timer rule of 3.4; rule 2, visibility, is not in the model) | checked, also with clocks that jump (two installs, one tick) |
 | T2 | Every segment has positive length | checked, also with clocks that jump |
 | T2b | Every segment ends in its install's past. Every timer end uses exactly the `x` of the 6.2 table: a timer ended by rule 1 of 6.3 does not run past the `done` time, one ended by rule 3 not past the other run's `start`, one ended by a correction not past `run.start + m` minutes; rule 3 fires only for a run with a greater stamp, rule 1 only when the task is done in the cache | checked for clocks that do not jump (rule 2 is not in the model and ends at now) |
-| T3 | One install's segments never overlap (except after the known limit on lost own lines in section 1) | checked, also with tick, un-tick, start again, and with switching tasks. The `max(now, E)` of 6.1 matters only when the clock goes back; that is checked in the three one-install configs with jumping clocks (start again, un-tick, switch) and, for a timer ended by 6.3, in `_jumpsR` |
-| T4 | For each install and task: recorded time + time taken off by a correction or by an event from another device = time its timer ran (see the known limit on a cache rebuild). So an install never records time its timer did not run | checked for clocks that do not jump |
-| T4b | In purely local use (timers ended only by stopping or ticking here) recorded time is exactly the time the timer ran | checked for clocks that do not jump |
+| T3 | One install's segments never overlap (except after the known limit on lost own lines in section 1) | checked, also with tick, un-tick, start again, and with switching tasks. The `max(now, E)` of 6.1 matters only when the clock goes back; that is checked in the three one-install configs with jumping clocks (start again, un-tick, switch) and, for a timer ended by rule 3 or rule 1 of 6.3, in `_jumpsR` and `_jumpsD` |
+| T4 | For each install and task: recorded time + time taken off by a correction or by an event from another device = time its timer ran (see the known limit on a cache rebuild below and the one on lost own lines in section 1). So an install never records time its timer did not run | checked for clocks that do not jump |
+| T4b | In purely local use (timers ended only by stopping or ticking here) recorded time is exactly the time the timer ran (same two known limits as T4) | checked for clocks that do not jump |
 | T5 | An install's `run` entry always matches its real timer | holds because ending is one edit (S5); checked as a model sanity check |
 | T6 | Once every install has read every other install's latest `run` and can make edits, at most one timer is running | checked, also with clocks that jump |
 | T7 | When device clocks agree, measured minutes of a task never exceed the time a timer really ran on it, even if two devices timed it at once | checked with equal clocks |
@@ -629,7 +657,8 @@ Known limits.
   cut off or replaced), 6.3 is evaluated without those lines: a timer can
   then be ended, and time taken off, by a tick that a missing line had
   undone or because the task's title is in a missing line. A segment
-  whose line is gone is no longer counted, so T4 does not hold for it.
+  whose line is gone is no longer counted, so T4 and T4b do not hold for
+  it.
   Lines that come back are read at a later pass; the ended timer does
   not come back.
 - The result can depend on the order in which lines arrive. Example: C
@@ -836,7 +865,8 @@ sizes only; it is not a proof for all sizes.
 | WaypointTimer_switch | 1 install, 2 tasks, time 0–3, 3 starts or switches, 1 done-change | T1 (local tick only), T2, T2b, T3 with switching tasks in one edit, T4, T4b, T5 | 190,178 | pass |
 | WaypointTimer_ticks | 2 installs (second clock 2 ahead), 1 task, time 0–1, 1 start each, 3 done-changes | T1, T2, T2b with several ticks (the winning one decides), T4, T4b, T5, T6 | 1,305,239 | pass |
 | WaypointTimer_jumpsS | 1 install, clock may jump, 2 tasks, time 0–2, 3 starts or switches, no done-changes | T2, T3 with switching and `max(now, E)`, T5 | 3,743,211 | pass |
-| WaypointTimer_jumpsR | 2 installs, clocks may jump, 1 task, time 0, 2 starts each; state constraint `BoundR`: the second install publishes one run value, the first at most three | T2, T3 with `max(now, E)` after a timer ended by rule 3 of 6.3 (`E` must count segments written by 6.3 too), T5, T6 | 34,209 | pass |
+| WaypointTimer_jumpsR | 2 installs, clocks may jump, 1 task, time 0, 2 starts; state constraint `BoundR`: the second install publishes one run value, the first at most three | T2, T3 with `max(now, E)` after a timer ended by rule 3 of 6.3 (`E` must count segments written by 6.3 too), T5, T6 | 34,209 | pass |
+| WaypointTimer_jumpsD | 2 installs, clocks may jump, 2 tasks, time 0, 2 starts, 1 done-change; state constraint `BoundD`: the second install publishes no run value (it only ticks), the first at most three | T1, T2, T3 with `max(now, E)` after a timer ended by rule 1 of 6.3, T5, T6 | 613,341 | pass |
 | WaypointTimer_twotasks | 1 install, 2 tasks, time 0–2, 2 starts or switches, 2 done-changes | T1 (local tick only), T2, T2b, T3, T4, T4b, T5; ticking or un-ticking the other task leaves the timer alone | 29,915 | pass |
 | WaypointTimer_switch2 | 2 installs (second clock 2 ahead), 2 tasks, time 0–1, 2 starts or switches each, no done-changes | T2, T2b, T3 with switching, T4, T4b, T5, T6 | 9,992,302 | pass |
 | WaypointTimer_jumpsU | 1 install, clock may jump, 1 task, time 0–2, 3 starts, 3 done-changes | T1 (local tick only), T2, T3 with tick, un-tick, start again and `max(now, E)`, T5 | 72,959,370 | pass |
@@ -858,10 +888,11 @@ by a tick from another device ends at the winning `done` time
 same task on that same install, and an un-tick ends none
 (`TickEndsOnlyOwn`): `_untick`, `_switch`, `_ticks`, `_twotasks`. A corrected timer ends exactly at `run.start + m`
 (`CorrectEndsAtM`, the correction clause of T2b): `_untick`, `_switch`,
-`_ticks`, `_twotasks`. `_jumpsR` is the only config in which a timer ended by
-6.3 is followed by a clock going back and a new start on the same
-install; the definition `BoundR` was added to the model for it and is
-used by no other config. After the other timer configs were run, one line of
+`_ticks`, `_twotasks`. `_jumpsR` and `_jumpsD` are the only configs in which a timer ended by
+6.3 (rule 3 in the first, rule 1 in the second) is followed by a clock
+going back and a new start on the same install; the definitions `BoundR`
+and `BoundD` were added to the model for them and are used by no other
+config. After the other timer configs were run, one line of
 the model's `Switch` action was changed (the start of the new run when
 the old one wrote no segment); it can differ only when a clock has gone
 back and two tasks exist, which among the configs is `_jumpsS` alone.
