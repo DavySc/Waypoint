@@ -3,7 +3,8 @@
 import pytest
 
 from harness.fakes.interfaces import (
-    FakeClock, FakeFolder, FakePrivateStorage, FakeRandom, FolderError)
+    CacheError, Died, FakeClock, FakeDisk, FakeFolder, FakePrivateStorage,
+    FakeRandom, FolderError)
 
 
 def test_clock_advances_jumps_and_gives_local_day():
@@ -97,3 +98,100 @@ def test_folder_sync_side():
     assert b.read("a.log", 0, 3) == b"Xne"
     b.remove("a.log")
     assert b.list() == []
+
+
+def test_private_storage_cache_and_its_faults():
+    store = FakePrivateStorage()
+    assert store.open_cache() is None and store.default_folder == "/private/logs"
+    store.cache = cache = object()
+    assert store.open_cache() is cache
+    store.cache_unreadable = True
+    with pytest.raises(CacheError):
+        store.open_cache()
+    store.delete_cache()
+    assert store.open_cache() is None           # deleting it clears the fault
+
+    store.commit_cache()                        # no fault: nothing happens
+    store.fail_cache, store.fail_cache_after = 2, 1
+    store.commit_cache()                        # one more still succeeds
+    for _ in range(2):
+        with pytest.raises(CacheError):
+            store.commit_cache()
+    store.commit_cache()
+    assert (store.fail_cache, store.fail_cache_after) == (0, 0)
+
+
+def test_folder_file_that_cannot_be_opened():
+    folder = FakeFolder()
+    folder.create("a.log")
+    folder.append("a.log", b"x\n")
+    folder.create("b.log")
+    folder.unopenable.add("a.log")
+    assert folder.list() == ["a.log", "b.log"]
+    for call in (lambda: folder.create("a.log"), lambda: folder.size("a.log"),
+                 lambda: folder.read("a.log", 0, 1), lambda: folder.append("a.log", b"y"),
+                 lambda: folder.flush("a.log")):
+        with pytest.raises(FolderError):
+            call()
+    folder.append("b.log", b"y\n")              # other files are not touched
+    folder.unopenable.clear()
+    assert folder.read("a.log", 0, 9) == b"x\n"
+
+
+def test_folder_short_write_and_the_app_dying():
+    folder = FakeFolder()
+    folder.create("a.log")
+    # A short write: the call fails after some bytes; the app lives on.
+    folder.tear_append = 2
+    with pytest.raises(FolderError):
+        folder.append("a.log", b"abc\n")
+    assert folder.read("a.log", 0, 9) == b"ab" and folder.tear_append is None
+    # The app dies during an append.  Died is not a FolderError, so no
+    # code that handles a failed call can go on after it.
+    assert not issubclass(Died, FolderError)
+    folder.die_in_append = 1
+    with pytest.raises(Died):
+        folder.append("a.log", b"cde\n")
+    assert folder.read("a.log", 0, 9) == b"abc"
+    folder.die_in_append = -1                   # all but the last byte
+    with pytest.raises(Died):
+        folder.append("a.log", b"de\n")
+    assert folder.read("a.log", 0, 9) == b"abcde"
+    folder.die_in_append = 0                    # before anything is written
+    with pytest.raises(Died):
+        folder.append("a.log", b"f\n")
+    assert folder.read("a.log", 0, 9) == b"abcde" and folder.die_in_append is None
+    # The app dies after a flush that succeeded.
+    folder.append("a.log", b"\n")
+    folder.die_after_flush = True
+    with pytest.raises(Died):
+        folder.flush("a.log")
+    assert folder.flushed["a.log"] == 6 and folder.die_after_flush is False
+    folder.flush("a.log")
+
+
+def test_folder_log_replaced_by_a_different_one_of_the_same_name():
+    folder = FakeFolder()
+    folder.deliver("a.log", b"one\ntwo\n")
+    folder.deliver("a.log", b"three\n")
+    assert folder.read("a.log", 0, 99) == b"three\n"
+    folder.remove("a.log")
+    assert folder.list() == []
+    folder.deliver("a.log", b"one\n")            # it comes back, shorter
+    assert folder.size("a.log") == 4
+
+
+def test_disk():
+    disk = FakeDisk()
+    assert not disk.exists("/a")
+    with pytest.raises(FolderError):
+        disk.folder("/a")
+    disk.create("/a")
+    folder = disk.folder("/a")
+    folder.create("x.log")
+    disk.create("/a")                           # it exists: nothing changes
+    assert disk.folder("/a") is folder and disk.exists("/a")
+    disk.fail_create = True
+    with pytest.raises(FolderError):
+        disk.create("/b")
+    assert not disk.exists("/b")
