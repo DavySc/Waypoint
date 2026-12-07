@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Waypoint icon concepts</title>
+<meta name="claude:search" content="Six app icon concepts for Waypoint, a day planner. Each concept is shown large, at small sizes, and in alternate colourways, with a short note on the idea behind it. A design exploration page with rounded-square icons in blue, amber, ink and paper tones.">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&family=Fraunces:opsz,wght@9..144,500&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#f6f4ef;--ink:#1c2230;--mute:#6b7280;--line:#e4e0d6;--card:#fff}
+@media(prefers-color-scheme:dark){:root{--paper:#14171f;--ink:#eef0f4;--mute:#9aa1ae;--line:#2a2f3b;--card:#1c202a}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:48px 24px 80px}
+h1{font:500 40px/1.1 Fraunces,serif;margin:0 0 8px}p.lead{color:var(--mute);max-width:60ch;margin:0 0 36px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}
+.hero{display:flex;gap:18px;align-items:flex-end;margin-bottom:18px}
+.hero svg{display:block}.big{width:132px;height:132px;filter:drop-shadow(0 8px 16px rgba(20,30,60,.18))}
+.sizes{display:flex;gap:10px;align-items:flex-end}.s48{width:48px;height:48px}.s28{width:28px;height:28px}.s16{width:16px;height:16px}
+h2{font:600 18px/1.2 Figtree;margin:0 0 4px}.card p{margin:0 0 14px;color:var(--mute);font-size:14.5px}
+.alts{display:flex;gap:10px}.alts svg{width:44px;height:44px}
+.num{font:500 13px Figtree;color:var(--mute);letter-spacing:.04em}
+footer{margin-top:36px;color:var(--mute);font-size:14px}footer a{color:inherit}
+</style></head><body><main>
+<h1>Waypoint icon concepts</h1>
+<p class="lead">Six directions. Each is one simple mark on a flat ground so it stays readable at 16 px in the Windows taskbar and on an Android home screen. Colourways under each show how the same mark can vary.</p>
+<section class="card" style="margin-bottom:28px"><div class="num">CHOSEN</div><h2>Three stops, dark</h2><p>Full mark for 32 px and up; a simplified mark without the dotted path for 16–28 px, where the dots would blur.</p><div class="hero" style="margin:0"><svg class="big" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Waypoint">
+  <rect width="100" height="100" rx="23" fill="#17181c"/>
+  <path d="M24 74C24 50 44 58 50 46S60 26 76 26" fill="none" stroke="#f6f4ef" stroke-width="6" stroke-linecap="round" stroke-dasharray="0.1 12"/>
+  <circle cx="24" cy="74" r="7" fill="#f6f4ef"/>
+  <circle cx="50" cy="48" r="7" fill="#f6f4ef"/>
+  <circle cx="76" cy="26" r="11" fill="#f2a33a"/>
+  <circle cx="76" cy="26" r="4" fill="#17181c"/>
+</svg>
+<div class="sizes"><svg class="s48" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Waypoint">
+  <rect width="100" height="100" rx="23" fill="#17181c"/>
+  <path d="M24 74C24 50 44 58 50 46S60 26 76 26" fill="none" stroke="#f6f4ef" stroke-width="6" stroke-linecap="round" stroke-dasharray="0.1 12"/>
+  <circle cx="24" cy="74" r="7" fill="#f6f4ef"/>
+  <circle cx="50" cy="48" r="7" fill="#f6f4ef"/>
+  <circle cx="76" cy="26" r="11" fill="#f2a33a"/>
+  <circle cx="76" cy="26" r="4" fill="#17181c"/>
+</svg>
+<svg class="s28" style="width:32px;height:32px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Waypoint">
+  <rect width="100" height="100" rx="23" fill="#17181c"/>
+  <path d="M24 74C24 50 44 58 50 46S60 26 76 26" fill="none" stroke="#f6f4ef" stroke-width="6" stroke-linecap="round" stroke-dasharray="0.1 12"/>
+  <circle cx="24" cy="74" r="7" fill="#f6f4ef"/>
+  <circle cx="50" cy="48" r="7" fill="#f6f4ef"/>
+  <circle cx="76" cy="26" r="11" fill="#f2a33a"/>
+  <circle cx="76" cy="26" r="4" fill="#17181c"/>
+</svg>
+<svg class="s28" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Waypoint">
+  <rect width="100" height="100" rx="23" fill="#17181c"/>
+  <circle cx="24" cy="74" r="10" fill="#f6f4ef"/>
+  <circle cx="49" cy="50" r="10" fill="#f6f4ef"/>
+  <circle cx="74" cy="26" r="14" fill="#f2a33a"/>
+</svg>
+<svg class="s16" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Waypoint">
+  <rect width="100" height="100" rx="23" fill="#17181c"/>
+  <circle cx="24" cy="74" r="10" fill="#f6f4ef"/>
+  <circle cx="49" cy="50" r="10" fill="#f6f4ef"/>
+  <circle cx="74" cy="26" r="14" fill="#f2a33a"/>
+</svg>
+</div></div></section>
+<div class="grid" id="g"></div>
+<footer>Looked at on Mobbin for how planners and calm apps treat their marks: one glyph on flat colour with tonal variants (<a href="https://mobbin.com/screens/61dbfe36-61a9-4d64-acfa-cd982b9efe13">N26</a>, <a href="https://mobbin.com/screens/cdddd407-db3c-4b1b-b075-212d5c35412f">Vocabulary</a>), one mark kept across many materials (<a href="https://mobbin.com/screens/87587a3b-6da7-420a-b918-9a11c7f1bb75">Avec</a>), colour blocks (<a href="https://mobbin.com/screens/cfc37094-5e26-45fb-a3ee-e7eb2ce3c608">Buddy</a>), two ideas merged into one shape (<a href="https://mobbin.com/screens/b3a3b1c9-3f0f-451d-b6a1-b54c45cb9509">How We Feel</a>), and a quiet centred emblem (<a href="https://mobbin.com/screens/f29015a5-9036-4330-b812-34124bcec88e">5 Minute Journal</a>).</footer>
+</main>
+<script>
+const B='#3257e8',A='#f2a33a',I='#1c2230',P='#f6f4ef',W='#fff',G='#2f9e77';
+// each mark: fn(fg, accent) -> svg inner, drawn on 100x100
+const marks={
+ pin:(f,a)=>`<path d="M50 16c-15.5 0-28 12.2-28 27.3C22 62 43 80 50 86c7-6 28-24 28-42.7C78 28.2 65.5 16 50 16z" fill="${f}"/><path d="M38 44l9 9 16-18" fill="none" stroke="${a}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>`,
+ route:(f,a)=>`<path d="M24 74C24 50 44 58 50 46S60 26 76 26" fill="none" stroke="${f}" stroke-width="6" stroke-linecap="round" stroke-dasharray="0.1 12"/><circle cx="24" cy="74" r="7" fill="${f}"/><circle cx="50" cy="48" r="7" fill="${f}"/><circle cx="76" cy="26" r="11" fill="${a}"/><circle cx="76" cy="26" r="4" fill="${f==W?B:W}" opacity=".95"/>`,
+ w:(f,a)=>`<path d="M20 32l13 38 17-30 17 30 11-32" fill="none" stroke="${f}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="79" cy="33" r="9" fill="${a}"/>`,
+ arc:(f,a)=>`<path d="M18 66a32 32 0 0 1 64 0" fill="none" stroke="${f}" stroke-width="7" stroke-linecap="round"/><path d="M18 78h64" stroke="${f}" stroke-width="7" stroke-linecap="round" opacity=".35"/><circle cx="66.5" cy="38.5" r="10" fill="${a}"/>`,
+ bars:(f,a)=>`<rect x="20" y="22" width="60" height="15" rx="7.5" fill="${f}" opacity=".45"/><rect x="20" y="42.5" width="60" height="15" rx="7.5" fill="${f}"/><rect x="20" y="63" width="38" height="15" rx="7.5" fill="${f}" opacity=".45"/><circle cx="68" cy="50" r="5" fill="${a}"/>`,
+ flag:(f,a)=>`<path d="M32 20v62" stroke="${f}" stroke-width="7" stroke-linecap="round"/><path d="M32 24h40l-11 14 11 14H32z" fill="${a}" stroke="${a}" stroke-width="4" stroke-linejoin="round"/><path d="M41 38l6 6 10-11" fill="none" stroke="${f}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`};
+const icon=(m,bg,f,a,cls)=>`<svg class="${cls||''}" viewBox="0 0 100 100" role="img"><rect width="100" height="100" rx="23" fill="${bg}"/>${marks[m](f,a)}</svg>`;
+const list=[
+ ['pin','Pin with a tick','A map pin whose centre is a tick: a place you reached. The most literal reading of the name, and the clearest at 16 px.',[B,W,B],[[I,W,I],[P,B,W],[A,I,A]]],
+ ['route','Three stops','Morning, afternoon, evening as three stops on a path, the last one lit. Says "a day with a route through it".',[P,I,B],[[B,W,A],[I,P,A],[A,I,W]]],
+ ['w','W as a route','The letter W drawn as one line that ends at a waypoint. Works as a monogram and reads well in a taskbar.',[I,P,A],[[B,W,A],[P,I,B],[G,W,A]]],
+ ['arc','Day arc','The day as an arc over a horizon, with one point on it: where you are now. The calmest of the six.',[B,W,A],[[P,I,A],[I,P,A],[A,I,W]]],
+ ['bars','Day parts','Three blocks for the parts of the day, the current one solid with a marker. Closest to how the app itself looks.',[W,B,A],[[B,W,A],[I,P,A],[P,I,B]]],
+ ['flag','Flag reached','A waypoint flag carrying a tick. Friendlier and more playful; the weakest at very small sizes.',[P,I,B],[[I,P,A],[B,W,A],[G,W,A]]]];
+// fix: flag tick colour should contrast with flag fill
+document.getElementById('g').innerHTML=list.map(([m,t,d,[bg,f,a],alts],i)=>`<section class="card"><div class="hero">${icon(m,bg,f,a,'big')}<div class="sizes">${icon(m,bg,f,a,'s48')}${icon(m,bg,f,a,'s28')}${icon(m,bg,f,a,'s16')}</div></div><div class="num">CONCEPT ${i+1}</div><h2>${t}</h2><p>${d}</p><div class="alts">${alts.map(([b,ff,aa])=>icon(m,b,ff,aa)).join('')}</div></section>`).join('');
+</script></body></html>
