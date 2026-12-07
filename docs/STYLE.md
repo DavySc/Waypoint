@@ -8,7 +8,7 @@ orders, reviews and commit messages.
 Each rule came from a real bug, a measurement or a failed check there; the
 source is named under each rule as `Homeros PR n`. Rules are not invented
 beyond that source. Where the source is silent, see
-[Gaps](#gaps-not-covered-by-the-lessons) at the end. Notes marked
+[Waypoint conventions](#waypoint-conventions-decided) at the end. Notes marked
 **(extension)** are small, clearly-labelled additions that the lessons imply
 but do not state; treat them as proposals until confirmed.
 
@@ -475,25 +475,72 @@ better after you have accumulated a lot of definite proof" (Davy).
 
 ---
 
-## Gaps: not covered by the lessons
+## Waypoint conventions (decided)
 
-The Homeros lessons are about bugs and checks. They say nothing about the
-following, so no rule here covers them yet. They need a decision (likely in
-STACK.md or a follow-up to this file) before Haiku-level work orders rely on
-them:
+The Homeros lessons are about bugs and checks; they say nothing about the
+points below. These were decided for Waypoint on 2026-12-07 (decisions
+D1 to D12 of `docs/PLAN.md`) and are not from the lessons. Ids `CONV-n`.
 
-- **C standard and compiler versions.** Homeros was C17 with gcc and clang;
-  Waypoint's choice belongs in STACK.md.
-- **Naming** (functions, types, macros, file names, prefixes per module).
-- **Formatting** (indentation, braces, line length). Suggest a checked-in
-  `.clang-format` so this is mechanical.
-- **Error handling convention** (return codes vs. out-parameters, an error
-  enum, how errors reach the user).
-- **Ownership and freeing** beyond MEM-1: who frees what, init/free pairs,
-  `goto cleanup` or not.
-- **Integer types** (`size_t` for sizes, signed/unsigned rules, fixed-width types).
-- **Headers** (one header per module, include order, include guards vs `#pragma once`).
-- **`const`, `static`, `assert`** usage and what asserts do in release builds.
-- **Logging.**
-- **Android.** Waypoint targets Android; the lessons cover Linux and Windows only.
-- **Storage/file format and sync**, which a server-less planner will need.
+- **CONV-1. Language and compilers.** C11, no extensions. Built with gcc,
+  clang, MSVC and the Android NDK's clang. Warnings: `-Wall -Wextra
+  -Wpedantic -Werror`, and on the core also `-Wconversion
+  -Wsign-conversion`; MSVC `/W4 /WX`.
+- **CONV-2. Naming.** Public names start with `wp_`; functions and types are
+  lower snake case; constants, enum values and macros are `WP_UPPER`. No
+  `_t` suffix (POSIX reserves it). Internal functions are
+  `wp_<module>_<verb>` (`wp_json_parse`). One file pair per module:
+  `core/src/<module>.c` and `<module>.h`.
+- **CONV-3. Formatting.** Whatever the checked-in `.clang-format` produces:
+  4 spaces, a function's opening brace on its own line, other braces on
+  the same line, 100 columns. CI fails on any difference; formatting is
+  never a review comment.
+- **CONV-4. Errors.** A function that can fail returns a status; results
+  come back through out-parameters, which are left untouched on failure.
+  The public API returns `wp_status`; inside the core one `wp_err` enum
+  (`WP_ERR_OK`, `WP_ERR_NO_MEMORY`, `WP_ERR_FOLDER`, `WP_ERR_CACHE`).
+  Invalid input is not an error: a validator returns OK and sets
+  `bool *valid`.
+- **CONV-5. Ownership.** Every type that holds memory has an init and a
+  free (`wp_x_init`, `wp_x_free`); free accepts NULL. A function that holds
+  more than one resource releases them at one `done:` label reached by
+  `goto`. Growth goes only through the core's buffer and arena (ARCH-1);
+  across a call that can grow a buffer, keep offsets (MEM-1). Text the core
+  returns to a shell lives in a per-call arena and is valid until the next
+  call on the same core.
+- **CONV-6. Integer types.** `size_t` for sizes, counts and indices;
+  `int64_t` for times and the `l` and `c` of a stamp; `int` for minutes,
+  times of day and parts; `uint8_t` for bytes; `uint32_t` for CRC-32. No
+  unsigned type for a quantity that is subtracted (free = budget - load
+  goes negative).
+- **CONV-7. Headers.** Include guards `WP_<MODULE>_H`. A `.c` file includes
+  its own header first, then the C library, then third-party headers, then
+  other core headers. Every header compiles on its own.
+- **CONV-8. `const`, `static`, `assert`.** `const` on every pointer that is
+  not written through; every function that is not in a header is `static`.
+  `WP_ASSERT` stays on in release builds and aborts: the log design makes a
+  crash lose nothing applied (SPEC 1.8), while running on after a broken
+  invariant can write a wrong line that syncs to every device. Never
+  assert on outside input (MEM-4).
+- **CONV-9. Logging.** None in the core; it has no I/O of its own (HARNESS
+  layer 1). Tests observe it through `waypoint_test.h`. Shells log as their
+  platform does.
+- **CONV-10. Android.** The core is compiled unchanged by the NDK. JNI glue
+  lives in the Android shell, in one thin C file that follows this guide.
+- **CONV-11. Text into the core.** Shells pass text as WTF-8 (UTF-8 that may
+  also encode lone surrogates), so SPEC 0.3's "an unpaired surrogate is
+  dropped" happens in the core, the same on both platforms. The Windows
+  shell converts UTF-16 with a lossless WTF-8 encoder. The core drops lone
+  surrogates and any byte that is not part of a valid sequence.
+- **CONV-12. The core thread (ARCH-3 exception for the shells).** In each
+  app the core runs on one dedicated thread; the UI thread posts user
+  actions to it and draws the last `wp_screen` it sent back. Reason: the
+  core's folder and cache calls may block (ARCH-4 exception), Android
+  forbids disk I/O on the main thread, and a slow synced folder must not
+  freeze a window. The core itself stays single-threaded. Of ARCH-3's
+  contract, items 2 to 6 hold as written (the two threads share nothing
+  but two queues; a TLA+ model of the queues and ThreadSanitizer tests come
+  with the first shell work order). Item 1 does not: the core thread lives
+  as long as the app.
+
+Still open, decided when the work reaches it: code signing of Windows
+builds; storage and sync are not a gap any more (`SPEC.md` section 1).
