@@ -19,7 +19,8 @@
  *     times of day are int (0.2).  A day is "YYYY-MM-DD" (0.1).
  *   - One thread: every call on a wp_core comes from the same thread, and
  *     calls do not nest (STYLE.md ARCH-3).  The interfaces are called
- *     back on that thread, inside the call that needs them.
+ *     back on that thread, inside the call that needs them.  Folder and
+ *     cache calls may block it (the Waypoint exception under ARCH-4).
  */
 #ifndef WAYPOINT_H
 #define WAYPOINT_H

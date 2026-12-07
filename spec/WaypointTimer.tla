@@ -323,6 +323,10 @@ OneTimer == (\A d, e \in Devices : d # e => seenI[d][e] = Len(hist[e])) =>
 \*     devices timed it at once.  (Checked only in the zero-skew model.)
 NoDoubleCount == \A t \in Tasks : Measured(t) <= real[t]
 
+\* State constraint of the _jumpsR config only: the second install publishes
+\* one run value, the first at most three.
+BoundR == Len(hist[2]) <= 1 /\ Len(hist[1]) <= 3
+
 MCSkewA == <<0, 2>>
 MCSkewB == <<2, 0>>
 MCSkew0 == <<0, 0>>

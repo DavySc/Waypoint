@@ -56,12 +56,24 @@ arrays of the same length with equal elements in order, or objects with
 the same set of member names and equal values (member order does not
 matter).
 
-0.7 A **number field** accepts only the digits 0–9, at most four of them.
-Its value is that decimal number; an empty field has no value, and an
-action that needs the value then does nothing. A field that edits an
-existing number of minutes (a length, a budget) starts out showing it in
-plain decimal digits ("480"). Lengths (3.3), budgets (3.9) and the `m`
-of 6.5 are entered in number fields.
+0.7 **Fields.** A **number field** holds only the digits 0–9, at most
+four of them; any other character typed or pasted is dropped, and so is
+every digit after the fourth. Its value is that decimal number; an empty
+field has no value, and an action that needs the value then does nothing.
+A field that edits an existing number of minutes (a length, a budget)
+starts out showing it in plain decimal digits ("480"); the field of 6.5
+starts out empty. Lengths (3.3), budgets (3.9) and the `m` of 6.5 are
+entered in number fields. Titles (3.2, 3.3, 3.8) are entered in text
+fields.
+
+Typing in a field makes no edit. A field makes its action once, when it
+is **committed**: when the user presses Enter in it, or when a field that
+edits an existing value (title, step title, length, budget) loses focus
+or the user closes its view. When the app itself closes a view (10.7) or
+the app closes, what was typed and not committed is discarded. The inputs that create a task or a step are committed
+by Enter only and are emptied by it; the field of 6.5 is committed by its
+"Save" control only. After a commit, a field that edits an existing value
+shows that value again, as it then is.
 
 ## 1. Storage and sync (`WaypointStore.tla`)
 
@@ -186,15 +198,19 @@ cache; the line is not shown when N = 0.
 1.10 **Folder unavailable.** The app enters this mode when the folder
 cannot be listed or (the default folder) created, the own log cannot be
 opened or created, an own-id log that is in the folder cannot be read, or
-an append or flush to the own log fails (1.12). In this mode: the banner
+an append or flush to the own log fails (the repair of 1.8, or 1.12 step
+5). In this mode: the banner
 "Folder unavailable" is shown; the cache is shown as it is; no read pass
 runs except the attempts below; no edit is made, so every control that
 would make an edit is disabled and the question of 6.5 is not shown.
 Settings stays usable for choosing another folder (3.10). Every 30 seconds
 the app makes an **attempt**: the startup steps of 1.8 from "create the
-default folder" on. The attempt's read pass is an ordinary read pass. If
-the repair succeeded and the pass did not stop at an own-id log, the mode
-ends before the pass's last step, so 6.3 is evaluated in that same pass.
+default folder" on. An attempt stops at its first step that fails (the
+default folder cannot be created, the repair fails, the folder cannot be
+listed, the pass stops at an own-id log); nothing after that step is
+done and the mode stays. Otherwise the attempt's read pass is an ordinary
+read pass, and the mode ends before the pass's last step, so 6.3 is
+evaluated in that same pass.
 (The repair opens the own log for appending, so a folder that can be read
 but not written stays in this mode.)
 
@@ -278,8 +294,9 @@ Known limits.
   own log. If one of them dies between writing a line and applying it,
   and the other's line for the same field has the same or a greater stamp,
   the first one's edit may never be shown (S3 does not hold between them).
-- If lines this install made are in no log in the folder any more (its
-  own log was lost, or was left out at a folder change) and its cache is
+- If lines this install made can no longer be read from any log in the
+  folder (its own log was lost, shrunk, replaced or left out at a folder
+  change, or a line in it was damaged) and its cache is
   then rebuilt, the install no longer knows those lines. It can give a
   new edit a stamp it already used, and start a timer before the end of
   one of its own earlier segments. If the lost lines come back later, or
@@ -371,7 +388,10 @@ uses visible tasks and steps only, except where a rule says otherwise
 
 Each action is one edit (1.12), with its writes in the order the rule
 names them. If 1.12 stops without writing, the action has no effect of
-any kind (the two exceptions are in 7.3 and 8.5). "Timer rule" means: if this install's timer
+any kind. The two exceptions are in 7.3 and 8.5, and they are for a
+write dropped by 1.12 step 1 only: when 1.12 stops at step 2 or 3, or
+fails in step 5 or 6, the undo slot and the opened note stay as they
+were. "Timer rule" means: if this install's timer
 is on this task, the edit also ends the timer as in 6.2.
 
 3.1 **Clean a title**: remove white space at both ends; if longer than 200
@@ -392,7 +412,11 @@ that field.
 3.5 **Delete** a task: write `deleted = true`; timer rule. No confirmation
 is asked.
 
-3.6 **Put a task somewhere** (drag and drop; done tasks too):
+3.6 **Put a task somewhere** (done tasks too). There are two ways: by
+dragging the card onto a target, wherever the design canvas shows the
+card and the target on one screen; and from the task view (10.7), which
+has a "To-do" control and a control that puts the task on a chosen day
+(1970-01-01 to 9999-12-31) and part. Both do exactly this:
 
 - onto the To-do list: `place = null`;
 - onto part `p` of day `D`: if the task is already on `D` in part `p`, do
@@ -577,7 +601,7 @@ dismissed.
 | T1 | No install that can make edits times a task it knows to be done (rule 1 of 6.3 and the timer rule of 3.4; rule 2, visibility, is not in the model) | checked, also with clocks that jump (two installs, one tick) |
 | T2 | Every segment has positive length | checked, also with clocks that jump |
 | T2b | Every segment ends in its install's past. Every timer end uses exactly the `x` of the 6.2 table: a timer ended by rule 1 of 6.3 does not run past the `done` time, one ended by rule 3 not past the other run's `start`, one ended by a correction not past `run.start + m` minutes; rule 3 fires only for a run with a greater stamp, rule 1 only when the task is done in the cache | checked for clocks that do not jump (rule 2 is not in the model and ends at now) |
-| T3 | One install's segments never overlap (except after the known limit on lost own lines in section 1) | checked, also with tick, un-tick, start again, and with switching tasks. The `max(now, E)` of 6.1 matters only when the clock goes back; that is checked in the three one-install configs with jumping clocks (start again, un-tick, switch) |
+| T3 | One install's segments never overlap (except after the known limit on lost own lines in section 1) | checked, also with tick, un-tick, start again, and with switching tasks. The `max(now, E)` of 6.1 matters only when the clock goes back; that is checked in the three one-install configs with jumping clocks (start again, un-tick, switch) and, for a timer ended by 6.3, in `_jumpsR` |
 | T4 | For each install and task: recorded time + time taken off by a correction or by an event from another device = time its timer ran (see the known limit on a cache rebuild). So an install never records time its timer did not run | checked for clocks that do not jump |
 | T4b | In purely local use (timers ended only by stopping or ticking here) recorded time is exactly the time the timer ran | checked for clocks that do not jump |
 | T5 | An install's `run` entry always matches its real timer | holds because ending is one edit (S5); checked as a model sanity check |
@@ -600,11 +624,14 @@ Known limits.
   never ended: its time is lost.
 - While an install is in "Folder unavailable" mode, or its edit is refused
   by 1.12 step 3, it cannot end its timer; T1 and T6 wait until it can.
-- If the cache is rebuilt (1.9) while a log is missing
-  from the folder or cannot be read, 6.3 is evaluated without that log's
-  lines: a timer can then be ended, and time taken off, by a tick that a
-  missing line had undone or because the task's title is in the missing
-  log. The lines come back at a later pass; the ended timer does not.
+- If the cache is rebuilt (1.9) while lines it held cannot be read from
+  the folder (a log is missing or cannot be read, or lines were damaged,
+  cut off or replaced), 6.3 is evaluated without those lines: a timer can
+  then be ended, and time taken off, by a tick that a missing line had
+  undone or because the task's title is in a missing line. A segment
+  whose line is gone is no longer counted, so T4 does not hold for it.
+  Lines that come back are read at a later pass; the ended timer does
+  not come back.
 - The result can depend on the order in which lines arrive. Example: C
   ticks X at 10:05, B starts a timer at 10:20. If A reads B's line first,
   A's segment runs to 10:20; if it reads C's first, to 10:05. All devices
@@ -775,8 +802,8 @@ below, in this order, joined by " · " when more than one is present:
 The task view shows everything the task's card shows (the texts above,
 the tick control, the timer control of 10.3, the large timer display, and
 the `len` line of 7.5), and in addition controls for 3.3 (title, icon,
-priority, length), 3.7 (start time, only when the task is on a day), 3.5
-(delete), and the task's steps (4.3) with the controls of 3.8. Nothing
+priority, length), 3.6 (the two controls named there), 3.7 (start time,
+only when the task is on a day), 3.5 (delete), and the task's steps (4.3) with the controls of 3.8. Nothing
 else shows steps. If the task stops being visible while its task view is
 open, the view closes after that edit or read pass.
 
@@ -809,6 +836,7 @@ sizes only; it is not a proof for all sizes.
 | WaypointTimer_switch | 1 install, 2 tasks, time 0–3, 3 starts or switches, 1 done-change | T1 (local tick only), T2, T2b, T3 with switching tasks in one edit, T4, T4b, T5 | 190,178 | pass |
 | WaypointTimer_ticks | 2 installs (second clock 2 ahead), 1 task, time 0–1, 1 start each, 3 done-changes | T1, T2, T2b with several ticks (the winning one decides), T4, T4b, T5, T6 | 1,305,239 | pass |
 | WaypointTimer_jumpsS | 1 install, clock may jump, 2 tasks, time 0–2, 3 starts or switches, no done-changes | T2, T3 with switching and `max(now, E)`, T5 | 3,743,211 | pass |
+| WaypointTimer_jumpsR | 2 installs, clocks may jump, 1 task, time 0, 2 starts each; state constraint `BoundR`: the second install publishes one run value, the first at most three | T2, T3 with `max(now, E)` after a timer ended by rule 3 of 6.3 (`E` must count segments written by 6.3 too), T5, T6 | 34,209 | pass |
 | WaypointTimer_twotasks | 1 install, 2 tasks, time 0–2, 2 starts or switches, 2 done-changes | T1 (local tick only), T2, T2b, T3, T4, T4b, T5; ticking or un-ticking the other task leaves the timer alone | 29,915 | pass |
 | WaypointTimer_switch2 | 2 installs (second clock 2 ahead), 2 tasks, time 0–1, 2 starts or switches each, no done-changes | T2, T2b, T3 with switching, T4, T4b, T5, T6 | 9,992,302 | pass |
 | WaypointTimer_jumpsU | 1 install, clock may jump, 1 task, time 0–2, 3 starts, 3 done-changes | T1 (local tick only), T2, T3 with tick, un-tick, start again and `max(now, E)`, T5 | 72,959,370 | pass |
@@ -830,14 +858,17 @@ by a tick from another device ends at the winning `done` time
 same task on that same install, and an un-tick ends none
 (`TickEndsOnlyOwn`): `_untick`, `_switch`, `_ticks`, `_twotasks`. A corrected timer ends exactly at `run.start + m`
 (`CorrectEndsAtM`, the correction clause of T2b): `_untick`, `_switch`,
-`_ticks`. After the other timer configs were run, one line of
+`_ticks`, `_twotasks`. `_jumpsR` is the only config in which a timer ended by
+6.3 is followed by a clock going back and a new start on the same
+install; the definition `BoundR` was added to the model for it and is
+used by no other config. After the other timer configs were run, one line of
 the model's `Switch` action was changed (the start of the new run when
 the old one wrote no segment); it can differ only when a clock has gone
 back and two tasks exist, which among the configs is `_jumpsS` alone.
 
 Not in `WaypointUndo`: creating a task (7.1), `before` being the
-effective value (7.1), an Undo whose write is dropped (7.3), and failed
-steps of 1.12. Its `place` value 1 stands for a day or the To-do list.
+effective value (7.1), an Undo whose write is dropped (7.3), the field
+`deleted` (it follows the same rules as `len`), and failed steps of 1.12. Its `place` value 1 stands for a day or the To-do list.
 
 The timer model records every timer end, also one that writes no segment,
 with the end that was asked for; T2b's second half is checked on that

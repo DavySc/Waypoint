@@ -30,7 +30,7 @@ Answer every line before you open a PR.
 | ARCH-1 | Does this code repeat a mechanism that already exists? | No. Call the owner. |
 | ARCH-2 | Is every line needed for the work order? Any branch that cannot happen? | Yes / none. |
 | ARCH-3 | Did I start a thread? | No (unless the work order is the documented exception). |
-| ARCH-4 | Can any call block the event loop (blocking read/write/connect)? | No. |
+| ARCH-4 | Can any call block the event loop (blocking read/write/connect)? | No, except the core's folder and cache calls (see ARCH-4). |
 | MEM-1 | Do I hold a pointer into a buffer across a call that can grow it? | No. Offsets only. |
 | MEM-2 | Does any fixed-size buffer or count cut, drop or stop silently? | No. Grow or refuse with a message. |
 | MEM-3 | Is every bound tested *before* the element is read? | Yes. |
@@ -120,6 +120,21 @@ version that forked a writer stayed under 3 ms.
 - **Don't:** call a blocking `write`, `read`, `connect` or `Sleep` from loop code.
 
 *Source: Homeros Wayland A/B comparison, finding 3.*
+
+**Exception for Waypoint: the core's folder and cache calls.** The core's
+calls on the folder interface and on the SQLite cache run on the calling
+thread and may block it. That covers the repair and read pass, the append
+and flush of an edit, and the copies of a folder change. The rule book
+needs this: user actions and read passes run one at a time, each to
+completion (`SPEC.md` 0.1), and the steps of an edit run with no read pass
+in between (`SPEC.md` 1.12).
+
+- The exception is for those calls only. Shell code outside the core still
+  follows ARCH-4, and the core still starts no thread (ARCH-3).
+- It is not a licence for slow passes: PERF-2 and PERF-3 apply to the read
+  pass, measured on a large folder.
+
+*Source: decision for Waypoint, 2026-12-07; not from the Homeros lessons.*
 
 ### ARCH-5. Libraries in-process, when tests cover the risk.
 
