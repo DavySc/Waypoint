@@ -212,7 +212,7 @@ except deleting the whole cache (1.9).
 if it does not exist; if it is not empty and its last byte is not `\n`,
 append one `\n` byte and flush; then run a read pass.
 Afterwards a read pass runs whenever a file in the folder changes or 30
-seconds have passed. The rules that say "after a read pass" (6.3) are
+seconds have passed since the last read pass ended. The rules that say "after a read pass" (6.3) are
 evaluated as the last step of the read pass itself: with the same "now",
 and before any user action that was waiting.
 
@@ -223,8 +223,14 @@ another edit.
 1.9 The cache records the install id it was built for and the number N
 below. If the cache is missing, unreadable, records another install id,
 or a cache transaction fails, the cache is deleted and a read pass
-rebuilds it from empty. If that rebuild fails with a cache error too, the
-app shows "Cannot open local data" and exits. Settings shows "N damaged
+rebuilds it from empty. The read pass or edit that met the error ends
+there, a pass without its last step; the rebuild is a new read pass with
+its own "now", run at once, or, when the error was met by an edit made
+in the last step of a pass, as soon as that pass has ended. If a cache
+error occurs while the cache is deleted or created, or in the read pass
+that rebuilds it (the first read pass after the cache was deleted or
+found missing), the app shows "Cannot open local data" and exits. A cache is **empty** when
+it holds no entry and no log's `pos` above 0. Settings shows "N damaged
 lines skipped" ("1 damaged line skipped" when N is 1), N = the number of
 invalid lines met in the most recent read pass that started from an empty
 cache; the line is not shown when N = 0.
@@ -235,7 +241,7 @@ opened or created, an own-id log that is in the folder cannot be read, or
 an append or flush to the own log fails (the repair of 1.8, or 1.12 step
 5). In this mode: the banner
 "Folder unavailable" is shown; the cache is shown as it is; no read pass
-runs except the attempts below; no edit is made, so every control that
+runs except the attempts below, also when a file in the folder changes; no edit is made, so every control that
 would make an edit is disabled, fields included, and the question of 6.5 is not shown.
 Settings stays usable for choosing another folder (3.10). Every 30 seconds,
 counted from entering the mode,
@@ -262,7 +268,7 @@ edit, even when it writes several fields):
    default. If no write remains, stop: nothing is written.
 2. The own log must be **caught up**: the resume test (1.7) on the own log
    passes and `pos` equals the log's length (a missing own log has length
-   0). If it is not caught up, stop: nothing is written, the action has no
+   0; an own log that is in the folder and cannot be read does not pass). If it is not caught up, stop: nothing is written, the action has no
    effect, and the app runs "repair" and "read pass" of 1.8 as soon as
    the current action or read pass has ended. (An
    edit is only ever made by an install that has applied every line of
@@ -295,7 +301,8 @@ Steps 2–6 run without a read pass in between. An install never changes any
 byte already in a log and never writes to another install's log.
 
 1.13 Only one process of an install may run: it holds an exclusive lock on a
-file in app-private storage; a second process exits.
+file in app-private storage; a second process exits without showing
+anything.
 
 1.14 Settings shows the line "A device clock looks wrong" whenever `L`
 (1.11) is more than 600000 ahead of the device clock, and at no other
@@ -429,7 +436,9 @@ exist without a day on any device.
 2.4 **Run**, id `r` + install id. One field `run`: `null`, or an object
 `{"task": string, "start": time}`. Default `null`. "This install's run" is
 the effective `run` of the item `r` + its own install id; "another
-install's run" is the effective `run` of any other run item.
+install's run" is the effective `run` of any other run item. `task` may
+be any string; one that is not the id of a visible task falls under
+6.3.
 
 2.5 **Settings**, id `settings`. Field `budget`: an array of exactly 7
 integers 0–1440, index 0 = Monday. Default `[480,480,480,480,480,480,480]`.
@@ -462,7 +471,8 @@ at: now}`.
 
 3.3 **Edit** title (clean it; empty: do nothing), icon, priority, or length
 (integer minutes; values below 0 become 0, above 1440 become 1440): write
-that field.
+that field. The icon control offers only the icons of 10.6 and the
+priority control only 0–3.
 
 3.4 **Tick** a task: write `done = now`; timer rule. **Un-tick**: write
 `done = null`. Segments stay.
@@ -497,16 +507,16 @@ title (clean it; empty: do nothing). Tick / un-tick: `done = true /
 false`. Delete: `deleted = true`. **Move** a step to a new place in the
 list of 4.3: one edit that writes `pos` = 1, 2, 3, … to the task's visible
 steps, in their new order from first to last (1.12 step 1 drops the
-unchanged ones). Steps
-have no Undo.
+unchanged ones). Moving a step to the place it already has does nothing.
+Steps have no Undo.
 
 3.9 **Change a budget** (integer minutes; values below 0 become 0, above
 1440 become 1440): write the whole `budget` array.
 
 3.10 **Change the folder** to `F` (Settings). In this order:
 
-1. If `F` cannot be listed and written, show "Cannot use this folder" and
-   stop.
+1. If `F` is the folder in use, stop: nothing is done. If `F` cannot be
+   listed and written, show "Cannot use this folder" and stop.
 2. Copy every log of the current folder into `F`, in order of name. If `F`
    already has a file of that name: with identical bytes, skip it; with
    different bytes, copy it instead under the name
@@ -514,12 +524,17 @@ have no Undo.
    `<k>` in decimal digits), `k` = the
    smallest integer ≥ 0 for which no file of that name is in `F`. Flush.
    If writing a copy fails, show "Cannot use this folder" and stop; the
-   current folder stays in use. A log of the current folder that cannot
+   current folder stays in use, and what was written to `F` so far,
+   an incomplete copy included, is left there. A log of the current folder that cannot
    be read is left out; if the current folder cannot be listed, nothing
    is copied. A same-name file in `F` that cannot be read counts as having
    different bytes.
 3. Store `F` as the folder, forget every log's `pos` and `head` (1.7),
-   and restart the app (1.8). The cache is kept.
+   and restart the app: it closes (so 7.4 and 0.7 apply as for any
+   closing) and starts again (1.8). The cache is kept. If forgetting
+   `pos` and `head` fails as a cache transaction, the cache is deleted
+   (1.9) and the app restarts all the same; the read pass of the start
+   is then the rebuild.
 
 The old folder is left as it is. Because the cache is kept and every
 readable log is carried over, nothing shown disappears from this install.
@@ -625,7 +640,8 @@ this order and end the timer at the first that holds:
 3. Some other install's `run` is not null and the stamp of that `run` entry
    in the cache is greater than the stamp of this install's own `run`
    entry: `x` = the `start` in that other `run` (if several, the one with
-   the greatest stamp).
+   the greatest stamp; if two of those have equal stamps, the one whose
+   entry is the greater in the order of 1.5).
 
 An install never ends, edits or displays another install's timer. While
 the app is in "Folder unavailable" mode 6.3 is not evaluated; it is
@@ -640,8 +656,9 @@ union of their `[start, end)` intervals; divide by 60000 and round down.
 the task's `len` each time it is needed: if `len > 0`,
 `max(2 × len, len + 30)`; otherwise 120. The install keeps a **snooze** in
 app-private storage: `null`, or a pair `(start, minutes)`. The snooze
-counts only while `start` equals the current `run.start`; otherwise it is
-treated as `null`. While the timer runs and the app is open, the question
+counts only while `start` equals the current `run.start` (also when that
+is a later timer with the same `start`); otherwise it is treated as
+`null`. While the timer runs and the app is open, the question
 "Did you forget this timer?" is shown when elapsed minutes ≥ the snooze's
 `minutes`, or ≥ `T` when there is no snooze. It offers:
 
@@ -705,9 +722,13 @@ Known limits.
 - A task deleted or emptied of its title on another device ends the timer
   only when this install reads that line, at that moment's "now".
 - In the model, stamps are a logical counter; deletion (6.3 rule 2) and
-  the 6.5 thresholds are left out. The model delivers lines one at a time
-  in every order, so the order of the tests in 6.3 and "the one with the
-  greatest stamp" are one of the orders it covers, not a separate check.
+  the 6.5 thresholds are left out. The model delivers lines one at a time:
+  `done` values in every order, and one install's `run` values in the
+  order they were written, with gaps. So the order of the tests in 6.3
+  and "the one with the greatest stamp" are one of the orders it covers,
+  not a separate check, and an older `run` value read after a newer one
+  (a log read again, 1.7 and 3.10) is not in the model: there the cache
+  keeps the newer value (1.5) and rule 3 is tested on the cache.
 
 ## 7. Undo (`WaypointUndo.tla`)
 
@@ -742,7 +763,7 @@ task is visible: a line at the top of the day (or To-do list) the task
 left, "Moved <title> to <weekday of the new day, or 'To-do'> · Undo"; if
 several are on offer for that day, only the one with the greatest slot
 stamp. `deleted`, only when `before` is `false`: one line at the bottom of
-the screen, "Deleted <title> · Undo", for the delete with the greatest
+the screen, "Deleted <title> · Undo", for the delete on offer with the greatest
 slot stamp. This line is about a task that is not visible; it uses the
 task's effective `title`.
 
@@ -797,7 +818,9 @@ made and the view does not change day.
 Layout and styling are on the design canvas. These rules fix the content.
 
 10.1 **Start.** At first run the app generates the install id (1.2) and
-uses the default folder (1.1); nothing is asked. Every start of the app,
+uses the default folder (1.1); nothing is asked. A start that finds an
+install id and no folder path in app-private storage uses the default
+folder too and stores its path. Every start of the app,
 the first and the one after a folder change included, opens the Day view
 on today.
 
@@ -825,7 +848,7 @@ note whether its text is tapped on the card or in the task view. "Does nothing" 
 action as it is.
 
 Going to another day or another view closes the task view, the panel and
-an opened note, as if the user had closed each. Opening a task view
+an opened note. Opening a task view
 closes the panel, an opened note and any other open task view, so at
 most one task view is open. Opening the panel closes the task
 view and an opened note. Opening a note closes the panel and any other
@@ -834,7 +857,7 @@ unless the note was tapped in that task view. Closing the task view
 closes a note opened in it. Whatever closes the task view, the panel or
 a note in this paragraph closes it as if the user had. Each part of the Day view and the
 To-do view has an input for creating a task (3.2); one created in the
-To-do view gets no `place`. To-do view: 4.1. Task view: opened from a card (10.7). Settings:
+To-do view gets no `place`. To-do view: 4.1. Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
 
 10.3 **Timer control.** The **running card** is the card of the task this
@@ -893,8 +916,9 @@ priority, length), 3.6 (the two controls named there), 3.7 (start time,
 only when the task is on a day), 3.5 (delete), and the task's steps (4.3) with the controls of 3.8. Nothing
 else shows steps. If the task stops being visible while its task view is
 open, the task view closes after that edit or read pass. A tap on a card
-anywhere but on its tick control, its timer control or the text of its
-note opens the task's task view.
+anywhere but on one of its controls (the tick control, the timer control,
+the "Undo" control of 7.5) or on the text of a tappable note (8.4) opens
+the task's task view.
 
 ## 11. What was run
 
@@ -911,6 +935,7 @@ sizes only; it is not a proof for all sizes.
 | WaypointMove | 3 tasks, 2 days (budgets 2 and 3) + To-do, lengths 0–2 | M1b, M1c, M2, M3, M4 | 27,000 | pass |
 | WaypointMove_3days | 2 tasks, 3 days (budgets 1, 1, 2, so two days in a row can be over) + To-do, lengths 0–2 | M2 "lands on the next day" (can fail only with three days), M1b, M1c, M3, M4 | 1,764 | pass |
 | WaypointMove_sourceonly | as WaypointMove, blue looks at the source day only | | | M4 fails |
+| WaypointUndo_2tasks | 2 tasks, 2 fields, 2 values, 2 writes per field | U1–U4, also that Undo and its slot touch no other task | 160,000 | pass |
 | WaypointUndo | 1 task, 2 fields (`place`, `len`), 3 values (for `place`: one day and two places on another day), 3 writes per field, including another write with the same stamp | U1–U4 | 10,440 | pass |
 | WaypointTimer | 2 installs (second clock 2 ahead), 2 tasks, time 0–2, 1 start each, 2 done-changes (tick, un-tick) | T1, T2, T2b, T4, T4b, T5, T6. T3 cannot fail here (one start per install) | 34,394,213 | pass |
 | WaypointTimer_skewB | same, first clock 2 ahead | same | 34,394,213 | pass |
