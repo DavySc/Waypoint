@@ -3,13 +3,18 @@
 It keeps every edit it has applied and recomputes everything from them on
 each question (HARNESS.md layer 3).
 
-In so far: 1.6, 1.11, 1.12 steps 1, 3, 4 and 6, 2.6, 3.1-3.7, 3.9,
-section 5, section 6 and 10.3-10.5 (in timer.py) and 7.1-7.4.  Not in
-yet: the folder and read passes (1.7-1.10), steps, where undo offers are
-shown (7.5), "usually" and the rest of section 10.
+In so far, here and in the mixins (timer.py, edits.py, steps.py,
+lists.py): 1.6, 1.11, 1.12 steps 1, 3, 4 and 6, 2.6, section 3 except
+3.10, section 4, section 5, section 6, section 7, 10.3-10.5.  The folder,
+the cache and read passes (1.7-1.10, 3.10) are in storage.py.  Not in
+yet: fields (0.7), "usually" (section 8), midnight (section 9) and the
+rest of section 10.
 """
 
 from harness.reference import items
+from harness.reference.edits import TaskEdits
+from harness.reference.lists import Lists
+from harness.reference.steps import Steps
 from harness.reference.line import LIMIT, Invalid, equal, parse_line, write_line
 from harness.reference.merge import fold, greatest_lc, next_stamp
 from harness.reference.timer import Timer
@@ -19,7 +24,7 @@ def _day(place):
     return None if place is None else place["day"]
 
 
-class Install(Timer):
+class Install(Timer, TaskEdits, Steps, Lists):
     def __init__(self, install_id, clock, rng, private=None):
         self.id = install_id
         self.clock = clock
