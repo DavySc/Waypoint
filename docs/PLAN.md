@@ -6,7 +6,9 @@ Nothing here is product code. Rule numbers refer to `spec/SPEC.md`,
 layers to `spec/HARNESS.md`, style ids to `docs/STYLE.md`. "Erga" in older
 files is Waypoint's old name.
 
-Status: draft for Davy's review, 2026-12-07. Building starts only when the
+Status: accepted 2026-12-07. Davy asked for autonomous work, so the
+recommendations of section 6 are the decisions; they are written into
+`docs/STYLE.md` as CONV-1 to CONV-12. Building starts only when the
 harness gate of section 5 is green.
 
 ## 1. The idea in one paragraph
@@ -344,7 +346,7 @@ coverage script. Still needed, in order of need:
 | Id | Prerequisite | Needed by | Why |
 |---|---|---|---|
 | H1 | Merge `claude/harness-scaffold` | M1 | Everything below builds on it |
-| H2 | The STYLE gaps decided (section 6), `.clang-format` checked in, a format check in CI | M1 | Builders write in one idiom; formatting is never a review comment |
+| H2 | `.clang-format` (CONV-3) checked in, a format check in CI | M1 | Builders write in one idiom; formatting is never a review comment |
 | H3 | Vendored, pinned SQLite amalgamation and utf8proc in `third_party/`, built without our warning flags; a White_Space table generated from the `PropList.txt` of the Unicode version that utf8proc pins | M1 (utf8proc), M2 (SQLite) | utf8proc 2.12 has no White_Space property (checked in its header: only the bidi class "WS", which is a different set), so 0.5 needs this table |
 | H4 | Vector pipeline: the reference writes `harness/vectors/*.jsonl`; one small C runner per module reads them and compares; every vector names its rule id | M1 | Leaf checks run natively under ASan and UBSan, with no Python in the process (simpler than ctypes under ASan) |
 | H5 | `wo-check <id>`: builds, runs exactly the work order's checks, the scope check, and prints the 40-line digest | M1 | The builder's only loop; the main token saver |
@@ -365,13 +367,14 @@ M1 can start when H1–H10 are done. H10b, H10c and H11–H15 are built while M1
 Harness work orders are built by Sonnet and reviewed by Opus: a weak check
 lets every later builder through, so this is not the place to save.
 
-## 6. Decisions needed from Davy
+## 6. Decisions
 
-STYLE.md's "Gaps" section, and two questions the plan raised. Each has a
-recommendation; the draft header on `claude/harness-scaffold` already
-follows most of them.
+STYLE.md's former "Gaps" section, and two questions the plan raised. All
+were decided on 2026-12-07 as recommended below and are now in
+`docs/STYLE.md` (CONV-n). The draft header on `claude/harness-scaffold`
+already follows them.
 
-| # | Question | Recommendation |
+| # | Question | Decision |
 |---|---|---|
 | D1 | C standard and compilers | C11 (as STACK.md says) with gcc, clang, MSVC and the NDK's clang. `-Wall -Wextra -Wpedantic -Werror` plus `-Wconversion -Wsign-conversion` on the core only |
 | D2 | Naming | Public: `wp_` prefix, lower snake case for functions and types, `WP_UPPER` for constants and macros, no `_t` suffix (POSIX reserves it). Internal: `wp_<module>_<verb>` (`wp_json_parse`). One file pair per module: `core/src/json.c`, `json.h` |
@@ -384,16 +387,14 @@ follows most of them.
 | D9 | Logging | None in the core (it has no I/O of its own, layer 1). Tests observe through `waypoint_test.h`. Shells log as their platform does |
 | D10 | Android | The core is compiled unchanged by the NDK. JNI glue lives in the Android shell, one thin C file, and follows STYLE. See D11 for threads |
 | D11 | Threads in the shells | ARCH-3 says one thread, and the ARCH-4 exception lets folder and cache calls block. Recommendation: on both platforms the core lives on **one dedicated core thread**; the UI thread posts actions to it and draws the last `wp_screen` it sent back. Android forbids disk I/O on the main thread, and on Windows a slow synced folder would freeze the window. The core itself stays single-threaded; the exception is written down in STYLE as ARCH-3 requires |
-| D12 | Storage and sync format (last gap) | Closed: SPEC section 1 now defines it. Remove it from the gaps list |
+| D12 | Storage and sync format (last gap) | Closed: SPEC section 1 defines it |
 | Q1 | Unpaired surrogates (0.3) | The API takes UTF-8, which cannot carry an unpaired surrogate, yet 0.3 says the core drops them. Recommendation: shells pass WTF-8 (UTF-8 that may encode lone surrogates); the core drops them and also drops any invalid byte. Windows text arrives as UTF-16 and is converted with a lossless WTF-8 encoder in the shell. Needs a line in SPEC 0.3 or the header |
 | Q2 | Who writes tests | Recommendation as in section 2: the test author (Sonnet) writes checks before the builder starts, and the scope check keeps builders out of them |
 
 ## 7. Order of the next steps
 
-1. Davy answers D1–D11, Q1 and Q2 (accepting the recommendations is one
-   word).
-2. The harness session merges its scaffold (H1) and builds H2–H10; the
-   decisions go into STYLE.md, replacing the Gaps section.
+1. Done: the decisions of section 6 are in STYLE.md.
+2. The harness session merges its scaffold (H1) and builds H2–H10.
 3. Opus writes the 18 M1 work orders; Sonnet writes their checks and
    proves them against planted bugs.
 4. M1 runs in five waves, with the cost calibration of section 2.
