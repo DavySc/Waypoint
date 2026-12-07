@@ -79,7 +79,8 @@ obviously correct and slow: it keeps the list of all lines read and recomputes
 everything from them on each query.
 
 - A generator produces random sequences of user actions (section 3, 5.6,
-  6, 7.3, 8.5) and read passes, with random titles, days, lengths and
+  6, 7.3, 8.5), of field events (0.7: a change of a field's content,
+  Enter, "Save", each followed by any other action) and read passes, with random titles, days, lengths and
   times.
 - Each sequence runs on the core and on the reference model. After every
   step all visible state must be equal: lists and their order, day lines,
@@ -87,7 +88,7 @@ everything from them on each query.
 - Failing sequences are shrunk to a minimal case and kept as regression
   tests.
 
-Covers what the TLA+ models leave out: ordering (4.1–4.3), text formats
+Covers what the TLA+ models leave out: fields (0.7), ordering (4.1–4.3), text formats
 (0.4), "usually" (section 8), value validation (1.6), action rules
 (section 3), panel ordering (5.5).
 
@@ -125,8 +126,9 @@ cannot make edits; U3 not for an edit that failed in 1.12 step 5 or 6;
 S3, T3, T4 and T4b not for an install whose cache was rebuilt while lines
 it had read could not be read from the folder (a log missing, unreadable,
 shrunk, replaced or left out at a folder change, or a damaged line), nor
-for one that changed the folder leaving its own log out while a line in
-that log was written and not yet applied. At the end of a run, after all lines are
+for one that had written a line and not yet applied it when that line
+could no longer be read from its own log (the line damaged, or the log
+missing, shrunk, replaced or left out at a folder change). At the end of a run, after all lines are
 delivered, it asserts all installs are equal (S4) and at most one timer runs
 (T6); these two only in runs where no fault destroyed a line (no damaged
 line, no replaced or shrunk log, no log left out at a folder change),

@@ -68,7 +68,9 @@ entered in number fields. Titles (3.2, 3.3, 3.8) are entered in text
 fields.
 
 Typing in a field makes no edit. A field is **dirty** from the moment the
-user changes its content until it is committed or discarded. A field that
+user changes its content until it is committed or discarded; input that
+leaves the content as it was (a character a number field drops) does not
+make it dirty. A field that
 edits an existing value (title, step title, length, budget) and is not
 dirty shows that value as it is at every refresh; the inputs that create
 a task or a step and the field of 6.5 are empty whenever they are not
@@ -79,9 +81,18 @@ A field is **committed** when the user presses Enter in it; the field of
 an existing value is committed immediately before any other user action:
 using any other control, changing the content of another field, going to
 another view or day, closing a view. That commit is a user action of its
-own (its own "now", its own edit); the other action then runs on what the
-commit left. A dirty create input or 6.5 field is left alone by other
-user actions.
+own (its own "now", its own edit). The other action is then carried out
+only if the commit did not stop at step 2 or 3 of 1.12 and the control
+it used is still shown and enabled after the commit; otherwise it is not
+carried out at all (a view the user wanted to close stays open). So at
+most one field that edits an existing value is dirty at a time.
+
+A dirty create input or 6.5 field is left alone by other user actions.
+The create-task inputs (one per part of the Day view, one in the To-do
+view) belong to their place on the screen, not to the day shown: each
+keeps its content while another day or view is shown, and Enter creates
+the task on the day shown at that moment. The create-step input belongs
+to the open task view.
 
 Committing a field that is not dirty does nothing. Committing a dirty
 field makes its action (3.2, 3.3, 3.8, 3.9, 6.5) once, with its content.
@@ -89,9 +100,11 @@ After that the field is not dirty, with one exception: when 1.12 stopped
 at step 2 or 3, the field stays dirty with its content.
 
 A dirty field is **discarded** (its content is dropped and it is not
-committed) when the app itself closes its view (10.7), when the question
-of 6.5 stops being shown, when the app enters "Folder unavailable" mode (1.10),
-and when the app closes. The app going to the background changes nothing.
+committed) when what it belongs to stops being shown: the task view closes, by the app (10.7) or, for the
+create-step input, by the user; its step is no longer a visible step of
+that task; the question of 6.5 stops being shown. All dirty fields are
+discarded when the app enters "Folder unavailable" mode (1.10) and when
+the app closes. The app going to the background changes nothing.
 
 ## 1. Storage and sync (`WaypointStore.tla`)
 
@@ -220,7 +233,7 @@ an append or flush to the own log fails (the repair of 1.8, or 1.12 step
 5). In this mode: the banner
 "Folder unavailable" is shown; the cache is shown as it is; no read pass
 runs except the attempts below; no edit is made, so every control that
-would make an edit is disabled and the question of 6.5 is not shown.
+would make an edit is disabled, fields included, and the question of 6.5 is not shown.
 Settings stays usable for choosing another folder (3.10). Every 30 seconds,
 counted from entering the mode,
 the app makes an **attempt**: the startup steps of 1.8 from "create the
@@ -267,13 +280,13 @@ edit, even when it writes several fields):
    exist) in one write call and flush to disk. If
    the append or the flush fails or writes fewer bytes than the line, the
    app treats the action as not done: the cache is not changed, no undo
-   slot is filled, and the app enters "Folder unavailable" (1.10). If the
+   slot is filled or emptied, and the app enters "Folder unavailable" (1.10). If the
    whole line did reach the file, the repair and read pass that end that
    mode apply it like any other line.
 6. Apply the edit to the cache (1.5) and advance the own log's `pos` and
    `head` past the line, in one transaction. If the transaction fails,
    1.9 applies (the rebuild reads the line from the log) and no undo slot
-   is filled.
+   is filled or emptied.
 
 Steps 2–6 run without a read pass in between. An install never changes any
 byte already in a log and never writes to another install's log.
@@ -318,8 +331,10 @@ Known limits.
   change, or a line in it was damaged), the install no longer knows those
   lines once its cache is rebuilt. It never knew a line that it had
   written and not yet applied (the app died between steps 5 and 6 of
-  1.12, or step 5 failed after the whole line reached the file) when the
-  folder was then changed without that log (3.10 step 2). In both cases
+  1.12, or step 5 failed after the whole line reached the file) when that
+  line could then no longer be read from its own log (the line was
+  damaged, or the log was lost, shrunk, replaced or left out at a folder
+  change, 3.10 step 2). In both cases
   it goes on without those lines. It can give a
   new edit a stamp it already used, and start a timer before the end of
   one of its own earlier segments. If the lost lines come back later, or
@@ -866,7 +881,7 @@ sizes only; it is not a proof for all sizes.
 | WaypointTimer_ticks | 2 installs (second clock 2 ahead), 1 task, time 0–1, 1 start each, 3 done-changes | T1, T2, T2b with several ticks (the winning one decides), T4, T4b, T5, T6 | 1,305,239 | pass |
 | WaypointTimer_jumpsS | 1 install, clock may jump, 2 tasks, time 0–2, 3 starts or switches, no done-changes | T2, T3 with switching and `max(now, E)`, T5 | 3,743,211 | pass |
 | WaypointTimer_jumpsR | 2 installs, clocks may jump, 1 task, time 0, 2 starts; state constraint `BoundR`: the second install publishes one run value, the first at most three | T2, T3 with `max(now, E)` after a timer ended by rule 3 of 6.3 (`E` must count segments written by 6.3 too), T5, T6 | 34,209 | pass |
-| WaypointTimer_jumpsD | 2 installs, clocks may jump, 2 tasks, time 0, 2 starts, 1 done-change; state constraint `BoundD`: the second install publishes no run value (it only ticks), the first at most three | T1, T2, T3 with `max(now, E)` after a timer ended by rule 1 of 6.3, T5, T6 | 613,341 | pass |
+| WaypointTimer_jumpsD | 2 installs, clocks may jump, 2 tasks, time 0, 2 starts, 1 done-change; state constraint `BoundD`: the second install publishes no run value (it only ticks), the first at most three | T1, T2, T3 with `max(now, E)` after a timer ended by rule 1 of 6.3, T5. T6 cannot fail here | 613,341 | pass |
 | WaypointTimer_twotasks | 1 install, 2 tasks, time 0–2, 2 starts or switches, 2 done-changes | T1 (local tick only), T2, T2b, T3, T4, T4b, T5; ticking or un-ticking the other task leaves the timer alone | 29,915 | pass |
 | WaypointTimer_switch2 | 2 installs (second clock 2 ahead), 2 tasks, time 0–1, 2 starts or switches each, no done-changes | T2, T2b, T3 with switching, T4, T4b, T5, T6 | 9,992,302 | pass |
 | WaypointTimer_jumpsU | 1 install, clock may jump, 1 task, time 0–2, 3 starts, 3 done-changes | T1 (local tick only), T2, T3 with tick, un-tick, start again and `max(now, E)`, T5 | 72,959,370 | pass |
