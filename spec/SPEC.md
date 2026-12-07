@@ -84,7 +84,9 @@ another view or day, closing a view. That commit is a user action of its
 own (its own "now", its own edit). The other action is then carried out
 only if the commit did not stop at step 2 or 3 of 1.12 and the control
 it used is still shown and enabled after the commit; otherwise it is not
-carried out at all (a view the user wanted to close stays open). So at
+carried out at all (a view the user wanted to close stays open). An
+"Undo" control (7.5) counts as still shown only if it offers the same
+change as before the commit (the same slot `stamp`). So at
 most one field that edits an existing value is dirty at a time.
 
 A dirty create input or 6.5 field is left alone by other user actions.
@@ -339,9 +341,11 @@ Known limits.
   new edit a stamp it already used, and start a timer before the end of
   one of its own earlier segments. If the lost lines come back later, or
   other installs still hold them, an older edit of its own can replace a
-  newer one and two of its segments can overlap: S3, T3, T4 and T4b do
-  not hold for it. Measured minutes are not inflated, since 6.4 takes the
-  union.
+  newer one, two of its segments can overlap, and a `run` write it lost
+  can outrank its later ones on other installs, so that two timers keep
+  running. From then on S3 and the timer guarantees T1–T7 are not claimed
+  for that install, nor T6 for the installs that read its lines.
+  Measured minutes are not inflated, since 6.4 takes the union.
 - Lines from a log that later disappears from the folder, or is replaced
   by a different one, stay in this install's cache until the cache is
   rebuilt; another install that never read them does not have them.
@@ -653,6 +657,10 @@ dismissed.
 
 **[assumed]** for T2b, T4, T4b, T7: a device's clock does not jump.
 
+None of T1–T7 is claimed for an install after the known limit on lost own
+lines in section 1, nor T6 for the installs that read its lines; the rows
+that name that limit only repeat this.
+
 Known limits.
 
 - If a clock jumps forward while a timer runs, the segment is too long; 6.5
@@ -910,7 +918,9 @@ and `BoundD` were added to the model for them and are used by no other
 config. After the other timer configs were run, one line of
 the model's `Switch` action was changed (the start of the new run when
 the old one wrote no segment); it can differ only when a clock has gone
-back and two tasks exist, which among the configs is `_jumpsS` alone.
+back and two tasks exist, which among the configs run before the change
+is `_jumpsS` alone; `_jumpsS` was run again, and `_jumpsD` was first run,
+on the changed model.
 
 Not in `WaypointUndo`: creating a task (7.1), `before` being the
 effective value (7.1), an Undo whose write is dropped (7.3), the field

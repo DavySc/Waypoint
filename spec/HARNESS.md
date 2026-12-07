@@ -80,8 +80,12 @@ everything from them on each query.
 
 - A generator produces random sequences of user actions (section 3, 5.6,
   6, 7.3, 8.5), of field events (0.7: a change of a field's content,
-  Enter, "Save", each followed by any other action) and read passes, with random titles, days, lengths and
-  times.
+  Enter, "Save", each followed by any other action), of navigation (10.2,
+  10.7: another day or view, opening and closing a task view, the panel
+  and a note) and read passes, with random titles, days, lengths and
+  times. The fake folder is also made to fail an edit at 1.12 step 2, 3
+  or 5, so that what 0.7 says about a stopped commit, the action after
+  it, and fields in "Folder unavailable" mode is compared too.
 - Each sequence runs on the core and on the reference model. After every
   step all visible state must be equal: lists and their order, day lines,
   offers and button colours, notes, timer state, undo offers, every string.
@@ -123,12 +127,13 @@ without jumps; T7 only in runs with equal clocks); U1, U2, U3, U4. Each
 is asserted only where `SPEC.md` claims it: S3 and the timer guarantees
 not between installs sharing an id; T1 and T6 not for an install that
 cannot make edits; U3 not for an edit that failed in 1.12 step 5 or 6;
-S3, T3, T4 and T4b not for an install whose cache was rebuilt while lines
+S3 and T1–T7 not for an install whose cache was rebuilt while lines
 it had read could not be read from the folder (a log missing, unreadable,
 shrunk, replaced or left out at a folder change, or a damaged line), nor
 for one that had written a line and not yet applied it when that line
 could no longer be read from its own log (the line damaged, or the log
-missing, shrunk, replaced or left out at a folder change). At the end of a run, after all lines are
+missing, shrunk, replaced or left out at a folder change); and T6 not in
+a run in which either happened to any install. At the end of a run, after all lines are
 delivered, it asserts all installs are equal (S4) and at most one timer runs
 (T6); these two only in runs where no fault destroyed a line (no damaged
 line, no replaced or shrunk log, no log left out at a folder change),
