@@ -303,7 +303,7 @@ time.
 | | Guarantee | |
 |---|---|---|
 | S1 | The cache equals what applying the lines read since it was last empty gives, whatever the reading order, whatever lines were damaged, even when two devices share an install id. The cache can be deleted at any time; installs that have read the same lines show the same thing | checked |
-| S2 | `(L, C)` is at least the `(l, c)` of every line the install has read | checked |
+| S2 | `(L, C)` is at least the `(l, c)` of every line the install has read since its cache was last empty | checked |
 | S3 | An edit, once applied by the install that made it, is what that install shows: also when another device's clock is ahead, and when the app died between writing the line and applying it. Not between two devices that share an install id, and not after the known limit on lost own lines | checked; fails without 1.12 step 2 or with a read pass inside 1.12; fails with the bare clock as stamp |
 | S4 | When edits stop and every install eventually reads every line, all installs end up identical and stay so | checked |
 | S5 | An edit is applied completely or not at all | holds by 1.4–1.5: one line, one transaction |
@@ -331,7 +331,8 @@ Known limits.
 - If lines this install made can no longer be read from any log in the
   folder (its own log was lost, shrunk, replaced or left out at a folder
   change, or a line in it was damaged), the install no longer knows those
-  lines once its cache is rebuilt. It never knew a line that it had
+  lines once its cache is rebuilt or put back to an older state (app
+  data restored from a backup). It never knew a line that it had
   written and not yet applied (the app died between steps 5 and 6 of
   1.12, or step 5 failed after the whole line reached the file) when that
   line could then no longer be read from its own log (the line was
@@ -344,8 +345,10 @@ Known limits.
   newer one, two of its segments can overlap, and a `run` write it lost
   can outrank its later ones on other installs, so that two timers keep
   running. From then on S3 and the timer guarantees T1–T7 are not claimed
-  for that install, nor T6 for the installs that read its lines.
-  Measured minutes are not inflated, since 6.4 takes the union.
+  for that install, nor T6 for the installs that read its lines, nor T7
+  for a task that install has timed. Time in which two segments overlap
+  is counted once (6.4), but a timer whose stop was lost runs on and can
+  record time in which no timer ran.
 - Lines from a log that later disappears from the folder, or is replaced
   by a different one, stay in this install's cache until the cache is
   rebuilt; another install that never read them does not have them.
@@ -658,7 +661,8 @@ dismissed.
 **[assumed]** for T2b, T4, T4b, T7: a device's clock does not jump.
 
 None of T1–T7 is claimed for an install after the known limit on lost own
-lines in section 1, nor T6 for the installs that read its lines; the rows
+lines in section 1, nor T6 for the installs that read its lines, nor T7
+for a task that install has timed; the rows
 that name that limit only repeat this.
 
 Known limits.
@@ -797,7 +801,9 @@ shown, in order, under the headings "Anytime", "Morning", "Afternoon",
 "Evening", also when a part has no task. Settings shows the folder as its
 absolute path with a "Change" control. There are controls to go to the
 Day view, the To-do view and Settings, and to close the task view, the
-panel (5.3) and an opened note (8.5). Each part of the Day view and the
+panel (5.3) and an opened note (8.5). Going to another day or another
+view closes the task view, the panel and an opened note, as if the user
+had closed each. Each part of the Day view and the
 To-do view has an input for creating a task (3.2); one created in the
 To-do view gets no `place`. To-do view: 4.1. Task view: opened from a card (10.7). Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
@@ -881,7 +887,7 @@ sizes only; it is not a proof for all sizes.
 | WaypointTimer_restart | 2 installs (second clock 2 ahead), 1 task, time 0–2, 2 starts each, 1 done-change (tick only) | T1, T2, T2b, T3, T4, T4b, T5, T6 | 42,633,453 | pass |
 | WaypointTimer_untick | 1 install, 1 task, time 0–3, 3 starts, 3 done-changes | T1 (local tick only), T2, T2b, T3 with tick, un-tick, start again, T4, T4b, T5 | 51,059 | pass |
 | WaypointTimer_untick2 | 2 installs (second clock 2 ahead), 1 task, time 0–1, 2 starts each, 2 done-changes | T1, T2, T2b, T3 with tick, un-tick, start again, T4, T4b, T5, T6 | 63,826,019 | pass |
-| WaypointTimer_3dev | 3 installs (clocks 0, 1, 2 ahead), 1 task, time 0–1, 1 start each, no done-changes | T2, T2b, T4, T5, T6. T1 and T3 cannot fail here | 9,101,133 | pass |
+| WaypointTimer_3dev | 3 installs (clocks 0, 1, 2 ahead), 1 task, time 0–1, 1 start each, no done-changes | T2, T2b, T4, T4b, T5, T6. T1 and T3 cannot fail here | 9,101,133 | pass |
 | WaypointTimer_jumps1 | 1 install, clock may jump, 1 task, time 0–3, 3 starts, 1 done-change | T1 (local tick only), T2, T3 including `max(now, E)`, T5 | 4,627,506 | pass |
 | WaypointTimer_jumps2 | 2 installs, clocks may jump, 1 task, time 0–2, 1 start each, no done-changes | T2, T5, T6. T1 and T3 cannot fail here | 6,056,514 | pass |
 | WaypointTimer_jumps3 | 2 installs, clocks may jump, 1 task, time 0–1, 1 start each, 1 done-change | T1, T2, T5, T6 | 24,779,547 | pass |

@@ -83,8 +83,10 @@ everything from them on each query.
   Enter, "Save", each followed by any other action), of navigation (10.2,
   10.7: another day or view, opening and closing a task view, the panel
   and a note) and read passes, with random titles, days, lengths and
-  times. The fake folder is also made to fail an edit at 1.12 step 2, 3
-  or 5, so that what 0.7 says about a stopped commit, the action after
+  times. An edit is also made to stop at 1.12 step 2 (the own log is
+  changed behind the app), at step 3 (a line with `c` = 2^53 − 1 and an
+  `l` ahead of the clock is planted) or to fail at step 5 (the fake
+  folder fails the append), so that what 0.7 says about a stopped commit, the action after
   it, and fields in "Folder unavailable" mode is compared too.
 - Each sequence runs on the core and on the reference model. After every
   step all visible state must be equal: lists and their order, day lines,
@@ -133,7 +135,9 @@ shrunk, replaced or left out at a folder change, or a damaged line), nor
 for one that had written a line and not yet applied it when that line
 could no longer be read from its own log (the line damaged, or the log
 missing, shrunk, replaced or left out at a folder change); and T6 not in
-a run in which either happened to any install. At the end of a run, after all lines are
+a run in which either happened to any install, nor T7 for a task such an
+install has timed. The simulator does not put a cache back to an older
+state. At the end of a run, after all lines are
 delivered, it asserts all installs are equal (S4) and at most one timer runs
 (T6); these two only in runs where no fault destroyed a line (no damaged
 line, no replaced or shrunk log, no log left out at a folder change),

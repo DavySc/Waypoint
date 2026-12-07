@@ -102,6 +102,8 @@ UndoFresh == \A t \in Tasks, f \in Fields :
 UndoRestores == [][\A t \in Tasks, f \in Fields :
                      Undo(t, f) =>
                         /\ val' = [val EXCEPT ![t][f] = last[t][f].before]
+                        /\ ver' = [ver EXCEPT ![t][f] = @ + 1]
+                        /\ slot' = [slot EXCEPT ![t][f] = None]
                         /\ ~Offered(t, f)']_vars
 
 \* U3  Right after the user changes len, or moves a task to another day,
