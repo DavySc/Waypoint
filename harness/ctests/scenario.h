@@ -221,8 +221,10 @@ static inline void scn_each_log(void *arg, const char *name, uint64_t pos, uint3
 static inline void scn_compare(scn_bytes_list *want, scn_bytes_list *got, const vec_file *at,
                                const char *what, const char *scenario)
 {
-    qsort(want->rows, want->count, sizeof *want->rows, scn_cmp);
-    qsort(got->rows, got->count, sizeof *got->rows, scn_cmp);
+    if (want->count > 1)
+        qsort(want->rows, want->count, sizeof *want->rows, scn_cmp);
+    if (got->count > 1)
+        qsort(got->rows, got->count, sizeof *got->rows, scn_cmp);
     size_t i = 0, k = 0;
     bool same = want->count == got->count;
     const char *first_want = NULL, *first_got = NULL;
