@@ -27,8 +27,8 @@ int wp_stamp_cmp(const wp_stamp *a, const wp_stamp *b)
 
 /* SPEC 1.5 and 0.5: then the value bytes, as unsigned bytes; a prefix is
    the smaller.  memcmp is called only with a non-zero length (MEM-6). */
-int wp_entry_cmp(const wp_stamp *a, const uint8_t *va, size_t va_len, const wp_stamp *b,
-                 const uint8_t *vb, size_t vb_len)
+int wp_stamp_entry_cmp(const wp_stamp *a, const uint8_t *va, size_t va_len, const wp_stamp *b,
+                       const uint8_t *vb, size_t vb_len)
 {
     int r = wp_stamp_cmp(a, b);
     size_t common;
