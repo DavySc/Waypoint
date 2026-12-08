@@ -425,12 +425,8 @@ class App(Install):
         CANNOT_USE."""
         if self.exit is not None:
             return None
-        # SPEC? Step 1 "if `F` is the folder in use": taken as the same
-        # path, character for character (the path Settings shows, 10.2).
-        # The other reading is the same folder on disk under another
-        # spelling of its path, which the rule book gives no means to test.
-        if path == self.folder_path:                                    # step 1
-            return None
+        if path == self.folder_path:    # step 1: the same path, as text
+            return None                 # the folder in use: nothing is done
         now = self.now()
         try:
             target = self.disk.folder(path)

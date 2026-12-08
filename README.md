@@ -48,6 +48,12 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
   Set `TLA_JAR` to run them; without it they are skipped (in CI they fail).
   The two largest replays take minutes and run only in CI or with
   `WAYPOINT_SLOW=1`.
+- `harness/sim/` is the seeded simulator (HARNESS.md layer 4): two or three
+  installs on the fakes, random steps and faults from one seed, the
+  guarantees asserted after every step.  It drives an adapter
+  (`harness/sim/adapter.py`); today the one for the reference.
+  `python -m harness.sim --kind equal --seed 3` makes one run again;
+  `--shrink` makes a failing one smaller.
 - `core/include/waypoint.h` is the draft of the core's API.
 
 ## Build
