@@ -544,8 +544,11 @@ D1 to D12 of `docs/PLAN.md`) and are not from the lessons. Ids `CONV-n`.
 - **CONV-11. Text into the core.** Shells pass text as WTF-8 (UTF-8 that may
   also encode lone surrogates), so SPEC 0.3's "an unpaired surrogate is
   dropped" happens in the core, the same on both platforms. The Windows
-  shell converts UTF-16 with a lossless WTF-8 encoder. The core drops lone
-  surrogates and any byte that is not part of a valid sequence.
+  shell converts UTF-16 with a lossless WTF-8 encoder; Android's JNI gives
+  a character past U+FFFF as two 3-byte surrogates. The core joins a high
+  surrogate directly followed by a low one into that character, drops
+  every other surrogate, and drops any byte that is not part of a valid
+  sequence.
 - **CONV-12. The core thread (ARCH-3 exception for the shells).** In each
   app the core runs on one dedicated thread; the UI thread posts user
   actions to it and draws the last `wp_screen` it sent back. Reason: the
