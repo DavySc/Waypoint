@@ -409,3 +409,26 @@ The Opus milestone review of M1 (2026-12-08) found these; the quick ones were fi
 2. Naming and shape: out-parameters come first in fmt, day, json_write, line_build and last in input, title, key, json, line; several names break `wp_<module>_<verb>` (wp_key, wp_is_hex16, wp_entry_cmp, wp_part_of, wp_value_*, wp_api_*). Settle one rule before M2 adds callers.
 3. wp_stamp, wp_edit and wp_write live in line.h though stamp.h uses them; ids and days use char, values and line use uint8_t.
 4. buf.c's WP_ALIGN is the union's size, not max_align_t's alignment (fine on all targets, wrong on i386).
+
+## Leaves of M4–M6 (pulled forward during M2)
+
+Built by their own thread while M2 runs (Davy, 2026-12-08: parallel
+threads on isolated features). Pure functions, no store, new files only:
+
+| Work order | Module | Rules | Builder |
+|---|---|---|---|
+| WO-4.01 | `fit.c`: day line, offer lines and button, offer order | 5.2, 5.4, 5.5 | Haiku |
+| WO-5.01 | `measured.c`: union of intervals, measured minutes | 6.4 | Haiku |
+| WO-5.02 | `timertext.c`: elapsed minutes, running card text, large timer display, "took N" | 6.5 (elapsed), 10.4, 10.5 | Haiku |
+| WO-6.01 | `usually.c`: U from three samples, which note and its text | 8.3, 8.4 | Haiku |
+
+The M4, M5 and M6 planners number their work orders after these and
+call them instead of writing the formulas again (ARCH-1). Their callers
+compute the inputs: free (5.1), which tasks are offered (5.3), a task's
+segments, the samples (8.2).
+
+Decided with them: `wp_fmt_minutes` takes `int64_t` (0.4 has no upper
+limit; a day's free time, an elapsed timer and measured minutes can
+pass 2^31 in theory, and the old `int` clamped them silently, MEM-2).
+Free values and minutes counts are `int64_t` in these modules for the
+same reason; lengths stay `int` (0–1440, section 2).
