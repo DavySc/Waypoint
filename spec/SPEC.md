@@ -39,7 +39,7 @@ over. Weekday names are English: Monday … Sunday.
 kind) followed by 16 lowercase hex digits from 8 random bytes. Strings
 compare by their UTF-8 bytes. Wherever an order ends with "then id", ids
 are in ascending order, whatever the direction of the keys before it.
-Text that enters the app, by whatever means (0.7), is first turned into a sequence
+Text that enters a field, by whatever means (0.7), is first turned into a sequence
 of Unicode scalar values; an unpaired surrogate is dropped. Then every
 code point below U+0020 and every code point from U+007F to U+009F (line
 breaks and tabs included) is replaced by U+0020.
@@ -75,18 +75,22 @@ shows it in plain decimal digits ("480"; a length of 0 shows "0"). Lengths (3.3)
 entered in number fields. Titles (3.2, 3.3, 3.8) are entered in text
 fields.
 
-**Input** in a field is anything the user does in it that changes the
-text an ordinary text field would then hold, by whatever means: typing,
-pasting, deleting, cutting, the field's own undo or redo, text dropped
-on it, text the keyboard puts in. In a number field this includes input
-whose characters are all dropped, so that the content stays as it was.
-Nothing else is input: putting the caret in a field, moving the caret,
-selecting, copying, a key that enters no character (other than Enter, which is a user
-action: the commit below), deleting where there
-is nothing to delete, and pasting that gives the same text are not input
-and are not user actions. Input acts on the text the field showed when the user made it, also
-when it had to wait (0.1); texts are compared after 0.3. Which of these
-means a field offers is left to each interface.
+**Input** in a field is anything the user does in it that changes its
+text, by whatever means: typing, pasting, deleting, cutting, the field's
+own undo or redo, text dropped on it, text the keyboard puts in. Which
+of these means a field offers, and how they behave, is left to each
+interface. The test: take the whole text an ordinary text field would
+hold after what the user did, cleaned as a whole by 0.3; it is input when that text differs from the content the
+field had before, earlier input that is still waiting (0.1) included.
+The field's content after input is that text, in a number field
+filtered as above. So in a number field input whose characters are all
+dropped is input, though the content stays as it was. Nothing else is
+input: putting the caret in a field, moving the caret, selecting,
+copying, a key that changes no text (other than Enter, which is a user
+action: the commit below), deleting where there is nothing to delete,
+and pasting that gives the same text are not input and are not user
+actions. Input that had to wait (0.1) is input by this test as made when
+the user made it, and gives the content of that moment.
 
 Input in a field makes no edit. A field is **dirty** from the moment
 input changes its content until it is committed or discarded; input that
@@ -492,7 +496,7 @@ is on this task, the edit also ends the timer as in 6.2.
 3.1 **Clean a title**: remove white space at both ends; if longer than 200
 characters keep the first 200 and remove white space at the end again.
 
-3.2 **Create a task** with typed text: clean it; if empty do nothing.
+3.2 **Create a task** with the content of a create-task input: clean it; if empty do nothing.
 Otherwise generate an id and write `created = now`, `title`; and, if it was
 created inside a part of a day view, `place = {day, part, start: null,
 at: now}`.
@@ -803,7 +807,7 @@ task's effective `title`.
 | U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write. Not after an edit to that field failed in step 5 or 6 of 1.12 and its line, once in the log, could later not be read (the known limit on lost own lines in section 1) | checked, including another write with the same stamp |
 | U2 | An Undo whose edit was written and applied (steps 5 and 6 of 1.12 succeeded), or whose write step 1 dropped, restores exactly the value before that change, touches no other field, and is then no longer on offer | checked, except an Undo whose write step 1 dropped, which the model cannot reach; the model also checks that every Undo on offer in it can be taken, up to the model's write limit, and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.1, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
 | U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit was written and applied (steps 5 and 6 of 1.12 succeeded), Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
-| U4 | After the app closes or the date changes, no Undo is on offer | checked; the model also checks that closing empties something whenever a slot is filled (`ExpireLive`), a check on the model |
+| U4 | After the app closes or the date changes, no Undo is on offer | checked; the model also checks that closing or a date change empties something whenever a slot is filled (`ExpireLive`), a check on the model |
 
 ## 8. "Usually"
 
