@@ -1222,6 +1222,14 @@ def gen_entries(rows):
     rows.append(entries_row(lines, [0, 2, 1]))
 
 
+# ---- storage (H11): the scenarios of harness/ctests/scenario.h ----------------
+
+@generator("storage")
+def gen_storage(rows):
+    from harness.vectors import storage_scenarios
+    storage_scenarios.generate(rows)
+
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)
