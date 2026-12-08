@@ -121,7 +121,8 @@ class Install:
     def delete_step(self, step):
         raise NotImplementedError
 
-    def move_step(self, step, index):
+    def move_step(self, step, before):
+        """Dropped before the step `before`, or at the end for None."""
         raise NotImplementedError
 
     def move(self, task, day):                              # 5.6
@@ -171,8 +172,8 @@ class Install:
         raise NotImplementedError
 
     def question_shown(self):
-        """6.5: "Did you forget this timer?" would show.  (That it does
-        not show in "Folder unavailable" mode is left to the caller.)"""
+        """6.5: "Did you forget this timer?" shows (not in "Folder
+        unavailable" mode, 1.10)."""
         raise NotImplementedError
 
     def undo_offered(self, task, field):                    # 7.2

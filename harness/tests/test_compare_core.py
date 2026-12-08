@@ -76,8 +76,10 @@ SAMPLE_ARGS = {
     "untick": (TASK,), "delete_task": (TASK,), "put_on_todo": (TASK,),
     "put_on_day": (TASK, "2026-12-08", 1), "set_start": (TASK, 570),
     "clear_start": (TASK,), "tick_step": (STEP,), "untick_step": (STEP,),
-    "delete_step": (STEP,), "move_step": (STEP, 0), "change_folder": ("/shared/a",),
-    "move_to_next_day": (TASK,), "start_timer": (TASK,), "undo": (TASK, "len")}
+    "delete_step": (STEP,), "move_step": (STEP, None), "change_folder": ("/shared/a",),
+    "move_to_next_day": (TASK,), "start_timer": (TASK,), "stop_timer": (TASK,),
+    "undo": (TASK, "len", [5, 0, "0123456789abcdef"]), "use_usual": (TASK,),
+    "keep_length": (TASK,)}
 
 
 def test_every_event_has_a_function_in_the_header():
@@ -86,7 +88,7 @@ def test_every_event_has_a_function_in_the_header():
     # 30-second tick.
     text = header()
     listed = views.__doc__.split("named after the draft core API")[1] \
-        .split("A press of a control")[0]
+        .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
     assert len(controls) == 33 and controls == set(ca.PRESSES)
     assert views.EDITING <= controls

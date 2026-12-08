@@ -23,7 +23,8 @@ from harness.reference.storage import App
 from harness.reference.views import day_before
 from harness.tests.lists_kit import (
     MONDAY, SUNDAY, TUESDAY, WEDNESDAY, count, install, last, later, raw, step, task, tid)
-from harness.tests.screen_kit import DAY, M, sample
+from harness.tests.screen_kit import DAY, M, sample, undo_line
+from harness.reference.fields import TITLE as TITLE_FIELD
 from harness.tests.storage_kit import ID
 
 HOUR = 3_600_000
@@ -419,7 +420,7 @@ def test_the_task_view_closes_when_its_task_is_not_visible(new=Install):
     # Deleted here: after that edit.
     later(a, a.press, "delete_task", t1)
     assert last(a) == [(t1, "deleted", True)] and on_top(a) == (None, False, None)
-    assert a.screen()["deleted"] == {"task": t1, "text": "Deleted Renamed · Undo"}
+    assert a.screen()["deleted"] == undo_line(a, t1, "Deleted Renamed · Undo")
     # It does not open again when the task is back.
     later(a, a.press, "undo", t1, "deleted")
     assert a.visible(t1) and on_top(a) == (None, False, None)
@@ -514,6 +515,119 @@ def test_the_stop_control_is_on_the_running_card(new=Install):
     assert a.own_run() is None and a.screen()["task"]["card"]["timer"] == "start"
 
 
+def test_actions_that_had_to_wait(new=Install):
+    # covers: 0.1, 0.7, 7.5, 3.8, 10.3, 8.5
+    a = install(new)
+    t = task(a, 1, "One", MONDAY, 1)
+    u = task(a, 2, "Two", MONDAY, 1)
+    # Chosen on the screen as it is, used when its turn comes; nothing
+    # changed in between: it is carried out.
+    tick = a.chosen("tick", t)
+    a.read_pass() if isinstance(a, App) else a.refresh()
+    later(a, a.press, *tick)
+    assert last(a) == [(t, "done", a.now())]
+    # A tick control that has become an un-tick control does not stand
+    # for the same action: not carried out.
+    tick = a.chosen("tick", u)
+    raw(a, u, "done", a.now() - 5)
+    done, before = a.value(u, "done"), count(a)
+    later(a, a.press, *tick)
+    assert a.value(u, "done") == done and count(a) == before
+    untick = a.chosen("untick", u)
+    raw(a, u, "done", None)
+    later(a, a.press, *untick)
+    assert a.value(u, "done") is None and count(a) == before
+    # A card that is gone: not carried out.
+    untick = a.chosen("untick", t)
+    raw(a, t, "deleted", True)
+    later(a, a.press, *untick)
+    assert count(a) == before
+    raw(a, t, "deleted", False)
+
+    # "Undo" only with the same slot stamp.
+    later(a, a.set_length, u, 30)
+    undo = a.chosen("undo", u, "len")
+    assert undo == ("undo", u, "len", a.entry(u, "len"))
+    later(a, a.set_length, u, 45)               # the offer is another one now
+    assert a.len_undo_line(u) == "Changed from 30 min · Undo"
+    later(a, a.press, *undo)
+    assert a.value(u, "len") == 45 and last(a) == [(u, "len", 45)]
+    undo = a.chosen("undo", u, "len")
+    later(a, a.press, *undo)
+    assert a.value(u, "len") == 30 and a.len_undo_line(u) is None
+    # A second tap on the same Undo had to wait for the first.
+    later(a, a.set_length, u, 50)
+    undo = a.chosen("undo", u, "len")
+    later(a, a.press, *undo)
+    before = count(a)
+    later(a, a.press, *undo)
+    assert count(a) == before and a.value(u, "len") == 30
+
+    # A step move: only while the step and the step it was dropped
+    # before are visible steps of the task.
+    later(a, a.press, "open_task", u)
+    s1, s2, s3 = step(a, 11, u, "a"), step(a, 12, u, "b"), step(a, 13, u, "c")
+    move = a.chosen("move_step", s1, s3)
+    later(a, a.delete_step, s3)
+    before = count(a)
+    later(a, a.press, *move)
+    assert a.steps(u) == [s1, s2] and count(a) == before
+    move = a.chosen("move_step", s1, None)
+    later(a, a.delete_step, s1)
+    later(a, a.press, *move)
+    assert a.steps(u) == [s2] and count(a) == before + 1
+    s4 = step(a, 14, u, "d")
+    move = a.chosen("move_step", s4, s2)
+    later(a, a.press, *move)
+    assert a.steps(u) == [s4, s2]
+    move = a.chosen("move_step", s4, None)
+    s5 = step(a, 15, u, "e")                    # another step came: still carried out
+    later(a, a.press, *move)
+    assert a.steps(u) == [s2, s5, s4]
+
+    # Stop: the Stop control of that task's card.
+    later(a, a.press, "untick", t)
+    later(a, a.press, "start_timer", u)
+    stop = a.chosen("stop_timer")
+    assert stop == ("stop_timer", u)
+    later(a, a.press, "start_timer", t)         # the timer is on another task now
+    later(a, a.press, *stop)
+    assert (a.own_run() or {}).get("task") == t
+    later(a, a.press, "stop_timer", t)
+    assert a.own_run() is None
+
+    # The commit of 0.7 comes first, also before an action that is then
+    # not carried out; the test is made after it.
+    later(a, a.press, "open_task", t)
+    tick = a.chosen("tick", t)
+    a.field_changed(TITLE_FIELD, "Renamed")
+    a.clock.advance(1)
+    raw(a, t, "done", a.now() - 3)
+    done, before = a.value(t, "done"), count(a)
+    later(a, a.press, *tick)
+    assert count(a) == before + 1 and last(a) == [(t, "title", "Renamed")]
+    assert a.value(t, "done") == done
+
+
+def test_note_taps_that_had_to_wait(new=Install):
+    # covers: 0.1, 8.5
+    a, t1, t2, x = over(new)
+    later(a, a.set_length, t2, 60)
+    later(a, a.press, "open_note", x)
+    use = a.chosen("use_usual")
+    assert use == ("use_usual", x)
+    # Its note closes and the note of another task opens: "Use N" is of
+    # another note, not carried out.
+    later(a, a.set_title, t2, "report")
+    later(a, a.press, "open_note", t2)
+    assert a.screen()["note"]["task"] == t2
+    before = count(a)
+    later(a, a.press, *use)
+    assert count(a) == before and a.value(x, "len") == 10 and a.value(t2, "len") == 60
+    later(a, a.press, "use_usual", t2)
+    assert a.value(t2, "len") == 30
+
+
 def test_controls_of_the_task_view(new=Install):
     # covers: 10.7, 3.3, 3.5, 3.7, 3.8
     a = install(new)
@@ -530,7 +644,7 @@ def test_controls_of_the_task_view(new=Install):
         later(a, a.press, "clear_start", of)
         later(a, a.press, "tick_step", steps[0])
         later(a, a.press, "untick_step", steps[0])
-        later(a, a.press, "move_step", steps[2], 0)
+        later(a, a.press, "move_step", steps[2], steps[0])
         later(a, a.press, "delete_step", steps[1])
         later(a, a.press, "delete_task", of)
 
@@ -558,7 +672,7 @@ def test_controls_of_the_task_view(new=Install):
     assert last(a) == [(s1, "done", True)]
     later(a, a.press, "untick_step", s1)
     assert last(a) == [(s1, "done", False)]
-    later(a, a.press, "move_step", s3, 0)
+    later(a, a.press, "move_step", s3, s1)
     assert a.steps(t) == [s3, s1, s2]
     later(a, a.press, "delete_step", s1)
     assert [x["step"] for x in a.screen()["task"]["steps"]] == [s3, s2]
@@ -594,8 +708,8 @@ def test_undo_controls(new=Install):
     later(a, a.delete, gone)
     shown = a.screen()
     assert shown["day"]["parts"][1]["cards"][0]["len_undo"] == "Changed from no length · Undo"
-    assert shown["day"]["moved"] == {"task": t2, "text": "Moved Two to Tuesday · Undo"}
-    assert shown["deleted"] == {"task": gone, "text": "Deleted Gone · Undo"}
+    assert shown["day"]["moved"] == undo_line(a, t2, "Moved Two to Tuesday · Undo")
+    assert shown["deleted"] == undo_line(a, gone, "Deleted Gone · Undo")
     # The `place` line is at the top of the day the task left, and of no
     # other; the `len` line is on the card; the `deleted` line is at the
     # bottom of every view.
@@ -604,7 +718,7 @@ def test_undo_controls(new=Install):
         later(a, a.press, *go)
         shown = a.screen()
         assert (shown["day"] or shown["todo"] or {"moved": None})["moved"] is None
-        assert shown["deleted"] == {"task": gone, "text": "Deleted Gone · Undo"}
+        assert shown["deleted"] == undo_line(a, gone, "Deleted Gone · Undo")
         later(a, a.press, "undo", t1, "len")
         later(a, a.press, "undo", t2, "place")
         assert count(a) == before
@@ -628,8 +742,7 @@ def test_undo_controls(new=Install):
     later(a, a.press, "show_view", "todo")
     listed = task(a, 4, "Listed")
     later(a, a.put_on_day, listed, SUNDAY, 0)
-    assert a.screen()["todo"]["moved"] == {"task": listed,
-                                           "text": "Moved Listed to Sunday · Undo"}
+    assert a.screen()["todo"]["moved"] == undo_line(a, listed, "Moved Listed to Sunday · Undo")
     later(a, a.press, "undo", listed, "place")
     assert a.value(listed, "place") is None and a.screen()["todo"]["moved"] is None
     with pytest.raises(ValueError):
@@ -646,8 +759,8 @@ def test_midnight(new=Install):
     later(a, a.delete, gone)
     later(a, a.press, "open_panel")
     shown = a.screen()
-    assert shown["day"]["moved"] == {"task": x, "text": "Moved Report to Tuesday · Undo"}
-    assert shown["deleted"] == {"task": gone, "text": "Deleted Gone · Undo"}
+    assert shown["day"]["moved"] == undo_line(a, x, "Moved Report to Tuesday · Undo")
+    assert shown["deleted"] == undo_line(a, gone, "Deleted Gone · Undo")
     assert shown["day"]["parts"][1]["cards"][0]["len_undo"] == "Changed from no length · Undo"
     assert shown["day"]["line"]["tappable"] and len(shown["panel"]) == 2
     before = count(a)
@@ -764,9 +877,12 @@ def test_change_the_folder_from_settings(new=App):
     # A folder that cannot be used.
     assert a.press("change_folder", "/nowhere") == "Cannot use this folder"
     assert a.screen()["settings"] == dict(shown, folder_error="Cannot use this folder")
-    # SPEC? pinned: the message is shown until the user's next action
-    # (see Ui.folder_error); a read pass leaves it.
+    # 3.10: it is shown until the user's next action, whatever that
+    # action does; a read pass is not one and leaves it.
     a.read_pass()
+    assert a.screen()["settings"]["folder_error"] == "Cannot use this folder"
+    # What is not input is not a user action (0.7).
+    a.field_changed(budget(0), "480")
     assert a.screen()["settings"]["folder_error"] == "Cannot use this folder"
     a.field_changed(budget(0), "1")
     assert a.screen()["settings"]["folder_error"] is None
@@ -794,7 +910,8 @@ TESTS = [test_start, test_day_names, test_previous_day_next_day_and_today, test_
          test_going_elsewhere_closes_what_is_open, test_the_panel,
          test_opening_a_note_closes_other_things,
          test_the_task_view_closes_when_its_task_is_not_visible, test_controls_of_a_card,
-         test_the_stop_control_is_on_the_running_card, test_controls_of_the_task_view,
+         test_the_stop_control_is_on_the_running_card, test_actions_that_had_to_wait,
+         test_note_taps_that_had_to_wait, test_controls_of_the_task_view,
          test_undo_controls, test_midnight, test_midnight_leaves_what_is_open]
 
 
@@ -1440,6 +1557,63 @@ class _Where(Install):
         return super()._control(name, args)
 
 
+class TickWhateverTheControlIsNow(Install):
+    """0.1: "a tick control that has become an un-tick control does not"."""
+    def _control(self, name, args):
+        if name in ("tick", "untick"):
+            return self.exit is None and not self.unavailable and self.card_shown(args[0])
+        return super()._control(name, args)
+
+
+class UndoOfAnyStamp(Install):
+    """0.1: "an 'Undo' control only with the same slot stamp"."""
+    def _control(self, name, args):
+        if name == "undo":
+            return not self.unavailable and self._undo_control(args[0], args[1]) is not None
+        return super()._control(name, args)
+
+
+class MoveBeforeAStepThatIsGone(Install):
+    """0.1: "a step move only if ... the step it was dropped before ...
+    [is] still [a] visible [step] of the task"; it goes to the end."""
+    def _control(self, name, args):
+        if name == "move_step" and self.ui.task is not None \
+                and args[1] not in self.steps(self.ui.task):
+            args = (args[0], None)
+        return super()._control(name, args)
+
+    def move_step(self, step, before):
+        order = self.steps(self.value(step, "task"))
+        super().move_step(step, before if before in order else None)
+
+
+class StopOfAnyRunningCard(Install):
+    """0.1, 10.3: the Stop control of the card that was used."""
+    def _control(self, name, args):
+        if name == "stop_timer":
+            return not self.unavailable and self.card_shown(self.running_card())
+        return super()._control(name, args)
+
+
+class NoteTapOfAnyNote(Install):
+    """0.1, 8.5: "Use N" of the note that was used."""
+    def _control(self, name, args):
+        if name in ("use_usual", "keep_length"):
+            return not self.unavailable and self.ui.note is not None
+        return super()._control(name, args)
+
+
+class NoCommitBeforeAnActionNotCarriedOut(Install):
+    """0.7: "Wherever this book says that a user action ... 'is not
+    carried out', this commit before it is made all the same"."""
+    def press(self, name, *args):
+        args = self._complete(name, self._checked(name, args))
+        self.refresh()
+        if not self._control(name, args):
+            return None
+        return super().press(name, *args)
+
+
 class TickOnACardThatIsNotShown(_Where):
     def also(self, name, args):
         return name in ("tick", "untick") and self.visible(args[0])
@@ -1747,6 +1921,12 @@ class FolderErrorGoneAfterAReadPass(App):
         self.ui.folder_error = None
 
 
+class FolderErrorGoneWhenNothingIsInput(App):
+    def field_changed(self, field, content, before=None):
+        self.ui.folder_error = None
+        super().field_changed(field, content, before)
+
+
 class FolderErrorStaysWhenTheActionDoesNothing(App):
     def press(self, name, *args):
         held = self.ui.folder_error
@@ -1862,6 +2042,12 @@ PLANTED = [
     (StillWorkingWithoutTheQuestion, test_the_stop_control_is_on_the_running_card),
     (NoTimerControlInTheTaskView, test_the_stop_control_is_on_the_running_card),
     (DeleteOnTheCard, test_controls_of_the_task_view),
+    (TickWhateverTheControlIsNow, test_actions_that_had_to_wait),
+    (UndoOfAnyStamp, test_actions_that_had_to_wait),
+    (MoveBeforeAStepThatIsGone, test_actions_that_had_to_wait),
+    (StopOfAnyRunningCard, test_actions_that_had_to_wait),
+    (NoCommitBeforeAnActionNotCarriedOut, test_actions_that_had_to_wait),
+    (NoteTapOfAnyNote, test_note_taps_that_had_to_wait),
     (IconAndPriorityOnTheCard, test_controls_of_the_task_view),
     (StartTimeOnTheCard, test_controls_of_the_task_view),
     (StartTimeOnTheTodoList, test_controls_of_the_task_view),
@@ -1901,6 +2087,7 @@ PLANTED = [
     (FolderErrorStays, test_change_the_folder_from_settings),
     (FolderErrorGoneAfterAReadPass, test_change_the_folder_from_settings),
     (FolderErrorStaysWhenTheActionDoesNothing, test_change_the_folder_from_settings),
+    (FolderErrorGoneWhenNothingIsInput, test_change_the_folder_from_settings),
     (ScreenAfterTheAppHasEnded, test_change_the_folder_from_settings),
     (ActsAfterTheAppHasEnded, test_change_the_folder_from_settings),
 ]
@@ -1910,6 +2097,6 @@ PLANTED = [
     "planted, test", PLANTED,
     ids=["%s-%s" % (planted.__name__, test.__name__) for planted, test in PLANTED])
 def test_planted_bugs_are_caught(planted, test):
-    # covers: 10.1, 10.2, 10.7, 10.3, 7.4, 7.5, 5.3, 1.10, 3.10
+    # covers: 10.1, 10.2, 10.7, 10.3, 7.4, 7.5, 5.3, 1.10, 3.10, 0.1
     with pytest.raises(AssertionError):
         test(planted)

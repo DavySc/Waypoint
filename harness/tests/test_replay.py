@@ -8,6 +8,7 @@ import os
 
 import pytest
 
+from harness.reference import items
 from harness.reference.install import Install
 from harness.reference.merge import fold, next_stamp
 from harness.reference.line import Invalid, parse_line, write_line
@@ -46,6 +47,13 @@ def test_parse_action():
 def test_move_3days(graphs):
     graph = graphs("WaypointMove", "WaypointMove_3days")
     assert replay(graph, MoveAdapter(Install, [1, 1, 2])) == 39008
+
+
+def test_move_zero(graphs):
+    # A day with budget 0, as the source of a move and as the next day.
+    graph = graphs("WaypointMove", "WaypointMove_zero")
+    assert len(graph["states"]) == 1764
+    assert replay(graph, MoveAdapter(Install, [1, 0, 1])) == 39076
 
 
 @pytest.mark.slow
@@ -103,11 +111,51 @@ def test_move_replay_catches_planted_bugs(graphs, planted):
         replay(graph, MoveAdapter(planted, [1, 1, 2]))
 
 
+class ZeroBudgetMeansNoLimit(Install):
+    """A budget of 0 read as "no budget": such a day is never over."""
+    def free(self, day):
+        if self.value("settings", "budget")[items.to_date(day).weekday()] == 0:
+            return 1440 - sum(self.value(t, "len") for t in self.tasks_on(day))
+        return super().free(day)
+
+
+def test_move_zero_replay_catches_a_planted_bug(graphs):
+    graph = graphs("WaypointMove", "WaypointMove_zero")
+    with pytest.raises(AssertionError):
+        replay(graph, MoveAdapter(ZeroBudgetMeansNoLimit, [1, 0, 1]))
+
+
 # ---- WaypointUndo ----------------------------------------------------------
 
 def test_undo(graphs):
     graph = graphs("WaypointUndo", "WaypointUndo")
     assert replay(graph, UndoAdapter(Install)) == 87525
+
+
+@pytest.mark.slow
+def test_undo_2tasks(graphs):
+    # Two tasks: an Undo and its slot touch no other task.  The model's
+    # UndoLive and ExpireLive are checks on the model (SPEC.md 7.5 table);
+    # TLC passing the config is what the export asks.
+    graph = graphs("WaypointUndo", "WaypointUndo_2tasks")
+    assert len(graph["states"]) == 160000
+    assert replay(graph, UndoAdapter(Install)) == len(graph["edges"]) == 1376000
+
+
+class UndoEmptiesTheSlotsOfEveryTask(Install):
+    def undo(self, task, field):
+        offered = self.undo_offered(task, field)
+        super().undo(task, field)
+        if offered:
+            for key in [k for k in self._slots() if k[1] == field]:
+                del self._slots()[key]
+
+
+@pytest.mark.slow
+def test_undo_2tasks_replay_catches_a_planted_bug(graphs):
+    graph = graphs("WaypointUndo", "WaypointUndo_2tasks")
+    with pytest.raises(AssertionError):
+        replay(graph, UndoAdapter(UndoEmptiesTheSlotsOfEveryTask))
 
 
 class OfferIgnoresStamp(Install):

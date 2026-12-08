@@ -10,6 +10,7 @@ import pytest
 from harness.reference.fields import (
     CREATE_STEP, EXISTING, LENGTH, MINUTES_SPENT, TITLE, budget, create_task,
     number_content, number_value, step_title)
+from harness.reference.fields import NUMBER as NUMBER_FIELDS
 from harness.reference import items
 from harness.reference.install import Install
 from harness.reference.line import write_line
@@ -100,8 +101,7 @@ def test_number_field(new=Install):
     a.field_changed(LENGTH, "000")
     later(a, a.field_enter, LENGTH)
     assert last(a) == [(t, "len", 0)]
-    # SPEC? pinned: a task with no planned length shows "0" (see
-    # Fields.field_content).
+    # 0.7: "a length of 0 shows '0'".
     assert a.screen()["task"]["length"] == field("0")
 
 
@@ -125,6 +125,57 @@ def test_text_field(new=Install):
     before = count(a)
     later(a, a.field_enter, TITLE)
     assert count(a) == before and a.screen()["task"]["title"] == field("Annual report 2026")
+
+
+def test_what_is_input(new=Install):
+    # covers: 0.7, 0.3, 0.1
+    a, t = opened(new)
+    a.field_changed(TITLE, "Renamed")
+    # Input in a number field whose characters are all dropped is input:
+    # it commits the dirty title first, though its own content stays.
+    before = count(a)
+    later(a, a.field_changed, LENGTH, "30 min")
+    assert count(a) == before + 1 and last(a) == [(t, "title", "Renamed")]
+    assert a.field_content(LENGTH) == "30" and not a.field_dirty(LENGTH)
+    # What gives the same text is not input and not a user action: the
+    # dirty field stays dirty.  0.3 cleans the whole text first.
+    a.field_changed(TITLE, "Re\tnamed again")
+    assert a.field_content(TITLE) == "Re named again"
+    later(a, a.field_changed, create_task(1), "a\tb")       # input in another field
+    assert count(a) == before + 2 and last(a) == [(t, "title", "Re named again")]
+    a.field_changed(TITLE, "Third")
+    for f, same in ((LENGTH, "30"), (create_task(1), "a b"), (create_task(1), "a\tb"),
+                    (create_task(1), "a\x85b"), (CREATE_STEP, ""), (TITLE, "Third")):
+        later(a, a.field_changed, f, same)
+        assert count(a) == before + 2, same
+        assert a.ui.dirty == {create_task(1): "a b", TITLE: "Third"}, same
+    # Enter is a user action, also where it makes nothing.
+    later(a, a.field_enter, CREATE_STEP)
+    assert count(a) == before + 3 and last(a) == [(t, "title", "Third")]
+
+    # Input that had to wait (0.1) is input by the test as made when the
+    # user made it: against the text the field had then.
+    a.field_changed(LENGTH, "45")
+    raw(a, t, "title", "Theirs")
+    before = count(a)
+    later(a, a.field_changed, ("title", t), "Third", "Third")
+    assert count(a) == before and a.ui.dirty == {LENGTH: "45", create_task(1): "a b"}
+    later(a, a.field_changed, ("title", t), "Theirs", "Third")
+    assert count(a) == before + 1 and last(a) == [(t, "len", 45)]
+    assert a.ui.dirty == {create_task(1): "a b"} and a.field_content(TITLE) == "Theirs"
+    # Input in the task view of another task than the one open now: the
+    # commit first, then it is not carried out (the field is not shown).
+    u = task(a, 2, "Other", MONDAY, 1)
+    later(a, a.press, "open_task", u)
+    a.field_changed(LENGTH, "50")
+    before = count(a)
+    later(a, a.field_changed, ("title", t), "Not for this one", "Theirs")
+    later(a, a.field_enter, ("title", t))
+    assert count(a) == before + 1 and last(a) == [(u, "len", 50)]
+    assert a.ui.dirty == {create_task(1): "a b"} and a.value(u, "title") == "Other"
+    later(a, a.field_changed, ("title", u), "For this one", "Other")
+    later(a, a.field_enter, ("title", u))
+    assert a.value(u, "title") == "For this one"
 
 
 # ---- dirty ------------------------------------------------------------------
@@ -599,7 +650,7 @@ def test_minutes_spent_field(new=Install):
     later(a, a.field_changed, create_task("todo"), "x")
     assert count(a) == 2 and a.screen()["question"] is not None
     assert a.screen()["question"]["minutes_spent"] == field("45")
-    # SPEC? pinned: Enter in it commits nothing (see Fields.field_enter).
+    # 0.7: "Enter in it does nothing".
     later(a, a.field_enter, MINUTES_SPENT)
     assert count(a) == 2 and a.screen()["question"]["minutes_spent"] == field("45")
     # "Save" commits it.
@@ -639,9 +690,14 @@ def test_minutes_spent_field(new=Install):
     a.field_changed(MINUTES_SPENT, "5")
     a.field_changed(TITLE, "New title")
     assert a.ui.dirty == {TITLE: "New title", MINUTES_SPENT: "5"}
+    # Enter in the field of 6.5 is a user action that does nothing: the
+    # commit before it is made all the same.
+    later(a, a.field_enter, MINUTES_SPENT)
+    assert a.ui.dirty == {MINUTES_SPENT: "5"} and last(a) == [(t, "title", "New title")]
+    a.field_changed(TITLE, "Newer title")
     a.clock.advance(1)
     a.press("save_minutes_spent")
-    assert [w for _, w in edits(a, 2)][0] == [(t, "title", "New title")]
+    assert [w for _, w in edits(a, 2)][0] == [(t, "title", "Newer title")]
     assert a.own_run() is None and a.measured_minutes(t) == 5
 
     # When 1.12 stops at step 3 the field stays dirty with its content.
@@ -746,7 +802,8 @@ def test_closing_the_app_discards_every_field(new=App):
     assert count(again) == 0
 
 
-TESTS = [test_number_field, test_text_field, test_dirty, test_enter_commits,
+TESTS = [test_number_field, test_text_field, test_what_is_input, test_dirty,
+         test_enter_commits,
          test_commit_before_any_other_action,
          test_a_commit_that_stops_keeps_the_field_and_cancels_the_action,
          test_the_action_needs_its_control_after_the_commit, test_create_task_inputs,
@@ -762,6 +819,55 @@ def test_on_the_app(test):
 
 
 # ---- planted bugs: each must make a test above fail (STYLE.md TEST-5) -------
+
+class InputWhoseCharactersAreDroppedIsNone(Install):
+    """0.7: "in a number field input whose characters are all dropped is
+    input"."""
+    def is_input(self, field, content, before=None):
+        plain = self._plain(field)
+        if before is None and plain[0] in NUMBER_FIELDS and self.field_shown(plain):
+            return self._entered(field, content) != self.field_content(plain)
+        return super().is_input(field, content, before)
+
+
+class InputTestedBeforeCleaning(Install):
+    """0.7: the text "cleaned as a whole by 0.3"."""
+    def is_input(self, field, content, before=None):
+        plain = self._plain(field)
+        was = before if before is not None else \
+            self.field_content(plain) if self.field_shown(plain) else ""
+        return content != was
+
+
+class WaitedInputTestedAgainstTheContentNow(Install):
+    """0.7: "input that had to wait (0.1) is input by this test as made
+    when the user made it"."""
+    def is_input(self, field, content, before=None):
+        return super().is_input(field, content)
+
+
+class SameTextIsInput(Install):
+    """0.7: "pasting that gives the same text [is] not input and [is] not
+    [a] user action"."""
+    def is_input(self, field, content, before=None):
+        return True
+
+
+class WaitedInputGoesToTheOpenTaskView(Install):
+    """0.1: input in the field of a task view that is no longer open."""
+    def _plain(self, field):
+        kind, which = field
+        if kind in ("title", "length", "create_step") and which is not None:
+            return (kind, None)
+        return field
+
+
+class EnterInTheMinutesFieldIsNoAction(Install):
+    """0.7: Enter "is a user action"; in the field of 6.5 it does nothing,
+    and the commit before it is made all the same."""
+    def field_enter(self, field):
+        if field[0] != "minutes_spent":
+            super().field_enter(field)
 
 DIGITS = "0123456789"
 
@@ -858,7 +964,7 @@ class BudgetShownAsText(_Content):
 
 
 class NoLengthShownAsAnEmptyField(_Content):
-    """The other reading of the SPEC? in Fields.field_content."""
+    """0.7: "a length of 0 shows '0'"."""
     def shown(self, kind, which):
         return "" if kind == "length" and self.value(self.ui.task, "len") == 0 else None
 
@@ -884,22 +990,22 @@ class DirtyFieldFollowsTheCache(Install):
             return self.value(field[1], "title")
         return super().field_content(field)
 
-    def field_changed(self, field, content):
-        super().field_changed(field, content)
+    def field_changed(self, field, content, before=None):
+        super().field_changed(field, content, before)
         if field[0] == "step_title":
             self._was = self.value(field[1], "title")
 
 
 class SameContentMakesAFieldDirty(Install):
-    def field_changed(self, field, content):
-        super().field_changed(field, content)
+    def field_changed(self, field, content, before=None):
+        super().field_changed(field, content, before)
         if self._usable(field):
             self.ui.dirty[field] = self._entered(field, content)
 
 
 class OldContentEndsDirty(Install):
-    def field_changed(self, field, content):
-        super().field_changed(field, content)
+    def field_changed(self, field, content, before=None):
+        super().field_changed(field, content, before)
         held = self.ui.dirty.pop(field, None)
         if held is not None and held != self.field_content(field):
             self.ui.dirty[field] = held
@@ -975,9 +1081,9 @@ class _Places(Install):
     def _same(self, field):
         return ("create_task", self.place(field[1])) if field[0] == "create_task" else field
 
-    def field_changed(self, field, content):
+    def field_changed(self, field, content, before=None):
         if self.field_shown(field):
-            super().field_changed(self._same(field), content)
+            super().field_changed(self._same(field), content, before)
 
     def field_content(self, field):
         return super().field_content(self._same(field))
@@ -1004,10 +1110,10 @@ class TheTodoInputIsTheOneOfAnytime(_Places):
 
 
 class CreateOnTheDayOfTyping(Install):
-    def field_changed(self, field, content):
+    def field_changed(self, field, content, before=None):
         if field[0] == "create_task" and field not in self.ui.dirty:
             self.__dict__.setdefault("_typed_on", {})[field] = self.ui.day
-        super().field_changed(field, content)
+        super().field_changed(field, content, before)
 
     def create_task(self, text, day=None, part=None):
         if day is not None:
@@ -1072,10 +1178,10 @@ class NoCommitBeforeAControl(Install):
 
 
 class NoCommitBeforeTypingElsewhere(Install):
-    def field_changed(self, field, content):
+    def field_changed(self, field, content, before=None):
         saved, self._commit_before = self._commit_before, lambda field=None: True
         try:
-            super().field_changed(field, content)
+            super().field_changed(field, content, before)
         finally:
             self._commit_before = saved
 
@@ -1134,11 +1240,11 @@ class TypingInTheFieldCommitsIt(Install):
 
 
 class TwoFieldsCanBeDirty(Install):
-    def field_changed(self, field, content):
+    def field_changed(self, field, content, before=None):
         if field == LENGTH and TITLE in self.ui.dirty:
             self.ui.dirty[field] = self._entered(field, content)
         else:
-            super().field_changed(field, content)
+            super().field_changed(field, content, before)
 
 
 class StoppedCommitDropsTheContent(Install):
@@ -1236,8 +1342,8 @@ class FieldsShownAsEnabledInFolderUnavailableMode(App):
 
 
 class QuestionShownInFolderUnavailableMode(App):
-    def question(self):
-        return self.exit is None and self.question_shown()
+    def _question(self, run, now):
+        return Install._question(self, run, now)
 
 
 class FieldsDiscardedByAReadPass(App):
@@ -1247,11 +1353,11 @@ class FieldsDiscardedByAReadPass(App):
 
 
 class FieldsKeptOverARestart(App):
-    kept = {}
-
     def __init__(self, clock, rng, private, disk):
         super().__init__(clock, rng, private, disk)
-        self.ui.dirty = type(self).kept.setdefault(id(private), {})
+        # Kept with the app-private storage of the device, so that one run
+        # leaves nothing behind for the next.
+        self.ui.dirty = private.__dict__.setdefault("_kept_fields", {})
 
 
 class UndoAfterTheCommitWhateverItOffers(Install):
@@ -1263,9 +1369,8 @@ class NoSecondLookAtTheControl(Install):
     def press(self, name, *args):
         args = self._checked(name, args)
         self.refresh()
-        if self._control(name, args) is None or not self._commit_before():
-            return None
-        if self._control(name, args) is None:
+        args = self._complete(name, args)
+        if not self._control(name, args) or not self._commit_before():
             return None
         result = self._perform(name, args)
         self.refresh()
@@ -1418,7 +1523,8 @@ class MinutesSpentDroppedWhenTheEditStops(Install):
 
 
 class EnterSavesMinutesSpent(Install):
-    """The other reading of the SPEC? in Fields.field_enter."""
+    """0.7: "the field of 6.5 instead by its 'Save' control (Enter in it
+    does nothing)"."""
     def field_enter(self, field):
         if field == MINUTES_SPENT:
             self.press("save_minutes_spent")
@@ -1461,6 +1567,12 @@ class SaveAcceptsMoreThanElapsed(Install):
 
 
 PLANTED = [
+    (InputWhoseCharactersAreDroppedIsNone, test_what_is_input),
+    (InputTestedBeforeCleaning, test_what_is_input),
+    (WaitedInputTestedAgainstTheContentNow, test_what_is_input),
+    (SameTextIsInput, test_what_is_input),
+    (WaitedInputGoesToTheOpenTaskView, test_what_is_input),
+    (EnterInTheMinutesFieldIsNoAction, test_minutes_spent_field),
     (NumberFieldOfFiveDigits, test_number_field),
     (NumberFieldKeepsTheLastFour, test_number_field),
     (NumberFieldCutsBeforeItFilters, test_number_field),

@@ -9,8 +9,9 @@ because the rule book makes it depend on what the user did; everything
 else is recomputed on each question.
 
 `press(control, ...)` is one user action other than a field event
-(fields.py).  The controls are named after the draft core API
-(`wp_tick` is "tick"):
+(fields.py), as a shell reports it: the action, the item, and for "Undo"
+the stamp of the slot (STACK.md).  The controls are
+named after the draft core API (`wp_tick` is "tick"):
 
     show_view(view)                 "day", "todo" or "settings" (10.2)
     show_previous_day()  show_next_day()  show_today()
@@ -22,16 +23,30 @@ else is recomputed on each question.
     put_on_todo(task)   put_on_day(task, day, part)             (3.6)
     set_start(task, start)   clear_start(task)                  (3.7)
     tick_step(step)   untick_step(step)   delete_step(step)
-    move_step(step, index)                                      (3.8)
+    move_step(step, before)         before the step `before`, or
+                                    at the end when it is None   (3.8)
     change_folder(path)                                         (3.10)
     move_to_next_day(task)                                      (5.6)
-    start_timer(task)   stop_timer()                            (6.1, 6.2)
+    start_timer(task)   stop_timer(task)                        (6.1, 6.2)
     still_working()   stop_now()   save_minutes_spent()         (6.5)
-    undo(task, field)               "place", "len" or "deleted" (7.3)
-    use_usual()   keep_length()                                 (8.5)
+    undo(task, field, stamp)        "place", "len" or "deleted" (7.3)
+    use_usual(task)   keep_length(task)   of the note of `task` (8.5)
 
-A press of a control that is not shown, or is disabled (1.10), cannot
-come from a user and does nothing at all: no commit either.
+An action can have had to wait for a read pass or another action (0.1):
+the press then names a control of an earlier screen.  It is carried out
+only if, when its turn comes, a control that stands for the same action
+on the same item is shown and enabled: a tick control and not an un-tick
+control, the Stop control of that task's card, the "Undo" of the slot
+with that stamp, a step and the step it was dropped before that are both
+steps of the open task view.  The commit of 0.7 is made first, also
+before a press that is then not carried out, and the test is made once,
+after it.
+
+`stop_timer()`, `undo(task, field)`, `use_usual()` and `keep_length()`,
+without their last argument, are the control as the screen shows it at
+that moment: the press of a user who did not have to wait.
+`chosen(control, ...)` gives the complete press for the screen as it is,
+to be made later: `press(*chosen)`.
 
 `refresh()` is the display being refreshed: it applies what the rule book
 says happens by itself (the date changed, a task view, panel or note
@@ -73,10 +88,8 @@ class Ui:
         self.panel = False              # the panel (5.3) is open
         self.note = None                # the opened note: (task, N of 8.5)
         self.dirty = {}                 # field -> content (0.7)
-        # SPEC? 3.10 says "show 'Cannot use this folder'" and not for how
-        # long.  Reading 1 (taken): it is part of what Settings shows, from
-        # the failed change until the user's next action of any kind.
-        # Reading 2: it is a passing message outside the screen's state.
+        # 3.10: "Cannot use this folder" is shown in Settings until the
+        # user's next action, whatever that action does.
         self.folder_error = None
 
     def clone(self):
@@ -111,8 +124,9 @@ class Views:
         return task is not None and (task == self.ui.task or task in self.view_tasks())
 
     def question(self):
-        """6.5, 1.10: "Did you forget this timer?" is shown."""
-        return self.exit is None and not self.unavailable and self.question_shown()
+        """6.5: "Did you forget this timer?" is shown (with a folder, not
+        in "Folder unavailable" mode: 1.10, storage.py)."""
+        return self.question_shown()
 
     def panel_offers(self):
         """5.3: the offers of the day shown."""
@@ -223,54 +237,79 @@ class Views:
     # ---- controls ----------------------------------------------------------
 
     def _control(self, name, args):
-        """None when the control is not shown or not enabled; otherwise a
-        value that says which control it is.  Two presses are of the same
-        control when these values are equal: True for every control but
-        "Undo", whose value is the stamp of its slot (0.7)."""
+        """0.1: True when a control that stands for this action on this
+        item is shown and enabled now."""
         ui = self.ui
         if self.exit is not None or (name in EDITING and self.unavailable):
-            return None
+            return False
         task = args[0] if args else None
-        shown = False
         if name == "show_view":
-            shown = True
-        elif name in ("show_previous_day", "show_next_day", "show_today"):
-            shown = ui.view == "day"
-        elif name in ("open_task", "tick", "untick", "put_on_todo", "put_on_day"):
-            shown = self.card_shown(task)
-        elif name in ("close_task", "close_panel", "close_note"):
-            shown = {"close_task": ui.task is not None, "close_panel": ui.panel,
-                     "close_note": ui.note is not None}[name]
-        elif name == "open_panel":
-            shown = bool(self.panel_offers())
-        elif name == "open_note":
+            return True
+        if name in ("show_previous_day", "show_next_day", "show_today"):
+            return ui.view == "day"
+        if name in ("open_task", "put_on_todo", "put_on_day"):
+            return self.card_shown(task)
+        if name in ("tick", "untick"):
+            # 0.1: "a tick control that has become an un-tick control
+            # does not" stand for the same action.
+            return self.card_shown(task) \
+                and (self.value(task, "done") is None) == (name == "tick")
+        # SPEC? 0.1 "the same action on the same item": the controls that
+        # close the task view, the panel or a note, the day total and the
+        # three controls of the question of 6.5 name no item of section 2.
+        # Reading 1 (taken): such a control is the same control whenever
+        # one of its kind is shown, so a "close" that waited closes the
+        # task view that is open then, whatever task it is of.  Reading 2:
+        # the task view, the note or the timer it belonged to is its item.
+        if name in ("close_task", "close_panel", "close_note"):
+            return {"close_task": ui.task is not None, "close_panel": ui.panel,
+                    "close_note": ui.note is not None}[name]
+        if name == "open_panel":
+            return bool(self.panel_offers())
+        if name == "open_note":
             note = self.card_note(task)
             where = task == ui.task if args[1] else task in self.view_tasks()
-            shown = where and note is not None and note["tappable"]
-        elif name in ("set_icon", "set_priority", "delete_task"):
-            shown = task is not None and task == ui.task
-        elif name in ("set_start", "clear_start"):                      # 3.7
-            shown = task is not None and task == ui.task \
+            return where and note is not None and note["tappable"]
+        if name in ("set_icon", "set_priority", "delete_task"):
+            return task is not None and task == ui.task
+        if name in ("set_start", "clear_start"):                        # 3.7
+            return task is not None and task == ui.task \
                 and self.value(task, "place") is not None
-        elif name in ("tick_step", "untick_step", "delete_step", "move_step"):
-            shown = ui.task is not None and task in self.steps(ui.task)
-        elif name == "change_folder":
-            shown = ui.view == "settings" and self.folder_path is not None
-        elif name == "move_to_next_day":
-            shown = ui.panel and any(o["task"] == task for o in self.panel_offers())
-        elif name == "start_timer":
-            shown = self.card_shown(task) and self.timer_control(task) == "start"
-        elif name == "stop_timer":
-            shown = self.card_shown(self.running_card())
-        elif name in ("still_working", "stop_now", "save_minutes_spent"):
-            shown = self.question()
-        elif name == "undo":
-            return self._undo_control(task, args[1])
-        elif name in ("use_usual", "keep_length"):
-            shown = ui.note is not None
-        else:
-            raise ValueError("no such control: %r" % (name,))
-        return True if shown else None
+        if name in ("tick_step", "untick_step"):
+            return ui.task is not None and task in self.steps(ui.task) \
+                and self.value(task, "done") == (name == "untick_step")
+        if name == "delete_step":
+            return ui.task is not None and task in self.steps(ui.task)
+        if name == "move_step":
+            # 0.1: "only if the step and the step it was dropped before,
+            # if it was not dropped at the end, are still visible steps of
+            # the task".  Dropped before itself, it is moved to the place
+            # it has, which 3.8 says does nothing.
+            there = self.steps(ui.task) if ui.task is not None else []
+            return task in there and (args[1] is None or args[1] in there)
+        if name == "change_folder":
+            return ui.view == "settings" and self.folder_path is not None
+        if name == "move_to_next_day":
+            return ui.panel and any(o["task"] == task for o in self.panel_offers())
+        if name == "start_timer":
+            return self.card_shown(task) and self.timer_control(task) == "start"
+        if name == "stop_timer":
+            # 10.3: the Stop control is the timer control of the running
+            # card; on any other card it is a Start control or none.
+            return self.card_shown(task) and self.timer_control(task) == "stop"
+        if name in ("still_working", "stop_now", "save_minutes_spent"):
+            return self.question()
+        if name == "undo":
+            # 0.1: "an 'Undo' control only with the same slot stamp".
+            stamp = self._undo_control(task, args[1])
+            return stamp is not None and stamp == args[2]
+        if name in ("use_usual", "keep_length"):
+            # SPEC? 0.1 does not say whether "Use N" of a note that was
+            # closed and opened again with another N (8.5) is the same
+            # control.  Reading 1 (taken): it is, the item is the task.
+            # Reading 2: only with the same N.
+            return ui.note is not None and ui.note[0] == task
+        raise ValueError("no such control: %r" % (name,))
 
     def _undo_control(self, task, field):
         """7.5: the stamp of the slot whose offer is shown, or None."""
@@ -284,6 +323,31 @@ class Views:
             shown = line is not None and line["task"] == task
         return self._slots()[task, field][2] if shown else None
 
+    # The controls whose last argument can be left out of a press: the
+    # control is then the one the screen shows at that moment.
+    SHORT = {"stop_timer": 0, "undo": 2, "use_usual": 0, "keep_length": 0}
+
+    def _complete(self, name, args):
+        """The arguments of a press, completed from the screen as it is
+        (STACK.md: a shell reports what was used as the core last
+        described it)."""
+        if name not in self.SHORT or len(args) != self.SHORT[name]:
+            if name == "undo" and args[2] is not None:
+                args = args[:2] + (tuple(args[2]),)
+            return args
+        if name == "stop_timer":
+            return (self.running_card(),)
+        if name == "undo":
+            return args + (self._undo_control(*args),)
+        return (self.ui.note[0] if self.ui.note is not None else None,)
+
+    def chosen(self, name, *args):
+        """The user chooses a control from the screen as it is: the press
+        to make when the action's turn comes (0.1), `press(*chosen)`."""
+        args = self._checked(name, args)
+        self.refresh()
+        return (name,) + self._complete(name, args)
+
     @staticmethod
     def _checked(name, args):
         """The arguments of a press, complete; a value its control cannot
@@ -293,13 +357,16 @@ class Views:
                   "put_on_todo": 1, "put_on_day": 3, "set_start": 2,
                   "clear_start": 1, "tick_step": 1, "untick_step": 1,
                   "delete_step": 1, "move_step": 2, "change_folder": 1,
-                  "move_to_next_day": 1, "start_timer": 1, "undo": 2}
+                  "move_to_next_day": 1, "start_timer": 1, "stop_timer": 1,
+                  "undo": 3, "use_usual": 1, "keep_length": 1}
         if name == "open_note" and len(args) == 1:
             args = args + (False,)
-        if len(args) != counts.get(name, 0):
+        if len(args) != counts.get(name, 0) and len(args) != Views.SHORT.get(name):
             raise ValueError("wrong arguments for %r: %r" % (name, args))
         bad = (name == "show_view" and args[0] not in VIEWS
                or name == "undo" and args[1] not in UNDO_FIELDS
+               or name == "move_step" and args[1] is not None
+               and not isinstance(args[1], str)
                or name == "put_on_day" and (items.to_date(args[1]) is None
                                             or not items.is_int(args[2], 0, 4))
                or name == "set_start" and not items.is_int(args[1], 0, 1440)
@@ -316,14 +383,16 @@ class Views:
         "change_folder": see App.change_folder)."""
         args = self._checked(name, args)
         self.refresh()
-        control = self._control(name, args)
-        if control is None:
+        if self.exit is not None:
             return None
+        args = self._complete(name, args)
+        # 3.10: "until the user's next action, whatever that action does".
         self.ui.folder_error = None
-        # 0.7: the commit first, as an action of its own; then this action
-        # only if the commit did not stop and the control is still shown
-        # and enabled (for "Undo": still offers the same change).
-        if not self._commit_before() or self._control(name, args) != control:
+        # 0.1, 0.7: the commit first, as an action of its own, also when
+        # this action then does nothing or is not carried out; then the
+        # test, once: this action only if the commit did not stop and its
+        # control is shown and enabled.
+        if not self._commit_before() or not self._control(name, args):
             return None
         result = self._perform(name, args)
         self.refresh()
@@ -357,6 +426,10 @@ class Views:
             return self._note_tap(self.use_usual)
         if name == "keep_length":
             return self._note_tap(self.keep_length)
+        if name == "stop_timer":
+            return self.stop_timer()
+        if name == "undo":
+            return self.undo(args[0], args[1])
         if name == "change_folder":
             result = self.change_folder(args[0])
             if self.exit is None and result is not None:

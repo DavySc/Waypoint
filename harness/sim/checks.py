@@ -556,7 +556,7 @@ class Checker:
             if not exempt:
                 self._timer_line(d, pre, act if from_user else None, fold, edit)
             if from_user:
-                self._user_line(d, b, pre, act, fold, edit)
+                self._user_line(d, b, pre, act, fold, edit, raw in b.read)
                 user_line = (edit, dict(fold), raw in b.read)
             view.add_line(fold, edit)
             lc = max(lc, (edit.l, edit.c))
@@ -694,8 +694,11 @@ class Checker:
             raise Failure(self._claim("T4"), "%s: it wrote run = %r; 6.1 gives %r"
                           % (where, got, want_run))
 
-    def _user_line(self, d, b, pre, act, fold, edit):
-        """M2 and U2 on the line a Move or an Undo wrote."""
+    def _user_line(self, d, b, pre, act, fold, edit, applied):
+        """M2, U1 and U2 on the line a Move or an Undo wrote.  U2 is
+        claimed only for an Undo whose edit was written and applied (1.12
+        steps 5 and 6 succeeded), U1 not for an install with a lost own
+        line (HARNESS.md layer 4)."""
         name = act[1]
         got = [(w.item, w.field, w.value) for w in edit.writes]
         if name == "move":
@@ -712,9 +715,11 @@ class Checker:
         if name == "undo":
             task, field = act[2], act[3]
             change = b.changes.get((task, field))
-            if not pre.offered or change is None:
+            if (not pre.offered or change is None) and not b.lost_own:
                 raise Failure("U1", "device %d: Undo of %s.%s wrote %s and was not "
                               "on offer" % (d.index, task, field, _writes(edit)))
+            if change is None or not applied:
+                return
             if len(got) != 1 or got[0][:2] != (task, field) \
                     or not equal(got[0][2], change["before"]):
                 raise Failure("U2", "device %d: Undo of %s.%s wrote %s; the value "
@@ -774,9 +779,13 @@ class Checker:
             key = (act[2], act[3])
             entry = pre.fold.get(key)
             raw = entry[1].value if entry else items.default(*key)
+            # That an offered Undo acts is no guarantee (U2 says only what
+            # an Undo that acts does); with nothing in its way it is 7.3
+            # and 1.12.
             if not equal(raw, b.changes[key]["before"]):
-                raise Failure("U2", "device %d: Undo of %s.%s was on offer and "
+                raise Failure("7.3", "device %d: Undo of %s.%s was on offer and "
                               "wrote nothing" % ((d.index,) + key))
+            # U2 for an Undo whose write step 1 of 1.12 dropped.
             b.changes.pop(key)
             if d.app.undo_offered(*key):
                 raise Failure("U2", "device %d: Undo of %s.%s is still on offer "
@@ -893,6 +902,8 @@ class Checker:
                     raise Failure("7.2", "device %d: Undo of %s.%s is not on offer; "
                                   "the field holds the user's own latest change"
                                   % (d.index, task, field))
+                if change is None and b.lost_own:
+                    continue            # U1 is not claimed after a lost own line
                 if change is None or change["session"] != d.session \
                         or change["day"] != today:
                     raise Failure("U4" if change is not None else "U1",
@@ -901,9 +912,10 @@ class Checker:
                                      "the app was closed or the date changed since"
                                      if change is not None else
                                      "it is not the user's own latest change here"))
-                raise Failure("U1", "device %d: Undo of %s.%s is on offer and the "
-                              "field no longer holds exactly that write"
-                              % (d.index, task, field))
+                if not b.lost_own:
+                    raise Failure("U1", "device %d: Undo of %s.%s is on offer and the "
+                                  "field no longer holds exactly that write"
+                                  % (d.index, task, field))
 
         if self.exempt(d) or b.missing:
             return

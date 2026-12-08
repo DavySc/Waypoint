@@ -50,8 +50,12 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
             "texts": [text, ...],   10.7, to be joined by " · "
             "timer": "start" | "stop" | None,                       10.3
             "timer_display": "M:SS" | None,                         10.4
-            "len_undo": "Changed from ... · Undo" | None}           7.5
-    undo line = {"task": id, "text": "... · Undo"}
+            "len_undo": "Changed from ... · Undo" | None,           7.5
+            "len_undo_stamp": stamp | None}
+    undo line = {"task": id, "text": "... · Undo", "stamp": stamp}
+    stamp = [l, c, d]: the stamp of the slot an "Undo" control offers
+            (7.1).  It is not drawn; a shell reports it back with a tap
+            on that control (0.1, STACK.md).
 
 When the app has ended (1.9, 1.13, 3.10) the value is {"exit": reason}
 and nothing else.
@@ -125,7 +129,19 @@ class Screen:
                 "texts": self.card_texts(task),
                 "timer": self.timer_control(task),
                 "timer_display": self.timer_display(task),
-                "len_undo": self.len_undo_line(task)}
+                "len_undo": self.len_undo_line(task),
+                "len_undo_stamp": self._slot_stamp(
+                    task, "len", self.len_undo_line(task) is not None)}
+
+    def _slot_stamp(self, task, field, offered=True):
+        """7.1: the stamp of an offer's slot as plain data, or None."""
+        return list(self._slots()[task, field][2]) if offered else None
+
+    def _undo_line(self, line, field):
+        """An undo line of 7.5 with the stamp of its slot, or None."""
+        if line is None:
+            return None
+        return dict(line, stamp=self._slot_stamp(line["task"], field))
 
     def card_line(self, task):
         """The texts of a card as one string, joined as 10.7 says."""
@@ -139,14 +155,14 @@ class Screen:
         parts = self.day_parts(day)
         return {"day": day, "weekday": items.weekday(day), "date": date_text(day),
                 "line": text(line, AMBER if amber else PLAIN, bool(self.offers(day))),
-                "moved": self.shown_moved_line(),
+                "moved": self._undo_line(self.shown_moved_line(), "place"),
                 "parts": [{"heading": PART_HEADINGS[p],
                            "cards": [self.shown_card(t) for t in parts[p]],
                            "create": self.field(create_task(p))}
                           for p in range(4)]}
 
     def _todo_view(self):
-        return {"moved": self.shown_moved_line(),
+        return {"moved": self._undo_line(self.shown_moved_line(), "place"),
                 "groups": [{"heading": heading,
                             "cards": [self.shown_card(t) for t in group]}
                            for heading, group in self.todo_list()],
@@ -214,7 +230,7 @@ class Screen:
                 "day": self._day_view() if ui.view == "day" else None,
                 "todo": self._todo_view() if ui.view == "todo" else None,
                 "settings": self._settings() if ui.view == "settings" else None,
-                "deleted": self.deleted_line(),
+                "deleted": self._undo_line(self.deleted_line(), "deleted"),
                 "task": self._task_view() if ui.task is not None else None,
                 "panel": self._panel() if ui.panel else None,
                 "note": self._note() if ui.note is not None else None,

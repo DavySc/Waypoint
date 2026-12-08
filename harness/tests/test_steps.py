@@ -196,7 +196,7 @@ def test_steps_have_no_undo(new=Install):
     t, s1, s2, s3, s4 = four(a)
     later(a, a.rename_step, s1, "renamed")
     later(a, a.tick_step, s1)
-    later(a, a.move_step, s4, 0)
+    later(a, a.move_step, s4, s1)
     later(a, a.delete_step, s2)
     assert a._slots() == {}
     for s in (s1, s2, s3, s4):
@@ -218,18 +218,18 @@ def test_move_a_step(new=Install):
     assert a.steps(t) == [sa, sb, sc, sd]
     a.clock.advance(1)
     now, before = a.now(), count(a)
-    a.move_step(sd, 0)
+    a.move_step(sd, sa)                         # "before step s"
     # One edit: pos 1, 2, 3, ... in the new order from first to last.
     assert wrote(a, now, 0, [(sd, "pos", 1), (sa, "pos", 2), (sb, "pos", 3), (sc, "pos", 4)])
     assert count(a) == before + 1 and a.steps(t) == [sd, sa, sb, sc]
     # Unchanged ones are dropped (1.12 step 1).
-    later(a, a.move_step, sa, 2)
+    later(a, a.move_step, sa, sc)
     assert last(a) == [(sb, "pos", 2), (sa, "pos", 3)]
     assert a.steps(t) == [sd, sb, sa, sc] and count(a) == before + 2
-    later(a, a.move_step, sd, 3)
+    later(a, a.move_step, sd, None)             # "at the end"
     assert last(a) == [(sb, "pos", 1), (sa, "pos", 2), (sc, "pos", 3), (sd, "pos", 4)]
     assert a.steps(t) == [sb, sa, sc, sd]
-    later(a, a.move_step, sc, 1)
+    later(a, a.move_step, sc, sa)
     assert last(a) == [(sc, "pos", 2), (sa, "pos", 3)]
     assert a.steps(t) == [sb, sc, sa, sd]
     # Nothing else of a step changes.
@@ -252,7 +252,7 @@ def test_move_writes_1_2_3_to_the_visible_steps_only(new=Install):
     extra = step(a, 0x61, t, "E")                  # pos 21
     later(a, a.delete_step, extra)
     assert a.steps(t) == [sd, sa, sc, sb]           # 7, 10, then 20 and 20 by id
-    later(a, a.move_step, sb, 2)
+    later(a, a.move_step, sb, sc)
     assert last(a) == [(sd, "pos", 1), (sa, "pos", 2), (sb, "pos", 3), (sc, "pos", 4)]
     assert a.steps(t) == [sd, sa, sb, sc]
     # Steps that are not visible and steps of other tasks keep their pos.
@@ -267,24 +267,31 @@ def test_a_move_that_is_not_one_writes_nothing(new=Install):
     raw(a, sb, "pos", 20)
     raw(a, sc, "pos", 30)
     raw(a, sd, "pos", 40)
-    before = log(a)
+    other = task(a, 2)
+    o1 = step(a, 0x51, other)
+    before, lines = log(a), count(a)
     # 3.8: moving a step to the place it already has does nothing;
     # the steps are not renumbered.
-    for index, s in enumerate((sa, sb, sc, sd)):
-        later(a, a.move_step, s, index)
-    # A place the list does not have.
-    for index in (-1, 4, 5, 100):
-        later(a, a.move_step, sa, index)
-    # A step that is not in a list of 4.3.
+    for s, place in ((sa, sb), (sb, sc), (sc, sd), (sd, None)):
+        later(a, a.move_step, s, place)
+    # "Before step s", s another visible step of the task: not before
+    # itself, a step of another task or a step there is not.
+    for place in (sa, o1, sid(0x77), t):
+        later(a, a.move_step, sa, place)
+    later(a, a.move_step, o1, sa)
+    assert count(a) == lines
+    # A step that is not in a list of 4.3, moved or dropped before.
     later(a, a.delete_step, sd)
     size = count(a)
-    later(a, a.move_step, sd, 0)
-    later(a, a.move_step, sid(0x77), 0)
-    later(a, a.move_step, sa, 3)
+    later(a, a.move_step, sd, sa)
+    later(a, a.move_step, sid(0x77), sa)
+    later(a, a.move_step, sid(0x77), None)
+    later(a, a.move_step, sa, sd)
     assert count(a) == size and log(a)[:len(before)] == before
     assert poses(a, [sa, sb, sc, sd]) == [10, 20, 30, 40]
     later(a, a.delete, t)
-    later(a, a.move_step, sa, 1)
+    later(a, a.move_step, sa, sc)
+    later(a, a.move_step, sa, None)
     assert poses(a, [sa, sb, sc, sd]) == [10, 20, 30, 40]
 
 
@@ -594,9 +601,19 @@ class _Move(Install):
     def send(self, writes):
         self._act(self.now(), writes)
 
-    def move_step(self, step, index):
+    def place(self, order, step, before):
+        """The index `before` stands for in the list without `step`, or
+        None when there is no such place."""
+        rest = [s for s in order if s != step]
+        if step not in order or before == step \
+                or (before is not None and before not in rest):
+            return None
+        return len(rest) if before is None else rest.index(before)
+
+    def move_step(self, step, before):
         order = self.listed(step)
-        if step not in order or not items.is_int(index, 0, len(order)):
+        index = self.place(order, step, before)
+        if index is None:
             return
         if order.index(step) == index and not self.same_place_writes:
             return
@@ -636,9 +653,10 @@ class MoveInOneEditPerStep(_Move):
 
 
 class MoveSwaps(_Move):
-    def move_step(self, step, index):
+    def move_step(self, step, before):
         order = self.listed(step)
-        if step in order and items.is_int(index, 0, len(order)):
+        index = self.place(order, step, before)
+        if index is not None:
             was = order.index(step)
             order[was], order[index] = order[index], order[was]
             if was != index:
@@ -674,9 +692,26 @@ class MoveNumbersEveryTask(_Move):
         return mine + [s for s in found if s not in mine] if step in mine else []
 
 
-class MoveClampsTheIndex(_Move):
-    def move_step(self, step, index):
-        super().move_step(step, min(max(index, 0), len(self.listed(step)) - 1))
+class MoveBeforeAStepThatIsNotThereGoesToTheEnd(_Move):
+    def move_step(self, step, before):
+        super().move_step(step, before if before in self.listed(step) else None)
+
+
+class MoveBeforeItselfGoesToTheEnd(_Move):
+    def move_step(self, step, before):
+        super().move_step(step, None if before == step else before)
+
+
+class MoveBeforeIsAnIndex(_Move):
+    """`before` taken as the place in the list with the step still in it."""
+    def move_step(self, step, before):
+        order = self.listed(step)
+        if self.place(order, step, before) is None:
+            return
+        index = len(order) - 1 if before is None else order.index(before)
+        order.remove(step)
+        order.insert(index, step)
+        self.send(self.numbered(order, step))
 
 
 class MoveOnAHiddenTask(_Move):
@@ -788,7 +823,9 @@ PLANTED = [
     (MoveNumbersUntitledStepsToo, test_move_writes_1_2_3_to_the_visible_steps_only),
     (MoveNumbersEveryTask, test_move_writes_1_2_3_to_the_visible_steps_only),
     (MoveToTheSamePlaceRenumbers, test_a_move_that_is_not_one_writes_nothing),
-    (MoveClampsTheIndex, test_a_move_that_is_not_one_writes_nothing),
+    (MoveBeforeAStepThatIsNotThereGoesToTheEnd, test_a_move_that_is_not_one_writes_nothing),
+    (MoveBeforeItselfGoesToTheEnd, test_a_move_that_is_not_one_writes_nothing),
+    (MoveBeforeIsAnIndex, test_move_a_step),
     (MoveOnAHiddenTask, test_a_move_that_is_not_one_writes_nothing),
     (StepsByIdOnly, test_steps_are_in_order_of_pos_then_id),
     (StepsByPosThenIdDescending, test_steps_are_in_order_of_pos_then_id),

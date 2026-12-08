@@ -79,6 +79,7 @@ class WpPrivate(Structure):
                           POINTER(c_size_t))),
         ("put", CFUNCTYPE(c_bool, c_void_p, c_char_p, POINTER(c_uint8), c_size_t)),
         ("take_lock", CFUNCTYPE(c_bool, c_void_p)),
+        ("delete_cache", CFUNCTYPE(c_bool, c_void_p)),
         ("default_folder", c_char_p),
         ("cache_path", c_char_p)]
 
@@ -108,8 +109,12 @@ class WpInput(Structure):
     _fields_ = [("content", c_char_p), ("enabled", c_bool)]
 
 
+class WpStamp(Structure):
+    _fields_ = [("l", c_int64), ("c", c_int64), ("d", c_char * 17)]
+
+
 class WpUndoOffer(Structure):
-    _fields_ = [("text", c_char_p), ("task", WpId), ("field", c_int)]
+    _fields_ = [("text", c_char_p), ("task", WpId), ("field", c_int), ("stamp", WpStamp)]
 
 
 class WpCard(Structure):
@@ -164,7 +169,7 @@ class WpScreen(Structure):
 STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
            "wp_private": WpPrivate, "wp_host": WpHost, "wp_id": WpId,
            "wp_day": WpDay, "wp_field": WpField, "wp_text": WpText,
-           "wp_input": WpInput, "wp_undo_offer": WpUndoOffer, "wp_card": WpCard,
+           "wp_input": WpInput, "wp_stamp": WpStamp, "wp_undo_offer": WpUndoOffer, "wp_card": WpCard,
            "wp_group": WpGroup, "wp_part": WpPart, "wp_step": WpStep,
            "wp_offer": WpOffer, "wp_screen": WpScreen}
 
@@ -272,6 +277,10 @@ def make_host(clock, rng, private, disk, cache_path):
     def take_lock(_ctx):
         return private.take_lock()
 
+    def delete_cache(_ctx):
+        private.delete_cache()
+        return True
+
     host = WpHost()
     keep = []
 
@@ -290,6 +299,7 @@ def make_host(clock, rng, private, disk, cache_path):
     host.private_storage.get = wrap(WpPrivate, "get", get)
     host.private_storage.put = wrap(WpPrivate, "put", put)
     host.private_storage.take_lock = wrap(WpPrivate, "take_lock", take_lock)
+    host.private_storage.delete_cache = wrap(WpPrivate, "delete_cache", delete_cache)
     host.private_storage.default_folder = private.default_folder.encode("utf-8")
     host.private_storage.cache_path = cache_path.encode("utf-8")
     return host, keep
@@ -310,10 +320,22 @@ def _input(c_input):
     return {"content": from_c_text(c_input.content), "enabled": bool(c_input.enabled)}
 
 
+def _stamp(stamp):
+    return [stamp.l, stamp.c, stamp.d.decode("ascii")]
+
+
+def stamp_to_c(stamp):
+    """A slot stamp [l, c, d] of screen(), or None (no offer: all zero)."""
+    if stamp is None:
+        return WpStamp()
+    return WpStamp(stamp[0], stamp[1], stamp[2].encode("ascii"))
+
+
 def _undo(offer):
     if offer.text is None:
         return None
-    return {"task": _id(offer.task), "text": from_c_text(offer.text)}
+    return {"task": _id(offer.task), "text": from_c_text(offer.text),
+            "stamp": _stamp(offer.stamp)}
 
 
 def _card(card):
@@ -323,7 +345,9 @@ def _card(card):
             "texts": [_text(card.texts[i]) for i in range(card.text_count)],
             "timer": TIMERS[card.timer],
             "timer_display": from_c_text(card.timer_display),
-            "len_undo": from_c_text(card.length_undo.text)}
+            "len_undo": from_c_text(card.length_undo.text),
+            "len_undo_stamp": None if card.length_undo.text is None
+            else _stamp(card.length_undo.stamp)}
 
 
 def _cards(pointer, count):
@@ -404,7 +428,8 @@ def screen_to_c(screen):
     def c_undo(line, field):
         if line is None:
             return WpUndoOffer(None, WpId(), field)
-        return WpUndoOffer(text(line["text"]), c_id(line["task"]), field)
+        return WpUndoOffer(text(line["text"]), c_id(line["task"]), field,
+                           stamp_to_c(line["stamp"]))
 
     def c_card(card):
         out = WpCard()
@@ -414,7 +439,8 @@ def screen_to_c(screen):
             out.texts[i] = c_text(each)
         out.text_count = len(card["texts"])
         out.timer, out.timer_display = TIMERS.index(card["timer"]), text(card["timer_display"])
-        out.length_undo = WpUndoOffer(text(card["len_undo"]), c_id(card["task"]), 1)
+        out.length_undo = WpUndoOffer(text(card["len_undo"]), c_id(card["task"]), 1,
+                                      stamp_to_c(card["len_undo_stamp"]))
         return out
 
     def array(kind, values):
@@ -482,9 +508,15 @@ def field_to_c(field):
     kind, which = field
     if kind == "create_task" and which == "todo":
         return WpField(FIELD_KINDS.index("create_todo"), WpId(), 0)
-    if kind == "step_title":
-        return WpField(FIELD_KINDS.index(kind), WpId(which.encode("ascii")), 0)
+    if kind in ("step_title", "title", "length", "create_step"):
+        # a field of the task view, named with its task (fields.py)
+        return WpField(FIELD_KINDS.index(kind), id_to_c(which), 0)
     return WpField(FIELD_KINDS.index(kind), WpId(), which or 0)
+
+
+def id_to_c(value):
+    """An id, or all zero for None."""
+    return WpId() if value is None else WpId(value.encode("ascii"))
 
 
 # ---- the calls ------------------------------------------------------------------
@@ -518,19 +550,20 @@ PRESSES = {
     "tick_step": ("wp_tick_step", "task"),
     "untick_step": ("wp_untick_step", "task"),
     "delete_step": ("wp_delete_step", "task"),
-    "move_step": ("wp_move_step", lambda step, index: (
-        WpId(step.encode("ascii")), c_size_t(index))),
+    "move_step": ("wp_move_step", lambda step, before: (
+        WpId(step.encode("ascii")),
+        None if before is None else ctypes.pointer(WpId(before.encode("ascii"))))),
     "change_folder": ("wp_change_folder", lambda path: (path.encode("utf-8"),)),
     "move_to_next_day": ("wp_move_to_next_day", "task"),
     "start_timer": ("wp_start_timer", "task"),
-    "stop_timer": ("wp_stop_timer", None),
+    "stop_timer": ("wp_stop_timer", lambda task: (id_to_c(task),)),
     "still_working": ("wp_still_working", None),
     "stop_now": ("wp_stop_now", None),
     "save_minutes_spent": ("wp_save_minutes_spent", None),
-    "undo": ("wp_undo", lambda task, field: (
-        WpId(task.encode("ascii")), c_int(UNDO_FIELDS.index(field)))),
-    "use_usual": ("wp_use_usual", None),
-    "keep_length": ("wp_keep_length", None),
+    "undo": ("wp_undo", lambda task, field, stamp: (
+        WpId(task.encode("ascii")), c_int(UNDO_FIELDS.index(field)), stamp_to_c(stamp))),
+    "use_usual": ("wp_use_usual", lambda task: (id_to_c(task),)),
+    "keep_length": ("wp_keep_length", lambda task: (id_to_c(task),)),
 }
 
 
@@ -596,8 +629,9 @@ class Core(Implementation):
         else:
             self._call(function, *convert(*args))
 
-    def field_changed(self, field, content):
-        self._call("wp_field_changed", field_to_c(field), to_c_text(content))
+    def field_changed(self, field, content, before=None):
+        self._call("wp_field_changed", field_to_c(field), to_c_text(content),
+                   None if before is None else to_c_text(before))
 
     def field_enter(self, field):
         self._call("wp_field_enter", field_to_c(field))

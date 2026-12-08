@@ -317,8 +317,15 @@ class World:
                 title = TITLES[args[1] % len(TITLES)]
                 return ("rename_step", step, title), lambda a: a.rename_step(step, title)
             if name == "step_move":
-                index = args[1] % 4
-                return ("move_step", step, index), lambda a: a.move_step(step, index)
+                # 3.8: dropped before another step of the same task (or
+                # one of another task, or itself, which does nothing), or,
+                # for 3, at the end.
+                fold = self.checks.books[d.index].fold
+                task = view.eff(fold, step, "task")
+                same = [s for s in view.step_ids(fold) if view.eff(fold, s, "task") == task]
+                before = None if args[1] % 4 == 3 else \
+                    (same + [self._step_id(d, args[1])])[args[1] % (len(same) + 1)]
+                return ("move_step", step, before), lambda a: a.move_step(step, before)
             call = {"step_tick": "tick_step", "step_untick": "untick_step",
                     "step_delete": "delete_step"}[name]
             return (call, step), lambda a: getattr(a, call)(step)

@@ -17,7 +17,7 @@ from harness.reference.screen import PRIORITIES, start_text
 from harness.reference.storage import App
 from harness.tests.lists_kit import (
     MONDAY, TUESDAY, count, install, later, raw, sid, step, task, tid)
-from harness.tests.screen_kit import DAY, M, deliver, sample, texts
+from harness.tests.screen_kit import DAY, M, deliver, sample, texts, undo_line
 from harness.tests.storage_kit import OTHER, Device
 
 PLAIN, AMBER, GREY = "plain", "amber", "grey"
@@ -66,7 +66,8 @@ def test_card(new=Install):
     t = task(a, 1, "Write the report", MONDAY, 1)
     assert card(a, t) == {"task": t, "icon": "task", "title": "Write the report",
                           "ticked": False, "priority": None, "texts": [],
-                          "timer": "start", "timer_display": None, "len_undo": None}
+                          "timer": "start", "timer_display": None, "len_undo": None,
+                          "len_undo_stamp": None}
     # Only a visible task has a card.
     assert a.shown_card(tid(9)) is None
     raw(a, tid(9), "len", 5)
@@ -231,7 +232,7 @@ def test_task_view(new=Install):
     assert shown["card"]["texts"] == [text("1 h"), text("guess", GREY), text("1/3")]
     assert shown["card"]["len_undo"] == "Changed from no length · Undo"
     # The steps are in the order of 4.3.
-    later(a, a.press, "move_step", s3, 0)
+    later(a, a.press, "move_step", s3, s2)
     assert [x["step"] for x in a.screen()["task"]["steps"]] == [s3, s2, s1]
     # The start time, only when the task is on a day.
     later(a, a.press, "set_start", t, 1085)
@@ -320,30 +321,33 @@ def test_the_whole_screen(new=Install):
         "texts": [text("09:30"), text("1 h 30"), text("usually 20 min", AMBER, True),
                   text("1/2")],
         "timer": "start", "timer_display": None,
-        "len_undo": "Changed from no length · Undo"}
+        "len_undo": "Changed from no length · Undo",
+        "len_undo_stamp": list(a.entry(report, "len"))}
     call_card = {
         "task": call, "icon": "task", "title": "Call the bank", "ticked": False,
         "priority": None, "texts": [text("Now · 29 min over", AMBER)],
         "timer": "stop", "timer_display": "%d:%02d" % (gone_ms // M, gone_ms % M // 1000),
-        "len_undo": "Changed from no length · Undo"}
+        "len_undo": "Changed from no length · Undo",
+        "len_undo_stamp": list(a.entry(call, "len"))}
     big_card = {
         "task": big, "icon": "task", "title": "Clear the attic", "ticked": False,
         "priority": None, "texts": [text("6 h 40"), text("guess", GREY)],
         "timer": "start", "timer_display": None,
-        "len_undo": "Changed from no length · Undo"}
+        "len_undo": "Changed from no length · Undo",
+        "len_undo_stamp": list(a.entry(big, "len"))}
     expected = {
         "view": "day", "banner": None, "can_edit": True,
         "day": {
             "day": MONDAY, "weekday": "Monday", "date": "7 December 2026",
             "line": text("40 min over", AMBER, True),
-            "moved": {"task": moved, "text": "Moved Dentist to Tuesday · Undo"},
+            "moved": undo_line(a, moved, "Moved Dentist to Tuesday · Undo"),
             "parts": [
                 {"heading": "Anytime", "cards": [call_card], "create": field("")},
                 {"heading": "Morning", "cards": [report_card], "create": field("")},
                 {"heading": "Afternoon", "cards": [big_card], "create": field("")},
                 {"heading": "Evening", "cards": [], "create": field("Buy milk")}]},
         "todo": None, "settings": None,
-        "deleted": {"task": gone, "text": "Deleted Old idea · Undo"},
+        "deleted": undo_line(a, gone, "Deleted Old idea · Undo"),
         "task": None, "panel": None, "note": None, "question": None}
     if not isinstance(a, App):
         assert a.screen() == expected
@@ -362,6 +366,7 @@ def test_the_whole_screen(new=Install):
     later(a, a.put_on_day, moved, TUESDAY, 1)
     big_card["texts"][0] = text("8 h 20")
     big_card["len_undo"] = "Changed from 6 h 40 · Undo"
+    big_card["len_undo_stamp"] = list(a.entry(big, "len"))
     expected["day"]["line"] = text("2 h 20 over", AMBER, True)
     expected["day"]["moved"] = None             # a change within the day: no offer
     panel = [{"task": big, "title": "Clear the attic", "length": "8 h 20",
@@ -397,7 +402,8 @@ def test_the_whole_screen(new=Install):
             "groups": [{"heading": "No priority", "cards": [
                 {"task": tid(n), "icon": "task", "title": "write report", "ticked": True,
                  "priority": None, "texts": [text("took 20 min")], "timer": None,
-                 "timer_display": None, "len_undo": None} for n in (100, 101, 102)]}]}
+                 "timer_display": None, "len_undo": None, "len_undo_stamp": None}
+                for n in (100, 101, 102)]}]}
     assert a.screen() == dict(expected, day=None, view="todo", todo=todo, question=question)
     later(a, a.press, "show_view", "settings")
     settings = {"budgets": [field("480")] * 7,

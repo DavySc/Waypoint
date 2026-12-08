@@ -58,18 +58,19 @@ class Steps:
     def delete_step(self, step):
         self._act(self.now(), [(step, "deleted", True)])
 
-    def move_step(self, step, index):
-        """3.8: move a step so that it is number `index` (from 0) of the
-        list of 4.3."""
+    def move_step(self, step, before):
+        """3.8: move a step to a new place in the list of 4.3, given as
+        "before step `before`" or, when `before` is None, "at the end"."""
         order = self.steps(self.value(step, "task"))
-        # A step that is not in a list of 4.3, or a place that list does
-        # not have, cannot be dropped on by the user: nothing to do.
-        if step not in order or not items.is_int(index, 0, len(order)):
+        # A step that is not in a list of 4.3 cannot be dragged, and it
+        # can be dropped only before "another visible step of the task".
+        if step not in order or before == step \
+                or (before is not None and before not in order):
             return
+        new = [s for s in order if s != step]
+        new.insert(len(new) if before is None else new.index(before), step)
         # 3.8: "Moving a step to the place it already has does nothing":
         # steps whose `pos` had gaps or ties are not renumbered.
-        if order.index(step) == index:
+        if new == order:
             return
-        order.remove(step)
-        order.insert(index, step)
-        self._act(self.now(), [(s, "pos", n + 1) for n, s in enumerate(order)])
+        self._act(self.now(), [(s, "pos", n + 1) for n, s in enumerate(new)])
