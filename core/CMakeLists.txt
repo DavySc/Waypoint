@@ -12,3 +12,15 @@ if(WAYPOINT_CORE_SOURCES)
     target_compile_options(waypoint_core PRIVATE -Wconversion -Wsign-conversion)
   endif()
 endif()
+
+# H12: the same sources as one shared library, libwaypoint.so, with the
+# test entry points of waypoint_test.h (they are compiled into every build
+# until the shells exist, docs/PLAN.md D-M2-8).
+if(WAYPOINT_SHARED AND WAYPOINT_CORE_SOURCES)
+  add_library(waypoint SHARED ${WAYPOINT_CORE_SOURCES})
+  target_include_directories(waypoint PUBLIC include src)
+  target_link_libraries(waypoint PRIVATE utf8proc sqlite3)
+  if(NOT MSVC)
+    target_compile_options(waypoint PRIVATE -Wconversion -Wsign-conversion)
+  endif()
+endif()
