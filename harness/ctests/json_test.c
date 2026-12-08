@@ -53,10 +53,10 @@ static void dump(const wp_json_doc *doc, size_t root, wp_buf *out)
         size_t first = top;
         for (size_t c = n->first; c != WP_JSON_NONE; c = doc->nodes[c].next)
             stack[top++] = c;
-        for (size_t a = first, z = top - 1; a < z; a++, z--) {
+        for (size_t a = first, z = top; a + 1 < z; a++, z--) {
             size_t t = stack[a];
-            stack[a] = stack[z];
-            stack[z] = t;
+            stack[a] = stack[z - 1];
+            stack[z - 1] = t;
         }
     }
     free(stack);
