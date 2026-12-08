@@ -7,11 +7,15 @@
 # (under ThreadSanitizer with -DWPW_TSAN=ON), the screen copy, the layout
 # and the icon paths.
 cmake_minimum_required(VERSION 3.20)
+cmake_policy(SET CMP0091 NEW)
 project(waypoint_windows C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
+
+# One C runtime for every target, linked in statically: the zip is one exe.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 set(WAYPOINT_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 
@@ -92,7 +96,6 @@ if(WIN32)
     # One C++ file, the Direct2D and DirectWrite glue (README.md): no
     # exceptions or RTTI are used.
     target_compile_options(waypoint PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/EHs-c- /GR->)
-    set_property(TARGET waypoint PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     # res/waypoint.rc carries the manifest.
     target_link_options(waypoint PRIVATE /MANIFEST:NO)
   else()

@@ -22,6 +22,7 @@
 #include <shobjidl.h>
 #include <windowsx.h>
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,6 +76,35 @@ typedef struct app {
 } app;
 
 static app g;
+
+/* --smoke: a line to DIR\smoke.log, and to the console when there is one
+   (a GUI program's stdout goes nowhere under Wine or Start-Process). */
+static FILE *smoke_log;
+
+static void say(const wchar_t *fmt, ...)
+{
+    va_list ap;
+    if (smoke_log != NULL) {
+        va_start(ap, fmt);
+        vfwprintf(smoke_log, fmt, ap);
+        va_end(ap);
+        fflush(smoke_log);
+    }
+    va_start(ap, fmt);
+    vfwprintf(stderr, fmt, ap);
+    va_end(ap);
+}
+
+/* A fatal start-up error: a message box, or in --smoke a log line. */
+static int fail(const wchar_t *text)
+{
+    if (g.smoke_dir != NULL) {
+        say(L"smoke: %ls\n", text);
+        return 5;
+    }
+    MessageBoxW(g.hwnd, text, L"Waypoint", MB_OK | MB_ICONERROR);
+    return 1;
+}
 
 /* ---- Actions --------------------------------------------------------------- */
 
@@ -401,6 +431,9 @@ static void take_screen(void)
                 free(w);
             }
         }
+        if (g.smoke_dir != NULL) {
+            say(L"smoke: the core ended with status %d\n", (int)s->status);
+        }
         g.exit_code = g.smoke_dir != NULL ? 3 : 0;
         wpw_snapshot_free(s);
         DestroyWindow(g.hwnd);
@@ -448,13 +481,12 @@ static void smoke(void)
     g.st.dark = g.smoke_step == 5;
     wpw_layout_build(&g.layout, &g.snap->screen, &g.st, 1280, 900, &m);
     if (g.layout.failed || !wpw_render_png(g.render, &g.layout, 1280, 900, 1.0f, g.st.dark, path)) {
-        fwprintf(stderr, L"smoke: could not draw %ls\n", path);
+        say(L"smoke: could not draw %ls\n", path);
         g.exit_code = 4;
         DestroyWindow(g.hwnd);
         return;
     }
-    wprintf(L"smoke: wrote %ls\n", path);
-    fflush(stdout);
+    say(L"smoke: wrote %ls\n", path);
     g.smoke_step++;
     const wp_screen *s = &g.snap->screen;
     wpw_action a;
@@ -642,7 +674,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_TIMER:
         if (wp == SMOKE_TIMER) {
-            fwprintf(stderr, L"smoke: timed out at step %d\n", g.smoke_step);
+            say(L"smoke: timed out at step %d\n", g.smoke_step);
             g.exit_code = 2;
             DestroyWindow(hwnd);
         }
@@ -677,6 +709,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv != NULL && argc >= 3 && wcscmp(argv[1], L"--smoke") == 0) {
         g.smoke_dir = argv[2];
+        wchar_t log[MAX_PATH];
+        swprintf(log, MAX_PATH, L"%ls\\smoke.log", g.smoke_dir);
+        smoke_log = _wfopen(log, L"w");
         /* The smoke test reports on the console it was started from. */
         if (AttachConsole(ATTACH_PARENT_PROCESS)) {
             freopen("CONOUT$", "w", stdout);
@@ -700,9 +735,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     }
     g.render = wpw_render_new(fonts, sizes, count);
     if (g.render == NULL) {
-        MessageBoxW(NULL, L"Direct2D or DirectWrite is not available.", L"Waypoint",
-                    MB_OK | MB_ICONERROR);
-        return 1;
+        return fail(L"Direct2D or DirectWrite is not available.");
     }
 
     WNDCLASSEXW wc;
@@ -724,7 +757,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g.hwnd = CreateWindowExW(0, CLASS_NAME, L"Waypoint", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                              CW_USEDEFAULT, px(1280), px(900), NULL, NULL, inst, NULL);
     if (g.hwnd == NULL) {
-        return 1;
+        return fail(L"Cannot create the window.");
     }
     FARPROC proc = GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
     dpi_for_window dpi_for = (dpi_for_window)(void (*)(void))proc;
@@ -744,17 +777,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g.bridge = wpw_bridge_new(wake_ui, g.hwnd);
     g.host = g.bridge != NULL ? wpw_host_win_init(&g.core.host) : NULL;
     if (g.host == NULL) {
-        MessageBoxW(g.hwnd, L"Cannot open local data", L"Waypoint", MB_OK | MB_ICONERROR);
-        return 1;
+        return fail(L"Cannot open local data");
     }
     g.core.bridge = g.bridge;
     g.core.ms_to_next_date = wpw_host_win_ms_to_next_date;
     g.core.ctx = g.host;
     g.core_running = wpw_core_thread_start(&g.core);
     if (!g.core_running) {
-        return 1;
+        return fail(L"Cannot start the core thread.");
     }
     if (g.smoke_dir != NULL) {
+        say(L"smoke: started, %u fonts bundled, dpi %d\n", (unsigned)count, (int)g.dpi);
         SetTimer(g.hwnd, SMOKE_TIMER, 60000, NULL);
     } else {
         ShowWindow(g.hwnd, show);
@@ -781,6 +814,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     }
     if (g.edit_brush != NULL) {
         DeleteObject(g.edit_brush);
+    }
+    if (smoke_log != NULL) {
+        say(L"smoke: exit %d\n", g.exit_code);
+        fclose(smoke_log);
     }
     LocalFree(argv);
     CoUninitialize();

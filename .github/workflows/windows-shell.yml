@@ -91,8 +91,11 @@ jobs:
           WINEDEBUG: -all
         run: |
           mkdir -p smoke
-          xvfb-run -a wine build/mingw/waypoint.exe --smoke "$(winepath -w smoke)"
+          status=0
+          xvfb-run -a wine build/mingw/waypoint.exe --smoke "$(winepath -w smoke)" || status=$?
           ls -la smoke
+          cat smoke/smoke.log || true
+          test "$status" -eq 0
           test "$(ls smoke/*.png | wc -l)" -eq 6
       - uses: actions/upload-artifact@v4
         if: always()
@@ -123,6 +126,7 @@ jobs:
           $p = Start-Process -FilePath build\msvc\Release\waypoint.exe `
                  -ArgumentList '--smoke', $dir.FullName -Wait -PassThru
           Get-ChildItem smoke
+          Get-Content smoke\smoke.log -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "smoke test exited with $($p.ExitCode)" }
           if ((Get-ChildItem smoke\*.png).Count -ne 6) { throw "expected 6 screenshots" }
       - uses: actions/upload-artifact@v4
