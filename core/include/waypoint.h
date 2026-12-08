@@ -241,8 +241,10 @@ typedef struct wp_field {
    when it is not, it is not a user action and nothing happens.  The core
    applies 0.3 to both texts, so a shell passes what it has: besides
    UTF-8 the core accepts the two bytes C0 80 for U+0000 and the
-   three-byte form of an unpaired surrogate (what a plain conversion from
-   UTF-16, and JNI's modified UTF-8, give). */
+   three-byte form of a surrogate (what a plain conversion from UTF-16,
+   and JNI's modified UTF-8, give).  A high surrogate directly followed by
+   a low one, each in three bytes (six in all), is the one character past
+   U+FFFF they stand for; only an unpaired surrogate is dropped (0.3). */
 wp_status wp_field_changed(wp_core *core, wp_field field, const char *content,
                            const char *before);
 /* The user pressed Enter in the field (a user action; in the field of

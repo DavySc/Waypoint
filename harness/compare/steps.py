@@ -47,6 +47,9 @@ TITLES = (
 )
 # 2.1 counts code points: 120 of them here, 240 UTF-16 units, 480 bytes.
 TITLES += ("😀" * 120, "     " + "d" * 200, "é" * 150)
+# 0.3: as UTF-16 and JNI's modified UTF-8 carry a character past U+FFFF:
+# a pair is that character, the wrong order is two unpaired surrogates.
+TITLES += ("pair \ud83d\ude00 as UTF-16", "\ude00\ud83d backwards")
 # The titles the "sample" and "usual" steps use.
 KEYS = (("Write report", "write  report", "WRITE REPORT", "Write　Report"),
         ("Café", "CAFÉ", "café", "CAFÉ"),

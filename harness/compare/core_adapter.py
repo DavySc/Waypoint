@@ -189,9 +189,9 @@ STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
 # ---- text ---------------------------------------------------------------------
 
 def to_c_text(text):
-    """Text for the core: UTF-8 with U+0000 as C0 80 and an unpaired
-    surrogate in its three-byte form, as the header allows for the
-    content of a field."""
+    """Text for the core: UTF-8 with U+0000 as C0 80 and a surrogate in
+    its three-byte form (a pair as two of them, six bytes, as JNI gives
+    it), as the header allows for the content of a field."""
     return text.encode("utf-8", "surrogatepass").replace(b"\x00", b"\xc0\x80")
 
 

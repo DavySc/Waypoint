@@ -125,6 +125,12 @@ def test_text_field(new=Install):
     before = count(a)
     later(a, a.field_enter, TITLE)
     assert count(a) == before and a.screen()["task"]["title"] == field("Annual report 2026")
+    # A character past U+FFFF as UTF-16 (and JNI) carry it, a high and a
+    # low surrogate, is that character; the other order is two unpaired.
+    a.field_changed(TITLE, "Pair \ud83d\ude00 \ude00\ud83d\ud83d")
+    assert a.screen()["task"]["title"] == field("Pair \U0001f600 ")
+    later(a, a.field_enter, TITLE)
+    assert last(a) == [(t, "title", "Pair \U0001f600")]
 
 
 def test_what_is_input(new=Install):
@@ -942,6 +948,12 @@ class TextFieldKeepsControlCharacters(_Entered):
         return "".join(ch for ch in content if not 0xD800 <= ord(ch) <= 0xDFFF)
 
 
+class TextFieldDropsEverySurrogate(_Entered):
+    def text(self, content):
+        return items.entered_text("".join(ch for ch in content
+                                          if not 0xD800 <= ord(ch) <= 0xDFFF))
+
+
 class TextFieldCleansWhileTyping(_Entered):
     def text(self, content):
         return items.clean_title(items.entered_text(content))
@@ -1619,6 +1631,7 @@ PLANTED = [
     (EmptyNumberIsZero, test_number_field),
     (TextFieldKeepsControlCharacters, test_text_field),
     (TextFieldCleansWhileTyping, test_text_field),
+    (TextFieldDropsEverySurrogate, test_text_field),
     (TitleIsANumberField, test_text_field),
     (EmptyTitleStaysDirty, test_text_field),
     (FieldShowsTheValueItFirstShowed, test_dirty),

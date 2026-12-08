@@ -70,13 +70,21 @@ def minutes_text(n):
 
 
 def entered_text(text):
-    """Text as it enters the app (0.3)."""
+    """Text as it enters the app (0.3): "turned into a sequence of Unicode
+    scalar values" (a high surrogate directly followed by a low one, as
+    UTF-16 and JNI's modified UTF-8 carry a character past U+FFFF, is
+    that character); "an unpaired surrogate is dropped"."""
     out = []
-    for ch in text:
-        cp = ord(ch)
-        if 0xD800 <= cp <= 0xDFFF:
+    i = 0
+    while i < len(text):
+        cp = ord(text[i])
+        i += 1
+        if 0xD800 <= cp <= 0xDBFF and i < len(text) and 0xDC00 <= ord(text[i]) <= 0xDFFF:
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (ord(text[i]) - 0xDC00)
+            i += 1
+        elif 0xD800 <= cp <= 0xDFFF:
             continue
-        out.append(" " if cp < 0x20 or 0x7F <= cp <= 0x9F else ch)
+        out.append(" " if cp < 0x20 or 0x7F <= cp <= 0x9F else chr(cp))
     return "".join(out)
 
 

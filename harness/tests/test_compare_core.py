@@ -435,6 +435,7 @@ def test_a_missing_entry_point_is_noticed():
 def test_text_and_dates_for_the_core():
     assert ca.to_c_text("a\x00b") == b"a\xc0\x80b"
     assert ca.to_c_text("\ud800") == b"\xed\xa0\x80"
+    assert ca.to_c_text("\ud83d\ude00") == b"\xed\xa0\xbd\xed\xb8\x80"   # modified UTF-8
     assert ca.to_c_text("café") == "café".encode("utf-8")
     first = datetime.date(1970, 1, 1)
     for days in (0, 1, 58, 59, 60, 365, 20_000, 2_932_896, -1, -719_162):
