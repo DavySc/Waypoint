@@ -550,9 +550,9 @@ def line_rows(rows, lines):
         except ref_line.Invalid:
             rows.append(("line", hx(ln), "0", "-", "-", "-", "-"))
             continue
-        writes = ";".join("%s:%s:%s" % (hx(w.item.encode()), hx(w.field.encode()), hx(w.value_bytes))
+        writes = ";".join("%s:%s:%s" % (w.item.encode().hex(), w.field.encode().hex(), w.value_bytes.hex())
                           for w in e.writes)
-        rows.append(("line", hx(ln), "1", str(e.l), str(e.c), e.d, writes))
+        rows.append(("line", hx(ln), "1", str(e.l), str(e.c), e.d, writes or "-"))
 
 
 def sample_lines(seed, count):
@@ -598,7 +598,8 @@ def break_line(rng, ln):
     if k == 10:
         return ln.upper()
     i = rng.randrange(len(ln) - 1)
-    return ln[:i] + bytes([rng.randrange(256)]) + ln[i + 1:]
+    byte = rng.choice([b for b in range(256) if b != 0x0A])  # a '\n' inside is a caller error
+    return ln[:i] + bytes([byte]) + ln[i + 1:]
 
 
 @generator("line")
