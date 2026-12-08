@@ -8,7 +8,17 @@
 enum { WP_BUF_MIN_CAP = 64, WP_ARENA_BLOCK = 65536 };
 
 /* The strictest alignment a C11 object can need. */
-#define WP_ALIGN (_Alignof(max_align_t))
+/* MSVC's C mode has no max_align_t: take the alignment of a union of the
+   widest scalar types instead (a power of two on every compiler). */
+typedef union wp_align {
+    long double ld;
+    long long ll;
+    double d;
+    void *p;
+    void (*fp)(void);
+} wp_align;
+
+#define WP_ALIGN (_Alignof(wp_align))
 
 static long g_fail_after = -1;
 

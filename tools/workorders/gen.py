@@ -576,13 +576,13 @@ bool wp_api_values_day(const wp_day *day, wp_date *out);""",
        "(CONV-4) wp_input_clean, wp_title_clean and wp_key take the wp_buf first; nothing else about them changes.",
        "(ARCH-1) wp_stamp is defined once, in core/include/waypoint.h. Delete the definition in line.h; stamp.h includes waypoint.h; line.h includes stamp.h for it. line.h keeps wp_write and wp_edit.",
        "(ARCH-1) The three private copies of 2^53 (WP_LINE_INT_LIMIT in line.c, LINE_BUILD_LIMIT in line_build.c, WP_TIME_LIMIT in values.c) are replaced by WP_INT_LIMIT from stamp.h (cast where the code compares unsigned values).",
-       "buf.c: WP_ALIGN is the alignment of max_align_t (_Alignof(max_align_t) from <stddef.h>), not its size; block header and rounding keep using WP_ALIGN.",
+       "buf.c: WP_ALIGN is the alignment (_Alignof) of a union of the widest scalar types, not its size (MSVC's C mode has no max_align_t); block header and rounding keep using WP_ALIGN.",
        "In the test files change only the renamed identifiers and the argument order of the three cleaning calls: the first reviewer rejects any other change to a test (TEST-13).",
        "No behaviour changes: every M1 check passes as before.",
    ], notin="New behaviour of any kind; the line-length limit (WO-2.02); renaming files.",
    style=["ARCH-1", "ARCH-2", "TEST-13"],
    checks="wo-check runs every M1 C check of the listed modules (input, title, key, id, stamp, values, api_values, utf8, line, line_build, buf); all pass. harness/build_checks/headers_compile.c compiles every header alone (stamp.h now pulls in waypoint.h). A grep in the review: none of the old names is left under core/ or harness/ctests/.",
-   traps="waypoint.h has its own include guard and an extern \"C\" block; including it from stamp.h is fine. api_values.h already includes waypoint.h. values.c compares times as uint64_t: cast WP_INT_LIMIT, do not change the comparison. _Alignof needs <stddef.h> for max_align_t; MSVC accepts it in C11 mode.")
+   traps="waypoint.h has its own include guard and an extern \"C\" block; including it from stamp.h is fine. api_values.h already includes waypoint.h. values.c compares times as uint64_t: cast WP_INT_LIMIT, do not change the comparison. MSVC's C mode has no max_align_t: use _Alignof on the wp_align union.")
 
 wo(id="WO-2.02", ms="M2", title="Line-length limit",
    builder="haiku", deps=["WO-2.01"],
