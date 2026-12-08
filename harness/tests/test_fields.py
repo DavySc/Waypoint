@@ -1353,11 +1353,11 @@ class FieldsDiscardedByAReadPass(App):
 
 
 class FieldsKeptOverARestart(App):
-    kept = {}
-
     def __init__(self, clock, rng, private, disk):
         super().__init__(clock, rng, private, disk)
-        self.ui.dirty = type(self).kept.setdefault(id(private), {})
+        # Kept with the app-private storage of the device, so that one run
+        # leaves nothing behind for the next.
+        self.ui.dirty = private.__dict__.setdefault("_kept_fields", {})
 
 
 class UndoAfterTheCommitWhateverItOffers(Install):

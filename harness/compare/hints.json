@@ -442,6 +442,7 @@
 "test_storage_cache.SaysLinesForOne": 12,
 "test_storage_cache.WarnsAtTenMinutesExactly": 54,
 "test_storage_cache.WarnsByTheClockOfTheLastPass": 4,
+"test_storage_edit.AppendsInTwoCalls": 600,
 "test_storage_edit.AppliesHalfAnEdit": 0,
 "test_storage_edit.CacheChangedBeforeTheAppend": 1,
 "test_storage_edit.CatchesUpWithoutRepair": 20,

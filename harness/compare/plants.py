@@ -894,13 +894,10 @@ KNOWN_MISSES = {
         "needs an edit in the last step of a read pass that stops at step 2 of "
         "1.12: the own log would have to change between the pass's read and its "
         "last step, inside one event",
-    # Three that a sequence can find and the first 1000 do not (the report
+    # Two that a sequence can find and the first 1000 do not (the report
     # of measure.py --budget 5000 --known says where they are found):
-    "test_storage_edit.AppendsInTwoCalls":
-        "reachable, rare (sequence 2305): the two calls leave the same bytes unless a torn append "
-        "is due just when the repair of 1.7 appends its single byte",
     "test_views.ANoteOfAnyTaskInTheTaskView":
-        "reachable, rare (sequence 1470): a task view is open, another card has a note to tap, and "
+        "reachable, rare (not within the first 1000 sequences): a task view is open, another card has a note to tap, and "
         "the event says that note was tapped in the task view (the \"stray\" step)",
     "test_views.ActsAfterTheAppHasEnded":
         "changes what view is kept after the app has ended; screen() is then only "
