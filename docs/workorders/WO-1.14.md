@@ -30,13 +30,12 @@ bool wp_numfield_value(const char content[5], int *value);
 ## Spec (verbatim from spec/SPEC.md)
 
 0.7 **Fields.** A **number field** holds only the digits 0–9, at most
-four of them. After every change the user makes to it (typing, pasting,
-deleting, at any cursor position), its content is: the content an
+four of them. After every input (defined below) at any cursor position, its content is: the content an
 ordinary text field would then have, with every character that is not a
 digit removed, cut to its first four characters. Its value is that decimal number; an empty
 field has no value, and an action that needs the value then does nothing.
 A field that edits an existing number of minutes (a length, a budget)
-shows it in plain decimal digits ("480"). Lengths (3.3), budgets (3.9) and the `m` of 6.5 are
+shows it in plain decimal digits ("480"; a length of 0 shows "0"). Lengths (3.3), budgets (3.9) and the `m` of 6.5 are
 entered in number fields. Titles (3.2, 3.3, 3.8) are entered in text
 fields.
 

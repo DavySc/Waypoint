@@ -35,7 +35,7 @@ bool wp_api_day(const wp_day *day, wp_date *out);
 kind) followed by 16 lowercase hex digits from 8 random bytes. Strings
 compare by their UTF-8 bytes. Wherever an order ends with "then id", ids
 are in ascending order, whatever the direction of the keys before it.
-Text that enters the app (typed or pasted) is first turned into a sequence
+Text that enters a field, by whatever means (0.7), is first turned into a sequence
 of Unicode scalar values; an unpaired surrogate is dropped. Then every
 code point below U+0020 and every code point from U+007F to U+009F (line
 breaks and tabs included) is replaced by U+0020.

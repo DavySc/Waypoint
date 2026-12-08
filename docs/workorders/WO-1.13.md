@@ -38,7 +38,8 @@ is `"<m> min"` (so 0 is "0 min"); otherwise a multiple of 60 is `"<h> h"`;
 otherwise `"<h> h <m>"`.
 
 1.9 The cache records the install id it was built for and the number N
-below. If the cache is missing, unreadable, records another install id,
+below. The cache is found missing only when the app starts (a cache
+deleted while the app runs is noticed at the next start). If the cache is missing, unreadable, records another install id,
 or a cache transaction fails, the cache is deleted and a read pass
 rebuilds it from empty. The read pass or edit that met the error ends
 there, a pass without its last step; the rebuild is a new read pass with

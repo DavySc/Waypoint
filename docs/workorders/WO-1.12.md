@@ -48,7 +48,18 @@ start of the user action or read pass; every "now" inside that action is
 that same reading. Where a rule about what is shown uses "now", it is the
 clock at the moment the display is refreshed. A clock reading below 0 or not below 2^53 is replaced
 by 0. User actions and read passes run one at a time, each to completion;
-none starts while another is in progress. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
+none starts while another is in progress. A user action that had to wait
+for a read pass or another action is carried out only if the control it
+used is still shown and enabled when its turn comes and still stands for
+the same action on the same item (a tick control that has become an
+un-tick control does not; an "Undo" control only with the same slot
+`stamp`, 7.1; a step move only if the step and the step it was dropped
+before, if it was not dropped at the end, are still visible steps of the task;
+a "Use N" control (8.5) only with the same N; a control that closes a
+task view or a note only if it would close the same task's view or note); otherwise it is not carried
+out at all. The commit of 0.7
+before such an action is made first, when the action's turn comes, and
+the test is made after it. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
 device's current local date, or 1970-01-01 or 9999-12-31 when the
 device's date is before or after that range. Weekday and "next day" are plain calendar
 arithmetic on the date. Tasks stay on the day they were put on; nothing rolls
@@ -81,8 +92,7 @@ that opens a task view (10.7) on the card of the task whose task view is
 open, a tap on the day total
 while the panel is open, and a tap on the text of a note that is open
 (its N stays). A task has one note; it is open or not, and is the same
-note whether its text is tapped on the card or in the task view. "Does nothing" here leaves the commit of 0.7 before the
-action as it is.
+note whether its text is tapped on the card or in the task view.
 
 Going to another day or another view closes the task view, the panel and
 an opened note. Opening a task view
