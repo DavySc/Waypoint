@@ -20,7 +20,8 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
 
-from harness.reference import items  # noqa: E402
+from harness.reference import fields, items  # noqa: E402
+from harness.reference import line as ref_line  # noqa: E402
 from harness.reference.line import crc32  # noqa: E402
 
 GENERATORS = {}
@@ -245,6 +246,239 @@ def gen_fmt(rows):
     for n in (1, 2, 9, 10, 1000, 2 ** 53):
         rows.append(("damaged", str(n), "1 damaged line skipped" if n == 1
                      else "%d damaged lines skipped" % n))
+
+
+# ---- unicode (H3): 0.5 --------------------------------------------------------
+
+@generator("unicode")
+def gen_unicode(rows):
+    # Every code point that is White_Space by the reference (items.WHITE_SPACE);
+    # the C check tests all others are not.
+    for cp in sorted(items.WHITE_SPACE):
+        rows.append(("white", str(cp)))
+
+
+# ---- input (WO-1.04): 0.3 ----------------------------------------------------
+
+def wtf8_code_points(b):
+    """Code points of WTF-8 or CESU-style bytes, surrogates included; a byte
+    that does not start a valid sequence is skipped (CONV-11)."""
+    out, i = [], 0
+    while i < len(b):
+        n, cp = first_code_point(b[i:], "surrogatepass")
+        if n == 0:
+            i += 1
+            continue
+        out.append(cp)
+        i += n
+    return out
+
+
+@generator("input")
+def gen_input(rows):
+    rng = random.Random(104)
+    texts = ["", "plain", "tab\there", "line\nbreak\r\n", "nul\x00x", "\x7f\x80\x85\x9f\xa0",
+             "\ud83d\ude00", "a\ud83db", "a\ude00b", "\ude00\ud83d", "\ud83d\ud83d\ude00",
+             "\u2028\u2029", "e\u0301"]
+    pool = [0x0, 0x9, 0xA, 0x1F, 0x20, 0x41, 0x7E, 0x7F, 0x85, 0x9F, 0xA0, 0xE9, 0x2028,
+            0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0xFFFD, 0x1F600]
+    for _ in range(3000):
+        texts.append("".join(chr(rng.choice(pool) if rng.random() < 0.6 else rng.randrange(0x110000))
+                             for _ in range(rng.randrange(0, 16))))
+    for t in texts:
+        b = t.encode("utf-8", "surrogatepass")
+        rows.append(("clean", hx(b), hx(items.entered_text(t).encode("utf-8"))))
+    for _ in range(1000):
+        b = rng.randbytes(rng.randrange(1, 16))
+        t = "".join(chr(cp) for cp in wtf8_code_points(b))
+        rows.append(("clean", hx(b), hx(items.entered_text(t).encode("utf-8"))))
+
+
+# ---- title (WO-1.05): 0.5, 3.1 -------------------------------------------------
+
+@generator("title")
+def gen_title(rows):
+    rng = random.Random(105)
+    ws = sorted(items.WHITE_SPACE)
+    texts = ["", " ", "a", " a ", "\u3000a\u00a0", "\u200ba\u200b", "\ufeffa", "a\u0085"]
+    for n in (199, 200, 201, 250):
+        for pad in ("", " ", "\u2003\u2003"):
+            texts.append(pad + "x" * n + pad)
+            texts.append("x" * (n - 1) + " " + "y" * 5)
+            texts.append("é" * n)
+    for _ in range(3000):
+        n = rng.choice((rng.randrange(0, 10), rng.randrange(190, 215)))
+        texts.append("".join(chr(rng.choice(ws)) if rng.random() < 0.3
+                             else chr(rng.choice((0x61, 0xE9, 0x20AC, 0x1F600, rng.randrange(0x20, 0xD800))))
+                             for _ in range(n)))
+    for t in texts:
+        rows.append(("title", hx(t.encode("utf-8")), hx(items.clean_title(t).encode("utf-8"))))
+
+
+# ---- numfield (WO-1.14): 0.7 ----------------------------------------------------
+
+@generator("numfield")
+def gen_numfield(rows):
+    rng = random.Random(114)
+    texts = ["", "0", "0042", "480", "12345", "1a2b3c4d5", "١٢٣", "１２", "-5", "1.5", "9999",
+             "abc", " 7 ", "٣4"]
+    for _ in range(2000):
+        texts.append("".join(rng.choice("0123456789abc -.١２é") for _ in range(rng.randrange(0, 10))))
+    for t in texts:
+        c = fields.number_content(t)
+        v = fields.number_value(c)
+        rows.append(("filter", hx(t.encode("utf-8")), c or "-", "-" if v is None else str(v)))
+
+
+# ---- json (WO-1.06): 0.6, 1.3 (b, b2, c) ---------------------------------------
+
+def json_valid(b):
+    """1.3 (b), (b2), (c) by the reference: UTF-8, no BOM, the parser."""
+    try:
+        b.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    if b.startswith(b"\xef\xbb\xbf"):
+        return False
+    try:
+        ref_line._Json(b).text()
+    except ref_line.Invalid:
+        return False
+    except RecursionError:
+        raise
+    return True
+
+
+def json_dump(b):
+    """Preorder nodes of a valid JSON text, as the C check prints them:
+    kind letter, raw start+length, then for a string '=' and the decoded
+    bytes in hex, for an array or object '#' and the count.  Object
+    members are a string node (the name) followed by the value."""
+    out = []
+    i = 0
+
+    def white():
+        nonlocal i
+        while i < len(b) and b[i] in b" \t\n\r":
+            i += 1
+
+    def string():
+        nonlocal i
+        start = i
+        p = ref_line._Json(b)
+        p.i = i
+        s = p.string()
+        i = p.i
+        out.append("s%d+%d=%s" % (start, i - start, s.encode("utf-8").hex()))
+
+    def value():
+        nonlocal i
+        white()
+        start = i
+        c = b[i:i + 1]
+        if c == b'"':
+            string()
+        elif c in (b"[", b"{"):
+            at = len(out)
+            out.append(None)
+            i += 1
+            count = 0
+            white()
+            close = b"]" if c == b"[" else b"}"
+            if b[i:i + 1] != close:
+                while True:
+                    white()
+                    if c == b"{":
+                        string()
+                        white()
+                        i += 1  # :
+                    value()
+                    count += 1
+                    white()
+                    if b[i:i + 1] == b",":
+                        i += 1
+                        continue
+                    break
+            i += 1
+            out[at] = "%s%d+%d#%d" % ("a" if c == b"[" else "o", start, i - start, count)
+        else:
+            m = ref_line._NUMBER.match(b, i)
+            for word, k in ((b"true", "t"), (b"false", "f"), (b"null", "z")):
+                if b.startswith(word, i):
+                    i += len(word)
+                    out.append("%s%d+%d" % (k, start, len(word)))
+                    return
+            i = m.end()
+            out.append("n%d+%d" % (start, i - start))
+
+    value()
+    return ",".join(out)
+
+
+@generator("json")
+def gen_json(rows):
+    rng = random.Random(106)
+    fixed = [b"", b" ", b"null", b"true", b"false", b"0", b"-0", b"01", b"1.", b".5", b"1e5",
+             b"1E+5", b"-1.5e-3", b"+1", b"0x10", b"NaN", b"Infinity", b"\"\"", b"\"a\"",
+             b"\"\\u0061\"", b"\"\\u0000\"", b"\"\\ud83d\\ude00\"", b"\"\\ud83d\"", b"\"\\ude00\"",
+             b"\"\\ud83dx\"", b"\"\\ud83d\\u0041\"", b"\"\\x\"", b"\"\\/\\b\\f\\n\\r\\t\"",
+             b"\"tab\there\"", b"\"\x7f\"", "\"\u00e9\u20ac\"".encode(), b"\"\xc3\"", b"\"\xed\xa0\x80\"",
+             b"[]", b"[1,]", b"[,1]", b"[1 2]", b"{}", b"{\"a\":1}", b"{\"a\":1,}", b"{\"a\" 1}",
+             b"{a:1}", b"{\"a\":1,\"a\":2}", b"{\"a\":1,\"\\u0061\":2}", b"{\"a\":{\"a\":1}}",
+             b"[{\"b\":1,\"a\":2,\"c\":3,\"b2\":[1,{}]}]", b"\xef\xbb\xbf{}", b"{} x", b"{}{}",
+             b"/*c*/1", b"[1]//", b"'a'", b"[\"a\" , 1 ,\ttrue\n,\rnull]", b"1 ", b" \n1\t",
+             b"tru", b"nul", b"[-]", b"-", b"2.", b"1e", b"1e+", b"123456789012345678901234567890",
+             b"{\"\":0}", b"[[[[[[[[[[1]]]]]]]]]]"]
+    gen = []
+    alphabet = [b"{", b"}", b"[", b"]", b",", b":", b" ", b"\"a\"", b"\"b\"", b"1", b"-0",
+                b"true", b"null", b"\"\\u00e9\"", b"2.5e3", b"\"\\ud83d\\ude00\""]
+
+    def rand_value(depth):
+        k = rng.randrange(8 if depth < 5 else 5)
+        if k == 0:
+            return json_number()
+        if k == 1:
+            return rng.choice([b"true", b"false", b"null"])
+        if k in (2, 3, 4):
+            return json_string()
+        if k == 5:
+            return b"[" + b",".join(rand_value(depth + 1) for _ in range(rng.randrange(4))) + b"]"
+        names = rng.sample(["a", "b", "c", "\u00e9", "x y", "", "aa"], rng.randrange(4))
+        return b"{" + b",".join(json_string_of(n) + b":" + rand_value(depth + 1) for n in names) + b"}"
+
+    def json_number():
+        return rng.choice([b"0", b"-1", b"42", b"9007199254740991", b"1.25", b"-0.5e-3", b"3E2"])
+
+    def json_string_of(s):
+        out = b'"'
+        for ch in s:
+            r = rng.random()
+            if ch in '"\\':
+                out += b"\\" + ch.encode()
+            elif r < 0.2:
+                out += b"\\u%04x" % ord(ch) if ord(ch) < 0x10000 else ch.encode()
+            else:
+                out += ch.encode()
+        return out + b'"'
+
+    def json_string():
+        return json_string_of("".join(rng.choice(["a", "é", "\"", "\\", "\U0001f600", "\u20ac", " "])
+                                      for _ in range(rng.randrange(5))))
+
+    for _ in range(4000):
+        gen.append(rand_value(0))
+    for _ in range(3000):
+        gen.append(b"".join(rng.choice(alphabet) for _ in range(rng.randrange(1, 9))))
+    for _ in range(1000):
+        v = bytearray(rand_value(0))
+        if v:
+            v[rng.randrange(len(v))] = rng.randrange(256)
+        gen.append(bytes(v))
+    for b in fixed + gen:
+        if json_valid(b):
+            rows.append(("json", hx(b), "1", json_dump(b)))
+        else:
+            rows.append(("json", hx(b), "0", "-"))
 
 
 def main(argv):

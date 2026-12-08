@@ -20,8 +20,8 @@ The planner's header text. Put it in the header named above with its
 include guard and includes; do not change the declarations.
 
 ```c
-/* Append to `out` the cleaned text (0.3): lone surrogates and invalid
-   bytes dropped, code points below U+0020 and U+007F..U+009F replaced by
+/* Append to `out` the cleaned text (0.3): surrogate pairs joined, lone
+   surrogates and invalid bytes dropped, code points below U+0020 and U+007F..U+009F replaced by
    U+0020.  The result is valid UTF-8. */
 wp_err wp_input_clean(const uint8_t *in, size_t len, wp_buf *out);
 ```
@@ -38,7 +38,7 @@ code point below U+0020 and every code point from U+007F to U+009F (line
 breaks and tabs included) is replaced by U+0020.
 
 ## Requirements
-1. (0.3) Text is first turned into a sequence of Unicode scalar values: a WTF-8 surrogate (paired or not; a shell never sends a pair as two surrogates, since WTF-8 encodes a pair as one 4-byte sequence) is dropped.
+1. (0.3) Text is first turned into a sequence of Unicode scalar values: a high surrogate directly followed by a low surrogate, each in its own 3-byte form (as Android's JNI sends a character past U+FFFF), is that character; every other surrogate is dropped.
 2. (CONV-11) A byte that does not start a valid WTF-8 sequence is dropped, and decoding resumes at the next byte.
 3. (0.3) Then every code point below U+0020 and U+007F..U+009F, line breaks and tabs included, becomes U+0020.
 4. On WP_ERR_NO_MEMORY `out` keeps its old length (truncate back).
@@ -65,7 +65,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - MEM-3: Test the bound before you read the element.
 
 ## Checks
-vectors/input_clean.jsonl from harness/reference (its text cleaning function), including lone high and low surrogates, invalid bytes in the middle, NUL, tab, CR, U+0085. Fuzz: the output is always valid UTF-8 and never longer than the input. Covers 0.3.
+harness/ctests/input_test.c with vectors input.tsv from harness/reference (items.entered_text), including surrogate pairs in 3-byte forms, lone high and low surrogates, invalid bytes in the middle, NUL, tab, CR, U+0085. Fuzz: the output is always valid UTF-8 and never longer than the input. Covers 0.3.
 
 ## Traps
 U+0085 (NEL, C2 85) and U+009F are in the replaced range; U+00A0 is not.

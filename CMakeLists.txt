@@ -12,6 +12,10 @@ if(WAYPOINT_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
+# Third-party code is built before the warning flags are set (it is not ours
+# to change, third_party/*/README.md).
+add_subdirectory(third_party/utf8proc)
+
 if(MSVC)
   add_compile_options(/W4 /WX)
   # The C runtime's "use the _s functions" warnings; the core calls none of

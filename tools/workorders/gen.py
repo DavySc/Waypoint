@@ -135,18 +135,18 @@ size_t wp_wtf8_decode(const uint8_t *s, size_t len, uint32_t *cp);""",
 wo(id="WO-1.04", title="Clean typed text", builder="haiku", deps=["WO-1.03"],
    files=["core/src/input.c", "core/src/input.h"],
    goal="Turn text that a shell passes in (WTF-8, CONV-11) into the text the rule book works on.",
-   iface="""/* Append to `out` the cleaned text (0.3): lone surrogates and invalid
-   bytes dropped, code points below U+0020 and U+007F..U+009F replaced by
+   iface="""/* Append to `out` the cleaned text (0.3): surrogate pairs joined, lone
+   surrogates and invalid bytes dropped, code points below U+0020 and U+007F..U+009F replaced by
    U+0020.  The result is valid UTF-8. */
 wp_err wp_input_clean(const uint8_t *in, size_t len, wp_buf *out);""",
    spec=["0.3"], reqs=[
-       "(0.3) Text is first turned into a sequence of Unicode scalar values: a WTF-8 surrogate (paired or not; a shell never sends a pair as two surrogates, since WTF-8 encodes a pair as one 4-byte sequence) is dropped.",
+       "(0.3) Text is first turned into a sequence of Unicode scalar values: a high surrogate directly followed by a low surrogate, each in its own 3-byte form (as Android's JNI sends a character past U+FFFF), is that character; every other surrogate is dropped.",
        "(CONV-11) A byte that does not start a valid WTF-8 sequence is dropped, and decoding resumes at the next byte.",
        "(0.3) Then every code point below U+0020 and U+007F..U+009F, line breaks and tabs included, becomes U+0020.",
        "On WP_ERR_NO_MEMORY `out` keeps its old length (truncate back).",
    ], notin="Trimming or cutting (3.1, WO-1.05).",
    style=["ARCH-1", "MEM-3"],
-   checks="vectors/input_clean.jsonl from harness/reference (its text cleaning function), including lone high and low surrogates, invalid bytes in the middle, NUL, tab, CR, U+0085. Fuzz: the output is always valid UTF-8 and never longer than the input. Covers 0.3.",
+   checks="harness/ctests/input_test.c with vectors input.tsv from harness/reference (items.entered_text), including surrogate pairs in 3-byte forms, lone high and low surrogates, invalid bytes in the middle, NUL, tab, CR, U+0085. Fuzz: the output is always valid UTF-8 and never longer than the input. Covers 0.3.",
    traps="U+0085 (NEL, C2 85) and U+009F are in the replaced range; U+00A0 is not.")
 
 wo(id="WO-1.05", title="White space and clean a title", builder="haiku", deps=["WO-1.03", "H3"],
