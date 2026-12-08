@@ -584,21 +584,20 @@ bool wp_api_values_day(const wp_day *day, wp_date *out);""",
    checks="wo-check runs every M1 C check of the listed modules (input, title, key, id, stamp, values, api_values, utf8, line, line_build, buf); all pass. harness/build_checks/headers_compile.c compiles every header alone (stamp.h now pulls in waypoint.h). A grep in the review: none of the old names is left under core/ or harness/ctests/.",
    traps="waypoint.h has its own include guard and an extern \"C\" block; including it from stamp.h is fine. api_values.h already includes waypoint.h. values.c compares times as uint64_t: cast WP_INT_LIMIT, do not change the comparison. _Alignof needs <stddef.h> for max_align_t; MSVC accepts it in C11 mode.")
 
-wo(id="WO-2.02", ms="M2", title="Line-length limit (BLOCKED: needs Davy's answer, PLAN M2 Q1)",
+wo(id="WO-2.02", ms="M2", title="Line-length limit",
    builder="haiku", deps=["WO-2.01"],
    files=["core/src/line.c", "core/src/line.h"],
    goal="A line longer than WP_LINE_MAX bytes is invalid before any memory is used for it, so one huge line cannot exhaust memory in a read pass.",
-   iface="""/* line.h: the longest valid line, its final '\\n' included (SPEC 1.3 (h),
-   proposed; see docs/PLAN.md M2 Q1). */
+   iface="""/* line.h: the longest valid line, its final '\\n' included (SPEC 1.3 (h)). */
 #define WP_LINE_MAX 65536
 
 wp_err wp_line_parse(const uint8_t *line, size_t len, wp_arena *arena, bool *valid,
                      wp_edit *edit);   /* unchanged */""",
    spec=["1.3"], reqs=[
-       "(1.3 h, proposed) A line of more than WP_LINE_MAX bytes, its '\\n' included, is invalid.",
+       "(1.3 h) A line of more than WP_LINE_MAX bytes, its '\\n' included, is invalid.",
        "(MEM-2) The length test comes first: such a line is refused without computing a CRC, parsing, or allocating from the arena.",
        "A line of exactly WP_LINE_MAX bytes is judged by the other rules as before.",
-   ], notin="Anything else about lines. Do not start this work order before SPEC.md 1.3 has rule (h); the excerpt above must show it.",
+   ], notin="Anything else about lines.",
    style=["MEM-2", "MEM-3", "ARCH-2"],
    checks="harness/vectors line.tsv gets three more vectors (test author, after the reference's parse_line has the rule): valid lines of WP_LINE_MAX - 1 and WP_LINE_MAX bytes, and one of WP_LINE_MAX + 1 with a correct CRC, which is invalid. harness/ctests/line_test.c also checks with the allocation hook (wp_buf_fail_after(0)) that the long line is refused without an allocation.",
    traps="`len` includes the '\\n'. Test before the CRC, not after.")
@@ -950,7 +949,7 @@ wp_err wp_store_thirty_seconds(wp_store *store);
 wp_err wp_store_after_action(wp_store *store);""",
    spec=["1.8", "1.9", "1.10", "1.13", "@10.1"], reqs=[
        "(1.13) host take_lock false: exit = WP_EXIT_ALREADY_RUNNING, nothing else done.",
-       "(10.1, 1.2) Install id from private storage key WP_KEY_INSTALL_ID: none (length 0) or not 16 lowercase hex digits (wp_id_is_hex16): draw 8 bytes (one call of random.bytes), wp_id_generate_install, put it, and treat the folder path as absent. Folder key WP_KEY_FOLDER: absent, empty or holding a NUL byte: the default folder, put its path. get may need a larger buffer: grow and ask again (the interface never cuts). A get or put that fails: exit = WP_EXIT_NO_LOCAL_DATA (PLAN M2 Q2).",
+       "(10.1, 1.2) Install id from private storage key WP_KEY_INSTALL_ID: none (length 0) or not 16 lowercase hex digits (wp_id_is_hex16): draw 8 bytes (one call of random.bytes), wp_id_generate_install, put it, and treat the folder path as absent. Folder key WP_KEY_FOLDER: absent, empty or holding a NUL byte: the default folder, put its path. get may need a larger buffer: grow and ask again (the interface never cuts). A get or put that fails: exit = WP_EXIT_NO_LOCAL_DATA (SPEC 1.2).",
        "(1.9) wp_cache_open; not usable: new cache = close any open cache, host delete_cache (false is a cache error), wp_cache_create; any failure here: exit = WP_EXIT_NO_LOCAL_DATA. A new cache sets store->fresh.",
        "(1.8) Attempt = the steps from \"create the default folder\" on: when the folder is the default folder (compare as text), host create (false: mode); repair the own log (wp_files_repair; false: mode); read pass. Startup runs it once; in the mode wp_store_thirty_seconds runs it.",
        "(1.9, 1.10) Read pass: now = wp_hlc_now(clock) at its start; rebuilding = false; wp_readpass_logs. WP_ERR_CACHE: if rebuilding, exit NO_LOCAL_DATA; else if unavailable, delete and remake the cache only (the next attempt's pass is the rebuild; failure exits); else delete, remake and run a new read pass at once (its own now). Not complete: unavailable = true. Complete: unavailable = false, then in_last_step = true, last_step(ctx, now) if set, in_last_step = false, then run due if the app has not ended.",
@@ -977,7 +976,7 @@ wp_err wp_folderchange_run(wp_store *store, const char *path, int64_t now);""",
    spec=["3.10", "1.1"], reqs=[
        "(3.10 step 1) path equal to store->folder (bytes): nothing. List the new folder (fails: folder_error) and host can_write (false: folder_error).",
        "(3.10 step 2) List the current folder (fails: copy nothing). Logs only (wp_logname_is_log), sorted by name (strcmp; not the order of 1.7). Each is read whole first (wp_files_read_all; fails: left out). A name not in the new folder's listing: copy under it. Same name with identical bytes: skip. Different bytes, or the file there cannot be read: copy under wp_logname_copy(name, now, k) with the smallest k >= 0 not in the listing (the listing grows with each copy made). Copy = wp_files_append of all bytes; false: folder_error and stop.",
-       "(3.10 step 3) put WP_KEY_FOLDER = path (false: folder_error, stop; PLAN M2 Q2); wp_cache_forget_positions; WP_ERR_CACHE there: close the cache and host delete_cache; in both cases store->exit = WP_RESTART.",
+       "(3.10 step 3) put WP_KEY_FOLDER = path (false: folder_error, stop; SPEC 1.2); wp_cache_forget_positions; WP_ERR_CACHE there: close the cache and host delete_cache; in both cases store->exit = WP_RESTART.",
        "Does nothing when store->exit != WP_OK.",
    ], notin="Clearing folder_error at the next action (the API, WO-2.13); the restart itself (the shell).",
    style=["ARCH-1", "MEM-7", "PERF-2"],

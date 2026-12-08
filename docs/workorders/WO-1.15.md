@@ -48,7 +48,11 @@ breaks and tabs included) is replaced by U+0020.
 randomly at first run and kept in app-private storage outside the folder.
 Its **own log** is `<install id>.log`. App-private storage holds exactly:
 the install id, the path of the folder, the snooze (6.5), the lock file
-(1.13), the cache, and the default folder `logs` (1.1).
+(1.13), the cache, and the default folder `logs` (1.1). A stored install
+id that is not 16 lowercase hex digits counts as none: the start is a first
+run with a new id. If app-private storage cannot be read or written at
+start, the app shows "Cannot open local data" and exits; if storing the
+folder path fails in 3.10, it shows "Cannot use this folder".
 
 The kind of an item is decided by its whole id: `t`, `s`, `g` or `r`
 followed by exactly 16 lowercase hex digits is a task, step, segment or

@@ -75,7 +75,7 @@ other files are ignored. Subfolders are not read.
 ## Requirements
 1. (3.10 step 1) path equal to store->folder (bytes): nothing. List the new folder (fails: folder_error) and host can_write (false: folder_error).
 2. (3.10 step 2) List the current folder (fails: copy nothing). Logs only (wp_logname_is_log), sorted by name (strcmp; not the order of 1.7). Each is read whole first (wp_files_read_all; fails: left out). A name not in the new folder's listing: copy under it. Same name with identical bytes: skip. Different bytes, or the file there cannot be read: copy under wp_logname_copy(name, now, k) with the smallest k >= 0 not in the listing (the listing grows with each copy made). Copy = wp_files_append of all bytes; false: folder_error and stop.
-3. (3.10 step 3) put WP_KEY_FOLDER = path (false: folder_error, stop; PLAN M2 Q2); wp_cache_forget_positions; WP_ERR_CACHE there: close the cache and host delete_cache; in both cases store->exit = WP_RESTART.
+3. (3.10 step 3) put WP_KEY_FOLDER = path (false: folder_error, stop; SPEC 1.2); wp_cache_forget_positions; WP_ERR_CACHE there: close the cache and host delete_cache; in both cases store->exit = WP_RESTART.
 4. Does nothing when store->exit != WP_OK.
 
 ## Not in this work order

@@ -1,6 +1,6 @@
 ---
 id: WO-2.02
-title: Line-length limit (BLOCKED: needs Davy's answer, PLAN M2 Q1)
+title: Line-length limit
 milestone: M2
 builder: haiku
 depends_on: [WO-2.01]
@@ -20,8 +20,7 @@ The planner's header text. Put it in the header named above with its
 include guard and includes; do not change the declarations.
 
 ```c
-/* line.h: the longest valid line, its final '\n' included (SPEC 1.3 (h),
-   proposed; see docs/PLAN.md M2 Q1). */
+/* line.h: the longest valid line, its final '\n' included (SPEC 1.3 (h)). */
 #define WP_LINE_MAX 65536
 
 wp_err wp_line_parse(const uint8_t *line, size_t len, wp_arena *arena, bool *valid,
@@ -54,18 +53,21 @@ reading continues with the next line.
   entries `[item, field, value]`: `item` and `field` strings, `value` any
   JSON value. No two elements have the same `(item, field)` (compared
   after decoding escapes).
+- (h) The line, its final `\n` included, is at most 65,536 bytes. (The
+  app's own lines are far shorter; the limit bounds the memory a read
+  pass needs for one line.)
 
 Bytes after the last `\n` of a log are not a line and are not processed.
 The validity test must be implemented by the app's own parser, the same
 code on every platform (see `STACK.md`).
 
 ## Requirements
-1. (1.3 h, proposed) A line of more than WP_LINE_MAX bytes, its '\n' included, is invalid.
+1. (1.3 h) A line of more than WP_LINE_MAX bytes, its '\n' included, is invalid.
 2. (MEM-2) The length test comes first: such a line is refused without computing a CRC, parsing, or allocating from the arena.
 3. A line of exactly WP_LINE_MAX bytes is judged by the other rules as before.
 
 ## Not in this work order
-Anything else about lines. Do not start this work order before SPEC.md 1.3 has rule (h); the excerpt above must show it.
+Anything else about lines.
 
 ## Style card
 Conventions (docs/STYLE.md CONV-1 to CONV-12, the same in every work order):

@@ -271,6 +271,9 @@ def _writes_with_bytes(j):
             p.expect(b",")
 
 
+LINE_MAX = 65536                                            # 1.3 (h)
+
+
 def parse_line(line):
     """The Edit of a valid line (1.3, 1.4).  Raises Invalid otherwise.
 
@@ -278,6 +281,8 @@ def parse_line(line):
     """
     if not line.endswith(b"\n") or b"\n" in line[:-1]:
         raise Invalid("not one line")
+    if len(line) > LINE_MAX:
+        raise Invalid("longer than 65,536 bytes")          # (h)
     body = line[:-1]
     if not _HEX8.fullmatch(body[:8]) or body[8:9] != b" ":
         raise Invalid("no checksum")

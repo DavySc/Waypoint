@@ -490,7 +490,7 @@ test author has written and planted its checks.
 | Wave | Work orders | Builders |
 |---|---|---|
 | 1 | 2.01 M1 conventions; 2.03 log names; 2.05 cache file; 2.06 folder calls | Sonnet, Haiku, Sonnet, Haiku |
-| 2 | 2.04 clock and stamps; 2.07 entries and merge; 2.02 line limit (only once Q1 is answered yes; it blocks nothing) | Haiku, Sonnet, Haiku |
+| 2 | 2.04 clock and stamps; 2.07 entries and merge; 2.02 line limit (Q1 answered yes) | Haiku, Sonnet, Haiku |
 | 3 | 2.08 effective value; 2.09 read pass | Haiku, Sonnet |
 | 4 | 2.10 edits; 2.11 startup and life; 2.12 folder change | Sonnet ×3 |
 | 5 | 2.13 public API | Sonnet |
@@ -527,7 +527,7 @@ runner over `storage.tsv`.
 
 ### Questions for Davy (behaviour)
 
-- **Q1. A line-length limit.** Proposal: add to 1.3 "(h) the line,
+- **Q1. A line-length limit.** Decided yes by Davy (2026-12-08); now SPEC 1.3 (h). Proposal was: add to 1.3 "(h) the line,
   with its final `\n`, is at most 65,536 bytes". The app's own lines
   are under 2 KB (a title is at most 200 characters), so nothing it
   writes is affected; without a limit one huge line with a good CRC
@@ -538,7 +538,7 @@ runner over `storage.tsv`.
   the spec and the reference. If no: we shrink the parser's memory
   instead, but a big enough line still needs a rule for what a pass
   does when memory runs out.
-- **Q2. App-private storage that fails.** The rule book does not say
+- **Q2. App-private storage that fails.** Decided by Davy (2026-12-08) as proposed; now SPEC 1.2. The rule book does not say
   what happens when reading or writing the install id or the folder
   path fails (the reference's fake cannot fail). Proposal, as WO-2.11
   and WO-2.12 now say: at start, "Cannot open local data" and exit;

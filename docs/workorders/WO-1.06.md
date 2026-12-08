@@ -87,6 +87,9 @@ reading continues with the next line.
   entries `[item, field, value]`: `item` and `field` strings, `value` any
   JSON value. No two elements have the same `(item, field)` (compared
   after decoding escapes).
+- (h) The line, its final `\n` included, is at most 65,536 bytes. (The
+  app's own lines are far shorter; the limit bounds the memory a read
+  pass needs for one line.)
 
 Bytes after the last `\n` of a log are not a line and are not processed.
 The validity test must be implemented by the app's own parser, the same
