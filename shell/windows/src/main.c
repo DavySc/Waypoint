@@ -792,7 +792,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         return fail(L"Cannot start the core thread.");
     }
     if (g.smoke_dir != NULL) {
-        say(L"smoke: started, %u fonts bundled, dpi %d\n", (unsigned)count, (int)g.dpi);
+        wchar_t families[512];
+        wpw_render_fonts(g.render, families, 512);
+        say(L"smoke: started, %u fonts bundled (%ls), dpi %d\n", (unsigned)count, families,
+            (int)g.dpi);
         SetTimer(g.hwnd, SMOKE_TIMER, 60000, NULL);
     } else {
         ShowWindow(g.hwnd, show);

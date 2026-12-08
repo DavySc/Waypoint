@@ -196,14 +196,78 @@ static IDWriteFontCollection *bundled(IDWriteFactory *dw, const void *const *fon
     return ok ? out : NULL;
 }
 
+// The family of `collection` named `want`, or else the first whose name
+// starts with it: DirectWrite names a variable font's families from its
+// STAT table, so Fraunces can come as "Fraunces 9pt" and the like.
+static bool family_name(IDWriteFontCollection *collection, const wchar_t *want, wchar_t *out,
+                        size_t cap)
+{
+    UINT32 index = 0;
+    BOOL exists = FALSE;
+    if (SUCCEEDED(collection->FindFamilyName(want, &index, &exists)) && exists) {
+        wcsncpy(out, want, cap - 1);
+        out[cap - 1] = 0;
+        return true;
+    }
+    size_t wl = wcslen(want);
+    for (UINT32 i = 0; i < collection->GetFontFamilyCount(); i++) {
+        IDWriteFontFamily *fam = NULL;
+        IDWriteLocalizedStrings *names = NULL;
+        bool found = false;
+        if (SUCCEEDED(collection->GetFontFamily(i, &fam)) &&
+            SUCCEEDED(fam->GetFamilyNames(&names)) && names->GetCount() > 0) {
+            UINT32 len = 0;
+            if (SUCCEEDED(names->GetStringLength(0, &len)) && len + 1 <= cap &&
+                SUCCEEDED(names->GetString(0, out, (UINT32)cap)) && wcsncmp(out, want, wl) == 0) {
+                found = true;
+            }
+        }
+        release(names);
+        release(fam);
+        if (found) {
+            return true;
+        }
+    }
+    return false;
+}
+
+extern "C" void wpw_render_fonts(wpw_render *r, wchar_t *out, size_t cap)
+{
+    out[0] = 0;
+    if (r->fonts == NULL) {
+        wcsncpy(out, L"(system fonts)", cap - 1);
+        out[cap - 1] = 0;
+        return;
+    }
+    for (UINT32 i = 0; i < r->fonts->GetFontFamilyCount(); i++) {
+        IDWriteFontFamily *fam = NULL;
+        IDWriteLocalizedStrings *names = NULL;
+        wchar_t name[64];
+        if (SUCCEEDED(r->fonts->GetFontFamily(i, &fam)) && SUCCEEDED(fam->GetFamilyNames(&names)) &&
+            names->GetCount() > 0 && SUCCEEDED(names->GetString(0, name, 64)) &&
+            wcslen(out) + wcslen(name) + 3 < cap) {
+            wcscat(out, name);
+            wcscat(out, L"; ");
+        }
+        release(names);
+        release(fam);
+    }
+}
+
 static bool make_formats(wpw_render *r)
 {
     for (int i = 0; i < WPW_F_COUNT; i++) {
         const wpw_font_spec *s = &WPW_FONTS[i];
-        wchar_t family[32];
-        MultiByteToWideChar(CP_UTF8, 0, s->family, -1, family, 32);
+        wchar_t family[64];
+        MultiByteToWideChar(CP_UTF8, 0, s->family, -1, family, 64);
         IDWriteFontCollection *collection = r->fonts;
-        if (collection == NULL) {
+        if (collection != NULL) {
+            wchar_t found[64];
+            if (!family_name(collection, family, found, 64)) {
+                return false; // the caller falls back to the system's fonts
+            }
+            wcscpy(family, found);
+        } else {
             // The system's: Segoe UI for Figtree, Georgia for Fraunces
             // (the canvas's own fallback, Desktop.dc.html).
             wcscpy(family, strcmp(s->family, "Fraunces") == 0 ? L"Georgia" : L"Segoe UI");

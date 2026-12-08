@@ -27,6 +27,9 @@ typedef struct wpw_render wpw_render;
 wpw_render *wpw_render_new(const void *const *fonts, const size_t *sizes, size_t count);
 void wpw_render_free(wpw_render *r);
 
+/* The font families in use, for the smoke test's log. */
+void wpw_render_fonts(wpw_render *r, wchar_t *out, size_t cap);
+
 /* Text measurement for ui.c, in DIPs. */
 wpw_measure wpw_render_measure(wpw_render *r);
 
