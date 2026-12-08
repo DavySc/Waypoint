@@ -177,6 +177,8 @@ VOCABULARY = {
     # lines another writer formats in its own way
     "order": (1, ("d", 8, 2)),
     "golden": (3, ("d", 12, 64)),
+    # the power goes off
+    "power": (2, ("d", 3)),
 }
 
 
@@ -753,6 +755,16 @@ class Resolver:
         if self.screens[d].get("task"):
             yield ("press", d, "put_on_todo", task)
             yield self.undo_press(d, task, "place")
+
+    def _power(self, d, how):
+        """The power goes off (1.12 step 5: "flush"): right after an edit,
+        after a short write, or after a flush that failed."""
+        if how == 1:
+            yield ("fault", d, "tear_append", 5)
+        elif how == 2:
+            yield ("fault", d, "fail_flush", 1)
+        yield from self._create(d, 0, "Before the power went")
+        yield ("power", d)
 
     def _golden(self, d, which, n):
         """A line of another writer that is just inside or just outside one
@@ -1628,7 +1640,7 @@ class Resolver:
             name = ("tick", "untick", None, None, None, None, None, None, "open_task")[what]
             return ("press", d, name, task), [
                 [(task, "done", now if what != 1 else None)],
-                [(task, "deleted", True)], [(task, "title", text or "x")],
+                [(task, "deleted", True)], [(task, "title", items.entered_text(text) or "x")],
                 [(task, "place", None)]][n % 4]
         if what == 2:                   # Undo
             offers = [(c["task"], "len") for c in all_cards(self.screens[d])
@@ -1710,7 +1722,7 @@ class Resolver:
             if task is None:
                 return None
             return ("press", d, "close_task", task), \
-                [[(task, "title", text or "x")], [(task, "deleted", True)]][n % 2]
+                [[(task, "title", items.entered_text(text) or "x")], [(task, "deleted", True)]][n % 2]
         if what == 11:                  # close the note
             noted = [c for c in view_cards(self.screens[d])
                      if any(t["tappable"] for t in c["texts"])]

@@ -67,6 +67,9 @@ The ops, and the fault of HARNESS.md layer 4 each one is:
                             same name"                          (kind.rough)
     folder n path True pick "the folder is changed ... with ... unreadable
                             logs"                               (kind.rough)
+    power n                 the power goes off: the app ends without
+                            closing, and what it appended and did not
+                            flush is lost (1.12 step 5, 1.8)
 
 The simulator never puts a cache back to an older state.
 """
@@ -686,6 +689,30 @@ class World:
         self.checks.destroyed = True
         return "byte %d of %s is now %d" % (offset, name, byte % 256)
 
+    def _op_power(self, n):
+        """The power goes off and comes back: the app ends at once, every
+        byte it appended and did not flush is lost, and it starts again.
+        Not while bytes of an append or flush the app was told had failed
+        are unflushed: those may hold a line it has since read (1.12 step 5
+        leaves the line in the log), and losing it would destroy a line."""
+        d = self._dev(n)
+        if d.app is None:
+            return "not running"
+        for path, folder in d.disk.folders.items():
+            # Between calls an app has flushed all it appended (1.8, 1.12
+            # step 5), but for an append or flush it was told had failed.
+            for name, data in folder.not_flushed().items():
+                raise Failure("1.12", "device %d appended %r to %s in %s and did not "
+                              "flush it (1.8, 1.12 step 5)" % (d.index, data[:40], name, path))
+        if any(folder.unflushed for folder in d.disk.folders.values()):
+            return "the power stays on (a failed write is not flushed)"
+        d.app = None
+        d.private.release_lock()
+        self.checks.closed(d)
+        for folder in d.disk.folders.values():
+            folder.power_cut()
+        return "power cut; " + self._start(d)
+
     def _op_shrink(self, n, pick, own, cut):
         d = self._dev(n)
         name = self._file(d, pick, own)
@@ -826,6 +853,7 @@ class World:
                                rng.randrange(len(self.devices)))),
                 (0.4, lambda: ("folder", n, rng.randrange(3), True, pick)),
             ]
+        table.append((0.4 * kind.faults, lambda: ("power", n)))
         return _weighted(rng, table)()
 
     # ---- the end of a run ------------------------------------------------------

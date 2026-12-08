@@ -608,6 +608,41 @@ class ShowsNoTimerAfterARestart(App):
         super().start_timer(task)
 
 
+# ---- flushing (1.8, 1.12 step 5) -------------------------------------------------
+
+class _FlushesNothing:
+    def __init__(self, real):
+        self.real = real
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+    def flush(self, name):
+        pass
+
+
+class EditWithoutFlush(App):
+    """1.12 step 5: "append ... and flush"; the line is never flushed."""
+
+    def edit(self, now, writes):
+        self._folder = lambda: _FlushesNothing(App._folder(self))
+        try:
+            return super().edit(now, writes)
+        finally:
+            del self._folder
+
+
+class RepairWithoutFlush(App):
+    """1.8: "append one `\\n` byte and flush"; it is not flushed."""
+
+    def _repair(self):
+        self._folder = lambda: _FlushesNothing(App._folder(self))
+        try:
+            return super()._repair()
+        finally:
+            del self._folder
+
+
 # ---- the local date (2.1, 7.4) -------------------------------------------------
 
 class TimeZoneReadOnceAtStart(App):
@@ -688,4 +723,6 @@ PLANTS = [
     (StartsATimerOnADoneTask, GENTLE, {"T1", "T5"}),
     (ShowsNoTimerAfterARestart, GENTLE, {"T5"}),
     (TimeZoneReadOnceAtStart, ("jumps", "chaos"), {"U4", "M2", "M1b", "M1c"}),
+    (EditWithoutFlush, ("equal", "skew"), {"1.12"}),
+    (RepairWithoutFlush, ("equal", "rough", "chaos"), {"1.12"}),
 ]

@@ -235,10 +235,14 @@ class NewStepAfterEveryStepEverMade(App):
 
 class MoveStepWritesTheMovedStepOnly(App):
     """3.8: "writes `pos` = 1, 2, 3, ... to the task's visible steps"."""
-    def move_step(self, step, index):
+    def move_step(self, step, before):
         order = self.steps(self.value(step, "task"))
-        if step in order and 0 <= index < len(order) and order.index(step) != index:
-            self._act(self.now(), [(step, "pos", index + 1)])
+        if step not in order or before == step or (before is not None and before not in order):
+            return
+        new = [s for s in order if s != step]
+        new.insert(len(new) if before is None else new.index(before), step)
+        if new != order:
+            self._act(self.now(), [(step, "pos", new.index(step) + 1)])
 
 
 class BudgetChangeForgetsTheOtherDays(App):
@@ -983,9 +987,6 @@ KNOWN_MISSES = {
         "changes card_line(), a text for people that screen() does not hold",
     "test_screen.JoinedWithoutSpaces":
         "changes card_line(), a text for people that screen() does not hold",
-    "test_screen.TextsAsObjects":
-        "a value that is equal to the plain data it stands for; only its type "
-        "differs, inside a dict (its own test looks at types)",
     "test_steps.StepMoveHasUndo":
         "fills an Undo slot for a step's `pos`, which no line or control offers",
     "test_tasks.BudgetFillsAnUndoSlot":

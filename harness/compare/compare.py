@@ -37,6 +37,11 @@ class Difference(AssertionError):
         self.steps = steps
         super().__init__(self.describe())
 
+    @property
+    def raised(self):
+        """The implementation under test raised; nothing else differed."""
+        return self.where in ("start", "the call") and str(self.got).startswith("raised")
+
     def describe(self):
         text = ("the implementations differ after step %d, operation %r\n"
                 "  at %s\n  reference: %s\n  under test: %s"
@@ -209,8 +214,11 @@ def check(recording, new_process, steps=None):
             got = {d: world.observe(d) for d in expected}
         except Exception as error:
             return Difference(number, op, "the call", "returns", "raised %r" % (error,), steps)
-        if got != expected:
-            where, a, b = first_difference(_named(expected), _named(got))
+        # Not `got != expected`: that takes True for 1, and a dict
+        # subclass for a dict.  The type is part of plain data.
+        found = first_difference(_named(expected), _named(got))
+        if found is not None:
+            where, a, b = found
             return Difference(number, op, where, a, b, steps)
     return None
 

@@ -48,14 +48,16 @@ class Corpus:
         """The number of the first sequence, in the order tried, on which
         the comparison tells this variant from the reference, with the
         difference; (None, None) when no sequence below `budget` does.
-        The hinted sequence is tried first."""
+        The hinted sequence is tried first.  A sequence on which the
+        variant only raises does not count: a planted bug is found by what
+        it shows or writes, not because the plant's own code broke."""
         order = list(range(budget))
         if hint is not None and 0 <= hint < budget:
             order.remove(hint)
             order.insert(0, hint)
         for number in order:
             difference = check(self.recording(number), reference(new_app))
-            if difference is not None:
+            if difference is not None and not difference.raised:
                 return number, difference
         return None, None
 

@@ -27,6 +27,9 @@ tuple; its first entry is its kind:
     ("damage", dev, name, offset)        one byte of a file is changed on disk
     ("fault", dev, what, *args)          a fault of the fakes is set
     ("restart", dev)                     the app is closed and started
+    ("power", dev)                       the power goes off: the app ends
+                                         without closing, what it appended
+                                         and did not flush is lost; started
     ("reinstall", dev, key)              closed; "install id" or "folder" is
                                          taken out of app-private storage;
                                          started (10.1)
@@ -204,6 +207,13 @@ class World:
                 folder.unreadable_from[op[3]] = op[4]
         elif kind == "restart":
             self._close(device)
+            self._start(device)
+        elif kind == "power":
+            # The process ends at once, without closing; what it appended
+            # and did not flush is not on disk (1.12 step 5).
+            device.app = None
+            for folder in device.disk.folders.values():
+                folder.power_cut()
             self._start(device)
         elif kind == "reinstall":
             self._close(device)

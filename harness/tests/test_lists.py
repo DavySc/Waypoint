@@ -615,8 +615,11 @@ class DayPartsFromOne(_Day):
 
 
 class DayLeavesOutEmptyParts(_Day):
+    """The parts that have tasks come first: a part with no task is left
+    out, and the next part shows in its place."""
     def day_parts(self, day):
-        return [part for part in super().day_parts(day) if part]
+        full = [part for part in super().day_parts(day) if part]
+        return full + [[] for _ in range(4 - len(full))]
 
 
 class _Card(Install):
