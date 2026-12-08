@@ -8,7 +8,7 @@ be run through the same tests (STYLE.md TEST-5).
 import pytest
 
 from harness.fakes.interfaces import FakeFolder
-from harness.reference.storage import App
+from harness.reference.storage import NO_LOCAL_DATA, App
 from harness.tests.storage_kit import (
     ID, OTHER, TASK, Device, has, line, shown, watched)
 
@@ -198,6 +198,51 @@ def test_attempt_stops_at_its_first_failing_step(new_app=App):
         assert app.unavailable and app.passes() == []
 
 
+def test_attempt_ended_by_a_cache_error(new_app=App):
+    # covers: 1.9, 1.10
+    # An attempt's read pass meets a cache error: the cache is deleted,
+    # the attempt stops there and the mode stays.  The rebuild is not run
+    # at once; the read pass of the next attempt is the rebuild.
+    def in_the_mode():
+        d, task = started(new_app)
+        heal = cannot_list(d)
+        app = d.start()
+        assert app.unavailable and app.value(task, "title") == "x"
+        heal()
+        d.folder.deliver(B, line(5, 0, OTHER, "f", 1))
+        return d, app, task
+
+    d, app, task = in_the_mode()
+    old = app.store
+    d.private.fail_cache = 1
+    app.thirty_seconds_passed()
+    assert app.exit is None and app.unavailable and app.passes() == []
+    assert app.banner() == "Folder unavailable"
+    assert app.store is not old and d.private.cache is app.store
+    assert shown(app) == {} and app.store.empty()   # nothing was read again
+    app.read_pass()                                 # a file changes: no pass
+    assert app.unavailable and shown(app) == {}
+    app.thirty_seconds_passed()                     # the rebuild
+    assert app.exit is None and not app.unavailable and len(app.passes()) == 1
+    assert app.value(task, "title") == "x" and has(app, "f")
+    assert app.edit(app.now(), [(task, "len", 5)])[0] == "written"
+
+    # The pass of the next attempt is the pass that rebuilds the cache: a
+    # cache error in it ends the app.
+    d, app, task = in_the_mode()
+    d.private.fail_cache = 1
+    app.thirty_seconds_passed()
+    d.private.fail_cache, d.private.fail_cache_after = 1, 1
+    app.thirty_seconds_passed()
+    assert app.exit == NO_LOCAL_DATA
+
+    # The cache cannot be created again: the app ends at once.
+    d, app, task = in_the_mode()
+    d.private.fail_cache = 2
+    app.thirty_seconds_passed()
+    assert app.exit == NO_LOCAL_DATA
+
+
 def acting_in_the_last_step(new_app, behind_once=False):
     """The app, making an edit in the last step of every read pass, as the
     timer rules of 6.3 will.  `behind_once`: the first time, the own log
@@ -328,6 +373,23 @@ class CatchesUpInsideTheLastStep(App):
         self._in_last_step = saved
 
 
+class RebuildsAtOnceInTheMode(App):
+    """1.9 as it was before "in 'Folder unavailable' mode the rebuild is
+    not run at once"."""
+    def _rebuild_at_the_next_attempt(self):
+        self._rebuild()
+
+
+class ACacheErrorInAnAttemptIsLeftAlone(App):
+    def _rebuild_at_the_next_attempt(self):
+        pass
+
+
+class ACacheErrorInAnAttemptEndsTheApp(App):
+    def _rebuild_at_the_next_attempt(self):
+        self.exit = NO_LOCAL_DATA
+
+
 class ForgetsToCatchUpAfterTheLastStep(App):
     def _after_this(self, what):
         if not self._in_last_step:
@@ -344,6 +406,10 @@ PLANTED = [
     (NeverUnavailable, test_mode_entered_while_the_app_runs),
     (AttemptReadsThoughTheRepairFailed, test_attempt_stops_at_its_first_failing_step),
     (AttemptCreatesAnyFolder, test_attempt_stops_at_its_first_failing_step),
+    (RebuildsAtOnceInTheMode, test_attempt_ended_by_a_cache_error),
+    (ACacheErrorInAnAttemptIsLeftAlone, test_attempt_ended_by_a_cache_error),
+    (ACacheErrorInAnAttemptEndsTheApp, test_attempt_ended_by_a_cache_error),
+    (ReadsInTheMode, test_attempt_ended_by_a_cache_error),
     (ModeEndsAfterTheLastStep, test_mode_ends_before_the_last_step),
     (CatchesUpInsideTheLastStep, test_edit_in_the_last_step_that_stops_at_step_2),
     (ForgetsToCatchUpAfterTheLastStep, test_edit_in_the_last_step_that_stops_at_step_2),
@@ -355,6 +421,6 @@ PLANTED = [
     "planted, test", PLANTED,
     ids=["%s-%s" % (planted.__name__, test.__name__) for planted, test in PLANTED])
 def test_planted_bugs_are_caught(planted, test):
-    # covers: 1.8, 1.10, 1.12
+    # covers: 1.8, 1.9, 1.10, 1.12
     with pytest.raises(AssertionError):
         test(planted)

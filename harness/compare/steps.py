@@ -1,0 +1,1444 @@
+"""The steps a random sequence is made of, and how a step becomes
+operations on the worlds (HARNESS.md layer 3).
+
+A **step** is a plain tuple: its kind and a few small integers and texts.
+It names nothing by id: "tick the third card", not "tick t0f3a...".  So a
+sequence stays meaningful when steps are taken out of it, which is what
+lets a failing sequence be shrunk, and it can be written down and pasted
+as a regression test.
+
+`Resolver.operations(step)` turns a step into the operations of world.py,
+looking at what the reference world shows at that moment.  One step can
+be several operations (type a title, press Enter); the comparison is made
+after each.  `VOCABULARY` lists every kind with its weight and the ranges
+of its arguments, for the generators of generate.py.
+"""
+
+import datetime
+import re
+
+from harness.reference import items
+from harness.reference.line import LIMIT, Number, write_line
+
+REMOTE = "00000000000000ee"             # an install that is only lines
+PINNER = "00000000000000ff"             # its line stops every edit (1.12 step 3)
+REMOTE_LOG = REMOTE + ".log"
+PINNER_LOG = PINNER + ".log"
+MINUTE = 60_000
+DAY = 86_400_000
+
+VIEWS = ("day", "todo", "settings")
+PATHS = ("/shared/a", "/shared/b", "/private/logs", "/shared/read-only", "/missing")
+UNDO_FIELDS = ("len", "place", "deleted")
+
+# Titles.  Several spell one key of 8.1 (case, runs of white space, NFC
+# and NFD, U+0130, a titlecase digraph); some are what 0.3 and 3.1 clean.
+TITLES = (
+    "Write report", "write  report", "WRITE REPORT", "Write　Report",
+    "Café", "CAFÉ", "café ",
+    "İstanbul", "istanbul",
+    "ǅungla", "ǆungla",
+    "Σίσυφος", "ΣΊΣΥΦΟΣ",
+    "Straße", "STRASSE",
+    "x", "X", " x\t", "Call Bob", "call\nbob",
+    "", "   ", " ", "​",
+    "nul\x00del\x7fc1\x85end", "lone\ud800surrogate", "😀 emoji",
+    "a" * 199 + " b", "b" * 250, "c" * 198 + "  d",
+)
+# 2.1 counts code points: 120 of them here, 240 UTF-16 units, 480 bytes.
+TITLES += ("😀" * 120, "     " + "d" * 200, "é" * 150)
+# The titles the "sample" and "usual" steps use.
+KEYS = (("Write report", "write  report", "WRITE REPORT", "Write　Report"),
+        ("Café", "CAFÉ", "café", "CAFÉ"),
+        ("İstanbul", "istanbul", "ISTANBUL", "Istanbul"))
+# In each of these groups the first spelling has another key than the
+# rest: 8.1 does not use NFKC, keeps the one space, and knows U+0085,
+# U+200B and U+001F for what they are.
+KEYS += (("\ufb01x it", "fix it", "FIX IT", "Fix it"),
+         ("ab c", "a bc", "A BC", "a  bc"),
+         ("a\u0085b", "a b", "A B", "a  b"),
+         ("a\u200bb", "a b", "A B", "a  b"),
+         ("a\x1fb", "a b", "A B", "a  b"))
+# What a user types into a number field.
+NUMBERS = ("30", "45", "60", "5", "0", "1", "15", "90", "120", "240", "480",
+           "1440", "1441", "9999", "99999", "", "12a3", "１２", " 20 ",
+           "-5", "007", "2", "12345", "01234", "a1b2c3d4e5", "35")
+ADVANCES = (1, 1_000, 30_000, MINUTE, 5 * MINUTE, 25 * MINUTE, 61 * MINUTE,
+            3 * 60 * MINUTE, DAY, 7 * DAY, 999, 59_999)
+COUNTDOWNS = (1, 5, 25, 30, 60)         # lengths the "countdown" step plans
+FORGOTTEN = (25, 40, 61, 121, 180, 300)     # minutes the "forgot" step waits
+SAMPLE_MINUTES = (1, 4, 21, 22, 23, 48, 90, 0, 1500, 1600, 2)
+STARTS = (570, 0, 719, 720, 1079, 1080, 1439, 600)
+# Days for 3.6: offsets from the day shown, and three fixed days.
+DAYS = (0, 1, 2, -1, 7, 3, "1970-01-01", "9999-12-31", "2028-02-29")
+LENGTHS = (30, 45, 60, 0, 10, 90, 240, 480, 1440, 20, 11, 29, 14)
+LASTS = 4                               # steps a fault lasts (Resolver._mend)
+STEP_TEXT = re.compile("[0-9]+/[0-9]+")
+END_OF_TIME = (datetime.date(9999, 12, 31) - datetime.date(1970, 1, 1)).days * DAY
+
+# kind -> (weight, argument ranges).  "d": a device; an integer n: 0..n-1;
+# "t": a title text; "u": a number text.
+VOCABULARY = {
+    # fields (0.7) and the actions that go through them (3.2, 3.3, 3.8, 3.9, 6.5)
+    "create": (12, ("d", 4, "t")),
+    "type": (7, ("d", 8, "t", "u")),
+    "enter": (4, ("d", 8)),
+    "length": (7, ("d", 8, "u")),
+    "title": (3, ("d", 8, "t")),
+    "step": (6, ("d", 8, "t")),
+    "budget": (2, ("d", 7, "u")),
+    "minutes": (2, ("d", "u", 2)),
+    "dirty": (4, ("d", 8, "t", "u")),
+    "step_title": (3, ("d", 4, "t", 2)),
+    "meanwhile": (8, ("d", 8, 5, 7, 4, "t", "u", 2)),
+    "blocked": (3, ("d", 8, 2, 5, 5, "t")),
+    "asked": (3, ("d", 8, 5, "u")),
+    "redo": (2, ("d", 8, "u")),
+    "reorder": (3, ("d", 8, 4, 4)),
+    # navigation (10.2, 10.7)
+    "view": (5, ("d", 3)),
+    "next": (3, ("d",)),
+    "prev": (2, ("d",)),
+    "today": (2, ("d",)),
+    "open_task": (6, ("d", 8)),
+    "close_task": (2, ("d",)),
+    "open_panel": (3, ("d",)),
+    "close_panel": (1, ("d",)),
+    "open_note": (4, ("d", 8, 2)),
+    "close_note": (1, ("d",)),
+    # user actions (section 3, 5.6, 6, 7.3, 8.5)
+    "tick": (4, ("d", 8)),
+    "untick": (2, ("d", 8)),
+    "icon": (1, ("d", 8, len(items.ICONS))),
+    "prio": (3, ("d", 8, 4)),
+    "delete": (2, ("d", 8)),
+    "todo": (2, ("d", 8)),
+    "put": (5, ("d", 8, len(DAYS), 4)),
+    "set_start": (3, ("d", 8, len(STARTS))),
+    "clear_start": (1, ("d", 8)),
+    "tick_step": (3, ("d", 4)),
+    "untick_step": (2, ("d", 4)),
+    "delete_step": (3, ("d", 4)),
+    "move_step": (3, ("d", 4, 4)),
+    "folder": (2, ("d", len(PATHS))),
+    "move": (4, ("d", 4)),
+    "start": (6, ("d", 8)),
+    "stop": (2, ("d",)),
+    "still": (2, ("d",)),
+    "stop_now": (1, ("d",)),
+    "save": (1, ("d",)),
+    "undo": (5, ("d", 3, 8)),
+    "use": (2, ("d",)),
+    "keep": (2, ("d",)),
+    "sample": (3, ("d", len(KEYS), 4, len(SAMPLE_MINUTES))),
+    "countdown": (3, ("d", len(COUNTDOWNS), 4)),
+    "forgot": (4, ("d", 8, len(FORGOTTEN), 4, "u")),
+    "invalid": (3, ("d", 8, 5)),
+    "stray": (3, ("d", 23, 8)),
+    "after": (5, ("d", 8, 4, 6, 2)),
+    "noted": (5, ("d", 2, 5, 11, len(SAMPLE_MINUTES))),
+    "panel": (3, ("d", 6, 8)),
+    "edge": (1, ("d", 2, 2)),
+    # read passes, 30-second ticks, clocks
+    "pass": (3, ("d",)),
+    "thirty": (4, ("d",)),
+    "advance": (9, (len(ADVANCES),)),
+    "jump": (2, ("d", 9)),
+    # the other installs
+    "sync": (6, ("d", 4, 2)),
+    "remote": (10, ("d", 16, 8, 8, "t")),
+    "usual": (4, ("d", len(KEYS), len(LENGTHS), 4)),
+    "crowd": (4, ("d", 4, len(LENGTHS), 4)),
+    "rival": (4, ("d", 8, 8, 4)),
+    "conflict": (2, ("d", 8)),
+    "damage": (2, ("d", 6)),
+    "odd": (7, ("d", 36, 8)),
+    "litter": (2, ("d", 5)),
+    "copy": (3, ("d", len(PATHS), 7)),
+    # stopped edits (1.12 steps 2, 3, 5, 6) and other faults
+    "behind": (2, ("d", 8)),
+    "limit": (1, ("d",)),
+    "heal": (1, ("d",)),
+    "fail_append": (2, ("d", 3)),
+    "fail_cache": (2, ("d", 3)),
+    "delete_cache": (1, ("d",)),
+    "folder_off": (1, ("d", 4)),
+    "cold": (3, ("d", 4, 2, 6)),
+    "folder_on": (2, ("d",)),
+    "restart": (3, ("d",)),
+    "reinstall": (1, ("d", 2)),
+    "second": (1, ("d",)),
+}
+
+
+def pick(things, n):
+    return things[n % len(things)] if things else None
+
+
+def view_cards(screen):
+    """The cards of the view, in the order shown."""
+    if screen.get("day"):
+        return [c for part in screen["day"]["parts"] for c in part["cards"]]
+    if screen.get("todo"):
+        return [c for group in screen["todo"]["groups"] for c in group["cards"]]
+    return []
+
+
+def all_cards(screen):
+    """The cards of the view and the card of the open task view."""
+    cards = view_cards(screen)
+    if screen.get("task"):
+        cards = cards + [screen["task"]["card"]]
+    return cards
+
+
+def shown_fields(screen):
+    """Every field on the screen, as (kind, which) of reference/fields.py."""
+    out = []
+    if screen.get("question"):
+        out.append(("minutes_spent", None))
+    if screen.get("task"):
+        out += [("title", None), ("length", None), ("create_step", None)]
+        out += [("step_title", step["step"]) for step in screen["task"]["steps"]]
+    if screen.get("settings"):
+        out += [("budget", i) for i in range(7)]
+    if screen.get("day"):
+        out += [("create_task", p) for p in range(4)]
+    if screen.get("todo"):
+        out.append(("create_task", "todo"))
+    return out
+
+
+def is_number(field):
+    return field[0] in ("length", "budget", "minutes_spent")
+
+
+class Resolver:
+    """Turns steps into operations.  It looks at the reference world only
+    through what the comparison sees of it (the screens) and through the
+    fakes."""
+
+    def __init__(self, world, screens):
+        self.world = world
+        self.screens = screens          # device -> its screen, kept current
+                                        # by whoever applies the operations
+        self.tasks = []                 # every task id seen, oldest first
+        self.steps = []
+        self.typed = {}                 # device -> the field last typed in
+        self.timed = {}                 # device -> the task last started here
+        self.mending = {}               # (device, fault) -> steps until it ends
+        self.ended = {}                 # device -> steps its app has been ended
+        self.made = 0                   # ids and stamps of remote lines
+
+    # ---- what the resolver knows -------------------------------------------
+
+    def note(self, screen):
+        """Remember the ids on a screen."""
+        for card in all_cards(screen):
+            if card["task"] not in self.tasks:
+                self.tasks.append(card["task"])
+        for step in (screen.get("task") or {"steps": []})["steps"]:
+            if step["step"] not in self.steps:
+                self.steps.append(step["step"])
+
+    def now(self, d):
+        t = self.world.devices[d].clock.now()
+        return t if 0 <= t < LIMIT else 0
+
+    def today(self, d):
+        first, last = items.FIRST_DAY.toordinal(), items.LAST_DAY.toordinal()
+        local = self.world.devices[d].clock.local_day()
+        return items.to_day(datetime.date.fromordinal(min(max(first + local, first), last)))
+
+    def day(self, d, n):
+        """The n-th day of DAYS, from the day shown or else from today."""
+        choice = DAYS[n % len(DAYS)]
+        if isinstance(choice, str):
+            return choice
+        screen = self.screens[d]
+        base = screen["day"]["day"] if screen.get("day") else self.today(d)
+        first, last = items.FIRST_DAY.toordinal(), items.LAST_DAY.toordinal()
+        there = items.to_date(base).toordinal() + choice
+        return items.to_day(datetime.date.fromordinal(min(max(there, first), last)))
+
+    def _focus(self, d, n):
+        """The task a change made elsewhere is about: the one whose task
+        view or note is open; else, for odd `n`, a card with a note to
+        tap; else the n-th card shown; else any task ever seen."""
+        screen = self.screens[d]
+        if screen.get("task"):
+            return screen["task"]["card"]["task"]
+        if screen.get("note"):
+            return screen["note"]["task"]
+        cards = view_cards(screen)
+        noted = [c for c in cards if any(t["tappable"] for t in c["texts"])]
+        card = pick(noted if n % 2 and noted else cards, n)
+        return card["task"] if card else pick(self.tasks, n)
+
+    def _id(self, letter):
+        self.made += 1
+        return "%s%016x" % (letter, 0xfeed_0000_0000 + self.made)
+
+    def _line(self, d, writes, ahead=1, by=REMOTE):
+        """A line of the remote install, stamped `ahead` after the clock
+        of device `d`."""
+        self.made += 1
+        return write_line(max(0, self.now(d) + ahead), self.made, by, writes)
+
+    # ---- steps ---------------------------------------------------------------
+
+    def operations(self, step):
+        """The operations of a step, one at a time.  The caller applies
+        each to every world and brings `screens` up to date before it
+        asks for the next."""
+        kind = step[0]
+        if kind not in VOCABULARY:
+            raise ValueError("no such step: %r" % (step,))
+        yield from self._mend()
+        yield from getattr(self, "_" + kind)(*step[1:])
+
+    def _mend(self):
+        """A fault lasts for a few steps, so that a sequence goes on
+        after it: the line that stops every edit vanishes, the folder
+        comes back, an app that has ended ("Cannot open local data") is
+        started again."""
+        for (d, fault), left in list(self.mending.items()):
+            if left > 0:
+                self.mending[d, fault] = left - 1
+                continue
+            del self.mending[d, fault]
+            yield from (self._heal(d) if fault == "limit" else self._folder_on(d))
+        for d, screen in list(self.screens.items()):
+            self.ended[d] = self.ended.get(d, 0) + 1 if "exit" in screen else 0
+            if self.ended[d] > 2:
+                yield ("restart", d)
+
+    def _open(self, d, n):
+        """Make sure a task view is open: the one that is, or the n-th
+        card's.  Gives the task, or None when there is no card."""
+        screen = self.screens[d]
+        if screen.get("task"):
+            return screen["task"]["card"]["task"]
+        card = pick(view_cards(screen), n)
+        if card is None:
+            return None
+        yield ("press", d, "open_task", card["task"])
+        screen = self.screens[d]
+        return screen["task"]["card"]["task"] if screen.get("task") else None
+
+    def _to_view(self, d, view):
+        if self.screens[d].get("view") not in (None, view):
+            yield ("press", d, "show_view", view)
+
+    # fields
+
+    def _create(self, d, part, text):
+        if self.screens[d].get("view") == "settings":
+            yield ("press", d, "show_view", ("day", "todo")[part % 2])
+        field = ("create_task", "todo") if self.screens[d].get("todo") \
+            else ("create_task", part)
+        yield ("field_changed", d, field, text)
+        yield ("field_enter", d, field)
+
+    def _type(self, d, n, text, number):
+        field = pick(shown_fields(self.screens[d]), n) or ("title", None)
+        self.typed[d] = field
+        yield ("field_changed", d, field, number if is_number(field) else text)
+
+    def _enter(self, d, n):
+        fields = shown_fields(self.screens[d])
+        field = self.typed.get(d)
+        if n % 2 or field not in fields:
+            field = pick(fields, n) or ("title", None)
+        yield ("field_enter", d, field)
+
+    def _length(self, d, n, number):
+        if (yield from self._open(d, n)) is not None:
+            yield ("field_changed", d, ("length", None), number)
+            yield ("field_enter", d, ("length", None))
+
+    def _title(self, d, n, text):
+        if (yield from self._open(d, n)) is not None:
+            yield ("field_changed", d, ("title", None), text)
+            yield ("field_enter", d, ("title", None))
+
+    def _step(self, d, n, text):
+        if (yield from self._open(d, n)) is not None:
+            yield ("field_changed", d, ("create_step", None), text)
+            yield ("field_enter", d, ("create_step", None))
+            if n % 2:
+                yield ("field_changed", d, ("create_step", None), text + " 2")
+                yield ("field_enter", d, ("create_step", None))
+
+    def _budget(self, d, weekday, number):
+        yield from self._to_view(d, "settings")
+        yield ("field_changed", d, ("budget", weekday), number)
+        yield ("field_enter", d, ("budget", weekday))
+
+    def _minutes(self, d, number, enter):
+        yield ("field_changed", d, ("minutes_spent", None), number)
+        if enter:                       # Enter is not "Save" (0.7)
+            yield ("field_enter", d, ("minutes_spent", None))
+        yield ("press", d, "save_minutes_spent")
+
+    def _dirty(self, d, n, text, number):
+        """A field that edits an existing value is changed and left
+        dirty: whatever comes next commits it first (0.7)."""
+        if self.screens[d].get("view") != "settings":
+            yield from self._open(d, n)
+        fields = [f for f in shown_fields(self.screens[d])
+                  if f[0] in ("title", "length", "step_title", "budget")]
+        field = pick(fields, n)
+        if field is not None:
+            self.typed[d] = field
+            yield ("field_changed", d, field, number if is_number(field) else text)
+
+    def _step_title(self, d, n, text, enter):
+        step = yield from self._a_step(d, n)
+        if step is not None:
+            field = ("step_title", step["step"])
+            self.typed[d] = field
+            yield ("field_changed", d, field, text)
+            if enter:
+                yield ("field_enter", d, field)
+
+    # navigation
+
+    def _view(self, d, n):
+        yield ("press", d, "show_view", VIEWS[n])
+
+    def _next(self, d):
+        yield ("press", d, "show_next_day")
+
+    def _prev(self, d):
+        yield ("press", d, "show_previous_day")
+
+    def _today(self, d):
+        yield ("press", d, "show_today")
+
+    def _open_task(self, d, n):
+        card = pick(view_cards(self.screens[d]), n)
+        if card is not None:
+            yield ("press", d, "open_task", card["task"])
+
+    def _close_task(self, d):
+        yield ("press", d, "close_task")
+
+    def _open_panel(self, d):
+        yield ("press", d, "open_panel")
+
+    def _close_panel(self, d):
+        yield ("press", d, "close_panel")
+
+    def _open_note(self, d, n, where):
+        screen = self.screens[d]
+        if where and screen.get("task"):
+            yield ("press", d, "open_note", screen["task"]["card"]["task"], True)
+            return
+        cards = view_cards(screen)
+        noted = [c for c in cards if any(t["tappable"] for t in c["texts"])]
+        card = pick(noted or cards, n)
+        if card is not None:
+            yield ("press", d, "open_note", card["task"], False)
+
+    def _close_note(self, d):
+        yield ("press", d, "close_note")
+
+    # user actions
+
+    def _card(self, d, n, wanted=lambda card: True):
+        cards = all_cards(self.screens[d])
+        return pick([c for c in cards if wanted(c)] or cards, n)
+
+    def _tick(self, d, n):
+        card = self._card(d, n, lambda c: not c["ticked"])
+        if card is not None:
+            yield ("press", d, "tick", card["task"])
+
+    def _untick(self, d, n):
+        card = self._card(d, n, lambda c: c["ticked"])
+        if card is not None:
+            yield ("press", d, "untick", card["task"])
+
+    def _icon(self, d, n, icon):
+        task = yield from self._open(d, n)
+        if task is not None:
+            yield ("press", d, "set_icon", task, items.ICONS[icon])
+
+    def _prio(self, d, n, prio):
+        task = yield from self._open(d, n)
+        if task is not None:
+            yield ("press", d, "set_priority", task, prio)
+
+    def _delete(self, d, n):
+        task = yield from self._open(d, n)
+        if task is not None:
+            yield ("press", d, "delete_task", task)
+
+    def _todo(self, d, n):
+        card = self._card(d, n)
+        if card is not None:
+            yield ("press", d, "put_on_todo", card["task"])
+
+    def _put(self, d, n, day, part):
+        card = self._card(d, n)
+        if card is not None:
+            yield ("press", d, "put_on_day", card["task"], self.day(d, day), part)
+
+    def _set_start(self, d, n, start):
+        task = yield from self._open(d, n)
+        if task is not None:
+            yield ("press", d, "set_start", task, STARTS[start])
+
+    def _clear_start(self, d, n):
+        task = yield from self._open(d, n)
+        if task is not None:
+            yield ("press", d, "clear_start", task)
+
+    def _a_step(self, d, n):
+        """The n-th step of the open task view; when no task view is
+        open, of the first card that says it has steps (10.7, text 4)."""
+        screen = self.screens[d]
+        if not screen.get("task"):
+            for card in view_cards(screen):
+                if any(STEP_TEXT.fullmatch(t["text"]) for t in card["texts"]):
+                    yield ("press", d, "open_task", card["task"])
+                    break
+            screen = self.screens[d]
+        return pick(screen["task"]["steps"], n) if screen.get("task") else None
+
+    def _tick_step(self, d, n):
+        step = yield from self._a_step(d, n)
+        if step is not None:
+            yield ("press", d, "tick_step", step["step"])
+
+    def _untick_step(self, d, n):
+        step = yield from self._a_step(d, n)
+        if step is not None:
+            yield ("press", d, "untick_step", step["step"])
+
+    def _delete_step(self, d, n):
+        step = yield from self._a_step(d, n)
+        if step is not None:
+            yield ("press", d, "delete_step", step["step"])
+
+    def _move_step(self, d, n, index):
+        step = yield from self._a_step(d, n)
+        if step is not None:
+            count = len(self.screens[d]["task"]["steps"])
+            yield ("press", d, "move_step", step["step"], index % count)
+
+    def _folder(self, d, n):
+        yield from self._to_view(d, "settings")
+        yield ("press", d, "change_folder", PATHS[n])
+
+    def _move(self, d, n):
+        screen = self.screens[d]
+        if not screen.get("panel"):
+            if not (screen.get("day") and screen["day"]["line"]["tappable"]):
+                return
+            yield ("press", d, "open_panel")
+        offer = pick(self.screens[d].get("panel") or [], n)
+        if offer is not None:
+            yield ("press", d, "move_to_next_day", offer["task"])
+
+    def _start(self, d, n):
+        card = self._card(d, n, lambda c: c["timer"] == "start")
+        if card is not None:
+            self.timed[d] = card["task"]
+            yield ("press", d, "start_timer", card["task"])
+
+    def _stop(self, d):
+        yield ("press", d, "stop_timer")
+
+    def _still(self, d):
+        yield ("press", d, "still_working")
+
+    def _stop_now(self, d):
+        yield ("press", d, "stop_now")
+
+    def _save(self, d):
+        yield ("press", d, "save_minutes_spent")
+
+    def _undo(self, d, which, n):
+        screen = self.screens[d]
+        field = UNDO_FIELDS[which]
+        if field == "len":
+            card = self._card(d, n, lambda c: c["len_undo"] is not None)
+            task = None if card is None else card["task"]
+        else:
+            line = screen.get("deleted") if field == "deleted" else \
+                (screen.get("day") or screen.get("todo") or {}).get("moved")
+            task = line["task"] if line else pick(self.tasks, n)
+        if task is not None:
+            yield ("press", d, "undo", task, field)
+
+    def _a_note(self, d):
+        """Open a note when none is open and one can be opened."""
+        screen = self.screens[d]
+        if screen.get("note") is None and "exit" not in screen:
+            for card in view_cards(screen):
+                if any(t["tappable"] for t in card["texts"]):
+                    yield ("press", d, "open_note", card["task"], False)
+                    break
+
+    def _use(self, d):
+        yield from self._a_note(d)
+        yield ("press", d, "use_usual")
+
+    def _keep(self, d):
+        yield from self._a_note(d)
+        yield ("press", d, "keep_length")
+
+    def _sample(self, d, key, spelling, minutes):
+        """A task like the others of its key, timed and ticked (8.2)."""
+        task = yield from self._new_task(d, spelling, KEYS[key][spelling])
+        if task is None:
+            return
+        self.timed[d] = task
+        yield ("press", d, "start_timer", task)
+        yield ("advance", SAMPLE_MINUTES[minutes] * MINUTE)
+        yield ("press", d, "tick", task)
+
+    def _new_task(self, d, part, text):
+        """Create a task in the view shown; its id, or None."""
+        if self.screens[d].get("view") == "settings":
+            yield ("press", d, "show_view", "day")
+        before = {c["task"] for c in view_cards(self.screens[d])}
+        yield from self._create(d, part, text)
+        new = [c["task"] for c in view_cards(self.screens[d]) if c["task"] not in before]
+        return new[0] if len(new) == 1 else None
+
+    def _countdown(self, d, length, late):
+        """A task with a planned length is timed for exactly that long,
+        or a little less or more (10.4)."""
+        task = yield from self._new_task(d, length % 4, "Countdown")
+        if task is None:
+            return
+        yield ("press", d, "open_task", task)
+        yield ("field_changed", d, ("length", None), "%d" % COUNTDOWNS[length])
+        yield ("field_enter", d, ("length", None))
+        self.timed[d] = task
+        yield ("press", d, "start_timer", task)
+        yield ("advance", COUNTDOWNS[length] * MINUTE + (0, -MINUTE, MINUTE, 30_000)[late])
+
+    def _forgot(self, d, n, wait, answer, number):
+        """A timer is left running until the question of 6.5 may show,
+        and the question is answered."""
+        if not any(c["timer"] == "stop" for c in all_cards(self.screens[d])):
+            yield from self._start(d, n)
+        yield ("advance", FORGOTTEN[wait] * MINUTE)
+        if answer == 0:
+            yield ("press", d, "still_working")
+        elif answer == 1:
+            yield ("press", d, "stop_now")
+        elif answer == 2:
+            yield from self._minutes(d, number, 0)
+
+    def _invalid(self, d, n, which):
+        """A value that is not allowed reaches the cache (1.6), and the
+        user then sets the field to its default: the write is not dropped,
+        since step 1 of 1.12 looks at the raw value."""
+        task = yield from self._open(d, n)
+        if task is None:
+            return
+        field, value = (("len", 5000), ("place", {"day": "2026-02-30", "part": 0,
+                                                  "start": None, "at": 1}),
+                        ("prio", 7), ("done", "yes"), ("len", 0))[which]
+        if which == 4:                  # the budgets (3.7): 480 is the default
+            yield ("append", d, REMOTE_LOG,
+                   self._line(d, [("settings", "budget", [480] * 6)]))
+            yield ("read_pass", d)
+            yield from self._to_view(d, "settings")
+            yield ("field_changed", d, ("budget", n % 7), "5")
+            yield ("field_changed", d, ("budget", n % 7), "480")
+            yield ("field_enter", d, ("budget", n % 7))
+            return
+        yield ("append", d, REMOTE_LOG, self._line(d, [(task, field, value)]))
+        yield ("read_pass", d)
+        if not self.screens[d].get("task"):
+            return
+        if which == 0:
+            # The field shows "0" already; only a dirty field commits (0.7).
+            yield ("field_changed", d, ("length", None), "5")
+            yield ("field_changed", d, ("length", None), "0")
+            yield ("field_enter", d, ("length", None))
+            yield ("press", d, "undo", task, "len")
+        elif which == 1:
+            yield ("press", d, "put_on_todo", task)
+            yield ("press", d, "undo", task, "place")
+        elif which == 2:
+            yield ("press", d, "set_priority", task, 0)
+        else:
+            yield ("press", d, "untick", task)
+
+    def _stray(self, d, which, n):
+        """An event that names something the screen does not show, or a
+        control that is not there: it must do nothing at all."""
+        screen = self.screens[d]
+        shown = {c["task"] for c in all_cards(screen)}
+        task = pick([t for t in self.tasks if t not in shown] or self.tasks, n) \
+            or "t" + "0" * 16
+        there = screen["task"]["steps"] if screen.get("task") else []
+        step = pick([s for s in self.steps
+                     if all(s != x["step"] for x in there)] or self.steps, n) \
+            or "s" + "0" * 16
+        near = (pick(view_cards(screen), n) or {"task": task})["task"]
+        known = pick(self.steps, n) or step
+        noted = ([c["task"] for c in view_cards(screen)
+                  if any(t["tappable"] for t in c["texts"])
+                  and c["task"] != (screen.get("task") or {"card": c})["card"]["task"]]
+                 or [near])[0]
+        fields = shown_fields(screen)
+        absent = [f for f in (("title", None), ("length", None), ("create_step", None),
+                              ("minutes_spent", None), ("budget", n % 7),
+                              ("create_task", n % 4), ("create_task", "todo"),
+                              ("step_title", step)) if f not in fields]
+        events = (
+            ("press", d, "tick", task), ("press", d, "open_task", task),
+            ("press", d, "delete_task", task), ("press", d, "set_priority", task, n % 4),
+            ("press", d, "start_timer", task), ("press", d, "undo", task, "len"),
+            ("press", d, "undo", task, "place"), ("press", d, "undo", task, "deleted"),
+            ("press", d, "tick_step", step), ("press", d, "move_to_next_day", task),
+            ("press", d, "put_on_day", task, self.day(d, n), n % 4),
+            ("press", d, "change_folder", PATHS[n % 2]),
+            # controls of a task view that is not open (10.7), of the
+            # panel that is not open (5.4), for something that is shown
+            ("press", d, "set_start", near, STARTS[n]),
+            ("press", d, "clear_start", near),
+            ("press", d, "tick_step", known), ("press", d, "delete_step", known),
+            ("press", d, "move_step", known, 0),
+            ("press", d, "move_to_next_day", near),
+            ("press", d, "move_step", (pick(there, n) or {"step": known})["step"],
+             len(there) + n),
+            ("press", d, "move_step", (pick(there, n) or {"step": known})["step"], -1),
+            # the note of a card, as if it were the note of the open task view
+            ("press", d, "open_note", noted, True),
+            ("field_changed", d, pick(absent, n) or ("title", None), "Stray"),
+            ("field_enter", d, pick(absent, n) or ("title", None)))
+        yield events[which]
+
+    # read passes, 30-second ticks, clocks
+
+    def _pass(self, d):
+        yield ("read_pass", d)
+
+    def _thirty(self, d):
+        yield ("thirty", d)
+
+    def _advance(self, n):
+        yield ("advance", ADVANCES[n])
+
+    def _jump(self, d, n):
+        now = self.world.devices[d].clock.now()
+        midnight = (now // DAY + 1) * DAY
+        yield ("jump", d, (now - 60 * MINUTE, now - DAY, midnight - 1, midnight - 1,
+                           0, -1, LIMIT, END_OF_TIME + 23 * 60 * MINUTE,
+                           self.world.devices[1 - d].clock.now())[n])
+
+    # the other installs
+
+    def _sync(self, source, cut, then_read):
+        """The sync tool brings one install's own log, or a prefix of it,
+        to the other install."""
+        folder = self.world.folder(source)
+        name = self.world.install_id(source) + ".log"
+        if folder is None or name not in folder.files:
+            return
+        data = bytes(folder.files[name])
+        if cut == 1:                    # all but the last line
+            data = data[:data.rfind(b"\n", 0, len(data) - 1) + 1]
+        elif cut == 2:                  # the last line is torn
+            data = data[:max(0, len(data) - 7)]
+        elif cut == 3:
+            data = data[:len(data) // 2]
+        yield ("deliver", 1 - source, name, data)
+        if then_read:
+            yield ("read_pass", 1 - source)
+
+    def _remote(self, d, what, a, b, text):
+        """Lines of an install that exists only as a log.  They reach
+        device `d`; unless `b` says otherwise a read pass follows."""
+        now = self.now(d)
+        task = (self._focus(d, a) if b % 2 else pick(self.tasks, a)) or self._id("t")
+        today = self.today(d)
+        typed = items.entered_text(text)            # not cleaned (3.1)
+        text = items.clean_title(typed)
+        ahead = -DAY if b == 7 else 1   # a stamp that loses, now and then
+        if what == 0:                   # a task on a day, with a length
+            new = self._id("t")
+            start = STARTS[a] if b % 3 == 0 else None
+            part = items.part_of(start) if start is not None else b % 4
+            writes = [(new, "created", now), (new, "title", text or "Remote"),
+                      (new, "place", {"day": self.day(d, a), "part": part,
+                                      "start": start, "at": now}),
+                      (new, "len", LENGTHS[b]), (new, "prio", a % 4)]
+        elif what == 1:                 # a task on the To-do list
+            new = self._id("t")
+            writes = [(new, "created", now - a), (new, "title", text or "Remote"),
+                      (new, "prio", b % 4), (new, "icon", items.ICONS[a])]
+        elif what == 2:                 # another install's timer (6.3 rule 3)
+            writes = [("r" + REMOTE, "run", {"task": task, "start": max(0, now - a * MINUTE)})]
+        elif what == 3:                 # ... which ends
+            writes = [("r" + REMOTE, "run", None)]
+        elif what == 4:                 # a tick elsewhere (6.3 rule 1)
+            writes = [(task, "done", max(0, now - a * MINUTE))]
+        elif what == 5:
+            writes = [(task, "done", None)]
+        elif what == 6:                 # deleted elsewhere (6.3 rule 2)
+            writes = [(task, "deleted", b % 2 == 0)]
+        elif what == 7:                 # a title elsewhere; "" is not allowed (1.6)
+            writes = [(task, "title", (text, typed)[b % 2])]
+        elif what == 8:                 # values that are not allowed (1.6)
+            writes = [((task, "len", 5000), (task, "icon", "rocket"), (task, "prio", 7),
+                       (task, "title", " padded "), (task, "done", "yes"),
+                       (task, "place", {"day": today, "part": 1, "start": 900, "at": now}),
+                       (task, "place", {"day": "2026-02-30", "part": 0, "start": None,
+                                        "at": now}),
+                       (task, "kept", -1))[b]]
+        elif what == 9:                 # this install's own run, written elsewhere (2.4)
+            own = self.world.install_id(d)
+            writes = [("r" + own, "run",
+                       {"task": ("no task at all", task, "t" + "9" * 16)[b % 3],
+                        "start": max(0, now - a * MINUTE)})]
+        elif what == 10:                # steps, with `pos` tied and far apart
+            writes = []
+            for k in range(1 + b % 3):
+                new = self._id("s")
+                writes += [(new, "task", task), (new, "title", "%s %d" % (text or "Step", k)),
+                           (new, "pos", (1, 1, LIMIT - 1, 10, 9)[(a + k) % 5]),
+                           (new, "done", k == 1)]
+        elif what == 11:                # budgets (2.5), allowed or not
+            writes = [("settings", "budget",
+                       ([LENGTHS[a]] * 7, [0] * 7, [480] * 6, [60, 120, 180, 240, 300, 360, 1440],
+                        [480] * 7, [1441] * 7, "none", [30] * 7)[b])]
+        elif what == 12:                # measured time (6.4): segments that overlap
+            writes = []
+            for k in range(1 + b % 3):
+                start = max(0, now - (a + 2 + 10 * k) * MINUTE)
+                writes.append((self._id("g"), "seg",
+                               {"task": task, "by": REMOTE, "start": start,
+                                "end": start + (5 + 7 * b) * MINUTE}))
+        elif what == 13:                # items and fields no version knows (1.6)
+            writes = [("x" + typed, "y", [a, b]), (task, "colour", "red"),
+                      ("settings", "theme", {"dark": True})]
+        elif what == 14:                # a length, a kept length
+            writes = [(task, ("len", "kept")[b % 2], LENGTHS[a])]
+        else:                           # a far future stamp (1.14)
+            writes = [(task, "prio", a % 4)]
+            ahead = (600_001, 3 * 60 * MINUTE, 600_000, DAY)[b % 4]
+        line = self._line(d, writes, ahead)
+        if what == 13 and b == 6:       # a damaged line (1.3, 1.9)
+            line = line[:9] + b"x" + line[10:]
+        yield ("append", d, REMOTE_LOG, line)
+        if b % 4 != 3:
+            yield ("read_pass", d)
+
+    def _crowd(self, d, day, length, n):
+        """Tasks with lengths on one day and one on the day after, so that
+        days are over and tasks are offered for moving (5.3, 5.4)."""
+        now = self.now(d)
+        where = self.day(d, day)
+        writes = []
+        for k in range(2 + n % 2):
+            new = self._id("t")
+            writes += [(new, "created", now), (new, "title", "Crowd %d" % k),
+                       (new, "place", {"day": where, "part": (n + k) % 4, "start": None,
+                                       "at": now + k}),
+                       (new, "len", LENGTHS[(length + 3 * k) % len(LENGTHS)] or 300)]
+        after = items.day_after(where)
+        if n >= 2 and after is not None:
+            new = self._id("t")
+            writes += [(new, "created", now), (new, "title", "Next"),
+                       (new, "place", {"day": after, "part": 0, "start": None, "at": now}),
+                       (new, "len", (240, 470)[n % 2])]
+        yield ("append", d, REMOTE_LOG, self._line(d, writes))
+        yield ("read_pass", d)
+
+    def _rival(self, d, how, a, fault):
+        """What ends a running timer after a read pass (6.3): a tick, a
+        delete or an emptied title elsewhere, another install's run.
+        `fault`: the edit that ends it meets a failing append or a failing
+        cache transaction (1.12 steps 5 and 6 in the last step of a pass)."""
+        stop = [c["task"] for c in all_cards(self.screens[d]) if c["timer"] == "stop"]
+        task = stop[0] if stop else self.timed.get(d)
+        if task is None:
+            return
+        now = self.now(d)
+        writes = ([(task, "done", max(0, now - a * MINUTE))],
+                  [(task, "deleted", True)],
+                  [(task, "title", "")],
+                  [("r" + REMOTE, "run", {"task": task, "start": max(0, now - a * MINUTE)})],
+                  [("r" + REMOTE, "run", {"task": self._id("t"), "start": now})],
+                  [(task, "done", now + a * MINUTE)],
+                  # two rules hold at once: the first in the order of 6.3 decides
+                  [(task, "done", max(0, now - (a + 1) * MINUTE)),
+                   ("r" + REMOTE, "run", {"task": task, "start": now})],
+                  [(task, "deleted", True),
+                   (task, "done", max(0, now - (a + 1) * MINUTE))])[how]
+        yield ("append", d, REMOTE_LOG, self._line(d, writes))
+        if fault == 1:
+            yield ("fault", d, "fail_cache", 1, 1)
+        elif fault == 2:
+            yield ("fault", d, "fail_append", 1)
+        yield ("read_pass", d)
+
+    def _conflict(self, d, n):
+        """A conflict copy of the own log (1.1, 1.7): another device with
+        this install id has written a line."""
+        own = self.world.install_id(d)
+        task = pick(self.tasks, n) or self._id("t")
+        yield ("append", d, own + ".sync-conflict-20261207-090000-ABCDEFG.log",
+               self._line(d, [(task, "prio", (n + 1) % 4)], by=own))
+        if n % 4:
+            yield ("read_pass", d)
+
+    def _damage(self, d, n):
+        """A line is damaged on disk (1.3, 1.7); for odd `n` the cache is
+        deleted too, so that the damaged lines are counted (1.9)."""
+        folder = self.world.folder(d)
+        name = REMOTE_LOG if n < 4 else self.world.install_id(d) + ".log"
+        if folder is not None and len(folder.files.get(name, b"")) > 20:
+            if n < 2:
+                yield ("append", d, name, b"not a line at all\n")
+            else:
+                yield ("damage", d, name, (len(folder.files[name]) * (3 + n)) // 11)
+        if n % 2:
+            yield ("fault", d, "delete_cache")
+        yield ("read_pass", d)
+
+    def _usual(self, d, key, length, spelling):
+        """Three done tasks of one key with measured time, and a fourth
+        with a planned length, on the day shown or, for odd `length`, on
+        the To-do list (8.2-8.4)."""
+        now = self.now(d)
+        day = self.day(d, 0)
+        writes = []
+        for k in range(3):
+            done = self._id("t")
+            minutes = SAMPLE_MINUTES[(length + spelling + k) % len(SAMPLE_MINUTES)]
+            end = max(1, now - k * 100 * MINUTE)
+            writes += [(done, "created", now), (done, "title", KEYS[key][k]),
+                       (done, "done", end),
+                       (self._id("g"), "seg", {"task": done, "by": REMOTE,
+                                               "start": max(0, end - minutes * MINUTE),
+                                               "end": end})]
+        new = self._id("t")
+        writes += [(new, "created", now), (new, "title", KEYS[key][spelling]),
+                   (new, "len", LENGTHS[length])]
+        if length % 2 == 0:
+            writes.append((new, "place", {"day": day, "part": spelling, "start": None,
+                                          "at": now}))
+        yield ("append", d, REMOTE_LOG, self._line(d, writes))
+        yield ("read_pass", d)
+
+    # what happens elsewhere while something is open here
+
+    def _meanwhile(self, d, n, kind, remote, then, text, number, same):
+        """A field of the task view is dirty when a change to what it
+        edits arrives from elsewhere (0.7); for `same`, the field was
+        only given the content it had."""
+        task = yield from self._open(d, n)
+        if task is None:
+            return
+        if kind == 3 and not self.screens[d]["task"]["steps"]:
+            yield ("field_changed", d, ("create_step", None), "First")
+            yield ("field_enter", d, ("create_step", None))
+        view = self.screens[d].get("task")
+        if not view:
+            return
+        step = pick(view["steps"], n)
+        shown = {("title", None): view["title"]["content"],
+                 ("length", None): view["length"]["content"],
+                 ("create_step", None): view["create_step"]["content"]}
+        field = (("title", None), ("length", None), ("create_step", None),
+                 ("step_title", step["step"]) if step else ("title", None),
+                 ("minutes_spent", None) if self.screens[d].get("question")
+                 else ("length", None))[kind]
+        if step:
+            shown[("step_title", step["step"])] = step["title"]["content"]
+        content = number if is_number(field) else text
+        if same and field in shown:
+            content = shown[field]
+        self.typed[d] = field
+        yield ("field_changed", d, field, content)
+        writes = ([(task, "title", "Elsewhere")], [(task, "deleted", True)],
+                  [(step["step"], "title", "Step elsewhere")] if step
+                  else [(task, "title", "Elsewhere")],
+                  [(step["step"], "deleted", True)] if step else [(task, "title", "")],
+                  [(task, "len", LENGTHS[n])], [(task, "title", "")],
+                  [(step["step"], "task", pick([t for t in self.tasks if t != task], n)
+                    or self._id("t"))] if step else [(task, "prio", 2)])[
+            # what is about the step for a step's title, the rest for the rest
+            (2, 3, 6, 2, 3, 6, 1)[remote] if kind == 3 else (0, 1, 4, 5, 4, 5, 0)[remote]]
+        yield ("append", d, REMOTE_LOG, self._line(d, writes))
+        yield ("read_pass", d)
+        if then == 1:
+            yield ("field_enter", d, field)
+        elif then == 2:
+            yield ("press", d, "close_task")
+        elif then == 3:
+            yield ("press", d, "undo", task, "len")
+
+    def _redo(self, d, n, number):
+        """Undo is pressed while the field of the same value is dirty:
+        the commit comes first, and Undo no longer offers what it did
+        (0.7, 7.3)."""
+        task = yield from self._open(d, n)
+        if task is None:
+            return
+        yield ("field_changed", d, ("length", None), "35")
+        yield ("field_enter", d, ("length", None))
+        yield ("field_changed", d, ("length", None), number)
+        yield ("press", d, "undo", task, "len")
+
+    def _reorder(self, d, n, j, index):
+        """A task gets steps until it has two or three, and one is moved
+        (3.8, 3.9)."""
+        if (yield from self._open(d, n)) is None:
+            return
+        for k in range(3):
+            view = self.screens[d].get("task")
+            if not view or len(view["steps"]) >= 2 + j % 2:
+                break
+            yield ("field_changed", d, ("create_step", None), "Step %d" % k)
+            yield ("field_enter", d, ("create_step", None))
+        view = self.screens[d].get("task")
+        if view and view["steps"]:
+            # index 3: a place the list does not have; nothing moves (3.9)
+            yield ("press", d, "move_step", pick(view["steps"], j)["step"],
+                   len(view["steps"]) + 1 if index == 3 else index % len(view["steps"]))
+
+    def _after(self, d, n, action, remote, undo):
+        """The user does something Undo can take back, and then the same
+        task is changed elsewhere (7.1-7.5)."""
+        if self.screens[d].get("view") == "settings":
+            yield ("press", d, "show_view", ("day", "todo")[n % 2])
+        cards = view_cards(self.screens[d])
+        card = pick(cards, n)
+        if card is None:
+            return
+        task = card["task"]
+        if action == 0:
+            if (yield from self._open(d, n)) is None:
+                return
+            task = self.screens[d]["task"]["card"]["task"]
+            yield ("field_changed", d, ("length", None), "35")
+            yield ("field_enter", d, ("length", None))
+            field, echo = "len", 35
+        elif action == 1:
+            yield ("press", d, "put_on_todo" if self.screens[d].get("day") else "put_on_day",
+                   *((task,) if self.screens[d].get("day") else (task, self.today(d), 0)))
+            field, echo = "place", None
+        else:
+            # Delete is a control of the task view (10.7).
+            yield ("press", d, "close_task")
+            if action == 3 and len(cards) > 1:      # two deletes: the newer is `task`
+                other = pick([c for c in cards if c["task"] != task], n)["task"]
+                yield ("press", d, "open_task", other)
+                yield ("press", d, "delete_task", other)
+            yield ("press", d, "open_task", task)
+            yield ("press", d, "delete_task", task)
+            field, echo = "deleted", True
+        writes = ([(task, field, echo)], [(task, "title", "Renamed elsewhere")],
+                  [(task, "title", "")], [(task, "title", " padded ")],
+                  [(task, "len", 50)], [])[remote]
+        if writes:
+            yield ("append", d, REMOTE_LOG, self._line(d, writes))
+            yield ("read_pass", d)
+        if undo:
+            yield ("press", d, "undo", task, field)
+
+    def _noted(self, d, where, change, tap, minutes):
+        """A note is open (8.5) when its task, or what the task usually
+        takes, changes elsewhere; then something is tapped."""
+        screen = self.screens[d]
+        if "exit" in screen:
+            return
+        if screen.get("note") is None:
+            noted = [c for c in view_cards(screen) if any(t["tappable"] for t in c["texts"])]
+            if not noted:
+                yield from self._usually_25(d)
+                noted = [c for c in view_cards(self.screens[d])
+                         if any(t["tappable"] for t in c["texts"])]
+            if not noted:
+                return
+            if where:
+                yield ("press", d, "open_task", noted[0]["task"])
+            yield ("press", d, "open_note", noted[0]["task"], bool(where))
+        note = self.screens[d].get("note")
+        if not note:
+            return
+        task = note["task"]
+        titles = [c["title"] for c in all_cards(self.screens[d]) if c["task"] == task]
+        now = self.now(d)
+        if change == 0 and titles:      # one more sample of the key, the newest
+            new = self._id("t")
+            writes = [(new, "created", now), (new, "title", titles[0]), (new, "done", now),
+                      (self._id("g"), "seg",
+                       {"task": new, "by": REMOTE, "end": now,
+                        "start": max(0, now - SAMPLE_MINUTES[minutes] * MINUTE)})]
+        elif change == 1:
+            writes = [(task, "len", LENGTHS[minutes])]
+        elif change == 2:
+            writes = [(task, "kept", (7, "25", Number("25.5"), 25, "20", Number("20.5"), 20,
+                                      5, "5", 50, 90)[minutes])]
+        elif change == 3:
+            writes = [(task, "deleted", True)]
+        else:
+            writes = []
+        if writes:
+            yield ("append", d, REMOTE_LOG, self._line(d, writes))
+            yield ("read_pass", d)
+        taps = (None, ("open_note", task, False), ("use_usual",), ("keep_length",),
+                ("show_next_day",), ("show_view", "todo"), ("close_note",), ("close_task",),
+                ("open_note", task, True), ("open_panel",), ("use_usual",))[tap]
+        if tap == 10 and self.screens[d].get("task"):
+            # The commit of this length closes the note: "Use" is not
+            # carried out (0.7, "the control is still shown").
+            yield ("field_changed", d, ("length", None), "30")
+        if taps:
+            yield ("press", d) + taps
+
+    def _usually_25(self, d):
+        """A task of an hour that usually takes 25 minutes, in the view
+        shown (8.2-8.4): samples of 21, 23 and 48 minutes."""
+        yield from self._to_view(d, "day" if self.screens[d].get("view") == "settings"
+                                 else self.screens[d].get("view"))
+        now = self.now(d)
+        title = "Noted %d" % self.made
+        writes = []
+        for k, minutes in enumerate((21, 23, 48)):
+            done = self._id("t")
+            end = max(1, now - k * 100 * MINUTE)
+            writes += [(done, "created", now), (done, "title", title), (done, "done", end),
+                       (self._id("g"), "seg", {"task": done, "by": REMOTE, "end": end,
+                                               "start": max(0, end - minutes * MINUTE)})]
+        new = self._id("t")
+        writes += [(new, "created", now), (new, "title", title.upper()), (new, "len", 60)]
+        if self.screens[d].get("day"):
+            writes.append((new, "place", {"day": self.screens[d]["day"]["day"], "part": 0,
+                                          "start": None, "at": now}))
+        yield ("append", d, REMOTE_LOG, self._line(d, writes))
+        yield ("read_pass", d)
+
+    def _blocked(self, d, n, which, fault, action, text):
+        """A field is dirty and its commit, which comes before the next
+        action (0.7), is stopped or fails (1.12 steps 2, 3, 5, 6)."""
+        task = yield from self._open(d, n)
+        if task is None:
+            return
+        field = (("title", None), ("length", None))[which]
+        yield ("field_changed", d, field, "35" if which else text)
+        if fault == 0:
+            yield ("fault", d, "fail_append", 1)
+        elif fault == 1:
+            yield ("fault", d, "fail_cache", 1, 0)
+        elif fault == 2:
+            yield from self._behind(d, 0)
+        elif fault == 3:
+            yield from self._limit(d)
+        yield ("press", d) + (("tick", task), ("delete_task", task), ("close_task",),
+                              ("show_view", "todo"), ("set_priority", task, 3))[action]
+
+    def _asked(self, d, n, how, number):
+        """The question of 6.5 is open and the minutes are typed in; then
+        the save is stopped, or another field is dirty too, or the
+        question goes away and comes back."""
+        if not self.screens[d].get("question"):
+            yield from self._forgot(d, n, 3, 3, "")
+        if not self.screens[d].get("question"):
+            return
+        yield ("field_changed", d, ("minutes_spent", None), number)
+        if how == 0:                    # stopped at step 2 of 1.12: the field keeps
+            yield from self._behind(d, 0)       # what was typed
+            yield ("press", d, "save_minutes_spent")
+        elif how == 1:                  # stopped at step 3
+            yield from self._limit(d)
+            yield ("press", d, "save_minutes_spent")
+        elif how == 2:
+            running = [c["task"] for c in view_cards(self.screens[d]) if c["timer"] == "stop"]
+            if running and not self.screens[d].get("task"):
+                yield ("press", d, "open_task", running[0])
+            if self.screens[d].get("task"):
+                yield ("field_changed", d, ("title", None), "Typed before the save")
+            yield ("press", d, "save_minutes_spent")
+        elif how == 3:
+            yield ("press", d, "still_working")
+            yield ("advance", 121 * MINUTE)
+            yield ("thirty", d)
+        else:
+            own = self.world.install_id(d)
+            stop = [c["task"] for c in all_cards(self.screens[d]) if c["timer"] == "stop"]
+            yield ("append", d, REMOTE_LOG, self._line(d, [("r" + own, "run", None)]))
+            yield ("read_pass", d)
+            if stop:
+                yield ("press", d, "start_timer", stop[0])
+                yield ("advance", 121 * MINUTE)
+                yield ("thirty", d)
+
+    def _cold(self, d, how, wait, fails):
+        """A start that finds no cache and cannot read the folder (1.9,
+        1.10): the pass that rebuilds the cache comes later, and a cache
+        transaction of it may fail."""
+        own = self.world.install_id(d)
+        folder = self.world.folder(d)
+        if own is None or folder is None:
+            return
+        copy = own + ".sync-conflict-20261207-090000-ABCDEFG.log"
+        stop = [c["task"] for c in all_cards(self.screens[d]) if c["timer"] == "stop"]
+        if stop:                        # the last step of that pass will edit (6.3)
+            yield ("append", d, REMOTE_LOG,
+                   self._line(d, [(stop[0], "done", max(0, self.now(d) - MINUTE))]))
+        yield ("fault", d, "delete_cache")
+        if how == 0:
+            yield ("fault", d, "available", False)
+        elif how == 1:
+            yield ("unreadable", d, None, own + ".log", 0)
+        elif how == 2:
+            yield ("append", d, copy, self._line(d, [(self._id("t"), "title", "Copy")], by=own))
+            yield ("unreadable", d, None, copy, 0)
+        else:
+            yield ("fault", d, "gone")  # the folder itself is no longer there
+        yield ("restart", d)
+        if wait:
+            yield ("thirty", d)
+        yield ("fault", d, "back")
+        yield ("fault", d, "available", True)
+        yield ("unreadable", d, None, own + ".log", None)
+        yield ("unreadable", d, None, copy, None)
+        lines = sum(bytes(data).count(b"\n") for name, data in folder.files.items()
+                    if name.endswith(".log"))
+        after = (None, 0, 1, 2, lines, 1 + lines)[fails]
+        if after is not None:
+            yield ("fault", d, "fail_cache", 1, after)
+        yield ("thirty", d)
+        yield ("thirty", d)
+
+    def _panel(self, d, how, n):
+        """The day shown is over, and the panel of 5.4 is open."""
+        yield from self._to_view(d, "day")
+        screen = self.screens[d]
+        if not screen.get("day"):
+            return
+        if not screen["day"]["line"]["tappable"]:
+            yield from self._crowd(d, 0, 7, 3)
+        yield ("press", d, "open_panel")
+        offers = self.screens[d].get("panel") or []
+        offered = pick(offers, n)
+        if how == 0:
+            yield ("press", d, "open_panel")
+        elif how == 1 and offered:
+            yield ("press", d, "close_panel")
+            yield ("press", d, "move_to_next_day", offered["task"])
+        elif how == 2:
+            others = [c["task"] for c in view_cards(self.screens[d])
+                      if all(c["task"] != o["task"] for o in offers)]
+            if others:
+                yield ("press", d, "move_to_next_day", pick(others, n))
+        elif how == 3:
+            yield ("advance", DAY)
+            yield ("thirty", d)
+        elif how == 4:
+            card = pick(view_cards(self.screens[d]), n)
+            if card:
+                yield ("press", d, "open_note", card["task"], False)
+        else:                           # the day stops being over, and is over again
+            for budget in ([1440] * 7, [30] * 7):
+                yield ("append", d, REMOTE_LOG, self._line(d, [("settings", "budget", budget)]))
+                yield ("read_pass", d)
+
+    def _edge(self, d, end, back):
+        """The first and the last day there is (10.2)."""
+        clock = self.world.devices[d].clock
+        was = clock.now()
+        offset = clock.utc_offset_min * MINUTE
+        yield ("jump", d, (0, END_OF_TIME + 12 * 60 * MINUTE)[end] - offset)
+        yield ("press", d, "show_view", "day")
+        yield ("press", d, "show_today")
+        yield ("press", d, ("show_previous_day", "show_next_day")[end ^ back])
+        yield ("press", d, ("show_previous_day", "show_next_day")[end])
+        yield ("jump", d, was)
+
+    def _odd(self, d, which, n):
+        """Values at and past every limit of section 2, and of every JSON
+        type, written elsewhere to the task in front (1.6); steps whose
+        `pos` is such a value, next to a step with an ordinary one."""
+        task = self._focus(d, n) or self._id("t")
+        if which == 17:                 # `created` decides the order of the To-do list
+            yield from self._to_view(d, "todo")
+            cards = view_cards(self.screens[d])
+            if cards:
+                task = cards[-1]["task"]
+        now = self.now(d)
+        today = self.today(d)
+        one, two = self._id("s"), self._id("s")
+
+        def place(start, part):
+            return [(task, "place", {"day": today, "part": part, "start": start, "at": now})]
+
+        def pair(first, second):
+            return [(one, "task", task), (one, "title", "one")] + first \
+                + [(two, "task", task), (two, "title", "two")] + second
+
+        table = (
+            [(task, "len", Number("30.5"))], [(task, "kept", Number("30.5"))],
+            [(task, "len", "30")], [(task, "len", True)], [(task, "len", 1441)],
+            [(task, "len", -30)], [(task, "kept", 7)],
+            [("settings", "budget", [Number("30.5")] * 7)],
+            [("settings", "budget", [30, 60, 90, 120, 150, 180])],
+            place(1440, 3), place(Number("570.5"), 1), place(-1, 1), place(570, 0),
+            [(task, "title", "é" * 100 + "x")], [(task, "title", "é" * 200)],
+            [(task, "prio", 4)], [(task, "prio", -1)], [(task, "created", LIMIT)],
+            [(task, "done", LIMIT)], [(task, "deleted", "true")], [(task, "icon", "Task")],
+            pair([], [(two, "pos", 0)]),
+            pair([(one, "pos", LIMIT)], [(two, "pos", 0)]),
+            pair([(one, "pos", Number("2.5"))], [(two, "pos", 1)]),
+            pair([(one, "pos", True)], [(two, "pos", 0)]),
+            pair([(one, "pos", 0)], [(two, "pos", -1)]),
+            pair([(one, "pos", 10)], [(two, "pos", 9)]),
+            pair([(one, "pos", 1), (one, "done", 1)], [(two, "pos", 2), (two, "deleted", "true")]),
+            [(one, "task", task), (one, "title", "x "), (one, "pos", 1)],
+            [(one, "task", None), (one, "title", "no task"), (one, "pos", 1)],
+            [("s" + "z" * 16, "task", task), ("s" + "z" * 16, "title", "no step"),
+             ("s" + "z" * 16, "pos", 1)],
+            [(one, "task", task), (one, "pos", 7), (two, "task", task), (two, "title", "two"),
+             (two, "pos", 1)],
+            [(one, "task", task), (one, "title", "a" * 201), (one, "pos", 1)],
+            [(one, "task", "t" + "9" * 16), (one, "title", "of no task"), (one, "pos", 1)],
+            pair([(one, "pos", LIMIT - 1)], [(two, "pos", 5)]),
+            # two tasks with one start: `at` decides, not the id (4.2)
+            [(item, field, value) for k, item in enumerate((self._id("t"), self._id("t")))
+             for field, value in (("created", now), ("title", "Same start %d" % k),
+                                  ("place", {"day": today, "part": items.part_of(600), "start": 600,
+                                             "at": now + 5 - 5 * k}))],
+        )
+        yield ("append", d, REMOTE_LOG, self._line(d, table[which]))
+        yield ("read_pass", d)
+        if self.screens[d].get("task") and n % 4 == 1:
+            yield ("field_changed", d, ("create_step", None), "After")
+            yield ("field_enter", d, ("create_step", None))
+        elif self.screens[d].get("task") and n % 4 == 3:
+            yield from self._reorder(d, 0, n, 0)
+
+    def _litter(self, d, n):
+        """Files in the folder that are not logs (1.1) but hold a line;
+        a log with a damaged line that then goes away (1.9)."""
+        new = self._id("t")
+        line = self._line(d, [(new, "created", self.now(d)), (new, "title", "From no log"),
+                              (new, "place", {"day": self.today(d), "part": 0, "start": None,
+                                              "at": self.now(d)})],
+                          by="00000000000000dd")
+        name = ("notes.txt", "00000000000000dd.log.tmp", "00000000000000DD.log",
+                ".00000000000000dd.log", "00000000000000dd.log")[n]
+        if n == 4:
+            yield ("append", d, name, b"00000000 {damaged}\n" + line)
+            yield ("read_pass", d)
+            yield ("remove", d, name)
+            yield ("fault", d, "delete_cache")
+        else:
+            yield ("append", d, name, line)
+        yield ("read_pass", d)
+
+    def _copy(self, d, n, how):
+        """3.10 with something in its way: a log that cannot be read, or
+        not to its end; a flush or an append in the new folder that
+        fails; a file of the same name there."""
+        path = PATHS[n]
+        own = self.world.install_id(d) + ".log"
+        source = self.world.folder(d)
+        names = sorted(source.files) if source is not None else []
+        name = REMOTE_LOG if REMOTE_LOG in names else own
+        other = self._line(d, [(self._id("t"), "title", "Was there")])
+        if how == 0:
+            # its damaged lines were counted (1.9)
+            yield ("append", d, name, b"junk\njunk\n")
+            yield ("read_pass", d)
+            yield ("unreadable", d, None, name, 0)
+        elif how == 1:
+            size = len(source.files.get(name, b"")) if source is not None else 0
+            yield ("unreadable", d, None, name, max(1, size // 2))
+        elif how == 2:
+            yield ("fault_at", d, path, "fail_flush", 1)
+        elif how == 3:
+            yield ("fault_at", d, path, ("tear_append", "fail_append")[n % 2], (5, 1)[n % 2])
+        elif how == 4:
+            yield ("put", d, path, name, other)
+            yield ("put", d, path, "%s.from-%d-0.log" % (name[:16], self.now(d)), b"")
+        elif how == 5:
+            yield ("put", d, path, name, other)
+            yield ("unreadable", d, path, name, 0)
+        else:
+            long = own[:16] + ".sync-conflict-20261207-090000-ABCDEFG.log"
+            yield ("append", d, long, self._line(d, [(self._id("t"), "title", "Conflict")],
+                                                 by=own[:16]))
+            yield ("put", d, path, long, other)
+        yield from self._to_view(d, "settings")
+        yield ("press", d, "change_folder", path)
+        if how in (0, 1):
+            yield ("unreadable", d, None, name, None)
+        elif how == 5:
+            yield ("unreadable", d, path, name, None)
+
+    # stopped edits and other faults
+
+    def _behind(self, d, n):
+        """1.12 step 2: the own log is changed behind the app."""
+        own = self.world.install_id(d)
+        task = pick(self.tasks, n) or self._id("t")
+        if n % 4 == 3:                  # the own log is gone (1.7, 1.12)
+            yield ("remove", d, own + ".log")
+            yield ("read_pass", d)
+            yield from self._create(d, 0, "After the log went")
+            return
+        yield ("append", d, own + ".log",
+               self._line(d, [(task, "prio", n % 4)], ahead=0, by=own))
+
+    def _limit(self, d):
+        """1.12 step 3: a line with `c` = 2^53 - 1 and an `l` ahead of the
+        clock."""
+        self.made += 1
+        yield ("append", d, PINNER_LOG,
+               write_line(min(LIMIT - 1, self.now(d) + 1000 * DAY), LIMIT - 1, PINNER,
+                          [("pinned", "by", self.made)]))
+        yield ("read_pass", d)
+        self.mending[d, "limit"] = LASTS
+
+    def _heal(self, d):
+        """That line is gone from the folder, and the cache with it."""
+        self.mending.pop((d, "limit"), None)
+        yield ("remove", d, PINNER_LOG)
+        yield ("fault", d, "delete_cache")
+        yield ("read_pass", d)
+
+    def _fail_append(self, d, how):
+        """1.12 step 5: the next append or flush fails."""
+        yield ("fault", d) + (("fail_append", 1), ("fail_flush", 1), ("tear_append", 5))[how]
+
+    def _fail_cache(self, d, good):
+        """1.12 step 6, 1.9: a cache transaction fails."""
+        yield ("fault", d, "fail_cache", 1, good)
+
+    def _delete_cache(self, d):
+        yield ("fault", d, "delete_cache")
+
+    def _folder_off(self, d, how):
+        yield ("fault", d) + (("available", False), ("read_only", True),
+                              ("unreadable_own", True), ("gone",))[how]
+        self.mending[d, "folder"] = LASTS
+
+    def _folder_on(self, d):
+        self.mending.pop((d, "folder"), None)
+        yield ("fault", d, "available", True)
+        yield ("fault", d, "read_only", False)
+        yield ("fault", d, "unreadable_own", False)
+        yield ("fault", d, "back")
+
+    def _restart(self, d):
+        yield ("restart", d)
+
+    def _reinstall(self, d, n):
+        yield ("reinstall", d, ("install id", "folder")[n])
+
+    def _second(self, d):
+        yield ("second", d)

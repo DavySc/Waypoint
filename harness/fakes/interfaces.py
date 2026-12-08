@@ -148,6 +148,8 @@ class FakeFolder:
       available = False       every call fails
       read_only = True        the write test, create and append fail
       unreadable = {names}    read of these files fails
+      unreadable_from = {name: k}   read of the file fails when it asks
+                              for a byte at offset k or after it
       unopenable = {names}    these files cannot be opened at all: create
                               (which opens for appending), size, read,
                               append and flush fail; list still names them
@@ -165,6 +167,7 @@ class FakeFolder:
         self.available = True
         self.read_only = False
         self.unreadable = set()
+        self.unreadable_from = {}
         self.fail_append = 0
         self.fail_flush = 0
         self.tear_append = None
@@ -205,6 +208,9 @@ class FakeFolder:
             raise FolderError("no such file: " + name)
         if name in self.unreadable:
             raise FolderError("cannot read: " + name)
+        if name in self.unreadable_from and length > 0 \
+                and offset + length > self.unreadable_from[name]:
+            raise FolderError("cannot read to its end: " + name)
         return bytes(self.files[name][offset:offset + length])
 
     def append(self, name, data):
@@ -235,16 +241,6 @@ class FakeFolder:
         if self.die_after_flush:
             self.die_after_flush = False
             raise Died("after a flush")
-
-    def copy_to(self, name, other):
-        """Copy one file into another folder, replacing it there."""
-        self._check()
-        other._check()
-        if name in self.unreadable:
-            raise FolderError("cannot read: " + name)
-        if other.read_only:
-            raise FolderError("folder is read-only")
-        other.files[name] = bytearray(self.files[name])
 
     # What the sync tool and the disk do behind the app's back.
 

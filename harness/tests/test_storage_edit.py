@@ -203,7 +203,7 @@ def test_cache_transaction_fails_in_an_edit(new_app=App):
 
 
 def test_undo_slot_when_the_own_log_is_behind(new_app=App):
-    # covers: 1.12, 7.1, 7.3
+    # covers: 1.12, 7.1, 7.3, U2
     d, app, task = device_with_a_length(new_app)
     now = d.clock.now()
     slots = dict(app._slots())
@@ -222,7 +222,7 @@ def test_undo_slot_when_the_own_log_is_behind(new_app=App):
 
 
 def test_undo_keeps_its_slot_when_its_edit_fails(new_app=App):
-    # covers: 1.12, 7.3
+    # covers: 1.12, 7.3, U2
     d, app, task = device_with_a_length(new_app)
     slots = dict(app._slots())
     d.folder.fail_append = 1

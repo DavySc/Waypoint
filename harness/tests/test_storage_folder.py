@@ -167,6 +167,51 @@ def test_logs_that_cannot_be_read_are_left_out(new_app=App):
     assert again.edit(again.now(), [(task, "len", 5)])[0] == "written"
 
 
+def test_a_log_that_cannot_be_read_to_its_end_is_left_out(new_app=App):
+    # covers: 3.10
+    # Its first line can be read, its second cannot: "nothing of it is
+    # written to `F` (a log is read whole before its copy is written)".
+    d, app, task = device(new_app)
+    old, new = d.folder, d.disk.folders[NEW]
+    first = len(line(5, 0, OTHER, "b1", 1))
+    assert first < len(old.files[B])
+    old.unreadable_from[B] = first
+    assert old.read(B, 0, first) == line(5, 0, OTHER, "b1", 1)
+    before = shown(app)
+    assert app.change_folder(NEW) == RESTART
+    assert sorted(new.files) == [app.own, C] and new.created == [app.own, C]
+    assert files(new) == {name: files(old)[name] for name in (app.own, C)}
+    again = d.start()
+    assert shown(again) == before and has(again, "b1") and has(again, "b2")
+    # One byte short of its end is not its end either.
+    d, app, task = device(new_app)
+    d.folder.unreadable_from[C] = len(d.folder.files[C]) - 1
+    assert app.change_folder(NEW) == RESTART
+    assert sorted(d.disk.folders[NEW].files) == [app.own, B]
+
+
+def test_what_was_written_is_left_when_a_copy_fails(new_app=App):
+    # covers: 3.10
+    # "what was written to `F` so far, an incomplete copy included, is
+    # left there": the own log was copied, the copy of B is torn.
+    d, app, task = device(new_app)
+    old = d.folder
+
+    class TearsTheSecond(Noting):
+        appends = 0
+
+        def append(self, name, data):
+            self.appends += 1
+            if self.appends == 2:
+                self.tear_append = 7
+            super().append(name, data)
+
+    new = d.disk.folders[NEW] = TearsTheSecond()
+    assert app.change_folder(NEW) == CANNOT_USE
+    assert files(new) == {app.own: files(old)[app.own], B: files(old)[B][:7]}
+    assert app.exit is None and app.folder_path == HOME
+
+
 def test_writing_a_copy_fails(new_app=App):
     # covers: 3.10
     for fault in ("append", "flush", "short write"):
@@ -322,6 +367,28 @@ class GivesUpOnAnUnreadableLog(App):
         return super().change_folder(path)
 
 
+class CopiesALogAsItReadsIt(App):
+    """A copy made piece by piece, as a `copy` call of the folder could."""
+    def change_folder(self, path):
+        if self.disk.exists(path) and self.disk.exists(self.folder_path):
+            source, target = self._folder(), self.disk.folders[path]
+            for name, k in source.unreadable_from.items():
+                if name not in target.files and k > 0:
+                    target.create(name)
+                    target.append(name, source.read(name, 0, k))
+        return super().change_folder(path)
+
+
+class RemovesWhatItWroteWhenACopyFails(App):
+    def change_folder(self, path):
+        there = set(self.disk.folders[path].files) if self.disk.exists(path) else set()
+        result = super().change_folder(path)
+        if result == CANNOT_USE and self.disk.exists(path):
+            for name in set(self.disk.folders[path].files) - there:
+                del self.disk.folders[path].files[name]
+        return result
+
+
 class CreatesTheNewFolder(App):
     def change_folder(self, path):
         self.disk.folders.setdefault(path, FakeFolder())
@@ -349,6 +416,8 @@ PLANTED = [
     (UnreadableCountsAsIdentical, test_a_same_name_file_that_cannot_be_read),
     (GivesUpOnAnUnreadableLog, test_logs_that_cannot_be_read_are_left_out),
     (DropsTheCache, test_logs_that_cannot_be_read_are_left_out),
+    (CopiesALogAsItReadsIt, test_a_log_that_cannot_be_read_to_its_end_is_left_out),
+    (RemovesWhatItWroteWhenACopyFails, test_what_was_written_is_left_when_a_copy_fails),
     (IgnoresAFailedFlush, test_writing_a_copy_fails),
     (StoresTheFolderFirst, test_writing_a_copy_fails),
     (LeavesOutWhatTheNewFolderHas, test_there_and_back),

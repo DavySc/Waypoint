@@ -119,6 +119,11 @@ class World:
         everything = {}
         for n, d in enumerate(self.devices):
             d.app.thirty_seconds_passed()
+            if d.app.unavailable:
+                # 1.10: an attempt that finds the cache unusable ends, and
+                # the mode stays; the read pass of the next one rebuilds it.
+                assert d.app._fresh
+                d.app.thirty_seconds_passed()
             self.check(n)
             assert not d.app.unavailable
             everything.update(self._valid(d.own()))
