@@ -16,6 +16,12 @@ endif()
 # to change, third_party/*/README.md).
 add_subdirectory(third_party/utf8proc)
 
+if(MINGW)
+  # MinGW's default printf is msvcrt's, which has no %zu; the C checks print
+  # sizes with it.
+  add_compile_definitions(__USE_MINGW_ANSI_STDIO=1)
+endif()
+
 if(MSVC)
   add_compile_options(/W4 /WX)
   # The C runtime's "use the _s functions" warnings; the core calls none of
