@@ -247,6 +247,16 @@ def gen_fmt(rows):
                      else "%d damaged lines skipped" % n))
 
 
+# ---- unicode (H3): 0.5 --------------------------------------------------------
+
+@generator("unicode")
+def gen_unicode(rows):
+    # Every code point that is White_Space by the reference (items.WHITE_SPACE);
+    # the C check tests all others are not.
+    for cp in sorted(items.WHITE_SPACE):
+        rows.append(("white", str(cp)))
+
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)
