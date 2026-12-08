@@ -212,6 +212,27 @@ def test_clock_warning(new_app=App):
     assert app.clock_warning() == "A device clock looks wrong"
 
 
+def test_the_clock_warning_goes_at_next_change(new_app=App):
+    # covers: 1.14
+    # The warning goes by itself when the clock comes within 600000 of L:
+    # the screen says when, so that the shell can draw it then.
+    d = Device(new_app)
+    app = d.start()
+    now = d.clock.now()
+    d.folder.deliver(B, line(now + 700000, 0, OTHER, "f", 1))
+    app.read_pass()
+    assert app.screen()["next_change"] is None      # Settings is not shown
+    app.press("show_view", "settings")
+    shown = app.screen()
+    assert shown["settings"]["clock_warning"] == "A device clock looks wrong"
+    assert shown["next_change"] == now + 100000
+    d.clock.jump_to(now + 100000 - 1)
+    assert app.screen()["settings"]["clock_warning"] is not None
+    d.clock.advance(1)
+    shown = app.screen()
+    assert shown["settings"]["clock_warning"] is None and shown["next_change"] is None
+
+
 # ---- planted bugs (STYLE.md TEST-5) ----------------------------------------
 
 class NoLock(App):
@@ -279,6 +300,18 @@ class NoticesADeletedCacheWhileRunning(App):
         super()._transaction()
 
 
+class NextChangeWithoutTheClockWarning(App):
+    """1.14: the warning goes when the clock comes within 600000 of L;
+    here the screen does not say when."""
+    def next_change(self):
+        saved = self.clock_warning
+        self.clock_warning = lambda: None
+        try:
+            return super().next_change()
+        finally:
+            del self.clock_warning
+
+
 class WarnsAtTenMinutesExactly(App):
     def clock_warning(self):
         return "A device clock looks wrong" if self.newest_lc()[0] - self.now() >= 600000 \
@@ -307,6 +340,8 @@ PLANTED = [
     (WarnsAtTenMinutesExactly, test_clock_warning),
     (WarnsByTheClockOfTheLastPass, test_clock_warning),
     (NoticesADeletedCacheWhileRunning, test_cache_deleted_while_the_app_runs),
+    (NextChangeWithoutTheClockWarning, test_the_clock_warning_goes_at_next_change),
+    (WarnsAtTenMinutesExactly, test_the_clock_warning_goes_at_next_change),
 ]
 
 

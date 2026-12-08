@@ -37,6 +37,7 @@ UNDO_FIELDS = ("place", "len", "deleted")
 FIELD_KINDS = ("title", "length", "step_title", "budget", "create_task",
                "create_todo", "create_step", "minutes_spent")
 OK, EXIT_ALREADY_RUNNING, EXIT_NO_LOCAL_DATA, RESTART, NO_MEMORY, INVALID_ARGUMENT = range(6)
+NOTHING_DUE = 2 ** 63 - 1             # INT64_MAX: wp_screen.next_change
 EXITS = {EXIT_ALREADY_RUNNING: "already running",
          EXIT_NO_LOCAL_DATA: "Cannot open local data", RESTART: "restart"}
 
@@ -164,7 +165,8 @@ class WpScreen(Structure):
         ("offer_count", c_size_t),
         ("note_use", c_char_p), ("note_keep", c_char_p), ("note_task", WpId),
         ("note_minutes", c_int),
-        ("question", c_char_p), ("minutes_spent", WpInput)]
+        ("question", c_char_p), ("minutes_spent", WpInput),
+        ("next_change", c_int64)]
 
 
 STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
@@ -361,7 +363,8 @@ def screen_from_c(c):
     out = {"view": view, "banner": from_c_text(c.banner), "can_edit": bool(c.can_edit),
            "day": None, "todo": None, "settings": None,
            "deleted": _undo(c.delete_undo), "task": None, "panel": None,
-           "note": None, "question": None}
+           "note": None, "question": None,
+           "next_change": None if c.next_change == NOTHING_DUE else c.next_change}
     if view == "day":
         out["day"] = {"day": c.day.text.decode("ascii"),
                       "weekday": from_c_text(c.weekday), "date": from_c_text(c.date),
@@ -502,6 +505,7 @@ def screen_to_c(screen):
     if screen["question"]:
         c.question = text(screen["question"]["text"])
         c.minutes_spent = c_input(screen["question"]["minutes_spent"])
+    c.next_change = NOTHING_DUE if screen["next_change"] is None else screen["next_change"]
     return c, keep
 
 
@@ -648,6 +652,9 @@ class Core(Implementation):
 
     def thirty_seconds_passed(self):
         self._call("wp_thirty_seconds_passed")
+
+    def time_passed(self):
+        self._call("wp_time_passed")
 
     def screen(self):
         if self.exit is not None:

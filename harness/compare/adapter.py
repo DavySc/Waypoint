@@ -21,6 +21,10 @@ the item, and for "Undo" the slot stamp; a press can name a control of
 an earlier screen (0.1).
     read_pass()                         a file in the folder has changed
     thirty_seconds_passed()             1.8, 1.10
+    time_passed()                       the clock reached the screen's
+                                        `next_change`, or the local date,
+                                        the time zone or the clock changed
+                                        (6.5, 9.1, 1.14)
     screen()                            everything shown, as plain data
                                         (the shape is in reference/screen.py);
                                         {"exit": reason} once the app has
@@ -66,6 +70,9 @@ class Implementation:
     def thirty_seconds_passed(self):
         raise NotImplementedError
 
+    def time_passed(self):
+        raise NotImplementedError
+
     def screen(self):
         raise NotImplementedError
 
@@ -98,6 +105,9 @@ class Reference(Implementation):
 
     def thirty_seconds_passed(self):
         self.app.thirty_seconds_passed()
+
+    def time_passed(self):
+        self.app.time_passed()
 
     def screen(self):
         return self.app.screen()

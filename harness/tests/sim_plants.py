@@ -608,6 +608,21 @@ class ShowsNoTimerAfterARestart(App):
         super().start_timer(task)
 
 
+# ---- the local date (2.1, 7.4) -------------------------------------------------
+
+class TimeZoneReadOnceAtStart(App):
+    """The UTC offset is read once, when the app starts: a change of time
+    zone or of daylight saving time leaves the local date as it was."""
+
+    def today(self):
+        if "_zone" not in self.__dict__:
+            self._zone = self.clock.utc_offset_min
+        day = (self.clock.now_ms + self._zone * MINUTE) // 86_400_000
+        first = items.FIRST_DAY.toordinal()
+        return items.to_day(items.FIRST_DAY.fromordinal(
+            min(max(first + day, first), items.LAST_DAY.toordinal())))
+
+
 # ---- the list ----------------------------------------------------------------
 
 GENTLE = ("calm", "equal", "skew")
@@ -672,4 +687,5 @@ PLANTS = [
     (SwitchDropsTheOldSegment, GENTLE, {"T4"}),
     (StartsATimerOnADoneTask, GENTLE, {"T1", "T5"}),
     (ShowsNoTimerAfterARestart, GENTLE, {"T5"}),
+    (TimeZoneReadOnceAtStart, ("jumps", "chaos"), {"U4", "M2", "M1b", "M1c"}),
 ]

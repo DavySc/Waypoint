@@ -348,7 +348,9 @@ def test_the_whole_screen(new=Install):
                 {"heading": "Evening", "cards": [], "create": field("Buy milk")}]},
         "todo": None, "settings": None,
         "deleted": undo_line(a, gone, "Deleted Old idea · Undo"),
-        "task": None, "panel": None, "note": None, "question": None}
+        "task": None, "panel": None, "note": None, "question": None,
+        # 6.5: the question comes at T = 60 minutes of the running timer.
+        "next_change": run + 60 * M}
     if not isinstance(a, App):
         assert a.screen() == expected
     shown = a.screen()
@@ -396,6 +398,7 @@ def test_the_whole_screen(new=Install):
     call_card["texts"] = [text("Now · 30 min over", AMBER)]
     call_card["timer_display"] = "%d:%02d" % (gone_ms // M + 1, gone_ms % M // 1000)
     question = {"text": "Did you forget this timer?", "minutes_spent": field("")}
+    expected["next_change"] = None              # it has come
     assert a.screen() == dict(expected, task=task_view, note=note, question=question)
     later(a, a.press, "show_view", "todo")
     todo = {"moved": None, "create": field(""),

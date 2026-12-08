@@ -18,7 +18,7 @@ import datetime
 import re
 
 from harness.reference import items
-from harness.reference.line import LIMIT, Number, write_line
+from harness.reference.line import LIMIT, Invalid, Number, parse_line, write_line
 
 REMOTE = "00000000000000ee"             # an install that is only lines
 PINNER = "00000000000000ff"             # its line stops every edit (1.12 step 3)
@@ -65,6 +65,7 @@ NUMBERS = ("30", "45", "60", "5", "0", "1", "15", "90", "120", "240", "480",
            "-5", "007", "2", "12345", "01234", "a1b2c3d4e5", "35")
 ADVANCES = (1, 1_000, 30_000, MINUTE, 5 * MINUTE, 25 * MINUTE, 61 * MINUTE,
             3 * 60 * MINUTE, DAY, 7 * DAY, 999, 59_999)
+ZONES = (0, -600, 60, 540, -300, 840, 330)  # minutes from UTC (0.1)
 COUNTDOWNS = (1, 5, 25, 30, 60)         # lengths the "countdown" step plans
 FORGOTTEN = (25, 40, 61, 121, 180, 300)     # minutes the "forgot" step waits
 SAMPLE_MINUTES = (1, 4, 21, 22, 23, 48, 90, 0, 1500, 1600, 2)
@@ -145,6 +146,7 @@ VOCABULARY = {
     "thirty": (4, ("d",)),
     "advance": (9, (len(ADVANCES),)),
     "jump": (2, ("d", 9)),
+    "zone": (2, ("d", 7, 2)),
     # the other installs
     "sync": (6, ("d", 4, 2)),
     "remote": (10, ("d", 16, 8, 8, "t")),
@@ -158,7 +160,7 @@ VOCABULARY = {
     "copy": (3, ("d", len(PATHS), 7)),
     # stopped edits (1.12 steps 2, 3, 5, 6) and other faults
     "behind": (2, ("d", 8)),
-    "limit": (1, ("d",)),
+    "limit": (1, ("d", 2)),
     "heal": (1, ("d",)),
     "fail_append": (2, ("d", 3)),
     "fail_cache": (2, ("d", 3)),
@@ -785,6 +787,13 @@ class Resolver:
     def _advance(self, n):
         yield ("advance", ADVANCES[n])
 
+    def _zone(self, d, n, then):
+        """The device's time zone changes (a trip, daylight saving time):
+        "today" can move with no clock change (0.1, 9.1)."""
+        yield ("zone", d, ZONES[n])
+        if then:
+            yield ("press", d, "show_today")
+
     def _jump(self, d, n):
         now = self.world.devices[d].clock.now()
         midnight = (now // DAY + 1) * DAY
@@ -941,13 +950,40 @@ class Resolver:
 
     def _conflict(self, d, n):
         """A conflict copy of the own log (1.1, 1.7): another device with
-        this install id has written a line."""
+        this install id has written a line.  For `n` of 6 and 7 that line
+        has the whole stamp of a line of the own log and another value for
+        its first write: two devices with one install id made one stamp
+        (1.5 decides by the value)."""
         own = self.world.install_id(d)
         task = pick(self.tasks, n) or self._id("t")
-        yield ("append", d, own + ".sync-conflict-20261207-090000-ABCDEFG.log",
-               self._line(d, [(task, "prio", (n + 1) % 4)], by=own))
+        line = self._line(d, [(task, "prio", (n + 1) % 4)], by=own)
+        if n >= 6:
+            line = self._same_stamp(d, n) or line
+        yield ("append", d, own + ".sync-conflict-20261207-090000-ABCDEFG.log", line)
         if n % 4:
             yield ("read_pass", d)
+
+    def _same_stamp(self, d, n):
+        """A line with the stamp of the last valid line of the own log that
+        writes `prio` or `title`, giving that write another value; None
+        when there is none."""
+        folder = self.world.folder(d)
+        data = bytes(folder.files.get(self.world.install_id(d) + ".log", b"")) \
+            if folder is not None else b""
+        for raw in reversed(data.splitlines(keepends=True)):
+            try:
+                edit = parse_line(raw)
+            except Invalid:
+                continue
+            for w in edit.writes:
+                if w.field == "prio" and isinstance(w.value, int) and 0 <= w.value <= 3:
+                    value = (w.value + (1, 3)[n % 2]) % 4
+                elif w.field == "title" and isinstance(w.value, str):
+                    value = (w.value + "!", "!" + w.value)[n % 2]
+                else:
+                    continue
+                return write_line(edit.l, edit.c, edit.d, [(w.item, w.field, value)])
+        return None
 
     def _damage(self, d, n):
         """A line is damaged on disk (1.3, 1.7); for odd `n` the cache is
@@ -1651,14 +1687,24 @@ class Resolver:
         yield ("append", d, own + ".log",
                self._line(d, [(task, "prio", n % 4)], ahead=0, by=own))
 
-    def _limit(self, d):
+    def _limit(self, d, then=0):
         """1.12 step 3: a line with `c` = 2^53 - 1 and an `l` ahead of the
-        clock."""
+        clock.  `then`: a timer runs, and the pass that reads that line
+        also reads a tick elsewhere, so the edit of 6.3 in its last step
+        is refused."""
+        if then:
+            task = yield from self._new_task(d, 0, "Pinned while it runs")
+            if task is not None:
+                self.timed[d] = task
+                yield ("press", d, "start_timer", task)
         self.made += 1
         yield ("append", d, PINNER_LOG,
                write_line(min(LIMIT - 1, self.now(d) + 1000 * DAY), LIMIT - 1, PINNER,
                           [("pinned", "by", self.made)]))
-        yield ("read_pass", d)
+        if then:
+            yield from self._rival(d, 0, 1, 0)
+        else:
+            yield ("read_pass", d)
         self.mending[d, "limit"] = LASTS
 
     def _heal(self, d):

@@ -102,6 +102,7 @@ def test_every_event_has_a_function_in_the_header():
         app.press("no_such_control")
     for function in ("wp_status wp_field_changed(", "wp_status wp_field_enter(",
                      "wp_status wp_folder_changed(", "wp_status wp_thirty_seconds_passed(",
+                     "wp_status wp_time_passed(",
                      "wp_status wp_open(", "void wp_close(",
                      "const wp_screen *wp_screen_now(", "const char *wp_exit_message("):
         assert function in text

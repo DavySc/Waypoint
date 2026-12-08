@@ -112,7 +112,7 @@ def test_every_step_and_event_runs():
     controls = set(re.findall(r"([a-z_]+)\(", listed))
     assert len(controls) == 33
     assert {"press " + name for name in controls} <= set(REACHED.events)
-    for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump",
+    for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
                   "put", "unreadable", "fault_at",
                   "fault fail_append", "fault fail_flush", "fault tear_append",
@@ -259,7 +259,7 @@ def test_first_difference():
 
 def test_the_interface_is_all_the_comparison_uses():
     # An implementation that is not a subclass of the reference: it hands
-    # everything on, through the eight calls of the interface.
+    # everything on, through the nine calls of the interface.
     calls = set()
 
     class Wrapped(Implementation):
@@ -272,7 +272,7 @@ def test_the_interface_is_all_the_comparison_uses():
             return getattr(self.inner, name)(*args)
         return call
     names = ("start", "close", "press", "field_changed", "field_enter", "read_pass",
-             "thirty_seconds_passed", "screen")
+             "thirty_seconds_passed", "time_passed", "screen")
     for name in names:
         setattr(Wrapped, name, hand_on(name))
     for number in range(6):

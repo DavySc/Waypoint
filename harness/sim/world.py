@@ -14,7 +14,10 @@ else happens.
 
 Time: the world has one true time; a device's clock shows true time plus
 the device's offset.  "advance" moves true time (all clocks with it),
-"jump" changes one device's offset.
+"jump" changes one device's offset, "zone" its time zone (the UTC offset
+its clock reports).  After each the shell of every running app whose
+clock changed calls time_passed (the core reports when what it shows
+next changes; a shell also calls it when the local date changes).
 
 The ops, and the fault of HARNESS.md layer 4 each one is:
 
@@ -82,6 +85,7 @@ LENGTHS = (0, 15, 30, 45, 60, 120, 240, 30, 60)
 BUDGETS = (0, 30, 60, 90, 45, 60, 480)
 ADVANCES = (1, 1, 50, 1_000, 31_000, 60_000, 60_000, 600_000, 600_000, 2_700_000,
             2_700_000, 2_700_000, 10_800_000, 93_600_000)
+ZONES = (0, -600, 60, 540, -300, 840, 330, 120)     # minutes east of UTC
 JUMPS = (-93_600_000, -3_600_000, -60_000, -1, 1, 60_000, 3_600_000, 93_600_000)
 OFFSETS = (0, 0, 7_000, -7_000, 3_600_000, -3_600_000, 90_000_000)
 DIE_AT = (1, 9, 10, 40, 80, -1, -1, -1, -1, -2, -30, 10_000)
@@ -495,15 +499,29 @@ class World:
     def _op_advance(self, ms):
         self.t += ms
         self._set_clocks()
-        self.checks.time_passed()
+        self._time_passed(self.devices)
         return "true time +%d ms" % ms
 
     def _op_jump(self, n, delta):
         d = self._dev(n)
         d.offset += delta
         self._set_clocks()
-        self.checks.time_passed()
+        self._time_passed([d])
         return "the clock of device %d is now %+d ms off" % (d.index, d.offset)
+
+    def _op_zone(self, n, offset_min):
+        """The device's time zone changes, or daylight saving time starts
+        or ends: its local date can change with no change of its clock."""
+        d = self._dev(n)
+        d.clock.utc_offset_min = offset_min
+        self._time_passed([d])
+        return "device %d is now at UTC%+d min" % (d.index, offset_min)
+
+    def _time_passed(self, devices):
+        for d in devices:
+            if d.app is not None and d.app.exit is None:
+                self._call(d, ("time",), lambda a: a.time_passed())
+        self.checks.time_passed()
 
     # -- the sync tool
 
@@ -799,6 +817,7 @@ class World:
         ]
         if kind.jumps:
             table.append((5, lambda: ("jump", n, rng.choice(JUMPS))))
+            table.append((1.5, lambda: ("zone", n, rng.choice(ZONES))))
         if kind.rough:
             table += [
                 (1.5, lambda: ("damage", n, pick, rng.randrange(100_000), rng.randrange(256))),

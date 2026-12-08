@@ -328,7 +328,8 @@ wp_status wp_keep_length(wp_core *core, wp_id task);
 /* ---- What is shown (section 10) ------------------------------------------- */
 
 /* The shell draws exactly this.  It asks again after every call above,
-   and at least once a second while `timer_display` is on screen (10.4). */
+   at least once a second while `timer_display` is on screen (10.4), and
+   after each wp_time_passed (below). */
 
 typedef enum wp_colour { WP_COLOUR_PLAIN = 0, WP_COLOUR_AMBER, WP_COLOUR_GREY } wp_colour;
 
@@ -461,11 +462,33 @@ typedef struct wp_screen {
     /* 6.5: "Did you forget this timer?", or NULL when it is not shown. */
     const char *question;
     wp_input minutes_spent;         /* WP_FIELD_MINUTES_SPENT */
+
+    /* The clock time (0.1, as the core reads the clock) at which this
+       screen next changes with nothing but time passing, or INT64_MAX
+       when nothing is due.  Exactly the earlier of: the moment the
+       question of 6.5 comes (the running timer's `start` plus T, or the
+       snooze, in minutes), while it is not shown and the app is not in
+       "Folder unavailable" mode; and, in Settings, the moment the line
+       of 1.14 goes (`L` - 600000), while it is shown.  INT64_MAX while
+       the clock reads out of range (0.1: time stands at 0).  Not in it: the
+       seconds of `timer_display` (above) and the local date (see
+       wp_time_passed).  The shell calls wp_time_passed when its clock
+       reaches this time. */
+    int64_t next_change;
 } wp_screen;
 
 /* Everything shown, now (the clock is read at this moment, 0.1).  NULL
    only when memory ran out. */
 const wp_screen *wp_screen_now(wp_core *core);
+
+/* Time has passed (6.5, 9.1, 7.4, 1.14).  The shell calls this when its
+   clock reaches wp_screen.next_change, and whenever the device's local
+   date changes, the time zone changes or the clock is set, at once (the
+   system tells it).  The core then applies what happens by itself: at a
+   change of the local date the undo slots are emptied and the offers of
+   a day now in the past go (9.1, 7.4), also when the clock goes back
+   again before the next call.  No edit is made (9.1). */
+wp_status wp_time_passed(wp_core *core);
 
 #ifdef __cplusplus
 }

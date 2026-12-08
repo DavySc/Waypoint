@@ -861,6 +861,44 @@ def test_midnight_leaves_what_is_open(new=Install):
     assert where(a) == ("settings", MONDAY) and a.ui.dirty == {budget(3): "5"}
 
 
+def test_midnight_that_no_event_saw(new=Install):
+    # covers: 9.1, 7.4
+    # The local date changes while nothing happens in the app, and the
+    # clock goes back before the next event.  The shell said the date
+    # changed (time_passed, wp_time_passed): the slots were emptied then.
+    a, t1, t2, x = over(new)
+    later(a, a.put_on_day, x, TUESDAY, 3)
+    assert a.undo_offered(x, "place") and a.today() == MONDAY
+    gap = DAY - a.now() % DAY
+    a.clock.advance(gap + 1000)
+    a.time_passed()
+    a.clock.jump_to(a.now() - gap - 2000)
+    assert a.today() == MONDAY
+    assert not a.undo_offered(x, "place") and a.screen()["day"]["moved"] is None
+
+
+def test_when_the_screen_next_changes(new=Install):
+    # covers: 6.5, 10.4
+    # The question of 6.5 comes by itself; the screen says when.
+    a = install(new)
+    t = task(a, 1, "One", MONDAY, 1)
+    later(a, a.set_length, t, 30)
+    assert a.screen()["next_change"] is None
+    later(a, a.press, "start_timer", t)
+    start = a.own_run()["start"]
+    assert a.screen()["next_change"] == start + 60 * M      # T = max(2 x 30, 30 + 30)
+    a.clock.jump_to(start + 60 * M - 1)
+    assert a.screen()["question"] is None and a.screen()["next_change"] == start + 60 * M
+    a.clock.advance(1)
+    shown = a.screen()
+    assert shown["question"] is not None and shown["next_change"] is None
+    later(a, a.press, "still_working")                      # snoozed: 60 + 60 minutes
+    assert a.screen()["question"] is None
+    assert a.screen()["next_change"] == start + 120 * M
+    later(a, a.press, "stop_timer", t)
+    assert a.screen()["next_change"] is None
+
+
 # ---- "Folder unavailable" (1.10) ------------------------------------------------
 
 def test_controls_in_folder_unavailable_mode(new=App):
@@ -960,7 +998,8 @@ TESTS = [test_start, test_day_names, test_previous_day_next_day_and_today, test_
          test_the_stop_control_is_on_the_running_card, test_actions_that_had_to_wait,
          test_note_taps_that_had_to_wait, test_close_controls_that_had_to_wait,
          test_controls_of_the_task_view,
-         test_undo_controls, test_midnight, test_midnight_leaves_what_is_open]
+         test_undo_controls, test_midnight, test_midnight_leaves_what_is_open,
+         test_midnight_that_no_event_saw, test_when_the_screen_next_changes]
 
 
 @pytest.mark.parametrize("test", TESTS, ids=[t.__name__ for t in TESTS])
@@ -1651,6 +1690,29 @@ class NoteTapOfAnyNote(Install):
         return super()._control(name, args)
 
 
+class TimePassedDoesNothing(Install):
+    """9.1: the slots are emptied when the date changes; here only when
+    the next event sees the date changed."""
+    def time_passed(self):
+        pass
+
+
+class NextChangeIgnoresTheSnooze(Install):
+    """6.5: with a snooze the question comes at its minutes; here the
+    screen says it comes at T."""
+    def snooze(self):
+        import inspect
+        if any(f.function == "next_change" for f in inspect.stack()[1:3]):
+            return None
+        return super().snooze()
+
+
+class NextChangeIgnoresTheQuestion(Install):
+    """6.5: the question comes by itself; here the screen never says when."""
+    def next_change(self):
+        return None
+
+
 class UseOfAnyN(Install):
     """0.1: "a 'Use N' control (8.5) only with the same N"; here "Use N"
     of a note opened again with another N writes the new N."""
@@ -2124,6 +2186,9 @@ PLANTED = [
     (NoCommitBeforeAnActionNotCarriedOut, test_actions_that_had_to_wait),
     (NoteTapOfAnyNote, test_note_taps_that_had_to_wait),
     (UseOfAnyN, test_note_taps_that_had_to_wait),
+    (TimePassedDoesNothing, test_midnight_that_no_event_saw),
+    (NextChangeIgnoresTheSnooze, test_when_the_screen_next_changes),
+    (NextChangeIgnoresTheQuestion, test_when_the_screen_next_changes),
     (CloseOfAnyTaskView, test_close_controls_that_had_to_wait),
     (CloseOfAnyNote, test_close_controls_that_had_to_wait),
     (IconAndPriorityOnTheCard, test_controls_of_the_task_view),
