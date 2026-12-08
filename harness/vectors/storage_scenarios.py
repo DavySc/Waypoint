@@ -431,6 +431,108 @@ for _n in range(6):
     scenario(lambda rows, n=_n: _transaction_fails(rows, n))
 
 
+EARLY = "0000000000000011"
+
+
+@scenario
+def readpass_order_own_id_first(rows):
+    dev = first(rows, "readpass/order: own log, own-id logs by name, then the rest by name")
+    own = line(T, 0, dev.id, "title", "Own")
+    dev.deliver(dev.own(), own)
+    dev.deliver(THIRD + ".log", line(T + 1, 0, THIRD, "len", 20))
+    dev.deliver(OTHER + ".log", line(T + 2, 0, OTHER, "len", 25))
+    dev.deliver(EARLY + ".log", line(T + 3, 0, EARLY, "len", 30))
+    dev.deliver(dev.id + ".from-3-0.log", line(T + 4, 0, dev.id, "len", 35))
+    dev.deliver(dev.id + ".from-1-0.log", line(T + 5, 0, dev.id, "len", 40))
+    dev.deliver(dev.id + ".from-2-0.log", line(T + 6, 0, dev.id, "len", 45))
+    dev.fault("unreadable", dev.id + ".from-2-0.log", 1)
+    dev.read_pass()                     # stops at the second copy: the rest is not read
+    dev.fault("unreadable", dev.id + ".from-2-0.log", 0)
+    dev.read_pass()
+    dev.end()
+
+
+@scenario
+def readpass_own_log_unreadable(rows):
+    dev = first(rows, "readpass/own log unreadable or unopenable stops the pass first")
+    dev.deliver(dev.own(), line(T, 0, dev.id, "title", "Own"))
+    dev.deliver(OTHER + ".log", line(T + 1, 0, OTHER, "len", 20))
+    dev.fault("unopenable", dev.own(), 1)
+    dev.read_pass()
+    dev.thirty()
+    dev.fault("unopenable", dev.own(), 0)
+    dev.fault("unreadable_from", dev.own(), 3)
+    dev.thirty()
+    dev.fault("unreadable_from", dev.own(), -1)
+    dev.thirty()
+    dev.end()
+
+
+@scenario
+def readpass_logs_removed(rows):
+    dev = first(rows, "readpass/a log no longer in the folder is ignored, the own log too")
+    dev.deliver(dev.own(), line(T, 0, dev.id, "title", "Own"))
+    dev.deliver(OTHER + ".log", line(T + 1, 0, OTHER, "title", "Other"))
+    dev.read_pass()
+    dev.remove(OTHER + ".log")
+    dev.remove(dev.own())
+    dev.read_pass()
+    dev.deliver(OTHER + ".log", line(T + 1, 0, OTHER, "title", "Other"))
+    dev.read_pass()
+    dev.end()
+
+
+@scenario
+def readpass_odd_logs(rows):
+    dev = first(rows, "readpass/empty, unterminated, blank, too long and carriage-return lines")
+    good = line(T, 0, OTHER, "title", "Fine")
+    dev.deliver(EARLY + ".log", b"")
+    dev.deliver(THIRD + ".log", b"{\"l\":1")
+    dev.deliver(OTHER + ".log", b"\n" + good[:-1] + b"\r\n" + b"x" * 70000 + b"\n" + good)
+    dev.read_pass()
+    dev.deliver(OTHER + ".log", b"\n" + good[:-1] + b"\r\n" + b"x" * 70000 + b"\n" + good
+                + b"y" * 100000)
+    dev.read_pass()
+    dev.end()
+
+
+def _resume_transaction_fails(rows, n):
+    dev = first(rows, "readpass/cache transaction %d fails around a failed resume test" % n)
+    a = line(T, 0, OTHER, "title", "A")
+    b = line(T + 10, 0, OTHER, "title", "B")
+    dev.deliver(OTHER + ".log", a + b + b"junk\n")
+    dev.deliver(THIRD + ".log", line(T + 2, 0, THIRD, "title", "C"))
+    dev.read_pass()
+    dev.deliver(OTHER + ".log", a)                  # shrunk: the resume test fails
+    dev.deliver(THIRD + ".log", line(T + 3, 0, THIRD, "title", "D") + b"more junk\n")
+    dev.fail_cache(n, 1)
+    dev.read_pass()
+    dev.read_pass()
+    dev.end()
+
+
+for _n in range(5):
+    scenario(lambda rows, n=_n: _resume_transaction_fails(rows, n))
+
+
+def _counting_transaction_fails(rows, n):
+    dev = Device(rows, "readpass/cache transaction %d fails while counting into an empty cache" % n)
+    dev.force_id("00000000000000aa")
+    dev.mkdir(ROOT)
+    dev.deliver(OTHER + ".log", b"junk\n" + line(T, 0, OTHER) + b"more junk\n")
+    dev.deliver(THIRD + ".log", b"junk\n")
+    dev.start()
+    dev.fail_cache(n, 1)
+    dev.deliver(THIRD + ".log", b"junk\nand more junk\n")
+    dev.read_pass()
+    dev.read_pass()
+    dev.end()
+
+
+for _n in range(5):
+    scenario(lambda rows, n=_n: _counting_transaction_fails(rows, n))
+
+
 # ---- edits: WO-2.10 (1.10, 1.12, S3, S5) --------------------------------------
 
 @scenario

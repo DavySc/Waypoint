@@ -143,7 +143,7 @@ but not written stays in this mode.)
 5. (1.7) Resume test: pos and head from wp_cache_position (no entry: 0, 0); passes when the log has at least pos bytes and wp_crc32 of its first pos bytes equals head. When it fails: one transaction setting pos and head to 0, then process from 0.
 6. (1.7) Each line (bytes up to and including a '\n'; bytes after the last '\n' are no line): one transaction holding wp_entries_apply of the edit if valid, else N + 1 when counting, and the log's new pos and head. head advances with wp_crc32_update; never recompute it from 0.
 7. (waypoint_test.h) No other transaction: these counts must equal the reference's, the fault injection depends on it.
-8. (MEM-7) wp_arena_reset(store->arena) before each line; store->bytes is reused across logs and passes.
+8. (MEM-7) wp_arena_reset(store->arena) before each line; store->bytes is reused across logs and passes. The log list of a pass outlives those resets, so list into an arena of the pass itself (wp_arena_new at the start, wp_arena_free on every way out), never into store->arena.
 9. wp_readpass_apply_line: wp_line_parse; if valid, one transaction with wp_entries_apply only.
 10. A cache error (WP_ERR_CACHE from any cache call or a commit) rolls back and returns at once.
 
