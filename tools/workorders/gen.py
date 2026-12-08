@@ -478,6 +478,163 @@ bool wp_api_day(const wp_day *day, wp_date *out);""",
    traps="A day of 10 characters fills the array exactly with its NUL; one byte more has no room.")
 
 
+# ==== Leaves of M4-M6 pulled forward (docs/PLAN.md "Leaves of M4-M6") =========
+# Pure functions with no store: built during M2 by their own thread.  The
+# M4, M5 and M6 planners number their work orders after these.
+
+wo(id="WO-4.01", ms="M4", title="Day line and offer texts", builder="haiku", deps=["WO-1.13"],
+   files=["core/src/fit.c", "core/src/fit.h"],
+   goal="The texts and the button colour of section 5 from numbers the caller computes: the day line (5.2), the two lines and the Move button of one offer (5.4), and the order of offers (5.5).",
+   iface="""#include <stdbool.h>
+#include <stdint.h>
+
+#include "buf.h"
+
+/* 5.2: append the day line for `free` = budget - load ("N free",
+   "Fits exactly" or "N over"); *amber is true for "N over". */
+wp_err wp_fit_day_line(wp_buf *out, int64_t free, bool *amber);
+
+/* One offer of the panel (5.4).  The two lines are in the wp_buf passed
+   to wp_fit_offer_lines, at these offsets (MEM-1: offsets, not pointers). */
+typedef struct wp_fit_offer {
+    wp_span first;    /* "<weekday> then has N free" and the other two forms */
+    bool first_amber; /* true for "<weekday> is still N over" */
+    wp_span second;   /* "<next weekday> would be N over"; len 0 when absent */
+    bool blue;        /* the Move button is primary: src >= 0 and dst >= 0 */
+} wp_fit_offer;
+
+/* 5.4 for a task of length `len` (1..1440) on day D, with
+   `free_day` = free(D), `free_next` = free(D + 1) and `weekday` the
+   weekday of D (0 Monday .. 6 Sunday, as wp_day_weekday).  Appends the
+   first line and then the second line, if there is one, to `out` and
+   fills *offer.  On failure `out` and *offer are as they were. */
+wp_err wp_fit_offer_lines(wp_buf *out, int64_t free_day, int64_t free_next, int len,
+                          int weekday, wp_fit_offer *offer);
+
+/* What 5.5 orders offers by. `id` is the task's NUL-terminated id. */
+typedef struct wp_fit_order {
+    bool blue;
+    int len;
+    const char *id;
+} wp_fit_order;
+
+/* 5.5: negative when `a` is listed before `b`, positive when after, 0 for
+   the same id.  Blue first, then len descending, then id in byte order. */
+int wp_fit_offer_cmp(const wp_fit_order *a, const wp_fit_order *b);""",
+   spec=["5.2", "5.4", "5.5", "0.4"], reqs=[
+       "(5.2) free > 0: \"N free\" with N = free; free = 0: \"Fits exactly\"; free < 0: \"N over\" with N = -free and *amber true. *amber is false for the other two.",
+       "(5.4) src = free_day + len, dst = free_next - len, computed in int64_t. First line: src > 0 \"<weekday of D> then has N free\" (N = src); src = 0 \"<weekday of D> then fits exactly\"; src < 0 \"<weekday of D> is still N over\" (N = -src), first_amber true. Second line only when dst < 0: \"<weekday of D + 1> would be N over\" (N = -dst). blue is src >= 0 && dst >= 0.",
+       "(0.4) Every N through wp_fmt_minutes; weekday names through wp_day_weekday_name; the weekday of D + 1 is (weekday + 1) % 7 (ARCH-1: no table of names or minutes text of your own).",
+       "(CONV-4) On WP_ERR_NO_MEMORY, out->len is set back to what it was on entry (the first line may already be appended when the second fails) and *offer is not written.",
+       "(5.5) wp_fit_offer_cmp: a blue offer before a not-blue one; then the greater len first; then strcmp order of the ids.",
+       "Free values can be far below -1440 (many tasks on one day) and as low as about -2^53 in theory: never negate or add in int.",
+   ], notin="Which tasks are offered (5.3), computing free (5.1), Move (5.6), the colours themselves: callers map amber/blue to the design tokens.",
+   style=["ARCH-1", "MEM-1", "MEM-2"],
+   checks="harness/ctests/fit_test.c with harness/vectors fit.tsv (from harness/reference: items.minutes_text and items.WEEKDAYS, the same formulas as Install.day_line and Install.offers): day lines for free -3000..3000 and large magnitudes; offer lines for every weekday and a grid of free_day, free_next and len at and around each boundary (src and dst -1, 0, 1); the order of every pair of a set of offers; and every allocation failing in turn (wp_buf_fail_after) with out and *offer checked unchanged. Covers 5.2, 5.4, 5.5, M1c.",
+   traps="The weekday of D + 1 after Sunday is Monday. A line that is \"then fits exactly\" is not amber; only src < 0 is. The second line exists for dst < 0, not dst <= 0.")
+
+wo(id="WO-5.01", ms="M5", title="Measured minutes", builder="haiku", deps=["WO-1.02"],
+   files=["core/src/measured.c", "core/src/measured.h"],
+   goal="Measured minutes of a task (6.4): the length of the union of its segments' intervals, in whole minutes.",
+   iface="""#include <stddef.h>
+#include <stdint.h>
+
+/* A segment's [start, end) in milliseconds (2.3). */
+typedef struct wp_interval {
+    int64_t start, end;
+} wp_interval;
+
+/* 6.4: the total length in milliseconds of the union of the half-open
+   intervals iv[0..n).  Reorders iv (sorts it by start, then end).  An
+   interval with end <= start is empty and adds nothing.  iv may be NULL
+   when n is 0.  Starts and ends are times of 0.1 (0 <= t < 2^53). */
+int64_t wp_measured_union_ms(wp_interval *iv, size_t n);
+
+/* 6.4: wp_measured_union_ms / 60000, rounded down. */
+int64_t wp_measured_minutes(wp_interval *iv, size_t n);""",
+   spec=["6.4"], reqs=[
+       "(6.4) Sort, then one pass keeping the end of what is already counted: an interval that starts after it adds end - start; one that overlaps adds only the part past it. Touching intervals ([a, b) and [b, c)) add b - a + c - b.",
+       "(PERF-2) O(n log n): qsort with a comparator that compares (no subtraction that can overflow); no loop over earlier intervals per interval.",
+       "Intervals with end <= start are skipped (the caller passes only allowed segments, where end > start; this keeps the result right for any input).",
+       "The result is at most 2^53: int64_t never overflows for times of 0.1.",
+   ], notin="Finding a task's segments in the cache (M5); showing the minutes (WO-5.02, 10.5).",
+   style=["PERF-2", "PROOF-1", "MEM-6"],
+   checks="harness/ctests/measured_test.c with harness/vectors measured.tsv (from harness/reference/timer.py union_ms): empty, one interval, nested, equal, touching, overlapping chains, unsorted input, intervals near 2^53, 60000-ms boundaries for the minutes, and 2,000 random sets of up to 40 intervals; each set also reversed. Covers 6.4.",
+   traps="[0, 60000) and [60000, 120000) are 2 minutes, not 1. Two intervals with the same start but different ends must count the longer one.")
+
+wo(id="WO-5.02", ms="M5", title="Running card and measured time texts", builder="haiku", deps=["WO-1.13"],
+   files=["core/src/timertext.c", "core/src/timertext.h"],
+   goal="The timer texts of a card: elapsed minutes (6.5), text 2 of the running card and the large timer display (10.4), and the measured time text of a done task (10.5).",
+   iface="""#include <stdbool.h>
+#include <stdint.h>
+
+#include "buf.h"
+
+/* 6.5: elapsed minutes of a timer started at `start`, at `now`:
+   max(0, floor((now - start) / 60000)).  Both are times of 0.1. */
+int64_t wp_timertext_elapsed(int64_t now, int64_t start);
+
+/* 10.4: append text 2 of the running card for a task of length `len`
+   (0..1440) and `elapsed` minutes (>= 0); *amber is true for "N over". */
+wp_err wp_timertext_now(wp_buf *out, int len, int64_t elapsed, bool *amber);
+
+/* 10.4: append the large timer display ("M:SS") at `now` for a timer
+   started at `start` on a task of length `len` (0..1440). */
+wp_err wp_timertext_display(wp_buf *out, int len, int64_t now, int64_t start);
+
+/* 10.5: append text 2 of a done task's card with `measured` minutes
+   (>= 1, 6.4) and length `len` (0..1440). */
+wp_err wp_timertext_took(wp_buf *out, int len, int64_t measured);""",
+   spec=["10.4", "10.5", "6.5", "0.4"], reqs=[
+       "(6.5) Elapsed: compute now - start in int64_t; a negative difference (the clock went back) gives 0.",
+       "(10.4) len > 0 and e < len: \"Now · N left\" (N = len - e); len > 0 and e = len: \"Now · time is up\"; len > 0 and e > len: \"Now · N over\" (N = e - len), *amber true; len = 0: \"Now · N\" (N = e). *amber is false except for \"over\". The dot is U+00B7 MIDDLE DOT, two bytes C2 B7 in UTF-8, with one space each side.",
+       "(10.4) Display: gone = now - start; if len > 0 and len * 60000 - gone > 0, wp_fmt_timer(len * 60000 - gone); otherwise wp_fmt_timer(max(0, gone)).",
+       "(10.5) len > 0: the length text, \" · took \", N; len = 0: \"took \" then N.",
+       "(0.4) Every N through wp_fmt_minutes, M:SS through wp_fmt_timer (ARCH-1).",
+       "(CONV-4) On WP_ERR_NO_MEMORY `out` is as it was on entry (set out->len back if a piece was appended) and *amber is not written.",
+   ], notin="Whether a card is the running card (10.3), measured minutes (WO-5.01), the forgotten-timer question and its threshold (6.5, M5), refreshing once a second (the shells).",
+   style=["ARCH-1", "MEM-2", "MEM-4"],
+   checks="harness/ctests/timertext_test.c with harness/vectors timertext.tsv (from harness/reference/timer.py: minutes_seconds, items.minutes_text and the formulas of Timer.running_text, timer_display, took_text): elapsed for differences -1, 0, 59999, 60000 and large; every len 0..1440 against e = len - 1, len, len + 1 and a spread; the display at each 1000 ms and 60000 ms boundary around len * 60000; took for len 0 and > 0; every allocation failing in turn. Covers 6.5, 10.4, 10.5.",
+   traps="\"Now · time is up\" holds only for e = len exactly. The display counts down only while the remainder is positive: at exactly len * 60000 ms gone it shows the count up, \"len:00\".")
+
+wo(id="WO-6.01", ms="M6", title="Usually", builder="haiku", deps=["WO-1.13"],
+   files=["core/src/usually.c", "core/src/usually.h"],
+   goal="\"Usually\" from three samples (8.3) and which note a card gets, with its text (8.4).",
+   iface="""#include <stdbool.h>
+#include <stdint.h>
+
+#include "buf.h"
+
+/* 8.3: U from the measured minutes (each >= 1) of the three samples of
+   8.2, in any order: the middle one, rounded as 8.3 says. */
+int wp_usually_round(const int64_t samples[3]);
+
+typedef enum wp_usually_note_kind {
+    WP_USUALLY_NOTE_NONE = 0, /* no note */
+    WP_USUALLY_NOTE_GUESS,    /* "guess" in grey, not tappable */
+    WP_USUALLY_NOTE_AMBER,    /* "usually N" in amber, tappable */
+    WP_USUALLY_NOTE_GREY      /* "usually N" in grey, tappable */
+} wp_usually_note_kind;
+
+/* 8.4 for a visible task whose done is null, with length `len` and kept
+   value `kept` (both 0..1440).  `has_usual` is false when the task has no
+   "usually" (fewer than three samples); then `usual` is not read. */
+wp_usually_note_kind wp_usually_note(int len, int kept, bool has_usual, int usual);
+
+/* 8.4: append the note's text without its leading "· ": "guess" or
+   "usually N" (N = usual).  Appends nothing for WP_USUALLY_NOTE_NONE. */
+wp_err wp_usually_note_text(wp_buf *out, wp_usually_note_kind kind, int usual);""",
+   spec=["8.3", "8.4", "0.4"], reqs=[
+       "(8.3) m = the middle of the three after sorting (compare, do not sum or average). U = min(1440, max(5, floor((m + 2) / 5) * 5)), in int64_t until the clamp.",
+       "(8.4) len = 0: NONE. No U: GUESS. |U - len| < 10: NONE. Otherwise AMBER when kept != U, GREY when kept = U.",
+       "(0.4) N through wp_fmt_minutes (ARCH-1).",
+       "(CONV-4) On WP_ERR_NO_MEMORY `out` is as it was on entry.",
+   ], notin="Keys (8.1, WO-1.17), choosing the samples (8.2, M6), opening the note and its buttons (8.5), the running card hiding the note (10.4).",
+   style=["ARCH-1", "PROOF-1"],
+   checks="harness/ctests/usually_test.c with harness/vectors usually.tsv (from harness/reference/usually.py round_usual and the branches of Usually.note): every permutation of sample triples around each multiple of 5, around 5 and 1440 and very large; notes for len 0..1440 against U at len - 10, len - 9, len + 9, len + 10 and kept = U and kept != U; every allocation failing in turn. Covers 8.3, 8.4.",
+   traps="m + 2 then round down to a multiple of 5: 3 -> 5 (by the max), 7 -> 5, 8 -> 10. The note for len = 0 is no note, not \"guess\".")
+
+
 def render(w, spec_text):
     deps = ", ".join(w["deps"]) or "none"
     files = "\n".join(f"  - {f}" for f in w["files"])
@@ -487,7 +644,7 @@ def render(w, spec_text):
     return f"""---
 id: {w['id']}
 title: {w['title']}
-milestone: M1
+milestone: {w.get('ms', 'M1')}
 builder: {w['builder']}
 depends_on: [{deps}]
 files:

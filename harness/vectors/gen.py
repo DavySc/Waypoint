@@ -247,6 +247,10 @@ def gen_fmt(rows):
     for n in (1, 2, 9, 10, 1000, 2 ** 53):
         rows.append(("damaged", str(n), "1 damaged line skipped" if n == 1
                      else "%d damaged lines skipped" % n))
+    # Minutes past 2^31 (a free value of many tasks, a timer whose clock
+    # jumped): 0.4 has no upper limit (MEM-2).
+    for n in (2 ** 31, 2 ** 31 + 1, 2 ** 32 * 60, 2 ** 53 // 60000 + 59, 2 ** 53):
+        rows.append(("minutes", str(n), items.minutes_text(n)))
 
 
 # ---- unicode (H3): 0.5 --------------------------------------------------------
@@ -741,6 +745,190 @@ def gen_line_build(rows):
         w = ";".join("%s:%s:%s" % (i.encode().hex(), f.encode().hex(),
                                    ref_line.value_text(v).encode().hex()) for i, f, v in writes)
         rows.append(("build", str(l), str(c), d, w, hx(ref_line.write_line(l, c, d, writes))))
+
+
+# ---- Leaves of M4-M6 pulled forward (WO-4.01, WO-5.01, WO-5.02, WO-6.01) -----
+# The texts below are the formulas of Install.day_line and Install.offers
+# (install.py), Timer.running_text, timer_display and took_text (timer.py)
+# and Usually.note (usually.py), taken out of their methods so that they
+# can be fed numbers; every piece of text comes from the reference's own
+# helpers (items.minutes_text, items.WEEKDAYS, timer.minutes_seconds,
+# usually.round_usual, timer.union_ms).
+
+def flag(b):
+    return "1" if b else "0"
+
+
+@generator("fit")
+def gen_fit(rows):
+    mt = items.minutes_text
+    big = [-(2 ** 53), -(2 ** 40), -(2 ** 31) - 1, -(2 ** 31), 2 ** 31, 2 ** 40]
+    for free in list(range(-3000, 3001)) + big:
+        if free > 0:
+            text, amber = mt(free) + " free", False
+        elif free == 0:
+            text, amber = "Fits exactly", False
+        else:
+            text, amber = mt(-free) + " over", True
+        rows.append(("day", str(free), text, flag(amber)))
+
+    def offer(free_day, free_next, length, wd):
+        src, dst = free_day + length, free_next - length
+        name, after = items.WEEKDAYS[wd], items.WEEKDAYS[(wd + 1) % 7]
+        if src > 0:
+            first = "%s then has %s free" % (name, mt(src))
+        elif src == 0:
+            first = "%s then fits exactly" % name
+        else:
+            first = "%s is still %s over" % (name, mt(-src))
+        second = "%s would be %s over" % (after, mt(-dst)) if dst < 0 else "-"
+        rows.append(("offer", str(free_day), str(free_next), str(length), str(wd), first,
+                     flag(src < 0), second, flag(src >= 0 and dst >= 0)))
+
+    for wd in range(7):
+        for length in (1, 30, 59, 60, 61, 90, 1440):
+            for d in (-1, 0, 1, -59, 61):
+                for e in (-1, 0, 1, 59, -61):
+                    # free_day just below, at and above -length; free_next at length +- 1.
+                    offer(-length + d, length + e, length, wd)
+    rng = random.Random(401)
+    for _ in range(3000):
+        offer(rng.randrange(-10000, 0), rng.randrange(-3000, 3000), rng.randrange(1, 1441),
+              rng.randrange(7))
+    for fd in (-(2 ** 53), -(2 ** 40), -(2 ** 31) - 1441):
+        offer(fd, fd, 1440, 6)
+
+    ids = ["t" + "".join(rng.choice("0123456789abcdef") for _ in range(16)) for _ in range(6)]
+    ids += ["t00000000000000000", "tffffffffffffffff"]
+    keys = [(b, n, i) for b in (True, False) for n in (1, 30, 1440) for i in ids[:3]]
+    keys += [(rng.random() < 0.5, rng.choice((1, 30, 1440)), rng.choice(ids)) for _ in range(30)]
+
+    def sort_key(k):
+        return (not k[0], -k[1], k[2].encode())
+    for a in keys:
+        for b in keys:
+            sign = (sort_key(a) > sort_key(b)) - (sort_key(a) < sort_key(b))
+            rows.append(("order", flag(a[0]), str(a[1]), a[2], flag(b[0]), str(b[1]), b[2],
+                         str(sign)))
+
+
+@generator("measured")
+def gen_measured(rows):
+    from harness.reference.timer import MINUTE, union_ms
+
+    def add(iv):
+        total = union_ms([(s, e) for s, e in iv if e > s])
+        text = ";".join("%d:%d" % p for p in iv) or "-"
+        rows.append(("set", text, str(total), str(total // MINUTE)))
+    M, L = MINUTE, 2 ** 53
+    fixed = [
+        [], [(0, 1)], [(0, M)], [(0, M - 1)], [(0, M), (M, 2 * M)], [(M, 2 * M), (0, M)],
+        [(0, 10 * M), (2 * M, 3 * M)], [(5, 10), (5, 10)], [(5, 10), (5, 20)], [(5, 20), (5, 10)],
+        [(0, 5), (3, 8), (7, 12), (11, 20)], [(30, 40), (10, 20), (0, 5)],
+        [(0, L - 1)], [(L - 2, L - 1), (0, 1)], [(0, L // 2), (L // 4, L - 1)],
+        [(10, 10)], [(10, 5)], [(10, 5), (0, 3)], [(0, 3), (2, 2), (2, 9)],
+    ]
+    for iv in fixed:
+        add(iv)
+        add(list(reversed(iv)))
+    rng = random.Random(501)
+    for i in range(2000):
+        span = rng.choice((100, 10 * M, 1000 * M, L - 1))
+        iv = []
+        for _ in range(rng.randrange(0, 41)):
+            s = rng.randrange(0, span - 1)
+            iv.append((s, min(span, s + 1 + rng.randrange(max(1, span // rng.choice((2, 10, 100)))))))
+        add(iv)
+        add(list(reversed(iv)))
+
+
+@generator("timertext")
+def gen_timertext(rows):
+    from harness.reference.timer import MINUTE, minutes_seconds
+    mt = items.minutes_text
+    L = 2 ** 53
+    for now, start in [(0, 0), (60000, 0), (59999, 0), (119999, 0), (0, 1), (5, 60005),
+                       (L - 1, 0), (0, L - 1), (L - 1, L - 1), (L - 1, L - 60001)]:
+        rows.append(("elapsed", str(now), str(start), str(max(0, (now - start) // MINUTE))))
+    rng = random.Random(502)
+    for _ in range(500):
+        now, start = rng.randrange(L), rng.randrange(L)
+        rows.append(("elapsed", str(now), str(start), str(max(0, (now - start) // MINUTE))))
+
+    def now_text(length, e):
+        if length == 0:
+            return "Now · " + mt(e), False
+        if e < length:
+            return "Now · " + mt(length - e) + " left", False
+        if e == length:
+            return "Now · time is up", False
+        return "Now · " + mt(e - length) + " over", True
+    for length in range(1441):
+        for e in sorted({0, max(0, length - 1), length, length + 1, length + 60, 2 * length + 7}):
+            text, amber = now_text(length, e)
+            rows.append(("now", str(length), str(e), text, flag(amber)))
+    for e in (0, 1, 59, 60, 1440, 100000, 2 ** 31, L // MINUTE):
+        for length in (0, 1440):
+            text, amber = now_text(length, e)
+            rows.append(("now", str(length), str(e), text, flag(amber)))
+
+    def display(length, now, start):
+        gone = now - start
+        left = length * MINUTE - gone
+        text = minutes_seconds(left) if length > 0 and left > 0 else minutes_seconds(max(0, gone))
+        rows.append(("display", str(length), str(now), str(start), text))
+    start = 1_700_000_000_000
+    for length in (0, 1, 2, 25, 60, 1440):
+        for gone in sorted({0, 1, 999, 1000, 1001, 59999, 60000, 60001,
+                            length * MINUTE - 1001, length * MINUTE - 1000, length * MINUTE - 999,
+                            length * MINUTE - 1, length * MINUTE, length * MINUTE + 1,
+                            length * MINUTE + 1000, 3 * length * MINUTE + 12345, -1, -60000}):
+            display(length, start + gone, start)
+    for _ in range(1000):
+        display(rng.randrange(1441), rng.randrange(L), rng.randrange(L))
+    display(1440, L - 1, 0)
+    display(0, 0, L - 1)
+
+    for length in (0, 1, 59, 60, 61, 1440):
+        for n in (1, 2, 59, 60, 61, 1440, 1441, 100000, 2 ** 31, L // MINUTE):
+            text = (mt(length) + " · took " + mt(n)) if length > 0 else "took " + mt(n)
+            rows.append(("took", str(length), str(n), text))
+
+
+@generator("usually")
+def gen_usually(rows):
+    import itertools
+    mt = items.minutes_text
+    big = 2 ** 53 // 60000
+    values = sorted({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 1434, 1435, 1437, 1438, 1440,
+                     1442, 1443, 1500, 2 ** 31, big})
+    rng = random.Random(601)
+    triples = [(a, a, a) for a in values]
+    triples += [(1, m, big) for m in values] + [(m, m + 1, 1) for m in values]
+    triples += [tuple(rng.choice(values) for _ in range(3)) for _ in range(200)]
+    triples += [tuple(rng.randrange(1, 2000) for _ in range(3)) for _ in range(300)]
+    for t in triples:
+        for p in sorted(set(itertools.permutations(t))):
+            rows.append(("round", str(p[0]), str(p[1]), str(p[2]),
+                         str(usually.round_usual(sorted(p)[1]))))
+
+    def note(length, kept, u):
+        # The branches of Usually.note for a visible task with done null.
+        if length == 0:
+            return "none", "-"
+        if u is None:
+            return "guess", "guess"
+        if abs(u - length) < 10:
+            return "none", "-"
+        return ("grey" if kept == u else "amber"), "usually " + mt(u)
+    for length in range(1441):
+        for u in sorted({None, 5, 1440} | {x for x in (length - 10, length - 9, length + 9,
+                                                       length + 10) if 5 <= x <= 1440},
+                        key=lambda x: -1 if x is None else x):
+            for kept in sorted({0, length, 1440} | ({u} if u is not None else set())):
+                kind, text = note(length, kept, u)
+                rows.append(("note", str(length), str(kept), flag(u is not None),
+                             str(u if u is not None else 0), kind, text))
 
 
 def main(argv):

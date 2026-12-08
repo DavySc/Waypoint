@@ -48,11 +48,11 @@ static int clamp_int(int v, int lo, int hi)
     return v;
 }
 
-wp_err wp_fmt_minutes(wp_buf *out, int minutes)
+wp_err wp_fmt_minutes(wp_buf *out, int64_t minutes)
 {
     char s[WP_FMT_MAX];
     size_t len = 0;
-    uint64_t m = (uint64_t)clamp_int(minutes, 0, 0x7fffffff);
+    uint64_t m = (uint64_t)(minutes < 0 ? 0 : minutes); /* MEM-4 */
     if (m < 60) {
         len = put_decimal(s, len, m);
         len = put_str(s, len, " min");
