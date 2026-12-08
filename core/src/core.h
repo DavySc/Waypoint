@@ -10,4 +10,8 @@ struct wp_core {
     /* M3 adds the screen state. */
 };
 
+/* Cache faults for the next wp_open (waypoint_test.h, wp_test_fail_cache
+   with a NULL core); after a wp_open that made no core, what it left. */
+extern wp_cache_faults wp_open_faults;
+
 #endif /* WP_CORE_H */

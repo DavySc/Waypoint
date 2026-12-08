@@ -17,9 +17,8 @@ wp_status wp_test_apply_line(wp_core *core, const uint8_t *line, size_t len, boo
 
 /* The cache entry of a field (1.5): its stamp and the bytes of its value.
    `*found` is false when the cache has none. */
-wp_status wp_test_entry(wp_core *core, const char *item, const char *field,
-                        bool *found, int64_t *l, int64_t *c, char d[17],
-                        const uint8_t **value, size_t *value_len);
+wp_status wp_test_entry(wp_core *core, const char *item, const char *field, bool *found, int64_t *l,
+                        int64_t *c, char d[17], const uint8_t **value, size_t *value_len);
 
 /* The stamp a new edit would get now (1.12 step 3).  `*refused` is true
    when step 3 stops. */
@@ -43,6 +42,13 @@ wp_status wp_test_next_stamp(wp_core *core, bool *refused, int64_t *l, int64_t *
        head;
      - step 3 of a folder change (3.10): forgetting every pos and head. */
 void wp_test_fail_cache(wp_core *core, size_t good, size_t failing);
+/* With `core` NULL, wp_test_fail_cache sets the faults for the next
+   wp_open in the process, which takes them into the core it makes. */
+
+/* What is left of the faults: `good` transactions still to succeed, then
+   `failing` still to fail.  With `core` NULL: what the last wp_open that
+   made no core left unused, or what is pending for the next wp_open. */
+void wp_test_cache_faults_left(const wp_core *core, size_t *good, size_t *failing);
 
 /* ---- What layers 2 and 4 ask (HARNESS.md) ---------------------------------
    The replay adapters (harness/replay) and the simulator's Install
@@ -59,9 +65,9 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
 
 /* Every entry of the cache (1.5), in no particular order. */
 wp_status wp_test_each_entry(wp_core *core,
-                             void (*each)(void *arg, const char *item, const char *field,
-                                          int64_t l, int64_t c, const char d[17],
-                                          const uint8_t *value, size_t value_len),
+                             void (*each)(void *arg, const char *item, const char *field, int64_t l,
+                                          int64_t c, const char d[17], const uint8_t *value,
+                                          size_t value_len),
                              void *arg);
 
 /* (L, C) of 1.11: the newest `l` and `c` in the cache. */
@@ -69,8 +75,7 @@ wp_status wp_test_newest_lc(wp_core *core, int64_t *l, int64_t *c);
 
 /* The effective value of a field (1.6) as JSON text: the default when
    the cache has no entry or its value is not allowed. */
-wp_status wp_test_value(wp_core *core, const char *item, const char *field,
-                        const char **json);
+wp_status wp_test_value(wp_core *core, const char *item, const char *field, const char **json);
 
 /* The last step of a read pass alone (6.3), at `now`: the timer driver
    applies lines one at a time with wp_test_apply_line and then this. */
@@ -85,17 +90,16 @@ wp_status wp_test_measured_minutes(wp_core *core, wp_id task, int64_t *minutes);
 /* "Does the day fit" (5.1, 5.2) for any day, not only the one shown:
    free minutes (negative when over), the text of the day line and
    whether it is amber. */
-wp_status wp_test_day(wp_core *core, wp_day day, int64_t *free_minutes,
-                      const char **line, bool *amber);
+wp_status wp_test_day(wp_core *core, wp_day day, int64_t *free_minutes, const char **line,
+                      bool *amber);
 
 /* The tasks offered for a move from any day (5.3-5.5), in the order
    shown, with the blue mark. */
-wp_status wp_test_offers(wp_core *core, wp_day day,
-                         void (*each)(void *arg, wp_id task, bool blue), void *arg);
+wp_status wp_test_offers(wp_core *core, wp_day day, void (*each)(void *arg, wp_id task, bool blue),
+                         void *arg);
 
 /* Undo on offer (7.2) for any task and field, also one not shown. */
-wp_status wp_test_undo_offered(wp_core *core, wp_id task, wp_undo_field field,
-                               bool *offered);
+wp_status wp_test_undo_offered(wp_core *core, wp_id task, wp_undo_field field, bool *offered);
 
 /* A user action of sections 3, 5.6, 6, 7.3 and 8.5 carried out as if its
    control had been used, without the navigation and fields the screen
@@ -110,9 +114,22 @@ wp_status wp_test_user_action(wp_core *core, const char *name, const char *args_
    (1.9), different for every cache made.  `each_log` is called with the
    `pos` and `head` (1.7) of every log the cache records. */
 wp_status wp_test_read_cache_file(const char *cache_path, bool *exists, uint64_t *generation,
-                                  void (*each_log)(void *arg, const char *name,
-                                                   uint64_t pos, uint32_t head),
+                                  void (*each_log)(void *arg, const char *name, uint64_t pos,
+                                                   uint32_t head),
                                   void *arg);
+
+/* Make one edit (1.12) as a user action whose "now" is read now:
+   `writes_json` is a JSON array of [item, field, value] arrays in the
+   order of the line.  *outcome is the outcome as reference/storage.py
+   App.edit names it: "written", "dropped", "refused", "disabled",
+   "behind", "failed" or "rebuilt".  Runs what the edit left to run after
+   it (1.9, 1.12 step 2), as every user action does. */
+wp_status wp_test_edit(wp_core *core, const char *writes_json, const char **outcome);
+
+/* What section 1 shows, before the screen exists: the banner of 1.10, the
+   lines of 1.9, 1.14 and 3.10 (each NULL when not shown). */
+wp_status wp_test_store_shown(wp_core *core, bool *unavailable, const char **damaged_lines,
+                              const char **clock_warning, const char **folder_error);
 
 /* "The app dies" (1.8, 1.12) cannot cross a C call: a callback cannot
    unwind the core.  The harness makes every callback fail and touch

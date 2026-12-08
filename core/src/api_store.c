@@ -17,6 +17,10 @@ static wp_status api_status(const wp_store *store, wp_err e)
     return e == WP_ERR_NO_MEMORY ? WP_NO_MEMORY : WP_OK;
 }
 
+/* Cache faults for the next wp_open (wp_test_fail_cache with no core);
+   after a wp_open that made no core, what it left unused. */
+wp_cache_faults wp_open_faults;
+
 wp_status wp_open(const wp_host *host, wp_core **core)
 {
     wp_arena *arena = NULL;
@@ -31,9 +35,12 @@ wp_status wp_open(const wp_host *host, wp_core **core)
         return WP_NO_MEMORY;
     }
     *c = (struct wp_core){.self = arena};
+    c->store.faults = wp_open_faults;
+    wp_open_faults = (wp_cache_faults){0, 0};
     wp_err e = wp_store_open(&c->store, host);
     status = api_status(&c->store, e);
     if (status != WP_OK) {
+        wp_open_faults = c->store.faults;
         wp_close(c);
         return status;
     }
