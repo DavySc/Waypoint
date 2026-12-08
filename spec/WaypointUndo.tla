@@ -106,6 +106,11 @@ UndoRestores == [][\A t \in Tasks, f \in Fields :
                         /\ slot' = [slot EXCEPT ![t][f] = None]
                         /\ ~Offered(t, f)']_vars
 
+\* U2, second part: an Undo on offer can be taken.  Without this,
+\* UndoRestores would hold for an Undo that never acts.
+UndoLive == \A t \in Tasks, f \in Fields :
+               (Offered(t, f) /\ ver[t][f] < MaxVer) => ENABLED Undo(t, f)
+
 \* U3  Right after the user changes len, or moves a task to another day,
 \*     Undo for it is on offer; after a place change within a day it is not.
 \*     Written without Fills, so that a wrong Fills is caught.

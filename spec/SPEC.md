@@ -226,10 +226,12 @@ or a cache transaction fails, the cache is deleted and a read pass
 rebuilds it from empty. The read pass or edit that met the error ends
 there, a pass without its last step; the rebuild is a new read pass with
 its own "now", run at once, or, when the error was met by an edit made
-in the last step of a pass, as soon as that pass has ended. If a cache
+in the last step of a pass, as soon as that pass has ended. In "Folder
+unavailable" mode the rebuild is not run at once: the read pass of the
+next attempt (1.10) is the rebuild. If a cache
 error occurs while the cache is deleted or created, or in the read pass
 that rebuilds it (the first read pass after the cache was deleted or
-found missing), the app shows "Cannot open local data" and exits. A cache is **empty** when
+found missing, its last step included), the app shows "Cannot open local data" and exits. A cache is **empty** when
 it holds no entry and no log's `pos` above 0. Settings shows "N damaged
 lines skipped" ("1 damaged line skipped" when N is 1), N = the number of
 invalid lines met in the most recent read pass that started from an empty
@@ -437,8 +439,9 @@ exist without a day on any device.
 `{"task": string, "start": time}`. Default `null`. "This install's run" is
 the effective `run` of the item `r` + its own install id; "another
 install's run" is the effective `run` of any other run item. `task` may
-be any string; one that is not the id of a visible task falls under
-6.3.
+be any string; one that is not the id of a task (`t` + 16 lowercase hex
+digits) counts everywhere as a task that is not visible, with `done`
+null and `len` 0, so 6.3 rule 2 ends such a timer.
 
 2.5 **Settings**, id `settings`. Field `budget`: an array of exactly 7
 integers 0–1440, index 0 = Monday. Default `[480,480,480,480,480,480,480]`.
@@ -515,7 +518,8 @@ Steps have no Undo.
 
 3.10 **Change the folder** to `F` (Settings). In this order:
 
-1. If `F` is the folder in use, stop: nothing is done. If `F` cannot be
+1. If `F` is the folder in use (its absolute path equals the stored
+   path, compared as text), stop: nothing is done. If `F` cannot be
    listed and written, show "Cannot use this folder" and stop.
 2. Copy every log of the current folder into `F`, in order of name. If `F`
    already has a file of that name: with identical bytes, skip it; with
@@ -526,7 +530,8 @@ Steps have no Undo.
    If writing a copy fails, show "Cannot use this folder" and stop; the
    current folder stays in use, and what was written to `F` so far,
    an incomplete copy included, is left there. A log of the current folder that cannot
-   be read is left out; if the current folder cannot be listed, nothing
+   be read to its end is left out, and nothing of it is written to `F`
+   (a log is read whole before its copy is written); if the current folder cannot be listed, nothing
    is copied. A same-name file in `F` that cannot be read counts as having
    different bytes.
 3. Store `F` as the folder, forget every log's `pos` and `head` (1.7),
@@ -770,7 +775,7 @@ task's effective `title`.
 | | Guarantee | |
 |---|---|---|
 | U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write | checked, including another write with the same stamp |
-| U2 | Undo restores exactly the value before that change, touches no other field, and is then no longer on offer | checked |
+| U2 | Undo restores exactly the value before that change, touches no other field, and is then no longer on offer. An Undo on offer can be taken (in the model: unless its write limit is reached) | checked |
 | U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit went through 1.12 without a failure in step 5 or 6, Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
 | U4 | After the app closes or the date changes, no Undo is on offer | checked |
 
@@ -820,7 +825,8 @@ Layout and styling are on the design canvas. These rules fix the content.
 10.1 **Start.** At first run the app generates the install id (1.2) and
 uses the default folder (1.1); nothing is asked. A start that finds an
 install id and no folder path in app-private storage uses the default
-folder too and stores its path. Every start of the app,
+folder too and stores its path. A start that finds no install id is a
+first run, whatever else is stored. Every start of the app,
 the first and the one after a folder change included, opens the Day view
 on today.
 
