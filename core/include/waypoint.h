@@ -47,7 +47,15 @@ typedef enum wp_status {
     /* 3.10 step 3: close this core and open a new one. */
     WP_RESTART,
     /* Out of memory.  Nothing was changed. */
-    WP_NO_MEMORY
+    WP_NO_MEMORY,
+    /* An argument that no control or field can give (STYLE.md MEM-4):
+       an enum value outside its enum, a `prio` outside 0..3, an icon that
+       is not a name of 10.6, a part outside 0..3, a `wp_day` that is not a
+       day of 1970-01-01..9999-12-31, a `start` outside 0..1439, a NULL
+       text where text is asked for.  Nothing was done, not even the
+       commit of 0.7.  (A task, step or stamp the screen does not show is
+       not invalid: see "Every call below".) */
+    WP_INVALID_ARGUMENT
 } wp_status;
 
 /* The text to show before the process ends: "Cannot open local data" for
@@ -232,7 +240,13 @@ wp_status wp_field_enter(wp_core *core, wp_field field);
    action on the same item is shown and enabled; otherwise it does
    nothing more and returns WP_OK.  So a call that names a field or
    control the screen does not show, or one that is disabled, still
-   commits that field first. */
+   commits that field first.
+
+   0.1 says what "the same action on the same item" is.  A close control
+   names the task whose view or note it closes, and "Use N" its N.  The
+   controls that name nothing, because a control of their kind that is
+   shown is the same control: the views and days, wp_open_panel,
+   wp_close_panel, and the three controls of the question of 6.5. */
 
 /* ---- Moving between views (10.2) ----------------------------------------- */
 
@@ -246,14 +260,16 @@ wp_status wp_show_previous_day(wp_core *core);
 wp_status wp_show_next_day(wp_core *core);
 wp_status wp_show_today(wp_core *core);
 wp_status wp_open_task(wp_core *core, wp_id task);  /* 10.7: a tap on its card */
-wp_status wp_close_task(wp_core *core);
+/* 0.1: closes the task view only while it is the one of `task`. */
+wp_status wp_close_task(wp_core *core, wp_id task);
 wp_status wp_open_panel(wp_core *core);             /* 5.3: a tap on the day line */
 wp_status wp_close_panel(wp_core *core);
 /* 8.5: a tap on the text of the task's note.  `in_task_view` says where:
    false on the card in the view, true in the open task view (10.2: only
    then the task view stays open). */
 wp_status wp_open_note(wp_core *core, wp_id task, bool in_task_view);
-wp_status wp_close_note(wp_core *core);
+/* 0.1: closes the opened note only while it is the one of `task`. */
+wp_status wp_close_note(wp_core *core, wp_id task);
 
 /* ---- User actions --------------------------------------------------------- */
 
@@ -303,8 +319,10 @@ typedef struct wp_stamp {
     char d[17];
 } wp_stamp;
 wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp);
-/* 8.5: "Use N" and "Keep N'" of the open note of `task`. */
-wp_status wp_use_usual(wp_core *core, wp_id task);
+/* 8.5: "Use N" and "Keep N'" of the open note of `task`.  `minutes` is
+   the N the note showed (wp_screen.note_minutes): 0.1, "a 'Use N'
+   control only with the same N". */
+wp_status wp_use_usual(wp_core *core, wp_id task, int minutes);
 wp_status wp_keep_length(wp_core *core, wp_id task);
 
 /* ---- What is shown (section 10) ------------------------------------------- */
@@ -438,6 +456,7 @@ typedef struct wp_screen {
     const char *note_use;           /* "Use N", or NULL when closed */
     const char *note_keep;          /* "Keep N'" */
     wp_id note_task;                /* the task it belongs to */
+    int note_minutes;               /* the N of "Use N" (8.5), for wp_use_usual */
 
     /* 6.5: "Did you forget this timer?", or NULL when it is not shown. */
     const char *question;

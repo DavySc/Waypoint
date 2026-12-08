@@ -388,7 +388,7 @@ def test_the_whole_screen(new=Install):
                  "steps": [{"step": sid(1), "title": field("outline"), "ticked": True},
                            {"step": sid(2), "title": field("draft"), "ticked": False}],
                  "create_step": field("")}
-    note = {"task": report, "use": "Use 20 min", "keep": "Keep 1 h 30"}
+    note = {"task": report, "use": "Use 20 min", "keep": "Keep 1 h 30", "minutes": 20}
     assert a.screen() == dict(expected, task=task_view, note=note)
 
     # The question of 6.5, in every view.

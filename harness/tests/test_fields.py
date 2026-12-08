@@ -162,7 +162,23 @@ def test_what_is_input(new=Install):
     assert count(a) == before and a.ui.dirty == {LENGTH: "45", create_task(1): "a b"}
     later(a, a.field_changed, ("title", t), "Theirs", "Third")
     assert count(a) == before + 1 and last(a) == [(t, "len", 45)]
-    assert a.ui.dirty == {create_task(1): "a b"} and a.field_content(TITLE) == "Theirs"
+    # 0.7: it "makes the field dirty when that content differs from the
+    # text the field showed when the user made it", though the field
+    # shows that content now.
+    assert a.ui.dirty == {create_task(1): "a b", TITLE: "Theirs"}
+    later(a, a.field_enter, TITLE)              # the commit drops the write (1.12 step 1)
+    assert count(a) == before + 1 and a.ui.dirty == {create_task(1): "a b"}
+    # Dirty, it keeps what the user typed when the value changes again.
+    a.field_changed(LENGTH, "45")
+    later(a, a.field_enter, LENGTH)
+    raw(a, t, "len", 30)
+    before = count(a)
+    later(a, a.field_changed, ("length", t), "30", "45")
+    assert a.ui.dirty == {create_task(1): "a b", LENGTH: "30"} and count(a) == before
+    raw(a, t, "len", 50)
+    assert a.field_content(LENGTH) == "30"
+    later(a, a.field_enter, LENGTH)
+    assert a.value(t, "len") == 30 and last(a) == [(t, "len", 30)]
     # Input in the task view of another task than the one open now: the
     # commit first, then it is not carried out (the field is not shown).
     u = task(a, 2, "Other", MONDAY, 1)
@@ -1566,8 +1582,23 @@ class SaveAcceptsMoreThanElapsed(Install):
             super().save_minutes(min(m, self._elapsed(run, self.now())))
 
 
+class WaitedInputDirtyAgainstTheContentNow(Install):
+    """0.7: waited input "makes the field dirty when that content differs
+    from the text the field showed when the user made it"; here against
+    the content the field shows when the input's turn comes."""
+    def field_changed(self, field, content, before=None):
+        if before is None or not self.is_input(field, content, before):
+            return super().field_changed(field, content, before)
+        self.is_input = lambda *args: True
+        try:
+            return super().field_changed(field, content)
+        finally:
+            del self.is_input
+
+
 PLANTED = [
     (InputWhoseCharactersAreDroppedIsNone, test_what_is_input),
+    (WaitedInputDirtyAgainstTheContentNow, test_what_is_input),
     (InputTestedBeforeCleaning, test_what_is_input),
     (WaitedInputTestedAgainstTheContentNow, test_what_is_input),
     (SameTextIsInput, test_what_is_input),

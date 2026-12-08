@@ -615,7 +615,7 @@ def test_note_taps_that_had_to_wait(new=Install):
     later(a, a.set_length, t2, 60)
     later(a, a.press, "open_note", x)
     use = a.chosen("use_usual")
-    assert use == ("use_usual", x)
+    assert use == ("use_usual", x, 30)
     # Its note closes and the note of another task opens: "Use N" is of
     # another note, not carried out.
     later(a, a.set_title, t2, "report")
@@ -626,6 +626,53 @@ def test_note_taps_that_had_to_wait(new=Install):
     assert count(a) == before and a.value(x, "len") == 10 and a.value(t2, "len") == 60
     later(a, a.press, "use_usual", t2)
     assert a.value(t2, "len") == 30
+    # 0.1: "a 'Use N' control (8.5) only with the same N".  The note of x
+    # is closed and opened again after U became 60: the "Use 30 min" the
+    # user tapped before is not carried out.
+    later(a, a.press, "open_note", x)
+    close, reopen, use = (a.chosen("close_note"), a.chosen("open_note", x, False),
+                          a.chosen("use_usual"))
+    assert close == ("close_note", x) and use == ("use_usual", x, 30)
+    for n in (103, 104):
+        sample(a, n, "report", 60)
+    assert a.usually(x) == 60
+    later(a, a.press, *close)
+    later(a, a.press, *reopen)
+    assert a.screen()["note"] == {"task": x, "use": "Use 1 h", "keep": "Keep 10 min",
+                                  "minutes": 60}
+    before = count(a)
+    later(a, a.press, *use)
+    assert count(a) == before and a.value(x, "len") == 10 and a.screen()["note"]
+    later(a, a.press, "use_usual", x, 60)
+    assert a.value(x, "len") == 60 and a.screen()["note"] is None
+
+
+def test_close_controls_that_had_to_wait(new=Install):
+    # covers: 0.1, 8.5, 10.7
+    # "a control that closes a task view or a note only if it would close
+    # the same task's view or note".
+    a, t1, t2, x = over(new)
+    later(a, a.press, "open_task", t1)
+    close = a.chosen("close_task")
+    assert close == ("close_task", t1)
+    later(a, a.press, "open_task", t2)          # a quick tap on another card first
+    later(a, a.press, *close)
+    assert on_top(a) == (t2, False, None)
+    later(a, a.press, "close_task", t2)
+    assert on_top(a) == (None, False, None)
+    later(a, a.press, "open_note", x)
+    close = a.chosen("close_note")
+    assert close == ("close_note", x)
+    later(a, a.set_title, t2, "report")
+    later(a, a.set_length, t2, 60)
+    later(a, a.press, "open_note", t2)
+    later(a, a.press, *close)
+    assert on_top(a)[2] == t2
+    later(a, a.press, "close_note", t2)
+    assert on_top(a)[2] is None
+    # Nothing is closed by the close control of no view or note.
+    later(a, a.press, "close_task", None)
+    later(a, a.press, "close_note", None)
 
 
 def test_controls_of_the_task_view(new=Install):
@@ -911,7 +958,8 @@ TESTS = [test_start, test_day_names, test_previous_day_next_day_and_today, test_
          test_opening_a_note_closes_other_things,
          test_the_task_view_closes_when_its_task_is_not_visible, test_controls_of_a_card,
          test_the_stop_control_is_on_the_running_card, test_actions_that_had_to_wait,
-         test_note_taps_that_had_to_wait, test_controls_of_the_task_view,
+         test_note_taps_that_had_to_wait, test_close_controls_that_had_to_wait,
+         test_controls_of_the_task_view,
          test_undo_controls, test_midnight, test_midnight_leaves_what_is_open]
 
 
@@ -1603,6 +1651,33 @@ class NoteTapOfAnyNote(Install):
         return super()._control(name, args)
 
 
+class UseOfAnyN(Install):
+    """0.1: "a 'Use N' control (8.5) only with the same N"; here "Use N"
+    of a note opened again with another N writes the new N."""
+    def _control(self, name, args):
+        if name == "use_usual" and self.ui.note is not None and self.ui.note[0] == args[0]:
+            return not self.unavailable
+        return super()._control(name, args)
+
+
+class CloseOfAnyTaskView(Install):
+    """0.1: a waited close closes a task view "only if it would close the
+    same task's view"; here it closes the one open then."""
+    def _control(self, name, args):
+        if name == "close_task":
+            return self.ui.task is not None
+        return super()._control(name, args)
+
+
+class CloseOfAnyNote(Install):
+    """0.1: a waited close closes a note only if it is "the same task's
+    note"; here it closes the one open then."""
+    def _control(self, name, args):
+        if name == "close_note":
+            return self.ui.note is not None
+        return super()._control(name, args)
+
+
 class NoCommitBeforeAnActionNotCarriedOut(Install):
     """0.7: "Wherever this book says that a user action ... 'is not
     carried out', this commit before it is made all the same"."""
@@ -2048,6 +2123,9 @@ PLANTED = [
     (StopOfAnyRunningCard, test_actions_that_had_to_wait),
     (NoCommitBeforeAnActionNotCarriedOut, test_actions_that_had_to_wait),
     (NoteTapOfAnyNote, test_note_taps_that_had_to_wait),
+    (UseOfAnyN, test_note_taps_that_had_to_wait),
+    (CloseOfAnyTaskView, test_close_controls_that_had_to_wait),
+    (CloseOfAnyNote, test_close_controls_that_had_to_wait),
     (IconAndPriorityOnTheCard, test_controls_of_the_task_view),
     (StartTimeOnTheCard, test_controls_of_the_task_view),
     (StartTimeOnTheTodoList, test_controls_of_the_task_view),

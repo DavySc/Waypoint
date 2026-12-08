@@ -36,7 +36,7 @@ TIMERS = (None, "start", "stop")
 UNDO_FIELDS = ("place", "len", "deleted")
 FIELD_KINDS = ("title", "length", "step_title", "budget", "create_task",
                "create_todo", "create_step", "minutes_spent")
-OK, EXIT_ALREADY_RUNNING, EXIT_NO_LOCAL_DATA, RESTART, NO_MEMORY = range(5)
+OK, EXIT_ALREADY_RUNNING, EXIT_NO_LOCAL_DATA, RESTART, NO_MEMORY, INVALID_ARGUMENT = range(6)
 EXITS = {EXIT_ALREADY_RUNNING: "already running",
          EXIT_NO_LOCAL_DATA: "Cannot open local data", RESTART: "restart"}
 
@@ -163,6 +163,7 @@ class WpScreen(Structure):
         ("panel_open", c_bool), ("offers", POINTER(WpOffer)),
         ("offer_count", c_size_t),
         ("note_use", c_char_p), ("note_keep", c_char_p), ("note_task", WpId),
+        ("note_minutes", c_int),
         ("question", c_char_p), ("minutes_spent", WpInput)]
 
 
@@ -399,7 +400,7 @@ def screen_from_c(c):
                         for o in (c.offers[i] for i in range(c.offer_count))]
     if c.note_use is not None:
         out["note"] = {"task": _id(c.note_task), "use": from_c_text(c.note_use),
-                       "keep": from_c_text(c.note_keep)}
+                       "keep": from_c_text(c.note_keep), "minutes": c.note_minutes}
     if c.question is not None:
         out["question"] = {"text": from_c_text(c.question),
                            "minutes_spent": _input(c.minutes_spent)}
@@ -497,6 +498,7 @@ def screen_to_c(screen):
     if screen["note"]:
         c.note_use, c.note_keep = text(screen["note"]["use"]), text(screen["note"]["keep"])
         c.note_task = c_id(screen["note"]["task"])
+        c.note_minutes = screen["note"]["minutes"]
     if screen["question"]:
         c.question = text(screen["question"]["text"])
         c.minutes_spent = c_input(screen["question"]["minutes_spent"])
@@ -528,12 +530,12 @@ PRESSES = {
     "show_next_day": ("wp_show_next_day", None),
     "show_today": ("wp_show_today", None),
     "open_task": ("wp_open_task", "task"),
-    "close_task": ("wp_close_task", None),
+    "close_task": ("wp_close_task", lambda task: (id_to_c(task),)),
     "open_panel": ("wp_open_panel", None),
     "close_panel": ("wp_close_panel", None),
     "open_note": ("wp_open_note", lambda task, where=False: (
         WpId(task.encode("ascii")), c_bool(where))),
-    "close_note": ("wp_close_note", None),
+    "close_note": ("wp_close_note", lambda task: (id_to_c(task),)),
     "set_icon": ("wp_set_icon", lambda task, icon: (
         WpId(task.encode("ascii")), icon.encode("ascii"))),
     "set_priority": ("wp_set_priority", lambda task, prio: (
@@ -562,7 +564,8 @@ PRESSES = {
     "save_minutes_spent": ("wp_save_minutes_spent", None),
     "undo": ("wp_undo", lambda task, field, stamp: (
         WpId(task.encode("ascii")), c_int(UNDO_FIELDS.index(field)), stamp_to_c(stamp))),
-    "use_usual": ("wp_use_usual", lambda task: (id_to_c(task),)),
+    # N is 5 or more (8.3); 0 is the N of no note.
+    "use_usual": ("wp_use_usual", lambda task, n: (id_to_c(task), c_int(n or 0))),
     "keep_length": ("wp_keep_length", lambda task: (id_to_c(task),)),
 }
 
@@ -608,6 +611,10 @@ class Core(Implementation):
     def _status(self, status):
         if status == NO_MEMORY:
             raise MemoryError("the core ran out of memory")
+        if status == INVALID_ARGUMENT:
+            # The reference raises ValueError for an argument no control
+            # can give (reference/views.py, _checked).
+            raise ValueError("the core refused an argument as invalid")
         if status != OK:
             self.exit = EXITS[status]
 

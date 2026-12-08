@@ -139,7 +139,7 @@ VOCABULARY = {
     "noted": (5, ("d", 2, 5, 11, len(SAMPLE_MINUTES))),
     "panel": (3, ("d", 6, 8)),
     "edge": (1, ("d", 2, 2)),
-    "waited": (8, ("d", 10, 8, 4, 2, "t")),
+    "waited": (8, ("d", 12, 8, 4, 2, "t")),
     # read passes, 30-second ticks, clocks
     "pass": (3, ("d",)),
     "thirty": (4, ("d",)),
@@ -423,7 +423,7 @@ class Resolver:
             yield ("press", d, "open_task", card["task"])
 
     def _close_task(self, d):
-        yield ("press", d, "close_task")
+        yield self.close_press(d, "close_task")
 
     def _open_panel(self, d):
         yield ("press", d, "open_panel")
@@ -443,7 +443,16 @@ class Resolver:
             yield ("press", d, "open_note", card["task"], False)
 
     def _close_note(self, d):
-        yield ("press", d, "close_note")
+        yield self.close_press(d, "close_note")
+
+    def close_press(self, d, name):
+        """The close control of the task view or the note the screen
+        shows, which names its task (0.1); of none when none is shown."""
+        screen = self.screens[d]
+        if name == "close_task":
+            return ("press", d, name, screen["task"]["card"]["task"]
+                    if screen.get("task") else None)
+        return ("press", d, name, screen["note"]["task"] if screen.get("note") else None)
 
     # user actions
 
@@ -585,8 +594,12 @@ class Resolver:
         return ("press", d, "undo", task, field, stamp)
 
     def note_press(self, d, name):
-        """"Use N" or "Keep N'" of the note the screen shows, if any."""
+        """"Use N" or "Keep N'" of the note the screen shows, if any;
+        "Use N" names its N (0.1)."""
         note = self.screens[d].get("note")
+        if name == "use_usual":
+            return ("press", d, name) + ((note["task"], note["minutes"]) if note
+                                         else (None, None))
         return ("press", d, name, note["task"] if note else None)
 
     def _still(self, d):
@@ -1020,7 +1033,7 @@ class Resolver:
         if then == 1:
             yield ("field_enter", d, field)
         elif then == 2:
-            yield ("press", d, "close_task")
+            yield ("press", d, "close_task", task)
         elif then == 3:
             yield self.undo_press(d, task, "len")
 
@@ -1075,7 +1088,7 @@ class Resolver:
             field, echo = "place", None
         else:
             # Delete is a control of the task view (10.7).
-            yield ("press", d, "close_task")
+            yield self.close_press(d, "close_task")
             if action == 3 and len(cards) > 1:      # two deletes: the newer is `task`
                 other = pick([c for c in cards if c["task"] != task], n)["task"]
                 yield ("press", d, "open_task", other)
@@ -1112,7 +1125,7 @@ class Resolver:
         note = self.screens[d].get("note")
         if not note:
             return
-        task = note["task"]
+        task, usual = note["task"], note["minutes"]
         titles = [c["title"] for c in all_cards(self.screens[d]) if c["task"] == task]
         now = self.now(d)
         if change == 0 and titles:      # one more sample of the key, the newest
@@ -1133,9 +1146,11 @@ class Resolver:
         if writes:
             yield ("append", d, REMOTE_LOG, self._line(d, writes))
             yield ("read_pass", d)
-        taps = (None, ("open_note", task, False), ("use_usual", task), ("keep_length", task),
-                ("show_next_day",), ("show_view", "todo"), ("close_note",), ("close_task",),
-                ("open_note", task, True), ("open_panel",), ("use_usual", task))[tap]
+        view = self.screens[d].get("task")
+        taps = (None, ("open_note", task, False), ("use_usual", task, usual),
+                ("keep_length", task), ("show_next_day",), ("show_view", "todo"),
+                ("close_note", task), ("close_task", view["card"]["task"] if view else None),
+                ("open_note", task, True), ("open_panel",), ("use_usual", task, usual))[tap]
         if tap == 10 and self.screens[d].get("task"):
             # The commit of this length closes the note: "Use" is not
             # carried out (0.7, "the control is still shown").
@@ -1181,7 +1196,7 @@ class Resolver:
             yield from self._behind(d, 0)
         elif fault == 3:
             yield from self._limit(d)
-        yield ("press", d) + (("tick", task), ("delete_task", task), ("close_task",),
+        yield ("press", d) + (("tick", task), ("delete_task", task), ("close_task", task),
                               ("show_view", "todo"), ("set_priority", task, 3))[action]
 
     def _asked(self, d, n, how, number):
@@ -1462,6 +1477,11 @@ class Resolver:
         if between == 0 and writes:
             yield ("append", d, REMOTE_LOG, self._line(d, writes))
             yield ("read_pass", d)
+            if op[2] == "use_usual" and op[3] is not None:
+                # The note is opened again, with the N of now (8.5); the
+                # "Use N" that waited names the N of before (0.1).
+                yield ("press", d, "close_note", op[3])
+                yield ("press", d, "open_note", op[3], False)
         elif between == 1:
             yield ("read_pass", d)
         elif between == 2:
@@ -1480,7 +1500,7 @@ class Resolver:
             card = next((c for c in others if c["timer"] == "start"), None)
             if card is not None:
                 return ("press", d, "start_timer", card["task"])
-        if op[2] in ("use_usual", "keep_length"):
+        if op[2] in ("use_usual", "keep_length", "close_note"):
             card = next((c for c in others if any(t["tappable"] for t in c["texts"])), None)
             if card is not None:
                 return ("press", d, "open_note", card["task"], False)
@@ -1556,9 +1576,13 @@ class Resolver:
                 yield from self._usually_25(d)
                 yield from self._a_note(d)
             op = self.note_press(d, ("use_usual", "keep_length")[n % 2])
-            if op[-1] is None:
+            if op[3] is None:
                 return None
-            return op, [(op[-1], "len", LENGTHS[n])]
+            titles = [c["title"] for c in all_cards(self.screens[d]) if c["task"] == op[3]]
+            if n % 4 == 0 and titles:
+                # three newer samples of the task's key: another U (8.2)
+                return op, self._samples(titles[0], (95, 100, 97))
+            return op, [(op[3], "len", LENGTHS[n])]
         if what in (6, 7):              # input in the title or the length
             task = yield from self._open(d, n)
             view = self.screens[d].get("task")
@@ -1575,11 +1599,43 @@ class Resolver:
                 if what == 6 else LENGTHS[n]
             return ("field_changed", d, (kind, task), content, before), \
                 [(task, ("title", "len")[what - 6], value)]
+        if what == 10:                  # close the task view
+            task = yield from self._open(d, n)
+            if task is None:
+                return None
+            return ("press", d, "close_task", task), \
+                [[(task, "title", text or "x")], [(task, "deleted", True)]][n % 2]
+        if what == 11:                  # close the note
+            noted = [c for c in view_cards(self.screens[d])
+                     if any(t["tappable"] for t in c["texts"])]
+            for _ in range(2 - len(noted) if n % 2 == 0 else 0):
+                yield from self._usually_25(d)      # another note to open meanwhile
+            yield from self._a_note(d)
+            if not self.screens[d].get("note"):
+                yield from self._usually_25(d)
+                yield from self._a_note(d)
+            op = self.close_press(d, "close_note")
+            if op[3] is None:
+                return None
+            return op, [(op[3], "len", LENGTHS[n])]
         # what == 9: a control of the task view
         task = yield from self._open(d, n)
         if task is None:
             return None
         return ("press", d, "set_priority", task, 1 + n % 3), [(task, "deleted", True)]
+
+    def _samples(self, title, minutes):
+        """Writes of done tasks with this title, measured these minutes,
+        newer than any sample before (8.2)."""
+        now = max(len(minutes), self.now(0), self.now(1))
+        writes = []
+        for k, m in enumerate(minutes):
+            done = self._id("t")
+            end = now - k
+            writes += [(done, "created", end), (done, "title", title), (done, "done", end),
+                       (self._id("g"), "seg", {"task": done, "by": REMOTE, "end": end,
+                                               "start": max(0, end - m * MINUTE)})]
+        return writes
 
     # stopped edits and other faults
 

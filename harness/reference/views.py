@@ -15,9 +15,9 @@ named after the draft core API (`wp_tick` is "tick"):
 
     show_view(view)                 "day", "todo" or "settings" (10.2)
     show_previous_day()  show_next_day()  show_today()
-    open_task(task)   close_task()                              (10.7)
+    open_task(task)   close_task(task)                          (10.7)
     open_panel()      close_panel()                             (5.3)
-    open_note(task, in_task_view=False)   close_note()          (8.5)
+    open_note(task, in_task_view=False)   close_note(task)      (8.5)
     set_icon(task, icon)   set_priority(task, prio)             (3.3)
     tick(task)   untick(task)   delete_task(task)               (3.4, 3.5)
     put_on_todo(task)   put_on_day(task, day, part)             (3.6)
@@ -30,7 +30,8 @@ named after the draft core API (`wp_tick` is "tick"):
     start_timer(task)   stop_timer(task)                        (6.1, 6.2)
     still_working()   stop_now()   save_minutes_spent()         (6.5)
     undo(task, field, stamp)        "place", "len" or "deleted" (7.3)
-    use_usual(task)   keep_length(task)   of the note of `task` (8.5)
+    use_usual(task, n)   keep_length(task)   of the note of `task`,
+                                    "Use N" with its N           (8.5)
 
 An action can have had to wait for a read pass or another action (0.1):
 the press then names a control of an earlier screen.  It is carried out
@@ -38,13 +39,15 @@ only if, when its turn comes, a control that stands for the same action
 on the same item is shown and enabled: a tick control and not an un-tick
 control, the Stop control of that task's card, the "Undo" of the slot
 with that stamp, a step and the step it was dropped before that are both
-steps of the open task view.  The commit of 0.7 is made first, also
+steps of the open task view, "Use N" of that task's note with the same
+N, the close control of that task's view or note.  The commit of 0.7 is made first, also
 before a press that is then not carried out, and the test is made once,
 after it.
 
-`stop_timer()`, `undo(task, field)`, `use_usual()` and `keep_length()`,
-without their last argument, are the control as the screen shows it at
-that moment: the press of a user who did not have to wait.
+`stop_timer()`, `undo(task, field)`, `use_usual()`, `use_usual(task)`,
+`keep_length()`, `close_task()` and `close_note()`, without their last
+arguments, are the control as the screen shows it at that moment: the
+press of a user who did not have to wait.
 `chosen(control, ...)` gives the complete press for the screen as it is,
 to be made later: `press(*chosen)`.
 
@@ -254,16 +257,16 @@ class Views:
             # does not" stand for the same action.
             return self.card_shown(task) \
                 and (self.value(task, "done") is None) == (name == "tick")
-        # SPEC? 0.1 "the same action on the same item": the controls that
-        # close the task view, the panel or a note, the day total and the
-        # three controls of the question of 6.5 name no item of section 2.
-        # Reading 1 (taken): such a control is the same control whenever
-        # one of its kind is shown, so a "close" that waited closes the
-        # task view that is open then, whatever task it is of.  Reading 2:
-        # the task view, the note or the timer it belonged to is its item.
-        if name in ("close_task", "close_panel", "close_note"):
-            return {"close_task": ui.task is not None, "close_panel": ui.panel,
-                    "close_note": ui.note is not None}[name]
+        # 0.1: "a control that closes a task view or a note only if it
+        # would close the same task's view or note".  The panel, the day
+        # total and the three controls of the question of 6.5 name no
+        # item: one of its kind that is shown is the same control.
+        if name == "close_task":
+            return ui.task is not None and ui.task == task
+        if name == "close_note":
+            return ui.note is not None and ui.note[0] == task
+        if name == "close_panel":
+            return ui.panel
         if name == "open_panel":
             return bool(self.panel_offers())
         if name == "open_note":
@@ -303,11 +306,15 @@ class Views:
             # 0.1: "an 'Undo' control only with the same slot stamp".
             stamp = self._undo_control(task, args[1])
             return stamp is not None and stamp == args[2]
-        if name in ("use_usual", "keep_length"):
-            # SPEC? 0.1 does not say whether "Use N" of a note that was
-            # closed and opened again with another N (8.5) is the same
-            # control.  Reading 1 (taken): it is, the item is the task.
-            # Reading 2: only with the same N.
+        if name == "use_usual":
+            # 0.1: "a 'Use N' control (8.5) only with the same N".
+            return ui.note is not None and ui.note == (task, args[1])
+        if name == "keep_length":
+            # SPEC? 8.5: "Keep" writes `kept = N`, the N of the note, and
+            # 0.1 asks the same N only of "Use N", whose text shows it.
+            # Reading taken: as written, "Keep N'" of the task's note
+            # whatever its N; a Keep that waited while the note was
+            # opened again with another N writes the new N.
             return ui.note is not None and ui.note[0] == task
         raise ValueError("no such control: %r" % (name,))
 
@@ -325,21 +332,28 @@ class Views:
 
     # The controls whose last argument can be left out of a press: the
     # control is then the one the screen shows at that moment.
-    SHORT = {"stop_timer": 0, "undo": 2, "use_usual": 0, "keep_length": 0}
+    SHORT = {"stop_timer": (0,), "undo": (2,), "use_usual": (0, 1), "keep_length": (0,),
+             "close_task": (0,), "close_note": (0,)}
 
     def _complete(self, name, args):
         """The arguments of a press, completed from the screen as it is
         (STACK.md: a shell reports what was used as the core last
         described it)."""
-        if name not in self.SHORT or len(args) != self.SHORT[name]:
+        if len(args) not in self.SHORT.get(name, ()):
             if name == "undo" and args[2] is not None:
                 args = args[:2] + (tuple(args[2]),)
             return args
+        ui = self.ui
         if name == "stop_timer":
             return (self.running_card(),)
         if name == "undo":
             return args + (self._undo_control(*args),)
-        return (self.ui.note[0] if self.ui.note is not None else None,)
+        if name == "close_task":
+            return (ui.task,)
+        task = args[0] if args else ui.note[0] if ui.note is not None else None
+        if name == "use_usual":
+            return (task, ui.note[1] if ui.note is not None and ui.note[0] == task else None)
+        return (task,)
 
     def chosen(self, name, *args):
         """The user chooses a control from the screen as it is: the press
@@ -358,10 +372,11 @@ class Views:
                   "clear_start": 1, "tick_step": 1, "untick_step": 1,
                   "delete_step": 1, "move_step": 2, "change_folder": 1,
                   "move_to_next_day": 1, "start_timer": 1, "stop_timer": 1,
-                  "undo": 3, "use_usual": 1, "keep_length": 1}
+                  "undo": 3, "use_usual": 2, "keep_length": 1, "close_task": 1,
+                  "close_note": 1}
         if name == "open_note" and len(args) == 1:
             args = args + (False,)
-        if len(args) != counts.get(name, 0) and len(args) != Views.SHORT.get(name):
+        if len(args) != counts.get(name, 0) and len(args) not in Views.SHORT.get(name, ()):
             raise ValueError("wrong arguments for %r: %r" % (name, args))
         bad = (name == "show_view" and args[0] not in VIEWS
                or name == "undo" and args[1] not in UNDO_FIELDS

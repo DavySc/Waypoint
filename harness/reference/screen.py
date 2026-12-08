@@ -41,7 +41,8 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
         [{"task": id, "title": str, "length": str,
           "lines": [text, ...], "primary": bool}, ...],
      "note": None, or the opened note                               8.5
-        {"task": id, "use": "Use 45 min", "keep": "Keep 1 h"},
+        {"task": id, "use": "Use 45 min", "keep": "Keep 1 h",
+         "minutes": 45},     the N of "Use N", which its press names (0.1)
      "question": None, or                                           6.5
         {"text": "Did you forget this timer?", "minutes_spent": field}}
 
@@ -203,7 +204,8 @@ class Screen:
         task, n = self.ui.note
         return {"task": task,
                 "use": "Use " + items.minutes_text(n),
-                "keep": "Keep " + items.minutes_text(self.value(task, "len"))}
+                "keep": "Keep " + items.minutes_text(self.value(task, "len")),
+                "minutes": n}
 
     # An install without a folder has none of the lines of section 1.
 

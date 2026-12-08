@@ -78,8 +78,8 @@ SAMPLE_ARGS = {
     "clear_start": (TASK,), "tick_step": (STEP,), "untick_step": (STEP,),
     "delete_step": (STEP,), "move_step": (STEP, None), "change_folder": ("/shared/a",),
     "move_to_next_day": (TASK,), "start_timer": (TASK,), "stop_timer": (TASK,),
-    "undo": (TASK, "len", [5, 0, "0123456789abcdef"]), "use_usual": (TASK,),
-    "keep_length": (TASK,)}
+    "undo": (TASK, "len", [5, 0, "0123456789abcdef"]), "use_usual": (TASK, 30),
+    "keep_length": (TASK,), "close_task": (TASK,), "close_note": (TASK,)}
 
 
 def test_every_event_has_a_function_in_the_header():
@@ -146,7 +146,7 @@ def test_a_screen_the_header_cannot_hold_is_noticed():
     # And a note without its task comes back different.
     screen = record([("create", 0, 0, "x")])[-1][2][0][0]
     c, keep = ca.screen_to_c(dict(screen, note={"task": "t" + "1" * 16, "use": "Use 5 min",
-                                                "keep": "Keep 1 h"}))
+                                                "keep": "Keep 1 h", "minutes": 5}))
     c.note_task = ca.WpId()
     assert ca.screen_from_c(c)["note"]["task"] == ""
 
