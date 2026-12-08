@@ -1001,6 +1001,12 @@ KNOWN_MISSES = {
     "test_storage_unavailable.EditsInTheMode":
         "edits in the mode of 1.10 only when an edit is attempted there; controls "
         "are disabled and dirty fields dropped, so no event attempts one",
+    "test_views.TimePassedDoesNothing":
+        "the reference's screen() applies what time_passed applies (refresh), and "
+        "the shell of the comparison, like a real one, asks for the screen after "
+        "every time_passed and every operation, so no date change goes unseen "
+        "between two screens; test_views.test_midnight_that_no_event_saw, which "
+        "moves the clock back with no screen asked for, finds this plant",
     "test_storage_unavailable.CatchesUpInsideTheLastStep":
         "needs an edit in the last step of a read pass that stops at step 2 of "
         "1.12: the own log would have to change between the pass's read and its "

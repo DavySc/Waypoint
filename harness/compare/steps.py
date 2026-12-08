@@ -196,6 +196,12 @@ VOCABULARY = {
     # the power goes off
     # covers: 1.8, 1.12
     "power": (2, ("d", 3)),
+    # input whose characters are all dropped; samples done at one time; a
+    # step with no title between two others
+    # covers: 0.7, 2.6, 3.8, 8.2, 8.3
+    "dropped": (1, ("d", 8, "t")),
+    "tie": (1, ("d", len(KEYS))),
+    "untitled": (1, ("d", 8, 4)),
 }
 
 
@@ -782,6 +788,62 @@ class Resolver:
             yield ("fault", d, "fail_flush", 1)
         yield from self._create(d, 0, "Before the power went")
         yield ("power", d)
+
+    def _dropped(self, d, n, text):
+        """0.7: "in a number field input whose characters are all dropped
+        is input".  The title is left dirty, then letters are typed after
+        the length shown: the length keeps its content, and the title is
+        committed first."""
+        task = yield from self._open(d, n)
+        if task is None or not self.screens[d].get("task"):
+            return
+        yield ("field_changed", d, ("title", None), text)
+        if self.screens[d].get("task"):
+            shown = self.screens[d]["task"]["length"]["content"]
+            yield ("field_changed", d, ("length", None), shown + " min")
+
+    def _tie(self, d, key):
+        """8.2: samples are ordered by `done`, then id.  Four tasks of one
+        key: two done now (10 and 50 minutes), two done 100 minutes ago
+        (20 and 40 minutes); the third sample is the one of the smaller
+        id, so a fifth task of 90 minutes usually takes 20 (8.3, 8.4)."""
+        now = self.now(d)
+        writes = []
+        for k, (back, minutes) in enumerate(((0, 10), (0, 50), (100, 20), (100, 40))):
+            done = self._id("t")
+            end = max(1, now - back * MINUTE)
+            writes += [(done, "created", now), (done, "title", KEYS[key][0]),
+                       (done, "done", end),
+                       (self._id("g"), "seg", {"task": done, "by": REMOTE, "end": end,
+                                               "start": max(0, end - minutes * MINUTE)})]
+        new = self._id("t")
+        writes += [(new, "created", now), (new, "title", KEYS[key][0]), (new, "len", 90),
+                   (new, "place", {"day": self.day(d, 0), "part": 0, "start": None,
+                                   "at": now})]
+        yield ("append", d, REMOTE_LOG, self._line(d, writes))
+        yield ("read_pass", d)
+
+    def _untitled(self, d, n, place):
+        """3.8: a move writes `pos` to the task's visible steps only.
+        Another install adds three steps to the task of the open task
+        view; the middle one has no title (2.6: not shown).  Then a step
+        is moved."""
+        task = yield from self._open(d, n)
+        if task is None:
+            return
+        writes = []
+        for k, title in enumerate(("Above", None, "Below")):
+            step = self._id("s")
+            writes += [(step, "task", task), (step, "pos", k + 1)]
+            if title is not None:
+                writes.append((step, "title", title))
+        yield ("append", d, REMOTE_LOG, self._line(d, writes))
+        yield ("read_pass", d)
+        if self.screens[d].get("task"):
+            steps = self.screens[d]["task"]["steps"]
+            step = pick(steps, n)
+            if step is not None:
+                yield ("press", d, "move_step", step["step"], self._before(steps, place))
 
     def _golden(self, d, which, n):
         """A line of another writer that is just inside or just outside one
@@ -1547,9 +1609,12 @@ class Resolver:
         name = REMOTE_LOG if REMOTE_LOG in names else own
         other = self._line(d, [(self._id("t"), "title", "Was there")])
         if how == 0:
-            # its damaged lines were counted (1.9)
+            # its damaged lines were counted (1.9: only a read pass that
+            # starts from an empty cache counts them, so the cache is
+            # rebuilt first); the new folder's pass counts anew
             yield ("append", d, name, b"junk\njunk\n")
-            yield ("read_pass", d)
+            yield ("fault", d, "delete_cache")
+            yield ("restart", d)
             yield ("unreadable", d, None, name, 0)
         elif how == 1 and n % 2 == 0 and name == REMOTE_LOG:
             # 1.7: "A log's bytes from `pos` to its end are read before any
@@ -1588,6 +1653,8 @@ class Resolver:
             yield ("unreadable", d, None, name, None)
         elif how == 5:
             yield ("unreadable", d, path, name, None)
+        if how == 0:
+            yield from self._to_view(d, "settings")
 
     # actions that had to wait (0.1)
 
