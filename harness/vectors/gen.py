@@ -721,6 +721,24 @@ def gen_key(rows):
         rows.append(("key", hx(t.encode("utf-8")), hx(k.encode("utf-8"))))
 
 
+# ---- line_build (WO-1.10): 1.3, 1.12 step 4 ----------------------------------------
+
+@generator("line_build")
+def gen_line_build(rows):
+    rng = random.Random(110)
+    texts = [ref_parse(t) for t in json_samples(1101, 300)]
+    names = ["t0123456789abcdef", "settings", "", "é", "a\"b", "\x01", "😀", "title", "place", "x" * 40]
+    for k in range(5000):
+        writes = [(rng.choice(names), rng.choice(names), rng.choice(texts))
+                  for _ in range(rng.randrange(1, 5))]
+        l = rng.choice([0, 1, 1765000000000, 2 ** 53 - 1])
+        c = rng.choice([0, 7, 2 ** 53 - 1])
+        d = "".join(rng.choice("0123456789abcdef") for _ in range(16))
+        w = ";".join("%s:%s:%s" % (i.encode().hex(), f.encode().hex(),
+                                   ref_line.value_text(v).encode().hex()) for i, f, v in writes)
+        rows.append(("build", str(l), str(c), d, w, hx(ref_line.write_line(l, c, d, writes))))
+
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)
