@@ -15,7 +15,9 @@ A day planner for Windows and Android that works without a server.
 
 ## Harness
 
-Needs Python 3.12 or later with `pytest` and `hypothesis`; the model export
+Needs Python 3.13 or later (its Unicode 15.1, see
+`harness/reference/usually.py`) with `pytest` and `hypothesis` (the
+versions CI pins are in `.github/workflows/harness.yml`); the model export
 also needs Java and `tla2tools.jar`.
 
 ```bash
@@ -31,8 +33,10 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
 ```
 
 - `harness/coverage/` lists every rule and guarantee of `spec/SPEC.md` that
-  no check names. A check names its rules in a comment line:
-  `# covers: 1.3, S1`.
+  no check run against an implementation names (layers 2-4 and the golden
+  lines; tests of the reference alone do not count). A check names its
+  rules in a comment line: `# covers: 1.3, S1`. With `--strict`, as in CI,
+  a gap fails.
 - `harness/tlc/` runs the model checker on one model and writes every state
   and step it found as JSON, for replay against the core.
 - `harness/fakes/` holds fake versions of the clock, folder, random source

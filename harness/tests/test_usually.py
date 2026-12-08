@@ -84,6 +84,18 @@ def test_title_key(new=Install):
     assert count(a) == 0
 
 
+def test_the_reference_runs_on_unicode_15_1(version=None):
+    # covers: 8.1
+    # The case mapping and normalisation of 8.1 come from Python's
+    # unicodedata; the reference is written for Unicode 15.1 (Python 3.13).
+    assert (version or unicodedata.unidata_version) == UNICODE_VERSION == "15.1.0"
+
+
+def test_another_unicode_version_is_noticed():
+    with pytest.raises(AssertionError):
+        test_the_reference_runs_on_unicode_15_1("15.0.0")
+
+
 def test_title_key_function():
     # covers: 8.1, 0.5
     for one, two in SAME_KEY:
@@ -93,7 +105,7 @@ def test_title_key_function():
     assert title_key("") == ""
     # Every code point of the White_Space property, and no other, is
     # white space (0.5); the list is that of Unicode 15.1.
-    assert UNICODE_VERSION == unicodedata.unidata_version
+    test_the_reference_runs_on_unicode_15_1()
     white = [cp for cp in range(0x110000) if not 0xD800 <= cp <= 0xDFFF
              and title_key("a%sb" % chr(cp)) == "a b"]
     assert white == sorted(items.WHITE_SPACE) and len(white) == 25
