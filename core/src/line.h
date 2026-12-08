@@ -7,11 +7,7 @@
 
 #include "buf.h"
 #include "json.h"
-
-typedef struct wp_stamp {
-    int64_t l, c;
-    char d[17];
-} wp_stamp; /* d: 16 hex + NUL */
+#include "stamp.h"
 
 typedef struct wp_write {
     size_t item, field, value; /* nodes of edit->doc: item and field are STRING nodes */

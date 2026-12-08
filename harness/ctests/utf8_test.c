@@ -22,10 +22,10 @@ int main(int argc, char **argv)
             size_t wwant = (size_t)vec_int(&v, 4);
             uint32_t wwant_cp = (uint32_t)vec_int(&v, 5);
             cp = 0xFFFFFFFFu;
-            n = wp_wtf8_decode(b, len, &cp);
+            n = wp_utf8_decode_wtf8(b, len, &cp);
             vec_check(n == wwant && (n == 0 || cp == wwant_cp), &v, "0.3",
-                      "wp_wtf8_decode gave %zu U+%04lX, want %zu U+%04lX", n, (unsigned long)cp,
-                      wwant, (unsigned long)wwant_cp);
+                      "wp_utf8_decode_wtf8 gave %zu U+%04lX, want %zu U+%04lX", n,
+                      (unsigned long)cp, wwant, (unsigned long)wwant_cp);
             if (want > 0) {
                 uint8_t out[4];
                 size_t m = wp_utf8_encode(want_cp, out);

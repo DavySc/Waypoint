@@ -16,7 +16,7 @@ int main(int argc, char **argv)
         uint8_t *in = vec_bytes(&v, 1, &len);
         uint8_t *want = vec_bytes(&v, 2, &want_len);
         wp_buf_clear(&b);
-        if (wp_buf_append_str(&b, ">") != WP_ERR_OK || wp_key(in, len, &b) != WP_ERR_OK)
+        if (wp_buf_append_str(&b, ">") != WP_ERR_OK || wp_key(&b, in, len) != WP_ERR_OK)
             vec_die("out of memory");
         vec_check(b.len == want_len + 1 && b.data[0] == '>' &&
                       (want_len == 0 || memcmp(b.data + 1, want, want_len) == 0),

@@ -34,8 +34,9 @@ int main(int argc, char **argv)
         int want = (int)vec_int(&v, 9), want_stamp = (int)vec_int(&v, 10);
         vec_check(sign(wp_stamp_cmp(&a, &b)) == want_stamp, &v, "1.5", "stamp order");
         vec_check(sign(wp_stamp_cmp(&b, &a)) == -want_stamp, &v, "1.5", "stamp order reversed");
-        vec_check(sign(wp_entry_cmp(&a, va, la, &b, vb, lb)) == want, &v, "0.5", "entry order");
-        vec_check(sign(wp_entry_cmp(&b, vb, lb, &a, va, la)) == -want, &v, "0.5",
+        vec_check(sign(wp_stamp_entry_cmp(&a, va, la, &b, vb, lb)) == want, &v, "0.5",
+                  "entry order");
+        vec_check(sign(wp_stamp_entry_cmp(&b, vb, lb, &a, va, la)) == -want, &v, "0.5",
                   "entry order reversed");
         free(va);
         free(vb);

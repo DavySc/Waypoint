@@ -4,10 +4,10 @@
 
 #include "day.h"
 #include "id.h"
+#include "stamp.h"
 #include "unicode.h"
 #include "utf8.h"
 
-#define WP_TIME_LIMIT UINT64_C(9007199254740992) /* 2^53 */
 #define WP_TITLE_MAX 200
 #define WP_MINUTES_MAX 1440
 #define WP_BUDGET_DAYS 7
@@ -99,7 +99,7 @@ static const field_spec *find_field(wp_kind kind, const uint8_t *field, size_t f
     return NULL;
 }
 
-int wp_part_of(int start)
+int wp_values_part_of(int start)
 {
     if (start < 720)
         return 1;
@@ -108,7 +108,7 @@ int wp_part_of(int start)
     return 3;
 }
 
-const char *wp_value_default(wp_kind kind, const uint8_t *field, size_t field_len)
+const char *wp_values_default(wp_kind kind, const uint8_t *field, size_t field_len)
 {
     const field_spec *f = find_field(kind, field, field_len);
     return f == NULL ? NULL : f->default_text;
@@ -150,7 +150,7 @@ static bool title_allowed(const uint8_t *s, size_t len)
     uint32_t first = 0, last = 0;
     while (pos < len) {
         uint32_t cp;
-        size_t n = wp_wtf8_decode(s + pos, len - pos, &cp);
+        size_t n = wp_utf8_decode_wtf8(s + pos, len - pos, &cp);
         if (n == 0)
             return false;
         if (chars == 0)
@@ -218,7 +218,7 @@ static bool place_ok(const wp_json_doc *doc, size_t node)
     if (doc->nodes[v[2]].kind == WP_JSON_NULL)
         return true;
     return number_value(doc, v[2], WP_MINUTES_MAX, &start) &&
-           (uint64_t)wp_part_of((int)start) == part;
+           (uint64_t)wp_values_part_of((int)start) == part;
 }
 
 static bool seg_ok(const wp_json_doc *doc, size_t node)
@@ -227,8 +227,8 @@ static bool seg_ok(const wp_json_doc *doc, size_t node)
     if (!object_ok(seg_members, 4, doc, node, v))
         return false;
     uint64_t start, end;
-    return number_value(doc, v[2], WP_TIME_LIMIT, &start) &&
-           number_value(doc, v[3], WP_TIME_LIMIT, &end) && end > start;
+    return number_value(doc, v[2], (uint64_t)WP_INT_LIMIT, &start) &&
+           number_value(doc, v[3], (uint64_t)WP_INT_LIMIT, &end) && end > start;
 }
 
 static bool budget_ok(const wp_json_doc *doc, size_t node)
@@ -271,11 +271,11 @@ static bool value_ok(value_type type, const wp_json_doc *doc, size_t node)
         }
     case VT_HEX16:
         s = string_bytes(doc, node, &len);
-        return s != NULL && wp_is_hex16(s, len);
+        return s != NULL && wp_id_is_hex16(s, len);
     case VT_TIME:
-        return number_value(doc, node, WP_TIME_LIMIT, &v);
+        return number_value(doc, node, (uint64_t)WP_INT_LIMIT, &v);
     case VT_TIME_OR_NULL:
-        return n->kind == WP_JSON_NULL || number_value(doc, node, WP_TIME_LIMIT, &v);
+        return n->kind == WP_JSON_NULL || number_value(doc, node, (uint64_t)WP_INT_LIMIT, &v);
     case VT_MINUTES:
         return number_value(doc, node, WP_MINUTES_MAX + 1, &v);
     case VT_TIME_OF_DAY:
@@ -301,8 +301,8 @@ static bool value_ok(value_type type, const wp_json_doc *doc, size_t node)
     return false;
 }
 
-bool wp_value_allowed(wp_kind kind, const uint8_t *field, size_t field_len, const wp_json_doc *doc,
-                      size_t node)
+bool wp_values_allowed(wp_kind kind, const uint8_t *field, size_t field_len, const wp_json_doc *doc,
+                       size_t node)
 {
     const field_spec *f = find_field(kind, field, field_len);
     return f != NULL && value_ok(f->type, doc, node);

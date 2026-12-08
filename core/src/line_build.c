@@ -9,9 +9,6 @@
 /* Length of the "CRC space" prefix of a line: 8 hex digits and a space. */
 #define LINE_BUILD_PREFIX 9
 
-/* 2^53: the bound of `l` and `c` (SPEC 1.3 (e)). */
-#define LINE_BUILD_LIMIT ((int64_t)1 << 53)
-
 /* True when d is 16 lowercase hex digits (SPEC 1.3 (f)). */
 static bool line_build_is_hex16(const char *d)
 {
@@ -71,8 +68,8 @@ static wp_err line_build_json(wp_buf *out, const wp_stamp *stamp, const wp_out_w
 wp_err wp_line_build(wp_buf *out, const wp_stamp *stamp, const wp_out_write *writes, size_t count)
 {
     WP_ASSERT(count >= 1);
-    WP_ASSERT(stamp->l >= 0 && stamp->l < LINE_BUILD_LIMIT);
-    WP_ASSERT(stamp->c >= 0 && stamp->c < LINE_BUILD_LIMIT);
+    WP_ASSERT(stamp->l >= 0 && stamp->l < WP_INT_LIMIT);
+    WP_ASSERT(stamp->c >= 0 && stamp->c < WP_INT_LIMIT);
     WP_ASSERT(line_build_is_hex16(stamp->d));
 
     static const char hex[] = "0123456789abcdef";
