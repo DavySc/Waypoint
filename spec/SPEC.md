@@ -17,7 +17,12 @@ start of the user action or read pass; every "now" inside that action is
 that same reading. Where a rule about what is shown uses "now", it is the
 clock at the moment the display is refreshed. A clock reading below 0 or not below 2^53 is replaced
 by 0. User actions and read passes run one at a time, each to completion;
-none starts while another is in progress. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
+none starts while another is in progress. A user action that had to wait
+for a read pass or another action is carried out only if the control it
+used is still shown and enabled when its turn comes and still stands for
+the same action on the same item (a tick control that has become an
+un-tick control does not; an "Undo" control only with the same slot
+`stamp`, 7.1); otherwise it is not carried out at all. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
 device's current local date, or 1970-01-01 or 9999-12-31 when the
 device's date is before or after that range. Weekday and "next day" are plain calendar
 arithmetic on the date. Tasks stay on the day they were put on; nothing rolls
@@ -63,7 +68,7 @@ ordinary text field would then have, with every character that is not a
 digit removed, cut to its first four characters. Its value is that decimal number; an empty
 field has no value, and an action that needs the value then does nothing.
 A field that edits an existing number of minutes (a length, a budget)
-shows it in plain decimal digits ("480"). Lengths (3.3), budgets (3.9) and the `m` of 6.5 are
+shows it in plain decimal digits ("480"; a length of 0 shows "0"). Lengths (3.3), budgets (3.9) and the `m` of 6.5 are
 entered in number fields. Titles (3.2, 3.3, 3.8) are entered in text
 fields.
 
@@ -77,7 +82,7 @@ a task or a step and the field of 6.5 are empty whenever they are not
 dirty. A dirty field keeps its content, whatever a read pass brings.
 
 A field is **committed** when the user presses Enter in it; the field of
-6.5 instead by its "Save" control. In addition, a dirty field that edits
+6.5 instead by its "Save" control (Enter in it does nothing). In addition, a dirty field that edits
 an existing value is committed immediately before any other user action:
 using any other control, changing the content of another field, going to
 another view or day, closing the task view, the panel or a note. That
@@ -542,7 +547,8 @@ Steps have no Undo.
    (1.9) and the app restarts all the same; the read pass of the start
    is then the rebuild.
 
-The old folder is left as it is. Because the cache is kept and every
+"Cannot use this folder" is shown in Settings until the user's next
+action. The old folder is left as it is. Because the cache is kept and every
 readable log is carried over, nothing shown disappears from this install.
 Lines that were in a log left out and had been applied are still in this
 install's cache, and reach other installs only if that log gets into `F`
@@ -766,8 +772,7 @@ gone when the app closes, and all are emptied when the local date changes.
 the task's card, "Changed from N · Undo" (N = `before` as text, 0.4; when
 `before` is 0, "Changed from no length · Undo"). `place`, only while the
 task is visible: a line at the top of the day (or To-do list) the task
-left, "Moved <title> to <weekday of the new day, or 'To-do'> · Undo"; if
-several are on offer for that day, only the one with the greatest slot
+left, "Moved <title> to <weekday of the new day, or 'To-do'> · Undo"; if several are on offer for that day (or for the To-do list), only the one with the greatest slot
 stamp. `deleted`, only when `before` is `false`: one line at the bottom of
 the screen, "Deleted <title> · Undo", for the delete on offer with the greatest
 slot stamp. This line is about a task that is not visible; it uses the
@@ -776,7 +781,7 @@ task's effective `title`.
 | | Guarantee | |
 |---|---|---|
 | U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write | checked, including another write with the same stamp |
-| U2 | Undo restores exactly the value before that change, touches no other field, and is then no longer on offer. An Undo whose control is shown (7.5) and enabled acts when the control is used, unless its edit stops at step 2 or 3 of 1.12 or fails in step 5 or 6 | checked, with every Undo on offer taken as shown (7.5 is not in the model), up to the model's write limit |
+| U2 | Undo restores exactly the value before that change, touches no other field, and is then no longer on offer | checked; the model also checks that every Undo on offer in it can be taken and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
 | U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit went through 1.12 without a failure in step 5 or 6, Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
 | U4 | After the app closes or the date changes, no Undo is on offer | checked |
 
@@ -814,7 +819,7 @@ becomes the running card.
 
 ## 9. Midnight
 
-When the local date changes while the app is open: "today" moves, undo
+9.1 When the local date changes while the app is open: "today" moves, undo
 slots are emptied (7.4), and everything shown is recomputed with the new
 "today" (so offers of 5.3 on a day now in the past go away). No edit is
 made and the view does not change day.
@@ -823,8 +828,8 @@ made and the view does not change day.
 
 Layout and styling are on the design canvas. These rules fix the content.
 
-10.1 **Start.** At first run the app generates the install id (1.2),
-stores the path of the default folder (1.1) in place of any stored path,
+10.1 **Start.** At first run the app, after taking the lock (1.13),
+generates the install id (1.2), stores the path of the default folder (1.1) in place of any stored path,
 and uses that folder; nothing is asked. A start that finds an
 install id and no folder path in app-private storage uses the default
 folder too and stores its path. A start that finds no install id is a
@@ -992,7 +997,10 @@ back and two tasks exist, which among the configs run before the change
 is `_jumpsS` alone; `_jumpsS` was run again, and `_jumpsD` was first run,
 on the changed model.
 
-Not in `WaypointUndo`: where an offer is shown (7.5), creating a task (7.1), `before` being the
+Not in `WaypointUndo`: where an offer is shown (7.5), fields (0.7), a
+field going back to an earlier entry (a cache rebuilt while a later line
+cannot be read, section 1 limits; a slot that 7.1 or 7.4 failed to empty
+could then be on offer again, which only HARNESS layer 4 can see), creating a task (7.1), `before` being the
 effective value (7.1), an Undo whose write is dropped (7.3), the field
 `deleted` (it follows the same rules as `len`), failed steps of 1.12, and
 a user write of the value the field already has (1.12 step 1 drops it and

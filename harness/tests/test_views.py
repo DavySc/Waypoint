@@ -2,8 +2,8 @@
 10.1, 10.2, section 9 with 7.4, the panel of 5.3, the task view of 10.7,
 and which control is on which screen (3.5-3.8, 10.3).
 
-Section 9 (midnight) has no rule number of its own; its tests name 7.4,
-5.3 and 10.2, the rules it points at.
+Midnight is rule 9.1; its tests also name 7.4, 5.3 and 10.2, the rules
+it points at.
 
 Every test takes the class of the reference, so that the planted bugs at
 the end can be run through the same tests (STYLE.md TEST-5).
@@ -639,7 +639,7 @@ def test_undo_controls(new=Install):
 # ---- section 9 ----------------------------------------------------------------
 
 def test_midnight(new=Install):
-    # covers: 7.4, 5.3, 10.2, U4
+    # covers: 9.1, 7.4, 5.3, 10.2, U4
     a, t1, t2, x = over(new)
     gone = task(a, 5, "Gone", MONDAY, 2)
     later(a, a.put_on_day, x, TUESDAY, 3)
@@ -686,7 +686,7 @@ def test_midnight(new=Install):
 
 
 def test_midnight_leaves_what_is_open(new=Install):
-    # covers: 0.7, 10.2
+    # covers: 9.1, 0.7, 10.2
     a, t1, t2, x = over(new)
     later(a, a.press, "open_task", x)
     later(a, a.press, "open_note", x, True)
