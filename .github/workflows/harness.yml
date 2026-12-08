@@ -2,10 +2,10 @@ name: harness
 
 # Where the time goes (docs/CI.md): the C core, its checks and both
 # Windows builds take minutes; the Python self-test of the harness takes
-# most of an hour.  That self-test never loads the C core, so it runs
-# only when something it reads changed (see `changes` below), and always
-# on main and every night.  Every check still runs before anything lands
-# on main.
+# hours of CPU.  That self-test never loads the C core, so it runs when
+# something it reads changed (see `changes` below), on a PR or on main,
+# and every night.  No change reaches main without the checks it can
+# affect.
 on:
   push:
     branches: [main]
@@ -35,9 +35,11 @@ jobs:
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          if [ "$EVENT" != "pull_request" ]; then
+          # Nightly, by hand, or no usable base (a new branch): run it.
+          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] ||
+             ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "selftest=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           changed=$(git diff --name-only "$BASE"...HEAD)
@@ -84,7 +86,7 @@ jobs:
 
   selftest:
     # The harness's own tests, with the model replays.  The fast tests on
-    # one runner; the slow ones (marked `slow`) split over four runners
+    # one runner; the slow ones (marked `slow`) split over six runners
     # by WAYPOINT_SHARD; pytest-xdist uses every core of each.
     needs: changes
     if: needs.changes.outputs.selftest == 'true'
@@ -92,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [fast, slow-0/4, slow-1/4, slow-2/4, slow-3/4]
+        part: [fast, slow-0/6, slow-1/6, slow-2/6, slow-3/6, slow-4/6, slow-5/6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

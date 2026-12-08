@@ -15,13 +15,13 @@ replays, the comparison).  It does not load the C core: nothing sets
 |---|---|---|
 | `core` (gcc, clang) | every run | rule coverage, format, build with sanitizers, ctest, symbol check |
 | `windows-wine`, `windows-msvc` | every run | MinGW under Wine, MSVC natively |
-| `selftest` (fast, slow 0/4 to 3/4) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`), `spec/`, `core/include/` or the workflow; every push to main; every night | `pytest harness/tests`, split over five runners, each with pytest-xdist |
+| `selftest` (fast, slow 0/6 to 5/6) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`), `spec/`, `core/include/` or the workflow, and a push to main that does; every night | `pytest harness/tests`, split over seven runners, each with pytest-xdist |
 | `all-green` | always | fails unless every job passed or the self-test was skipped by that rule |
 
 Merge on `all-green`.
 
-Nothing is checked less than before: each test still runs before its
-inputs reach main, and the slow tests now take one test per plant
+Nothing is checked less than before: each test still runs before a
+change to its inputs reaches main, and every night, and the slow tests now take one test per plant
 (`test_compare.py`) so they spread over cores; what each asserts is the
 same.  `WAYPOINT_SHARD=i/n` (in `harness/tests/conftest.py`) picks every
 n-th test, so the shards together run each test once.
