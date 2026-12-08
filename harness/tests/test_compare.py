@@ -61,20 +61,21 @@ def test_every_planted_bug_is_found_within_the_budget():
     assert missed == []
 
 
+# The two larger runs take one test per plant, so that pytest-xdist can
+# spread them over every core (docs/CI.md); what is checked is unchanged.
+
 @pytest.mark.slow
-def test_the_known_misses_are_still_missed():
+@pytest.mark.parametrize("name", sorted(plants.KNOWN_MISSES))
+def test_the_known_misses_are_still_missed(name):
     # A plant on this list that the corpus now finds must come off it.
-    found = [name for name in plants.KNOWN_MISSES
-             if CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] is not None]
-    assert found == []
+    assert CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] is None, name
 
 
 @pytest.mark.slow
-def test_hints_are_the_first_sequence_that_finds():
+@pytest.mark.parametrize("name", [n for n, _ in EVERY if n not in plants.KNOWN_MISSES])
+def test_hints_are_the_first_sequence_that_finds(name):
     # The larger run: every plant against the corpus from its start.
-    for name, cls in EVERY:
-        if name not in plants.KNOWN_MISSES:
-            assert CORPUS.found_at(cls, measure.BUDGET)[0] == HINTS.get(name), name
+    assert CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] == HINTS.get(name), name
 
 
 def test_a_stale_hint_costs_only_time():

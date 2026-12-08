@@ -85,7 +85,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - ARCH-2: Smallest change that does the job; no branch that cannot happen.
 
 ## Checks
-vectors/crc32.jsonl: "123456789" -> cbf43926, the empty string -> 0, and 2,000 random byte strings from the reference (zlib.crc32); every split point of 50 of them. Covers 1.3, 1.7.
+harness/vectors crc32.tsv: "123456789" -> cbf43926, the empty string -> 0, and 2,000 random byte strings from the reference (zlib.crc32); every split point of 50 of them. Covers 1.3, 1.7.
 
 ## Traps
 The rule book's 'CRC-32 of no bytes is 0' is the normal zlib result; do not special-case it in a way that breaks wp_crc32_update(0, ...).

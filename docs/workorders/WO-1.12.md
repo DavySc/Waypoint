@@ -3,7 +3,7 @@ id: WO-1.12
 title: Days
 milestone: M1
 builder: haiku
-depends_on: [none]
+depends_on: [WO-1.02]
 files:
   - core/src/day.c
   - core/src/day.h
@@ -136,7 +136,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - PROOF-1: Prefer comparisons over bit tricks, indices over pointer trees.
 
 ## Checks
-Exhaustive: every day 1970-01-01..9999-12-31 (2.9 million) against Python datetime, for parse, format, weekday, next, prev and long text. vectors/day_parse.jsonl for invalid strings. Covers 0.1, 2.1, 10.2.
+Exhaustive: every day 1970-01-01..9999-12-31 (2.9 million) against Python datetime, for parse, format, weekday, next, prev and long text. harness/vectors day.tsv for invalid strings. Covers 0.1, 2.1, 10.2.
 
 ## Traps
 Do not use time_t, mktime or any C library date function: they depend on the platform and the time zone.

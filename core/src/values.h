@@ -1,0 +1,21 @@
+#ifndef WP_VALUES_H
+#define WP_VALUES_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "id.h"
+#include "json.h"
+
+/* True when the value `node` of `doc` is allowed for `field` of an item
+   of `kind` (section 2).  A field that section 2 does not list for that
+   kind is never allowed (its writes are kept and never used). */
+bool wp_value_allowed(wp_kind kind, const uint8_t *field, size_t field_len, const wp_json_doc *doc,
+                      size_t node);
+/* The default's canonical JSON text, or NULL for an unknown field. */
+const char *wp_value_default(wp_kind kind, const uint8_t *field, size_t field_len);
+/* partOf of 2.1: 1 for 0-719, 2 for 720-1079, 3 for 1080-1439. */
+int wp_part_of(int start);
+
+#endif /* WP_VALUES_H */

@@ -65,7 +65,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - MEM-3: Test the bound before you read the element.
 
 ## Checks
-vectors/title_clean.jsonl from the reference: lengths 199, 200, 201 with and without white space at the cut, every White_Space code point at each end, U+200B (not white space). Covers 0.5, 3.1.
+harness/vectors title.tsv from the reference: lengths 199, 200, 201 with and without white space at the cut, every White_Space code point at each end, U+200B (not white space). Covers 0.5, 3.1.
 
 ## Traps
 U+200B ZERO WIDTH SPACE and U+FEFF are not White_Space; U+0085, U+00A0, U+1680, U+3000 are.
