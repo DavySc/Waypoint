@@ -22,7 +22,9 @@ for a read pass or another action is carried out only if the control it
 used is still shown and enabled when its turn comes and still stands for
 the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
-`stamp`, 7.1); otherwise it is not carried out at all. The commit of 0.7
+`stamp`, 7.1; a step move only if the step and the step it was dropped
+before are still visible steps of the task); otherwise it is not carried
+out at all. The commit of 0.7
 before such an action is made first, when the action's turn comes, and
 the test is made after it. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
 device's current local date, or 1970-01-01 or 9999-12-31 when the
@@ -86,7 +88,8 @@ dirty. A dirty field keeps its content, whatever a read pass brings.
 A field is **committed** when the user presses Enter in it; the field of
 6.5 instead by its "Save" control (Enter in it does nothing). In addition, a dirty field that edits
 an existing value is committed immediately before any other user action:
-using any other control, changing the content of another field, going to
+using any other control, input in another field (also input that leaves
+that field's content as it was), going to
 another view or day, closing the task view, the panel or a note. That
 commit is a user action of its
 own (its own "now", its own edit). The other action is then carried out
@@ -94,7 +97,8 @@ only if the commit did not stop at step 2 or 3 of 1.12 and the control
 it used is still shown and enabled after the commit; otherwise it is not
 carried out at all (a task view the user wanted to close stays open). An
 "Undo" control (7.5) counts as still shown only if it offers the same
-change as before the commit (the same slot `stamp`). Wherever this
+change as before the commit (the same slot `stamp`). This is the test
+of 0.1, made once. Wherever this
 book says that a user action "does nothing" or "is not carried out",
 this commit before it is made all the same. So at
 most one field that edits an existing value is dirty at a time.
@@ -518,7 +522,8 @@ id and write `task`, `title`, and `pos` = 1 + the largest `pos` among the
 task's visible steps (at most 2^53 − 1), or 1 if there are none. Edit
 title (clean it; empty: do nothing). Tick / un-tick: `done = true /
 false`. Delete: `deleted = true`. **Move** a step to a new place in the
-list of 4.3: one edit that writes `pos` = 1, 2, 3, … to the task's visible
+list of 4.3, given as "before step s" (s another visible step of the
+task) or "at the end": one edit that writes `pos` = 1, 2, 3, … to the task's visible
 steps, in their new order from first to last (1.12 step 1 drops the
 unchanged ones). Moving a step to the place it already has does nothing.
 Steps have no Undo.
@@ -784,8 +789,8 @@ task's effective `title`.
 
 | | Guarantee | |
 |---|---|---|
-| U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write. Not after an edit to that field failed in step 6 of 1.12 and its line could then not be read (the known limit on lost own lines in section 1) | checked, including another write with the same stamp |
-| U2 | An Undo whose edit went through 1.12 without a failure in step 5 or 6 restores exactly the value before that change, touches no other field, and is then no longer on offer | checked; the model also checks that every Undo on offer in it can be taken, up to the model's write limit, and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.1, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
+| U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write. Not after an edit to that field failed in step 5 or 6 of 1.12 and its line, once in the log, could later not be read (the known limit on lost own lines in section 1) | checked, including another write with the same stamp |
+| U2 | An Undo whose edit was written and applied (steps 5 and 6 of 1.12 succeeded), or whose write step 1 dropped, restores exactly the value before that change, touches no other field, and is then no longer on offer | checked; the model also checks that every Undo on offer in it can be taken, up to the model's write limit, and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.1, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
 | U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit went through 1.12 without a failure in step 5 or 6, Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
 | U4 | After the app closes or the date changes, no Undo is on offer | checked |
 
@@ -861,8 +866,7 @@ that opens a task view (10.7) on the card of the task whose task view is
 open, a tap on the day total
 while the panel is open, and a tap on the text of a note that is open
 (its N stays). A task has one note; it is open or not, and is the same
-note whether its text is tapped on the card or in the task view. "Does nothing" here leaves the commit of 0.7 before the
-action as it is.
+note whether its text is tapped on the card or in the task view.
 
 Going to another day or another view closes the task view, the panel and
 an opened note. Opening a task view
@@ -950,6 +954,7 @@ sizes only; it is not a proof for all sizes.
 | WaypointStore_careless | as WaypointStore, without 1.12 step 2 and with reads inside an edit | | | S3 fails |
 | WaypointStore_wallclock | as WaypointStore, bare device clock as stamp | | | S3 fails |
 | WaypointMove | 3 tasks, 2 days (budgets 2 and 3) + To-do, lengths 0–2 | M1b, M1c, M2, M3, M4 | 27,000 | pass |
+| WaypointMove_zero | 2 tasks, 3 days (budgets 1, 0, 1: a day with budget 0 as source and as next day) + To-do, lengths 0–2 | M1b, M1c, M2, M3, M4 | 1,764 | pass |
 | WaypointMove_3days | 2 tasks, 3 days (budgets 1, 1, 2, so two days in a row can be over) + To-do, lengths 0–2 | M2 "lands on the next day" (can fail only with three days), M1b, M1c, M3, M4 | 1,764 | pass |
 | WaypointMove_sourceonly | as WaypointMove, blue looks at the source day only | | | M4 fails |
 | WaypointUndo_2tasks | 2 tasks, 2 fields, 2 values, 2 writes per field | U1–U4, also that Undo and its slot touch no other task | 160,000 | pass |

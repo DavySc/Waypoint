@@ -132,7 +132,9 @@ T4, T4b, T5, T6, T7 (those marked "clocks do not jump" only in runs
 without jumps; T7 only in runs with equal clocks); U1, U2, U3, U4. Each
 is asserted only where `SPEC.md` claims it: S3 and the timer guarantees
 not between installs sharing an id; T1 and T6 not for an install that
-cannot make edits; U2 and U3 not for an edit that failed in 1.12 step 5 or 6; U1 not for
+cannot make edits; U2 only for an Undo whose edit was written and applied or dropped at
+1.12 step 1 (not one stopped at step 2 or 3 or failed in step 5 or 6);
+U3 not for an edit that failed in 1.12 step 5 or 6; U1 not for
 an install with a lost own line (below);
 S3 and T1–T7 not for an install whose cache was rebuilt while lines
 it had read could not be read from the folder (a log missing, unreadable,

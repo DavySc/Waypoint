@@ -118,4 +118,5 @@ BlueIsSafe == [][\A t \in Tasks :
 \* Model value: day 0 has budget 2, day 1 has budget 3.
 MCBudget == <<2, 3>>
 MCBudget3 == <<1, 1, 2>>
+MCBudget0 == <<1, 0, 1>>
 =============================================================================
