@@ -2,6 +2,8 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "coverage"))
 import rule_coverage as rc  # noqa: E402
 
@@ -41,6 +43,61 @@ def test_report_lists_uncovered_unknown_and_stale():
     assert uncovered == ["1.12"]
     assert unknown == ["9.9"]
     assert stale == ["T9"]
+
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+def at(rel):
+    return os.path.join(REPO, *rel.split("/"))
+
+
+def test_only_checks_run_against_an_implementation_count():
+    assert rc.against_an_implementation(at("harness/replay/undo.py"), REPO)
+    assert rc.against_an_implementation(at("harness/compare/steps.py"), REPO)
+    assert rc.against_an_implementation(at("harness/sim/checks.py"), REPO)
+    assert rc.against_an_implementation(at("harness/tests/test_golden_lines.py"), REPO)
+    assert not rc.against_an_implementation(at("harness/tests/test_usually.py"), REPO)
+    assert not rc.against_an_implementation(at("harness/tests/test_sim.py"), REPO)
+    assert not rc.against_an_implementation(at("harness/compare/plants.py"), REPO)
+    assert not rc.against_an_implementation(at("harness/replayed/x.py"), REPO)
+
+
+def test_gaps_need_a_check_of_an_implementation_or_a_reason(plant=None):
+    # Review B, M3: an id named only by tests of the reference is a gap.
+    if plant is not None:
+        old, rc.against_an_implementation = rc.against_an_implementation, plant
+    try:
+        ids = ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6"]
+        covered = {"1.1": [at("harness/compare/steps.py"), at("harness/tests/test_a.py")],
+                   "1.2": [at("harness/tests/test_a.py")],
+                   "1.3": [at("harness/tests/test_a.py")],
+                   "1.5": [at("harness/tests/test_a.py")],
+                   "9.9": [at("harness/sim/checks.py")]}
+        uncovered, reference, unknown, stale, reasonless = rc.gaps(
+            ids, covered, REPO, {"1.4": "by eye", "1.6": ""}, {"1.3": "a reason", "T9": "r"})
+    finally:
+        if plant is not None:
+            rc.against_an_implementation = old
+    assert uncovered == []
+    assert reference == ["1.2", "1.5"]
+    assert unknown == ["9.9"]
+    assert stale == ["T9"]
+    assert reasonless == ["1.6"]
+
+
+def test_every_file_counting_is_caught():
+    with pytest.raises(AssertionError):
+        test_gaps_need_a_check_of_an_implementation_or_a_reason(lambda path, repo: True)
+
+
+def test_an_id_named_by_nothing_is_a_gap():
+    gaps = rc.gaps(["1.1", "1.2"], {"1.1": [at("harness/replay/move.py")]}, REPO, {}, {})
+    assert gaps == (["1.2"], [], [], [], [])
+
+
+def test_the_repository_passes_strict(capsys):
+    assert rc.main(["rule_coverage.py", "--strict"]) == 0, capsys.readouterr().out
 
 
 def test_real_spec_has_every_guarantee_id():

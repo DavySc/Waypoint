@@ -126,12 +126,14 @@ def test_every_step_and_event_runs():
 
 
 def test_every_way_an_edit_ends_is_reached():
+    # covers: 1.10, 1.12
     got = {name for name in REACHED.outcomes if not name.startswith("user action")}
     assert got == OUTCOMES
     assert not got & NOT_REACHED
 
 
 def test_every_view_and_what_is_open_on_it_is_reached():
+    # covers: 1.8, 1.10, 5.3, 5.4, 6.5, 8.5, 10.2
     states = set(REACHED.states)
     for view in ("day", "todo", "settings"):
         assert view in states and view + " + question" in states
@@ -148,6 +150,7 @@ def test_every_view_and_what_is_open_on_it_is_reached():
 
 
 def test_every_part_of_the_screen_held_something():
+    # covers: 1.9, 1.10, 1.14, 3.10, 5.2, 5.3, 6.5, 7.5, 8.5, 10.4, 10.7
     keys = set(REACHED.keys)
     for key in ("banner", "can_edit = True", "can_edit = False", "deleted.text",
                 "day.line.text", "day.line.tappable = True", "day.moved.text",

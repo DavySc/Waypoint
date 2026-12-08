@@ -82,8 +82,16 @@ END_OF_TIME = (datetime.date(9999, 12, 31) - datetime.date(1970, 1, 1)).days * D
 
 # kind -> (weight, argument ranges).  "d": a device; an integer n: 0..n-1;
 # "t": a title text; "u": a number text.
+#
+# The `covers:` lines name the rules each group of steps reaches; after
+# every operation the comparison holds the implementation's screen and
+# files against the reference's (compare.py), so these are the rules
+# layer 3 checks on an implementation.  test_compare.py shows that the
+# corpus reaches every step, event, edit outcome and part of the screen.
 VOCABULARY = {
     # fields (0.7) and the actions that go through them (3.2, 3.3, 3.8, 3.9, 6.5)
+    # covers: 0.3, 0.4, 0.5, 0.7, 2.1, 2.2, 2.5, 2.6, 3.1, 3.2, 3.3, 3.8, 3.9
+    # covers: 4.3, 6.5, 10.7
     "create": (12, ("d", 4, "t")),
     "type": (7, ("d", 8, "t", "u")),
     "enter": (4, ("d", 8)),
@@ -100,6 +108,7 @@ VOCABULARY = {
     "redo": (2, ("d", 8, "u")),
     "reorder": (3, ("d", 8, 4, 4)),
     # navigation (10.2, 10.7)
+    # covers: 4.1, 4.2, 5.2, 5.3, 8.5, 10.2, 10.7
     "view": (5, ("d", 3)),
     "next": (3, ("d",)),
     "prev": (2, ("d",)),
@@ -111,6 +120,9 @@ VOCABULARY = {
     "open_note": (4, ("d", 8, 2)),
     "close_note": (1, ("d",)),
     # user actions (section 3, 5.6, 6, 7.3, 8.5)
+    # covers: 1.1, 2.3, 2.4, 2.6, 3.4, 3.5, 3.6, 3.7, 3.8, 3.10, 4.4
+    # covers: 5.1, 5.3, 5.4, 5.5, 5.6, 6.1, 6.2, 6.4, 6.5, 7.1, 7.2, 7.3, 7.5
+    # covers: 8.1, 8.2, 8.3, 8.4, 8.5, 10.3, 10.4, 10.5, 10.6
     "tick": (4, ("d", 8)),
     "untick": (2, ("d", 8)),
     "icon": (1, ("d", 8, len(items.ICONS))),
@@ -145,12 +157,14 @@ VOCABULARY = {
     "edge": (1, ("d", 2, 2)),
     "waited": (8, ("d", 12, 8, 4, 2, "t")),
     # read passes, 30-second ticks, clocks
+    # covers: 0.1, 0.2, 1.7, 1.14, 6.3, 6.5, 7.4, 9.1
     "pass": (3, ("d",)),
     "thirty": (4, ("d",)),
     "advance": (9, (len(ADVANCES),)),
     "jump": (2, ("d", 9)),
     "zone": (2, ("d", 7, 2)),
     # the other installs
+    # covers: 1.3, 1.4, 1.5, 1.6, 1.7, 1.9, 1.11, 1.14, 5.6, 6.3
     "sync": (6, ("d", 4, 2)),
     "remote": (10, ("d", 16, 8, 8, "t")),
     "usual": (4, ("d", len(KEYS), len(LENGTHS), 4)),
@@ -162,6 +176,7 @@ VOCABULARY = {
     "litter": (2, ("d", 5)),
     "copy": (3, ("d", len(PATHS), 7)),
     # stopped edits (1.12 steps 2, 3, 5, 6) and other faults
+    # covers: 1.2, 1.5, 1.8, 1.9, 1.10, 1.12, 1.13, 7.4, 10.1
     "behind": (2, ("d", 8)),
     "limit": (1, ("d", 2)),
     "heal": (1, ("d",)),
@@ -175,9 +190,11 @@ VOCABULARY = {
     "reinstall": (1, ("d", 2)),
     "second": (1, ("d",)),
     # lines another writer formats in its own way
+    # covers: 0.6, 1.3, 1.4
     "order": (1, ("d", 8, 2)),
     "golden": (3, ("d", 12, 64)),
     # the power goes off
+    # covers: 1.8, 1.12
     "power": (2, ("d", 3)),
 }
 

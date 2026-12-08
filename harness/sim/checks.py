@@ -25,7 +25,12 @@ exclusions of HARNESS.md layer 4:
 
 Run-wide: `destroyed` (a fault destroyed a line: no S4 and no T6 at the
 end) and `any_lost` (no T6 from then on).
+
+What the checks assert, each failure named after its rule or guarantee:
 """
+# covers: S1, S2, S3, S4, S5, M1, M1b, M1c, M2, M3, M4
+# covers: T1, T2, T2b, T3, T5, T6, T7, U1, U2, U3, U4
+# covers: 1.7, 1.9, 1.10, 1.12, 1.13, 3.10, 6.2, 6.3, 6.5, 7.2, 7.3
 
 import collections
 import re

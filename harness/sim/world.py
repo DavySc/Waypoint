@@ -695,6 +695,7 @@ class World:
         Not while bytes of an append or flush the app was told had failed
         are unflushed: those may hold a line it has since read (1.12 step 5
         leaves the line in the log), and losing it would destroy a line."""
+        # covers: 1.8, 1.12
         d = self._dev(n)
         if d.app is None:
             return "not running"
