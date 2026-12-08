@@ -1,19 +1,64 @@
 name: harness
 
+# Where the time goes (docs/CI.md): the C core, its checks and both
+# Windows builds take minutes; the Python self-test of the harness takes
+# hours of CPU.  That self-test never loads the C core, so it runs when
+# something it reads changed (see `changes` below), on a PR or on main,
+# and every night.  No change reaches main without the checks it can
+# affect.
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
 
-# One run per branch or PR: a newer push cancels the older run (a run
-# takes over an hour, and runs were queueing behind each other).
+# One run per branch or PR: a newer push cancels the older run.
 concurrency:
   group: harness-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  checks:
+  changes:
+    # Whether the harness self-test must run.  It reads harness/ (minus the
+    # C checks and their vector generator, which the core job runs), the
+    # spec, the public headers (test_compare_core) and this workflow.
+    # Anything else - core/src, docs, tools - cannot change its result.
     runs-on: ubuntu-latest
+    outputs:
+      selftest: ${{ steps.decide.outputs.selftest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Nightly, by hand, or no usable base (a new branch): run it.
+          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] ||
+             ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "selftest=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          changed=$(git diff --name-only "$BASE"...HEAD)
+          echo "$changed"
+          if echo "$changed" | grep -E '^(spec/|core/include/|\.github/workflows/|harness/)' |
+               grep -Ev '^harness/(ctests|vectors|build_checks)/' | grep -q .; then
+            echo "selftest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "selftest=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  core:
+    # The C core: format, gcc and clang with sanitizers, its checks, the
+    # symbol check, and rule coverage.  Minutes.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,11 +66,45 @@ jobs:
           # 3.13: its unicodedata is Unicode 15.1, the version the
           # reference of 8.1 and 0.5 is written for (usually.py).
           python-version: "3.13"
+      - name: Rule coverage (HARNESS.md layer 6)
+        run: python harness/coverage/rule_coverage.py --strict
+      - name: Format of the core (STYLE.md CONV-3)
+        run: |
+          files=$(git ls-files 'core/src/*.c' 'core/src/*.h')
+          if [ -n "$files" ]; then clang-format --dry-run -Werror $files; fi
+      - name: Build with ${{ matrix.cc }}, sanitizers on, and run the C checks (STYLE.md TEST-1, TEST-4)
+        env:
+          CC_NAME: ${{ matrix.cc }}
+        run: |
+          cmake -S . -B build/$CC_NAME -DCMAKE_C_COMPILER=$CC_NAME -DWAYPOINT_SANITIZE=ON
+          cmake --build build/$CC_NAME -j 4
+          build/$CC_NAME/headers_compile
+          ctest --test-dir build/$CC_NAME --output-on-failure -j 4
+          if [ -f build/$CC_NAME/core/libwaypoint_core.a ]; then
+            python harness/build_checks/core_symbols.py build/$CC_NAME/core/libwaypoint_core.a
+          fi
+
+  selftest:
+    # The harness's own tests, with the model replays.  The fast tests on
+    # one runner; the slow ones (marked `slow`) split over six runners
+    # by WAYPOINT_SHARD; pytest-xdist uses every core of each.
+    needs: changes
+    if: needs.changes.outputs.selftest == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [fast, slow-0/6, slow-1/6, slow-2/6, slow-3/6, slow-4/6, slow-5/6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-      - run: pip install pytest==9.1.1 hypothesis==6.170.33
+      - run: pip install pytest==9.1.1 hypothesis==6.170.33 pytest-xdist==3.8.0
       - name: Get the TLA+ tools
         # The tag v1.8.0 is a rolling release.  The checksum is that of the
         # build SPEC.md section 11 was run with (it reports 2026.12.06); when
@@ -33,27 +112,14 @@ jobs:
         run: |
           curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
           echo "28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b  tla2tools.jar" | sha256sum -c -
-      - name: Harness tests, with the model replays
+      - name: Harness tests (${{ matrix.part }}), with the model replays
         env:
           TLA_JAR: ${{ github.workspace }}/tla2tools.jar
-        run: python -m pytest -q harness/tests
-      - name: Rule coverage (HARNESS.md layer 6)
-        run: python harness/coverage/rule_coverage.py --strict
-      - name: Format of the core (STYLE.md CONV-3)
+          PART: ${{ matrix.part }}
         run: |
-          files=$(git ls-files 'core/src/*.c' 'core/src/*.h')
-          if [ -n "$files" ]; then clang-format --dry-run -Werror $files; fi
-      - name: Build with gcc and clang, sanitizers on, and run the C checks (STYLE.md TEST-1, TEST-4)
-        run: |
-          for cc in gcc clang; do
-            cmake -S . -B build/$cc -DCMAKE_C_COMPILER=$cc -DWAYPOINT_SANITIZE=ON
-            cmake --build build/$cc -j 4
-            build/$cc/headers_compile
-            ctest --test-dir build/$cc --output-on-failure
-            if [ -f build/$cc/core/libwaypoint_core.a ]; then
-              python harness/build_checks/core_symbols.py build/$cc/core/libwaypoint_core.a
-            fi
-          done
+          if [ "$PART" = fast ]; then sel="not slow"
+          else sel="slow"; export WAYPOINT_SHARD="${PART#slow-}"; fi
+          python -m pytest -q -n auto --dist worksteal --durations=15 -m "$sel" harness/tests
 
   windows-wine:
     # docs/PLAN.md section 3, level 1: MinGW cross-build, checks under Wine.
@@ -88,3 +154,23 @@ jobs:
           cmake -S . -B build/msvc
           cmake --build build/msvc --config Debug
           ctest --test-dir build/msvc -C Debug --output-on-failure
+
+  all-green:
+    # One status to merge on: every job passed, and the self-test either
+    # passed or could not have changed (it was skipped by `changes`).
+    if: always()
+    needs: [changes, core, selftest, windows-wine, windows-msvc]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          python3 - <<'EOF'
+          import json, os
+          needs = json.loads(os.environ["RESULTS"])
+          bad = {k: v["result"] for k, v in needs.items()
+                 if v["result"] not in ("success", "skipped") or
+                    (v["result"] == "skipped" and k != "selftest")}
+          raise SystemExit(f"not green: {bad}" if bad else 0)
+          EOF

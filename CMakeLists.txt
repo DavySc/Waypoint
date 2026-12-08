@@ -20,6 +20,12 @@ if(MINGW)
   # MinGW's default printf is msvcrt's, which has no %zu; the C checks print
   # sizes with it.
   add_compile_definitions(__USE_MINGW_ANSI_STDIO=1)
+  # gcc before 15 also checks a call to a builtin printf against msvcrt's
+  # formats, whatever stdio.h declares (gcc bug 95130); mingw-w64 13's
+  # headers expose it.  Without the builtins the check is the header's
+  # gnu_printf one, so formats are still checked.
+  add_compile_options(-fno-builtin-printf -fno-builtin-fprintf
+                      -fno-builtin-snprintf -fno-builtin-vsnprintf)
 endif()
 
 if(MSVC)
