@@ -173,6 +173,7 @@ VOCABULARY = {
     "second": (1, ("d",)),
     # lines another writer formats in its own way
     "order": (1, ("d", 8, 2)),
+    "golden": (3, ("d", 12, 64)),
 }
 
 
@@ -745,6 +746,46 @@ class Resolver:
         if self.screens[d].get("task"):
             yield ("press", d, "put_on_todo", task)
             yield self.undo_press(d, task, "place")
+
+    def _golden(self, d, which, n):
+        """A line of another writer that is just inside or just outside one
+        part of 1.3, or a valid line with one byte of its JSON text
+        changed and the right checksum in front.  It makes a task on today
+        or names it twice, so a wrong verdict shows."""
+        self.made += 1
+        now = self.now(d)
+        task = self._id("t")
+        title = ('"Golden %d"' % which, '"Golden \\ud83d %d"' % which,
+                 '"Golden \\ud83d\\ude00"', '"\\u0047olden"')[
+            {2: 1, 8: 2, 9: 3}.get(which, 0)]
+        w = ('[["%s","created",%d],["%s","title",%s],'
+             '["%s","place",{"day":"%s","part":0,"start":null,"at":%d}]%s]'
+             % (task, now, task, title, task, self.today(d), now,
+                ',["%s","title","Twice"]' % task if which == 7 else ""))
+        l, c, by = now + 1, self.made, REMOTE
+        if which == 5:
+            l = LIMIT                   # (e): 2^53 is out of range
+        if which == 6:
+            by = REMOTE.upper().replace("EE", "EF")     # (f): not lower case
+        j = '{"l":%d,"c":%d,"d":"%s","w":%s}' % (l, c, by, w)
+        if which == 3:
+            j = j[:-1] + ',"c":%d}' % c                 # (c): a name twice
+        elif which in (4, 9):
+            j = ' {"w":%s, "future":[{"a":1}],"d":"%s","c":%d,"l":%d}\t' % (w, by, c, l)
+        raw = j.encode("utf-8")
+        if which == 1:
+            raw = b"\xef\xbb\xbf" + raw               # (b): a byte order mark
+        elif which in (10, 11):         # one byte changed, the checksum right
+            i = n % len(raw)
+            new = (b'"', b"\\", b"}", b"]", b",", b"0", b"A", b"\xff", b"", None)[n % 10]
+            raw = raw[:i] + (raw[i:i + 1] * 2 if new is None else new) + raw[i + 1:]
+        head = b"%08x" % crc32(raw)
+        if which == 0:
+            head = head.upper() if head != head.upper() else b"%08X" % (crc32(raw) ^ 1)
+        yield ("append", d, REMOTE_LOG, head + b" " + raw + b"\n")
+        yield ("read_pass", d)
+        if which == 5:                  # a stamp at the limit would stop the next edit
+            yield from self._create(d, 0, "After the golden line")
 
     def _stray(self, d, which, n):
         """An event that names something the screen does not show, or a

@@ -9,14 +9,18 @@ book.  `collected()` adds every planted bug the other test files of
 harness/tests have (their `PLANTED` lists), as an app on the fakes.
 """
 
+import contextlib
 import importlib
 import inspect
+import json
 import pkgutil
 
+import harness.reference.install as install_module
 import harness.reference.storage as storage
 from harness.reference import items
 from harness.reference.fields import NUMBER
-from harness.reference.line import equal
+from harness.reference.line import (
+    LIMIT, Edit, Invalid, Number, Write, crc32, equal, parse_line, value_text)
 from harness.reference.storage import App
 from harness.reference.install import Install
 from harness.reference.timer import MINUTE
@@ -782,6 +786,120 @@ class EditsThoughTheOwnLogIsBehind(App):
             if log is not None and log.endswith(b"\n"):
                 self.store.logs[self.own] = (len(log), storage.crc32(log))
         return super().edit(now, writes)
+
+
+# ---- 1.3 the line parser: one plant per sub-rule -------------------------------
+
+def _loose(j):
+    """The edit of J as a lax JSON reader sees it: a byte order mark
+    skipped, the last of two members kept, a lone surrogate kept, any
+    number range, d and w taken as they are."""
+    data = json.loads(j.decode("utf-8-sig", "surrogatepass"), parse_float=Number,
+                      parse_constant=Number)
+    writes = [Write(i, f, v, value_text(v).encode("utf-8", "surrogatepass"))
+              for i, f, v in data["w"]]
+    return Edit(data["l"], data["c"], data["d"], writes)
+
+
+class _Parser:
+    """A plant in the parser: `parse` is used wherever the app reads a line
+    (the read pass and the entry point "apply one line")."""
+
+    def parse(self, line):
+        return parse_line(line)
+
+    @contextlib.contextmanager
+    def _parsing(self):
+        real = storage.parse_line, install_module.parse_line
+        storage.parse_line = install_module.parse_line = self.parse
+        try:
+            yield
+        finally:
+            storage.parse_line, install_module.parse_line = real
+
+    def _read_log(self, name, data, counting):
+        with self._parsing():
+            super()._read_log(name, data, counting)
+
+    def apply_line(self, line):
+        with self._parsing():
+            return super().apply_line(line)
+
+
+class _Lax(_Parser):
+    """Accepts a line the rule book rejects when `lets_through` says so."""
+
+    def parse(self, line):
+        try:
+            return parse_line(line)
+        except Invalid as why:
+            j = line[9:-1]
+            try:
+                if line.endswith(b"\n") and self.lets_through(line, j, str(why)):
+                    return _loose(j)
+            except Exception:
+                pass
+            raise
+
+
+class AcceptsAnUppercaseChecksum(_Lax, App):
+    """1.3 (a): "8 lowercase hex digits"."""
+    def lets_through(self, line, j, why):
+        return line[:8] != line[:8].lower() and line[:8].lower() == b"%08x" % crc32(j)
+
+
+class AcceptsAByteOrderMark(_Lax, App):
+    """1.3 (b): "does not start with a byte order mark"."""
+    def lets_through(self, line, j, why):
+        return j.startswith(b"\xef\xbb\xbf") and line[:8] == b"%08x" % crc32(j)
+
+
+class AcceptsALoneSurrogate(_Lax, App):
+    """1.3 (b2): "a `\\u` escape for a surrogate is allowed only as a high
+    surrogate directly followed by a low surrogate"."""
+    def lets_through(self, line, j, why):
+        return "surrogate" in why
+
+
+class AcceptsAMemberNameTwice(_Lax, App):
+    """1.3 (c): "no object anywhere in `J` has two members with the same
+    name"; the last one is kept."""
+    def lets_through(self, line, j, why):
+        return "member name twice" in why
+
+
+class RejectsOtherMembers(_Parser, App):
+    """1.3 (d): "other members are allowed and ignored"."""
+    def parse(self, line):
+        edit = parse_line(line)
+        names = json.loads(line[9:-1].decode("utf-8", "surrogatepass"),
+                           object_pairs_hook=lambda pairs: [n for n, _ in pairs])
+        if sorted(names) != ["c", "d", "l", "w"]:
+            raise Invalid("other members")
+        return edit
+
+
+class AcceptsAStampAtTheLimit(_Lax, App):
+    """1.3 (e): "0 <= value < 2^53"."""
+    def lets_through(self, line, j, why):
+        if "in range" not in why:
+            return False
+        data = json.loads(j)
+        return all(isinstance(data[n], int) and 0 <= data[n] <= LIMIT for n in "lc")
+
+
+class AcceptsAnUppercaseInstallId(_Lax, App):
+    """1.3 (f): "exactly 16 lowercase hex digits"."""
+    def lets_through(self, line, j, why):
+        d = json.loads(j).get("d")
+        return "16 hex" in why and isinstance(d, str) and len(d) == 16 \
+            and all(ch in "0123456789abcdefABCDEF" for ch in d)
+
+
+class AcceptsTwoWritesToOneField(_Lax, App):
+    """1.3 (g): "no two elements have the same `(item, field)`"."""
+    def lets_through(self, line, j, why):
+        return "two writes to one field" in why
 
 
 NEW = [cls for cls in list(globals().values())
