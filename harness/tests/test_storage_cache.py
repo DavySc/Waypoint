@@ -306,6 +306,7 @@ PLANTED = [
     (LastStepInTheFailedPassToo, test_cache_transaction_fails_in_a_read_pass),
     (WarnsAtTenMinutesExactly, test_clock_warning),
     (WarnsByTheClockOfTheLastPass, test_clock_warning),
+    (NoticesADeletedCacheWhileRunning, test_cache_deleted_while_the_app_runs),
 ]
 
 

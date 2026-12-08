@@ -1402,6 +1402,18 @@ class Resolver:
             yield ("append", d, name, b"junk\njunk\n")
             yield ("read_pass", d)
             yield ("unreadable", d, None, name, 0)
+        elif how == 1 and n % 2 == 0 and name == REMOTE_LOG:
+            # 1.7: "A log's bytes from `pos` to its end are read before any
+            # of its lines is applied": two new lines, the second cannot
+            # be read, and a read pass applies neither.
+            task = self._id("t")
+            yield ("append", d, name, self._line(
+                d, [(task, "created", self.now(d)), (task, "title", "Read in pieces"),
+                    (task, "place", {"day": self.today(d), "part": 0, "start": None,
+                                     "at": self.now(d)})])
+                + self._line(d, [(task, "prio", 1)]))
+            yield ("unreadable", d, None, name, len(source.files[name]) - 3)
+            yield ("read_pass", d)
         elif how == 1:
             size = len(source.files.get(name, b"")) if source is not None else 0
             yield ("unreadable", d, None, name, max(1, size // 2))

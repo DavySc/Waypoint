@@ -90,7 +90,10 @@ typedef struct wp_folder {
     /* The length of a file in bytes. */
     bool (*size)(void *ctx, const char *folder, const char *name, uint64_t *size);
     /* Read up to `len` bytes at `offset`; `*got` is the number read, less
-       than `len` only at the end of the file. */
+       than `len` only at the end of the file.  The core may read a log in
+       pieces, but it applies none of its lines before it has read its
+       bytes from `pos` to its end (1.7): when any read of them fails, the
+       log is left for the next pass with none of those lines applied. */
     bool (*read)(void *ctx, const char *folder, const char *name,
                  uint64_t offset, uint8_t *out, size_t len, size_t *got);
     /* Append all `len` bytes in one write call, creating the file if it
