@@ -405,8 +405,10 @@ class App(Install):
         CANNOT_USE."""
         if self.exit is not None:
             return None
+        if path == self.folder_path:                                    # step 1
+            return None                 # the folder in use: nothing is done
         now = self.now()
-        try:                                                            # step 1
+        try:
             target = self.disk.folder(path)
             there = set(target.list())
             if not target.can_write():
