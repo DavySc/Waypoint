@@ -6,10 +6,14 @@ Every test takes the app class, so that the planted bugs at the end can
 be run through the same tests (STYLE.md TEST-5).
 """
 
+import json
+
 import pytest
 
+import harness.reference.storage as storage
+
 from harness.fakes.interfaces import Died, FakeFolder
-from harness.reference.line import LIMIT, crc32, write_line
+from harness.reference.line import LIMIT, crc32, value_text, write_line
 from harness.reference.storage import NO_LOCAL_DATA, App
 from harness.tests.storage_kit import (
     ID, OTHER, TASK, Device, folded, line, shown, valid_lines, watched)
@@ -253,6 +257,50 @@ def test_undo_keeps_its_slot_when_its_edit_fails(new_app=App):
     assert d.own() == old and app._slots() == {}
 
 
+def raw_line(j):
+    """A line around the JSON text `j`, written as it stands."""
+    j = j.encode("utf-8")
+    return b"%08x %s\n" % (crc32(j), j)
+
+
+def test_object_members_are_written_in_the_order_of_section_2(new_app=App):
+    # covers: 1.12, 7.3
+    # 1.12 step 4: "object values with their members in the order section
+    # 2 lists them", also when the value was read from another install's
+    # line that has them in another order (Undo writes it back).
+    d = Device(new_app)
+    app = d.start()
+    task = app.create_task("x")
+    now = d.clock.now()
+    for order in ('{"at":%d,"start":null,"part":1,"day":"%s"}',
+                  '{"start":null,"day":"%s","at":%d,"part":1}'):
+        values = (now, app.today()) if order.startswith('{"at"') else (app.today(), now)
+        place = order % values
+        d.clock.advance(1000)
+        old = d.folder.files.get(B, b"")
+        d.folder.deliver(B, bytes(old) + raw_line(
+            '{"l":%d,"c":0,"d":"%s","w":[["%s","place",%s]]}'
+            % (d.clock.now(), OTHER, task, place)))
+        app.read_pass()
+        d.clock.advance(1000)
+        app.put_on_todo(task)
+        d.clock.advance(1000)
+        assert app.undo_offered(task, "place")
+        app.undo(task, "place")
+        last = d.own().splitlines(keepends=True)[-1]
+        assert last == write_line(d.clock.now(), 0, ID, [(task, "place", {
+            "day": app.today(), "part": 1, "start": None, "at": now})])
+        assert b'"place",{"day":' in last
+    # The segment and the run (2.3, 2.4), through the line format itself.
+    assert write_line(1, 0, ID, [("g", "seg", {"end": 9, "start": 1, "by": ID, "task": "t"}),
+                                 ("r", "run", {"start": 1, "task": "t"})]) \
+        == write_line(1, 0, ID, [("g", "seg", {"task": "t", "by": ID, "start": 1, "end": 9}),
+                                 ("r", "run", {"task": "t", "start": 1})])
+    seg = b'{"task":"t","by":"%s","start":1,"end":9}' % ID.encode()
+    assert seg in write_line(1, 0, ID, [("g", "seg", {"end": 9, "start": 1, "by": ID,
+                                                      "task": "t"})])
+
+
 # ---- the app dies inside an edit -------------------------------------------
 
 def test_crash_inside_an_edit(new_app=App):
@@ -314,6 +362,29 @@ class Proxy:
 
     def __getattr__(self, name):
         return getattr(self.real, name)
+
+
+def _in_the_order_read(l, c, d, writes):
+    """write_line as it was: object members in the order of the dict."""
+    def text(v):
+        if isinstance(v, dict):
+            return "{" + ",".join(json.dumps(k) + ":" + text(x) for k, x in v.items()) + "}"
+        return value_text(v)
+    w = ",".join("[%s,%s,%s]" % (json.dumps(i), json.dumps(f), text(v)) for i, f, v in writes)
+    j = ('{"l":%d,"c":%d,"d":"%s","w":[%s]}' % (l, c, d, w)).encode("utf-8")
+    return b"%08x %s\n" % (crc32(j), j)
+
+
+class ObjectMembersInTheOrderRead(App):
+    """1.12 step 4: an object value is written with its members in the
+    order the line it was read from had them."""
+    def edit(self, now, writes):
+        real = storage.write_line
+        storage.write_line = _in_the_order_read
+        try:
+            return super().edit(now, writes)
+        finally:
+            storage.write_line = real
 
 
 class NoFlush(App):
@@ -432,6 +503,7 @@ class AppliesHalfAnEdit(App):
 
 PLANTED = [
     (NoFlush, test_edit_appends_one_line_and_flushes),
+    (ObjectMembersInTheOrderRead, test_object_members_are_written_in_the_order_of_section_2),
     (AppendsInTwoCalls, test_edit_appends_one_line_and_flushes),
     (StampFromTheBareClock, test_edit_appends_one_line_and_flushes),
     (EditsWithoutCatchingUp, test_edit_stops_when_the_own_log_is_not_caught_up),

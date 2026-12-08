@@ -18,7 +18,7 @@ import datetime
 import re
 
 from harness.reference import items
-from harness.reference.line import LIMIT, Invalid, Number, parse_line, write_line
+from harness.reference.line import LIMIT, Invalid, Number, crc32, parse_line, write_line
 
 REMOTE = "00000000000000ee"             # an install that is only lines
 PINNER = "00000000000000ff"             # its line stops every edit (1.12 step 3)
@@ -171,6 +171,8 @@ VOCABULARY = {
     "restart": (3, ("d",)),
     "reinstall": (1, ("d", 2)),
     "second": (1, ("d",)),
+    # lines another writer formats in its own way
+    "order": (1, ("d", 8, 2)),
 }
 
 
@@ -724,6 +726,25 @@ class Resolver:
             yield ("press", d, "set_priority", task, 0)
         else:
             yield ("press", d, "untick", task)
+
+    def _order(self, d, n, part):
+        """A valid line of another writer with the members of a `place`
+        object in another order than section 2's (1.3 accepts any order);
+        the user moves the task and undoes the move, which writes that
+        value back (1.12 step 4: in the order of section 2)."""
+        task = yield from self._open(d, n)
+        if task is None:
+            return
+        self.made += 1
+        now = self.now(d)
+        j = ('{"w":[["%s","place",{"at":%d,"start":null,"part":%d,"day":"%s"}]],'
+             '"d":"%s","c":%d,"l":%d}' % (task, now, part + 1, self.today(d), REMOTE,
+                                          self.made, now + 1)).encode("utf-8")
+        yield ("append", d, REMOTE_LOG, b"%08x %s\n" % (crc32(j), j))
+        yield ("read_pass", d)
+        if self.screens[d].get("task"):
+            yield ("press", d, "put_on_todo", task)
+            yield self.undo_press(d, task, "place")
 
     def _stray(self, d, which, n):
         """An event that names something the screen does not show, or a
