@@ -272,6 +272,7 @@ class Checker:
         pre.fail_cache = d.private.fail_cache
         folder = d.folder()
         token = self.host.cache_token(d.private)
+        pre.token = token
         pre.folder_ok = (folder is not None and folder.available and not folder.read_only
                          and not self._own_id_trouble(d)
                          and not (folder.fail_append or folder.fail_flush
@@ -478,6 +479,11 @@ class Checker:
                 want = True
             elif pre.folder_ok:
                 want = False
+        if (kind == "thirty" and not pre.avail and unavailable
+                and self.host.cache_token(d.private) is not pre.token):
+            # 1.10: an attempt that met a cache error stopped there; the
+            # mode stays, and the pass of the next attempt is the rebuild.
+            want = None
         if want is not None and unavailable != want:
             raise Failure("1.10", "device %d is %sin \"Folder unavailable\" mode after "
                           "%r; folder available: %s, read-only: %s, unreadable: %s, "
