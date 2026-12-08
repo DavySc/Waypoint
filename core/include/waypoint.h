@@ -316,7 +316,12 @@ wp_status wp_tick_step(wp_core *core, wp_id step);
 wp_status wp_untick_step(wp_core *core, wp_id step);
 wp_status wp_delete_step(wp_core *core, wp_id step);
 wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before);
-/* 3.10.  WP_RESTART when the folder was changed. */
+/* 3.10.  A tap on "Change" in Settings is a user action of its own
+   (it commits a dirty field, 0.7, and ends "Cannot use this folder");
+   the shell then shows its folder picker.  A picker the user cancels is
+   reported as nothing more; one that chooses a folder as
+   wp_change_folder.  WP_RESTART when the folder was changed. */
+wp_status wp_change_folder_tapped(wp_core *core);
 wp_status wp_change_folder(wp_core *core, const char *folder);
 /* 5.6: a tap on Move in the open panel. */
 wp_status wp_move_to_next_day(wp_core *core, wp_id task);

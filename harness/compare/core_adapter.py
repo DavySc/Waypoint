@@ -622,6 +622,7 @@ PRESSES = {
     "move_step": ("wp_move_step", lambda step, before: (
         WpId(step.encode("ascii")),
         None if before is None else ctypes.pointer(WpId(before.encode("ascii"))))),
+    "change_folder_tapped": ("wp_change_folder_tapped", None),
     "change_folder": ("wp_change_folder", lambda path: (path.encode("utf-8"),)),
     "move_to_next_day": ("wp_move_to_next_day", "task"),
     "start_timer": ("wp_start_timer", "task"),

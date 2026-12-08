@@ -110,7 +110,7 @@ def test_every_step_and_event_runs():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 33
+    assert len(controls) == 34
     assert {"press " + name for name in controls} <= set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",

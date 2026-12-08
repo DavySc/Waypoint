@@ -124,7 +124,7 @@ VOCABULARY = {
     "untick_step": (2, ("d", 4)),
     "delete_step": (3, ("d", 4)),
     "move_step": (3, ("d", 4, 4)),
-    "folder": (2, ("d", len(PATHS))),
+    "folder": (2, ("d", len(PATHS) + 1)),
     "move": (4, ("d", 4)),
     "start": (6, ("d", 8)),
     "stop": (2, ("d",)),
@@ -558,8 +558,12 @@ class Resolver:
         return None if place == 3 or not steps else pick(steps, place)["step"]
 
     def _folder(self, d, n):
+        """3.10: "Change" is tapped, then a folder is chosen in the
+        picker, or (the last `n`) the picker is cancelled."""
         yield from self._to_view(d, "settings")
-        yield ("press", d, "change_folder", PATHS[n])
+        yield ("press", d, "change_folder_tapped")
+        if n < len(PATHS):
+            yield ("press", d, "change_folder", PATHS[n])
 
     def _move(self, d, n):
         screen = self.screens[d]
@@ -1549,6 +1553,7 @@ class Resolver:
                                                  by=own[:16]))
             yield ("put", d, path, long, other)
         yield from self._to_view(d, "settings")
+        yield ("press", d, "change_folder_tapped")
         yield ("press", d, "change_folder", path)
         if how in (0, 1):
             yield ("unreadable", d, None, name, None)

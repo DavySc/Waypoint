@@ -25,7 +25,7 @@ named after the draft core API (`wp_tick` is "tick"):
     tick_step(step)   untick_step(step)   delete_step(step)
     move_step(step, before)         before the step `before`, or
                                     at the end when it is None   (3.8)
-    change_folder(path)                                         (3.10)
+    change_folder_tapped()    change_folder(path)               (3.10)
     move_to_next_day(task)                                      (5.6)
     start_timer(task)   stop_timer(task)                        (6.1, 6.2)
     still_working()   stop_now()   save_minutes_spent()         (6.5)
@@ -290,7 +290,7 @@ class Views:
             # it has, which 3.8 says does nothing.
             there = self.steps(ui.task) if ui.task is not None else []
             return task in there and (args[1] is None or args[1] in there)
-        if name == "change_folder":
+        if name in ("change_folder", "change_folder_tapped"):
             return ui.view == "settings" and self.folder_path is not None
         if name == "move_to_next_day":
             return ui.panel and any(o["task"] == task for o in self.panel_offers())
@@ -445,6 +445,13 @@ class Views:
             return self.stop_timer()
         if name == "undo":
             return self.undo(args[0], args[1])
+        if name == "change_folder_tapped":
+            # A tap on "Change" (Settings) is a user action of its own:
+            # it commits a dirty field (0.7) and ends "Cannot use this
+            # folder" (3.10), above.  The shell then shows its folder
+            # picker; a picker the user cancels reaches the core as
+            # nothing more, one that chooses F as change_folder(F).
+            return None
         if name == "change_folder":
             result = self.change_folder(args[0])
             if self.exit is None and result is not None:

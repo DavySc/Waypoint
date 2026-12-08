@@ -976,6 +976,19 @@ def test_change_the_folder_from_settings(new=App):
     later(a, a.press, "show_view", "settings")  # does nothing, but is an action
     assert a.screen()["settings"]["folder_error"] is None
     assert a.value("settings", "budget")[0] == 1    # committed before it
+    # The tap on "Change" is a user action: it ends the message and
+    # commits a dirty field before the picker shows.  A cancelled picker
+    # is nothing more.
+    assert a.press("change_folder", "/nowhere") == "Cannot use this folder"
+    assert a.press("change_folder_tapped") is None
+    assert a.screen()["settings"]["folder_error"] is None
+    a.field_changed(budget(0), "3")
+    assert a.press("change_folder_tapped") is None
+    assert a.value("settings", "budget")[0] == 3 and a.exit is None
+    assert a.folder_path == "/private/logs"
+    later(a, a.press, "show_view", "day")
+    assert a.press("change_folder_tapped") is None  # only in Settings
+    later(a, a.press, "show_view", "settings")
     # It works in "Folder unavailable" mode too (1.10).
     a.disk.folders["/new"].read_only = False
     a.disk.folders[a.folder_path].available = False
@@ -987,6 +1000,24 @@ def test_change_the_folder_from_settings(new=App):
     a.press("show_view", "day")
     a.field_changed(budget(0), "5")
     assert a.screen() == {"exit": "restart"} and a.ui.view == "settings"
+
+
+class ChangeTappedIsNoUserAction(App):
+    """3.10, 0.7: the tap on "Change" is taken for no action at all."""
+    def press(self, name, *args):
+        if name == "change_folder_tapped":
+            return None
+        return super().press(name, *args)
+
+
+class ChangeTappedKeepsTheFolderError(App):
+    """3.10: "until the user's next action": not the tap on "Change"."""
+    def press(self, name, *args):
+        error = self.ui.folder_error
+        result = super().press(name, *args)
+        if name == "change_folder_tapped":
+            self.ui.folder_error = error
+        return result
 
 
 TESTS = [test_start, test_day_names, test_previous_day_next_day_and_today, test_views,
@@ -2090,6 +2121,8 @@ class ActsAfterTheAppHasEnded(App):
 
 
 PLANTED = [
+    (ChangeTappedIsNoUserAction, test_change_the_folder_from_settings),
+    (ChangeTappedKeepsTheFolderError, test_change_the_folder_from_settings),
     (StartsInTheTodoView, test_start),
     (StartsOnTheFirstDay, test_start),
     (StartsOnTheUtcDate, test_start_on_the_local_date),
