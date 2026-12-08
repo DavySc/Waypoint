@@ -884,22 +884,22 @@ class DirtyFieldFollowsTheCache(Install):
             return self.value(field[1], "title")
         return super().field_content(field)
 
-    def field_changed(self, field, content):
-        super().field_changed(field, content)
+    def field_changed(self, field, content, before=None):
+        super().field_changed(field, content, before)
         if field[0] == "step_title":
             self._was = self.value(field[1], "title")
 
 
 class SameContentMakesAFieldDirty(Install):
-    def field_changed(self, field, content):
-        super().field_changed(field, content)
+    def field_changed(self, field, content, before=None):
+        super().field_changed(field, content, before)
         if self._usable(field):
             self.ui.dirty[field] = self._entered(field, content)
 
 
 class OldContentEndsDirty(Install):
-    def field_changed(self, field, content):
-        super().field_changed(field, content)
+    def field_changed(self, field, content, before=None):
+        super().field_changed(field, content, before)
         held = self.ui.dirty.pop(field, None)
         if held is not None and held != self.field_content(field):
             self.ui.dirty[field] = held
@@ -975,9 +975,9 @@ class _Places(Install):
     def _same(self, field):
         return ("create_task", self.place(field[1])) if field[0] == "create_task" else field
 
-    def field_changed(self, field, content):
+    def field_changed(self, field, content, before=None):
         if self.field_shown(field):
-            super().field_changed(self._same(field), content)
+            super().field_changed(self._same(field), content, before)
 
     def field_content(self, field):
         return super().field_content(self._same(field))
@@ -1004,10 +1004,10 @@ class TheTodoInputIsTheOneOfAnytime(_Places):
 
 
 class CreateOnTheDayOfTyping(Install):
-    def field_changed(self, field, content):
+    def field_changed(self, field, content, before=None):
         if field[0] == "create_task" and field not in self.ui.dirty:
             self.__dict__.setdefault("_typed_on", {})[field] = self.ui.day
-        super().field_changed(field, content)
+        super().field_changed(field, content, before)
 
     def create_task(self, text, day=None, part=None):
         if day is not None:
@@ -1072,10 +1072,10 @@ class NoCommitBeforeAControl(Install):
 
 
 class NoCommitBeforeTypingElsewhere(Install):
-    def field_changed(self, field, content):
+    def field_changed(self, field, content, before=None):
         saved, self._commit_before = self._commit_before, lambda field=None: True
         try:
-            super().field_changed(field, content)
+            super().field_changed(field, content, before)
         finally:
             self._commit_before = saved
 
@@ -1134,11 +1134,11 @@ class TypingInTheFieldCommitsIt(Install):
 
 
 class TwoFieldsCanBeDirty(Install):
-    def field_changed(self, field, content):
+    def field_changed(self, field, content, before=None):
         if field == LENGTH and TITLE in self.ui.dirty:
             self.ui.dirty[field] = self._entered(field, content)
         else:
-            super().field_changed(field, content)
+            super().field_changed(field, content, before)
 
 
 class StoppedCommitDropsTheContent(Install):
@@ -1236,8 +1236,8 @@ class FieldsShownAsEnabledInFolderUnavailableMode(App):
 
 
 class QuestionShownInFolderUnavailableMode(App):
-    def question(self):
-        return self.exit is None and self.question_shown()
+    def _question(self, run, now):
+        return Install._question(self, run, now)
 
 
 class FieldsDiscardedByAReadPass(App):
@@ -1263,9 +1263,8 @@ class NoSecondLookAtTheControl(Install):
     def press(self, name, *args):
         args = self._checked(name, args)
         self.refresh()
-        if self._control(name, args) is None or not self._commit_before():
-            return None
-        if self._control(name, args) is None:
+        args = self._complete(name, args)
+        if not self._control(name, args) or not self._commit_before():
             return None
         result = self._perform(name, args)
         self.refresh()

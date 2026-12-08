@@ -105,8 +105,8 @@ class ReadPassOverwritesADirtyField(App):
 class InputThatChangesNothingMakesDirty(App):
     """0.7: "input that leaves the content as it was ... does not make it
     dirty"."""
-    def field_changed(self, field, content):
-        super().field_changed(field, content)
+    def field_changed(self, field, content, before=None):
+        super().field_changed(field, content, before)
         if self.exit is None and self._usable(field) and field not in self.ui.dirty:
             self.ui.dirty[field] = self._entered(field, content)
 

@@ -412,6 +412,12 @@ class App(Install):
             return None
         return "1 damaged line skipped" if n == 1 else "%d damaged lines skipped" % n
 
+    def _question(self, run, now):
+        """6.5, 1.10: in "Folder unavailable" mode "the question of 6.5
+        is not shown", so none of its three controls is there to use."""
+        return self.exit is None and not self.unavailable \
+            and super()._question(run, now)
+
     def clock_warning(self):
         """The Settings line of 1.14, or None when it is not shown."""
         return CLOCK_WARNING if self.newest_lc()[0] - self.now() > 600000 else None

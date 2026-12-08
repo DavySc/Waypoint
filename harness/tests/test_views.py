@@ -23,7 +23,7 @@ from harness.reference.storage import App
 from harness.reference.views import day_before
 from harness.tests.lists_kit import (
     MONDAY, SUNDAY, TUESDAY, WEDNESDAY, count, install, last, later, raw, step, task, tid)
-from harness.tests.screen_kit import DAY, M, sample
+from harness.tests.screen_kit import DAY, M, sample, undo_line
 from harness.tests.storage_kit import ID
 
 HOUR = 3_600_000
@@ -419,7 +419,7 @@ def test_the_task_view_closes_when_its_task_is_not_visible(new=Install):
     # Deleted here: after that edit.
     later(a, a.press, "delete_task", t1)
     assert last(a) == [(t1, "deleted", True)] and on_top(a) == (None, False, None)
-    assert a.screen()["deleted"] == {"task": t1, "text": "Deleted Renamed · Undo"}
+    assert a.screen()["deleted"] == undo_line(a, t1, "Deleted Renamed · Undo")
     # It does not open again when the task is back.
     later(a, a.press, "undo", t1, "deleted")
     assert a.visible(t1) and on_top(a) == (None, False, None)
@@ -530,7 +530,7 @@ def test_controls_of_the_task_view(new=Install):
         later(a, a.press, "clear_start", of)
         later(a, a.press, "tick_step", steps[0])
         later(a, a.press, "untick_step", steps[0])
-        later(a, a.press, "move_step", steps[2], 0)
+        later(a, a.press, "move_step", steps[2], steps[0])
         later(a, a.press, "delete_step", steps[1])
         later(a, a.press, "delete_task", of)
 
@@ -558,7 +558,7 @@ def test_controls_of_the_task_view(new=Install):
     assert last(a) == [(s1, "done", True)]
     later(a, a.press, "untick_step", s1)
     assert last(a) == [(s1, "done", False)]
-    later(a, a.press, "move_step", s3, 0)
+    later(a, a.press, "move_step", s3, s1)
     assert a.steps(t) == [s3, s1, s2]
     later(a, a.press, "delete_step", s1)
     assert [x["step"] for x in a.screen()["task"]["steps"]] == [s3, s2]
@@ -594,8 +594,8 @@ def test_undo_controls(new=Install):
     later(a, a.delete, gone)
     shown = a.screen()
     assert shown["day"]["parts"][1]["cards"][0]["len_undo"] == "Changed from no length · Undo"
-    assert shown["day"]["moved"] == {"task": t2, "text": "Moved Two to Tuesday · Undo"}
-    assert shown["deleted"] == {"task": gone, "text": "Deleted Gone · Undo"}
+    assert shown["day"]["moved"] == undo_line(a, t2, "Moved Two to Tuesday · Undo")
+    assert shown["deleted"] == undo_line(a, gone, "Deleted Gone · Undo")
     # The `place` line is at the top of the day the task left, and of no
     # other; the `len` line is on the card; the `deleted` line is at the
     # bottom of every view.
@@ -604,7 +604,7 @@ def test_undo_controls(new=Install):
         later(a, a.press, *go)
         shown = a.screen()
         assert (shown["day"] or shown["todo"] or {"moved": None})["moved"] is None
-        assert shown["deleted"] == {"task": gone, "text": "Deleted Gone · Undo"}
+        assert shown["deleted"] == undo_line(a, gone, "Deleted Gone · Undo")
         later(a, a.press, "undo", t1, "len")
         later(a, a.press, "undo", t2, "place")
         assert count(a) == before
@@ -628,8 +628,7 @@ def test_undo_controls(new=Install):
     later(a, a.press, "show_view", "todo")
     listed = task(a, 4, "Listed")
     later(a, a.put_on_day, listed, SUNDAY, 0)
-    assert a.screen()["todo"]["moved"] == {"task": listed,
-                                           "text": "Moved Listed to Sunday · Undo"}
+    assert a.screen()["todo"]["moved"] == undo_line(a, listed, "Moved Listed to Sunday · Undo")
     later(a, a.press, "undo", listed, "place")
     assert a.value(listed, "place") is None and a.screen()["todo"]["moved"] is None
     with pytest.raises(ValueError):
@@ -646,8 +645,8 @@ def test_midnight(new=Install):
     later(a, a.delete, gone)
     later(a, a.press, "open_panel")
     shown = a.screen()
-    assert shown["day"]["moved"] == {"task": x, "text": "Moved Report to Tuesday · Undo"}
-    assert shown["deleted"] == {"task": gone, "text": "Deleted Gone · Undo"}
+    assert shown["day"]["moved"] == undo_line(a, x, "Moved Report to Tuesday · Undo")
+    assert shown["deleted"] == undo_line(a, gone, "Deleted Gone · Undo")
     assert shown["day"]["parts"][1]["cards"][0]["len_undo"] == "Changed from no length · Undo"
     assert shown["day"]["line"]["tappable"] and len(shown["panel"]) == 2
     before = count(a)

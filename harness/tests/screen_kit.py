@@ -47,3 +47,10 @@ def fall_behind(a):
 def texts(a, t):
     """The texts of a card as plain strings."""
     return [x["text"] for x in a.card_texts(t)]
+
+
+def undo_line(a, task, text):
+    """An undo line of 7.5 as the screen gives it: with the stamp of its
+    slot (7.1), which a tap on its "Undo" reports back (0.1)."""
+    field = "place" if text.startswith("Moved") else "deleted"
+    return {"task": task, "text": text, "stamp": list(a._slots()[task, field][2])}

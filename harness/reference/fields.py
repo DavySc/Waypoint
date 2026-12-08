@@ -16,12 +16,19 @@ core API:
     ("create_step", None)    of the open task (3.8)
     ("minutes_spent", None)  "Minutes actually spent" (6.5)
 
+The fields of the open task view can also be named with their task,
+("title", task), ("length", task), ("create_step", task): an event that
+had to wait (0.1) and names another task than the one whose task view is
+open then is for a field that is no longer shown.
+
 Two events, as the shell reports them: `field_changed(field, content)`,
-the user changed the field and an ordinary text field would now hold
-`content`; and `field_enter(field)`, the user pressed Enter in it.  Every
-other user action goes through `press` (views.py).  An event on a field
-that is not shown or not enabled cannot come from a user and does
-nothing at all.
+the user did something in the field and an ordinary text field would now
+hold `content`; and `field_enter(field)`, the user pressed Enter in it.
+Every other user action goes through `press` (views.py).  Whether what
+the user did is input is decided here (0.7); when it is not, it is not a
+user action and nothing happens at all.  Input and Enter are user
+actions: the commit of 0.7 comes first, also when the field is no longer
+shown or not enabled and the event is then not carried out (0.1).
 """
 
 from harness.reference import items
@@ -84,6 +91,16 @@ class Fields:
             return self.question()
         return kind in OF_THE_TASK_VIEW and which is None and ui.task is not None
 
+    def _plain(self, field):
+        """A field of the open task view that was named with its task, by
+        its plain name; any other field as it is.  One named with another
+        task stays as it is, and is not shown."""
+        kind, which = field
+        if kind in ("title", "length", "create_step") and which is not None \
+                and which == self.ui.task:
+            return (kind, None)
+        return field
+
     def field_enabled(self):
         """1.10: in "Folder unavailable" mode every field is disabled."""
         return self.exit is None and not self.unavailable
@@ -101,11 +118,8 @@ class Fields:
         if kind == "title":
             return self.value(self.ui.task, "title")
         if kind == "length":
-            # SPEC? 0.7 "a field that edits an existing number of minutes
-            # ... shows it in plain decimal digits".  For a task with no
-            # planned length (`len` 0), reading 1 (taken, the literal one):
-            # "0".  Reading 2: the field is empty, as the card shows no
-            # length (4.4).
+            # 0.7: "in plain decimal digits ('480'; a length of 0 shows
+            # '0')".
             return "%d" % self.value(self.ui.task, "len")
         if kind == "step_title":
             return self.value(which, "title")
@@ -193,12 +207,32 @@ class Fields:
         content = items.entered_text(content)                           # 0.3
         return number_content(content) if field[0] in NUMBER else content
 
-    def field_changed(self, field, content):
-        """The user changed the content of a field."""
+    def is_input(self, field, content, before=None):
+        """0.7, the test: the whole text an ordinary text field would hold
+        after what the user did, cleaned as a whole by 0.3, differs from
+        the content the field had before.  `before` is the text the field
+        held when the user did it, for something that had to wait (0.1:
+        "as made when the user made it"); None: the user does it now, and
+        a field that is not shown holds nothing."""
+        field = self._plain(field)
+        if before is not None:
+            was = self._entered(field, before)
+        else:
+            was = self.field_content(field) if self.field_shown(field) else ""
+        return items.entered_text(content) != was
+
+    def field_changed(self, field, content, before=None):
+        """The user did something in a field that changes the text an
+        ordinary text field would hold, to `content`.  `before`: see
+        `is_input`."""
         self.refresh()
-        if not self._usable(field):
-            return
-        self.ui.folder_error = None
+        if self.exit is not None or not self.is_input(field, content, before):
+            return                      # not input: not a user action
+        field = self._plain(field)
+        self.ui.folder_error = None     # 3.10: the user's next action
+        # 0.7: input in another field commits a dirty field that edits an
+        # existing value first, "also input that leaves its content as it
+        # was"; 0.1: then the test, once.
         if not self._commit_before(field) or not self._usable(field):
             return
         content = self._entered(field, content)
@@ -208,19 +242,16 @@ class Fields:
             self.ui.dirty[field] = content
 
     def field_enter(self, field):
-        """The user pressed Enter in a field."""
+        """The user pressed Enter in a field: a user action (0.7)."""
         self.refresh()
-        if not self._usable(field):
+        if self.exit is not None:
             return
-        self.ui.folder_error = None
+        field = self._plain(field)
+        self.ui.folder_error = None     # 3.10: the user's next action
         if not self._commit_before(field) or not self._usable(field):
             return
-        # SPEC? 0.7 "A field is committed when the user presses Enter in
-        # it; the field of 6.5 instead by its 'Save' control".  Reading 1
-        # (taken, the literal one): Enter in the field of 6.5 commits
-        # nothing; it is still a user action, so a dirty field that edits
-        # an existing value was committed before it.  Reading 2: Enter
-        # there is "Save".
+        # 0.7: "the field of 6.5 instead by its 'Save' control (Enter in
+        # it does nothing)".
         if field[0] != "minutes_spent":
             self._commit(field)
         self.refresh()
