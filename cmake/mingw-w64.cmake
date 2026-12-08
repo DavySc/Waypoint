@@ -11,3 +11,6 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_CROSSCOMPILING_EMULATOR wine)
 # Static runtime, so the .exe runs under Wine and on a bare Windows.
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-static")
+# C99 printf (%zu, %lld) rather than the old msvcrt one, which -Wformat
+# rejects; the checks print sizes with %zu.
+set(CMAKE_C_FLAGS_INIT "-D__USE_MINGW_ANSI_STDIO=1")
