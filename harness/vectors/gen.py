@@ -23,7 +23,12 @@ sys.path.insert(0, REPO)
 from harness.reference import fields, items  # noqa: E402
 from harness.reference import line as ref_line  # noqa: E402
 from harness.reference import usually  # noqa: E402
+from harness.reference.line import Edit as RefEdit  # noqa: E402
+from harness.reference.line import Write as RefWrite  # noqa: E402
 from harness.reference.line import crc32  # noqa: E402
+from harness.reference.merge import fold, greatest_lc, next_stamp  # noqa: E402
+from harness.reference.storage import App  # noqa: E402
+from harness.fakes.interfaces import FakeClock  # noqa: E402
 
 GENERATORS = {}
 
@@ -606,6 +611,14 @@ def break_line(rng, ln):
     return ln[:i] + bytes([byte]) + ln[i + 1:]
 
 
+def ref_valid(ln):
+    try:
+        ref_line.parse_line(ln)
+    except ref_line.Invalid:
+        return False
+    return True
+
+
 @generator("line")
 def gen_line(rows):
     rng = random.Random(109)
@@ -635,6 +648,18 @@ def gen_line(rows):
               framed(b'[1]'), b"", b"\n", b"0000000 {}\n",
               framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}').replace(b" ", b"  ", 1)]
     line_rows(rows, lines)
+
+    # 1.3 (h), WO-2.02: lines of WP_LINE_MAX - 1, WP_LINE_MAX and WP_LINE_MAX + 1
+    # bytes, '\n' included, each with a correct CRC.  Only the last is invalid.
+    def sized(total):
+        head, tail = b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b","', b'"]]}'
+        pad = total - 10 - len(head) - len(tail)
+        ln = framed(head + b"x" * pad + tail)
+        assert len(ln) == total
+        return ln
+    long_lines = [sized(ref_line.LINE_MAX - 1), sized(ref_line.LINE_MAX), sized(ref_line.LINE_MAX + 1)]
+    assert [ref_valid(ln) for ln in long_lines] == [True, True, False]
+    line_rows(rows, long_lines)
 
 
 # ---- stamp (WO-1.11): 1.5, 0.5 -------------------------------------------------------
@@ -1060,6 +1085,141 @@ def gen_logname(rows):
         now = rng.choice((rng.randrange(0, 10), rng.randrange(0, 2 ** 40), rng.randrange(0, 2 ** 63)))
         k = rng.randrange(0, 30)
         rows.append(("copy", name_hex(name), str(now), str(k), name_hex(ref_copy_name(name, now, k))))
+
+
+# ---- hlc (WO-2.04): 0.1, 1.11, 1.12 step 3, 1.14 ----------------------------------------
+
+LIM = 2 ** 53
+INSTALL_IDS = ("0123456789abcdef", "ffffffffffffffff", "0000000000000000")
+
+
+class ClockProbe(App):
+    """The reference's own Install.now, App.clock_warning and merge.next_stamp,
+    on a cache holding one entry at (L, C) (or none)."""
+
+    def __init__(self, reading, big_l=None, big_c=0):
+        self.clock = FakeClock(reading)
+        self.edits = [] if big_l is None else [
+            RefEdit(big_l, big_c, INSTALL_IDS[0], [RefWrite("x", "y", 1, b"1")])]
+        self._folded = (-1, None)
+
+    def cache_now(self, install_id):
+        return next_stamp(self.cache(), self.now(), install_id)
+
+
+def hlc_cases(rng):
+    edge = [0, 1, 2, 3, 600000, 600001, 1765000000000, LIM - 3, LIM - 2, LIM - 1]
+    readings = [-1, 0, 1, LIM - 1, LIM, LIM + 1, -2 ** 63, 2 ** 63 - 1, 2 ** 31, -2 ** 31]
+    cases = []
+    for big_l in edge:
+        for big_c in (0, 1, LIM - 2, LIM - 1):
+            for now in (big_l, big_l - 1, big_l + 1, big_l - 600000, big_l - 600001,
+                        big_l + 600000):
+                cases.append((big_l, big_c, now))
+    for r in readings:
+        for big_l in edge:
+            cases.append((big_l, 0, r))
+            cases.append((big_l, LIM - 1, r))
+    for _ in range(3000):
+        big_l = rng.choice(edge + [rng.randrange(LIM)])
+        now = rng.choice([big_l, big_l - 1, big_l + 1, rng.randrange(-5, LIM + 5)])
+        cases.append((big_l, rng.choice([0, 1, LIM - 2, LIM - 1, rng.randrange(LIM)]), now))
+    return cases
+
+
+@generator("hlc")
+def gen_hlc(rows):
+    rng = random.Random(204)
+    for r in (-1, 0, 1, 599999, 1765000000000, LIM - 2, LIM - 1, LIM, LIM + 1, 2 ** 62,
+              2 ** 63 - 1, -2 ** 63, -2 ** 31, 2 ** 31):
+        rows.append(("now", str(r), str(ClockProbe(r).now())))
+    for big_l, big_c, reading in hlc_cases(rng):
+        # 0.1: the reading is clamped first; the C functions take what now() gave.
+        install_id = rng.choice(INSTALL_IDS)
+        probe = ClockProbe(reading, big_l, big_c)
+        got = probe.cache_now(install_id)
+        want = ("-", "-", "-") if got is None else (str(got[0]), str(got[1]), got[2])
+        rows.append(("next", str(big_l), str(big_c), str(reading), install_id) + want)
+        rows.append(("warn", str(big_l), str(reading), "1" if probe.clock_warning() else "0"))
+    # An empty cache is (0, 0) (1.11).
+    for reading in (0, 1, -1, LIM - 1, LIM):
+        got = ClockProbe(reading).cache_now(INSTALL_IDS[0])
+        rows.append(("next", "0", "0", str(reading), INSTALL_IDS[0], str(got[0]), str(got[1]),
+                     got[2]))
+
+
+# ---- entries (WO-2.07): 1.5, 1.6, 1.11, S1, S2 -------------------------------------------
+
+# JSON text of item and field names: decoded strings with escapes, NUL, and prefixes of each other.
+NAME_JSON = [b'""', b'"a"', b'"\\u0061"', b'"a\\u0000"', b'"a\\u0000b"', b'"\\u0000"', b'"ab"',
+             b'"\\ud83d\\ude00"', b'"\xc3\xa9"', b'"\\u00e9"', b'"t0123456789abcdef"', b'"title"',
+             b'"x\\ny"', b'"q\\"r"', b'"\\\\"']
+# Values: the same number in different bytes, prefixes of each other, escapes.
+VALUE_JSON = [b'1', b'10', b'1.0', b'1e0', b'100', b'"a"', b'"a\\u0000"', b'"\xc3\xa9"',
+              b'"\\u00e9"', b'null', b'true', b'{"a":1}', b'{"a":1,"b":2}', b'[1,2]', b'[1, 2]',
+              b'0', b'-1', b'"x"', b'"xy"']
+
+
+def framed_line(j):
+    return b"%08x %s\n" % (ref_line.crc32(j), j)
+
+
+def entries_lines(rng, count):
+    lines = []
+    while len(lines) < count:
+        ws = []
+        for _ in range(rng.randrange(1, 4)):
+            ws.append(b"[" + rng.choice(NAME_JSON) + b"," + rng.choice(NAME_JSON) + b"," +
+                      rng.choice(VALUE_JSON) + b"]")
+        # Few distinct stamps, so that stamps are shared and the value bytes decide.
+        l = rng.choice([0, 1, 2, 2 ** 53 - 1])
+        c = rng.choice([0, 1, 2 ** 53 - 1])
+        d = rng.choice(["0123456789abcdef", "0123456789abcdee", "ffffffffffffffff"])
+        j = ('{"l":%d,"c":%d,"d":"%s","w":[' % (l, c, d)).encode() + b",".join(ws) + b"]}"
+        ln = framed_line(j)
+        if ref_valid(ln):   # a repeated (item, field) in one line makes it invalid
+            lines.append(ln)
+    return lines
+
+
+def entry_text(edit, write):
+    return ":".join((write.item.encode().hex(), write.field.encode().hex(), str(edit.l),
+                     str(edit.c), edit.d, write.value_bytes.hex()))
+
+
+def entries_row(lines, order):
+    cache = fold([ref_line.parse_line(ln) for ln in lines])
+    want = ";".join(sorted(entry_text(e, w) for e, w in cache.values())) or "-"
+    big_l, big_c = greatest_lc(cache)
+    return ("seq", ";".join(ln.hex() for ln in lines) or "-", ",".join(map(str, order)) or "-",
+            want, str(big_l), str(big_c))
+
+
+@generator("entries")
+def gen_entries(rows):
+    rng = random.Random(207)
+    pool = entries_lines(rng, 400)
+    rows.append(entries_row([], []))
+    for _ in range(600):
+        count = rng.choice([1, 2, 2, 3, 4, 6, 8, 12])
+        lines = [rng.choice(pool) for _ in range(count)]    # a line may repeat
+        order = list(range(count))
+        rng.shuffle(order)
+        rows.append(entries_row(lines, order))
+    # Same stamp, same field, values that differ only in their bytes (1.5, 0.5).
+    stamp = b'{"l":5,"c":1,"d":"0123456789abcdef","w":[["a","b",%s]]}'
+    for pair in ((b"1", b"1.0"), (b"1", b"10"), (b'"a"', b'"a\\u0000"'), (b"1.0", b"1e0"),
+                 (b'{"a":1}', b'{"a":1,"b":2}')):
+        lines = [framed_line(stamp % v) for v in pair]
+        rows.append(entries_row(lines, [0, 1]))
+        rows.append(entries_row(lines, [1, 0]))
+    # (L, C) is taken over all entries, whichever write wins (1.11): the greatest is not the last.
+    lines = [framed_line(j) for j in (
+        b'{"l":9,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}',
+        b'{"l":9,"c":3,"d":"0123456789abcdef","w":[["a","c",1]]}',
+        b'{"l":4,"c":99,"d":"0123456789abcdef","w":[["a","d",1]]}')]
+    rows.append(entries_row(lines, [2, 1, 0]))
+    rows.append(entries_row(lines, [0, 2, 1]))
 
 
 def main(argv):

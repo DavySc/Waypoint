@@ -9,6 +9,11 @@
 #include "line.h"
 #include "vec.h"
 
+/* WO-2.02 puts it in line.h; the fallback lets the check build before. */
+#ifndef WP_LINE_MAX
+#define WP_LINE_MAX 65536
+#endif
+
 static void hex(wp_buf *out, const uint8_t *p, size_t n)
 {
     static const char digits[] = "0123456789abcdef";
@@ -35,12 +40,31 @@ int main(int argc, char **argv)
     wp_buf got;
     wp_buf_init(&got);
     vec_file v;
+    bool seen_below = false, seen_at = false, seen_above = false;
     vec_open(&v, vec_path(argc, argv, "line.tsv"));
     while (vec_next(&v)) {
         size_t len;
         uint8_t *line = vec_bytes(&v, 1, &len);
         bool want = vec_int(&v, 2) == 1;
         bool valid = !want;
+        seen_below |= len == WP_LINE_MAX - 1;
+        seen_at |= len == WP_LINE_MAX;
+        seen_above |= len == WP_LINE_MAX + 1;
+        if (len > WP_LINE_MAX) {
+            /* 1.3 h, MEM-2: refused before any memory is used: the first allocation would fail. */
+            wp_arena *fresh = NULL;
+            if (wp_arena_new(&fresh) != WP_ERR_OK)
+                vec_die("out of memory");
+            bool refused = true;
+            wp_edit unused;
+            wp_buf_fail_after(0);
+            wp_err e = wp_line_parse(line, len, fresh, &refused, &unused);
+            wp_buf_fail_after(-1);
+            vec_check(e == WP_ERR_OK && !refused, &v, "1.3",
+                      "a line of %zu bytes was not refused without allocating (error %d)", len,
+                      (int)e);
+            wp_arena_free(fresh);
+        }
         wp_edit edit;
         wp_arena_reset(arena);
         wp_err e = wp_line_parse(line, len, arena, &valid, &edit);
@@ -75,6 +99,9 @@ int main(int argc, char **argv)
         }
         free(line);
     }
+
+    vec_check(seen_below && seen_at && seen_above, NULL, "1.3",
+              "line.tsv lacks lines of WP_LINE_MAX - 1, WP_LINE_MAX and WP_LINE_MAX + 1 bytes");
 
     /* CONV-4: out of memory is an error, never "invalid". */
     static const uint8_t ok[] = "8c027d8f {\"l\":1,\"c\":0,\"d\":\"0123456789abcdef\","

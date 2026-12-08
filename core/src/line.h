@@ -9,6 +9,9 @@
 #include "json.h"
 #include "stamp.h"
 
+/* line.h: the longest valid line, its final '\n' included (SPEC 1.3 (h)). */
+#define WP_LINE_MAX 65536
+
 typedef struct wp_write {
     size_t item, field, value; /* nodes of edit->doc: item and field are STRING nodes */
 } wp_write;
