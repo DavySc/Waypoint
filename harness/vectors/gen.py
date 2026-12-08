@@ -164,6 +164,89 @@ def gen_id(rows):
         rows.append(("hex16", hx(h.encode("utf-8")), "1" if ok else "0"))
 
 
+# ---- utf8 (WO-1.03): 1.3 (b), 0.3 --------------------------------------------
+
+def first_code_point(b, errors):
+    """Length and value of the code point at the start of b, or (0, 0).
+    Python's codec is the reference: 'strict' is UTF-8 of scalar values,
+    'surrogatepass' also takes encoded surrogates (WTF-8, CONV-11)."""
+    for n in range(1, min(4, len(b)) + 1):
+        try:
+            s = b[:n].decode("utf-8", errors)
+        except UnicodeDecodeError:
+            continue
+        if len(s) == 1:
+            return n, ord(s)
+    return 0, 0
+
+
+def valid_utf8(b):
+    try:
+        b.decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+@generator("utf8")
+def gen_utf8(rows):
+    rng = random.Random(103)
+    seqs = []
+    for lead in range(256):
+        seqs.append(bytes([lead]))
+        for cont in (0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0x41):
+            seqs.append(bytes([lead, cont]))
+            seqs.append(bytes([lead, cont, 0x80]))
+            seqs.append(bytes([lead, cont, 0x80, 0x80]))
+            seqs.append(bytes([lead, cont, 0xBF, 0xBF]))
+    for cp in (0, 0x7F, 0x80, 0x7FF, 0x800, 0xD7FF, 0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0xE000,
+               0xFFFD, 0xFFFF, 0x10000, 0x10FFFF):
+        seqs.append(chr(cp).encode("utf-8", "surrogatepass"))
+    for _ in range(5000):
+        seqs.append(rng.randbytes(rng.randrange(1, 5)))
+    for _ in range(2000):
+        cp = rng.randrange(0x110000)
+        seqs.append(chr(cp).encode("utf-8", "surrogatepass") + rng.randbytes(rng.randrange(0, 2)))
+    for b in seqs:
+        n, cp = first_code_point(b, "strict")
+        wn, wcp = first_code_point(b, "surrogatepass")
+        rows.append(("decode", hx(b), str(n), str(cp), str(wn), str(wcp)))
+    texts = [b"", b"plain", "\u00e9t\u00e9 \u20ac \U0001f600".encode(), b"\xef\xbb\xbfbom",
+             b"\xc0\xaf", b"\xe0\x80\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"a\xc3"]
+    for _ in range(3000):
+        if rng.random() < 0.5:
+            t = "".join(chr(rng.choice((rng.randrange(0x80), rng.randrange(0x80, 0xD800),
+                                         rng.randrange(0xE000, 0x110000))))
+                        for _ in range(rng.randrange(0, 20))).encode()
+            if t and rng.random() < 0.5:
+                i = rng.randrange(len(t))
+                t = t[:i] + bytes([rng.randrange(256)]) + t[i + 1:]
+        else:
+            t = rng.randbytes(rng.randrange(0, 12))
+        texts.append(t)
+    for t in texts:
+        rows.append(("valid", hx(t), "1" if valid_utf8(t) else "0"))
+
+
+# ---- fmt (WO-1.13): 0.4, 1.9, 10.4, 10.7 ---------------------------------------
+
+@generator("fmt")
+def gen_fmt(rows):
+    for n in list(range(0, 1441)) + [1500, 6000, 59999, 100000, 2 ** 31 - 1]:
+        rows.append(("minutes", str(n), items.minutes_text(n)))
+    for t in range(1440):
+        rows.append(("time_of_day", str(t), "%02d:%02d" % (t // 60, t % 60)))
+    rng = random.Random(113)
+    ms = [0, 1, 999, 1000, 59999, 60000, 60001, 599999, 3599999, 3600000, 2 ** 53 - 1, 2 ** 53]
+    ms += [rng.randrange(2 ** 53) for _ in range(2000)] + [rng.randrange(10 ** 7) for _ in range(2000)]
+    for m in ms:
+        # 10.4: whole minutes without upper limit, colon, two-digit seconds, rounded down.
+        rows.append(("timer", str(m), "%d:%02d" % (m // 60000, m % 60000 // 1000)))
+    for n in (1, 2, 9, 10, 1000, 2 ** 53):
+        rows.append(("damaged", str(n), "1 damaged line skipped" if n == 1
+                     else "%d damaged lines skipped" % n))
+
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)
