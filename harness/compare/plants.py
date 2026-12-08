@@ -802,6 +802,20 @@ _NOT_SHOWN = ("differs from the reference only for a task that is not visible; t
 _NO_SUCH_EVENT = ("differs only for an argument no event carries: the fields and "
                   "controls above it (fields.py, views.py) clean or refuse it first")
 KNOWN_MISSES = {
+    # Plants written for the simulator (layer 4), which finds each of them.
+    "test_sim_plants.ComparesStampsOnly":
+        "needs two lines with one whole stamp and different values, which only "
+        "two installs with one id write; this world has no such pair (the "
+        "simulator's kind `clones` has)",
+    "test_sim_plants.EditsInFolderUnavailableMode": _NO_SUCH_EVENT
+        + " (in the mode every control that edits is disabled)",
+    "test_sim_plants.UndoWithoutAnOffer": _NO_SUCH_EVENT
+        + " (Undo is pressed only where the screen offers it; the `stray` step "
+        "does not press Undo)",
+    "test_sim_plants.MoveActsWithoutAnOffer": _NO_SUCH_EVENT
+        + " (Move is pressed only where the screen offers it)",
+    "test_sim_plants.StartsATimerOnADoneTask": _NO_SUCH_EVENT
+        + " (a done task shows no start control)",
     "test_fields.CreateStepKeptWhenTheUserCloses":
         "written for the task id of its own test (tid(1)); "
         "compare.CreateStepInputKeptWhenTheUserClosesTheTaskView is the same bug "
