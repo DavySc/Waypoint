@@ -130,12 +130,12 @@ class _Stamped(App):
         raise NotImplementedError
 
     def edit(self, now, writes):
-        saved = storage.next_stamp
-        storage.next_stamp = lambda cache, now_, _id: self._stamp(cache, now_)
+        saved = install.next_stamp
+        install.next_stamp = lambda cache, now_, _id: self._stamp(cache, now_)
         try:
             return super().edit(now, writes)
         finally:
-            storage.next_stamp = saved
+            install.next_stamp = saved
 
 
 class StampFromTheBareClock(_Stamped):
@@ -316,12 +316,12 @@ class UndoForCreate(App):
 
 class UndoWithinADay(App):
     def _act(self, now, writes, creating=False):
-        saved = install._day
-        install._day = lambda place: object()
+        saved = items.day_of
+        items.day_of = lambda place: object()
         try:
             return super()._act(now, writes, creating)
         finally:
-            install._day = saved
+            items.day_of = saved
 
 
 class UndoFillsASlot(App):

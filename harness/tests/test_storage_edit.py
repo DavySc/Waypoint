@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-import harness.reference.storage as storage
+import harness.reference.install as install
 
 from harness.fakes.interfaces import Died, FakeFolder
 from harness.reference.line import LIMIT, crc32, value_text, write_line
@@ -379,12 +379,12 @@ class ObjectMembersInTheOrderRead(App):
     """1.12 step 4: an object value is written with its members in the
     order the line it was read from had them."""
     def edit(self, now, writes):
-        real = storage.write_line
-        storage.write_line = _in_the_order_read
+        real = install.write_line
+        install.write_line = _in_the_order_read
         try:
             return super().edit(now, writes)
         finally:
-            storage.write_line = real
+            install.write_line = real
 
 
 class NoFlush(App):

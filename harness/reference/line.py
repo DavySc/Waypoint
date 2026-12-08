@@ -11,7 +11,7 @@ import zlib
 LIMIT = 2 ** 53
 
 _HEX8 = re.compile(rb"[0-9a-f]{8}")
-_HEX16 = re.compile(r"[0-9a-f]{16}")
+HEX16 = re.compile(r"[0-9a-f]{16}")
 _NUMBER = re.compile(rb"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 _INTEGER = re.compile(r"0|-?[1-9][0-9]*")
 _WHITE = b" \t\n\r"
@@ -297,7 +297,7 @@ def parse_line(line):
         v = top[name]
         if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v < LIMIT:
             raise Invalid(name + " is not an integer in range")     # (e)
-    if not isinstance(top["d"], str) or not _HEX16.fullmatch(top["d"]):
+    if not isinstance(top["d"], str) or not HEX16.fullmatch(top["d"]):
         raise Invalid("d is not 16 hex digits")             # (f)
     w = top["w"]
     if not isinstance(w, list) or not w:

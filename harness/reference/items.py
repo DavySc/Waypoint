@@ -3,7 +3,7 @@
 import datetime
 import re
 
-from harness.reference.line import LIMIT
+from harness.reference.line import HEX16, LIMIT
 
 ICONS = ("task", "code", "cards", "ask", "run", "home", "mail", "phone",
          "shop", "book", "health", "people")                        # 10.6
@@ -18,7 +18,6 @@ WHITE_SPACE = frozenset(
     + list(range(0x09, 0x0E)) + list(range(0x2000, 0x200B)))
 
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-_HEX16 = re.compile(r"[0-9a-f]{16}")
 _KIND = re.compile(r"([tsgr])[0-9a-f]{16}")
 
 
@@ -58,6 +57,11 @@ def day_after(day):
 
 def part_of(start):
     return 1 if start < 720 else 2 if start < 1080 else 3
+
+
+def day_of(place):
+    """The `day` of a `place` value (2.1), None for the To-do list."""
+    return None if place is None else place["day"]
 
 
 def minutes_text(n):
@@ -124,7 +128,7 @@ def _is_place(v):
 def _is_seg(v):
     return (isinstance(v, dict) and set(v) == {"task", "by", "start", "end"}
             and isinstance(v["task"], str)
-            and isinstance(v["by"], str) and bool(_HEX16.fullmatch(v["by"]))
+            and isinstance(v["by"], str) and bool(HEX16.fullmatch(v["by"]))
             and is_time(v["start"]) and is_time(v["end"]) and v["end"] > v["start"])
 
 

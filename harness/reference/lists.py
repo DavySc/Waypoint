@@ -10,10 +10,6 @@ from harness.reference import items
 TODO_GROUPS = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "No priority"))
 
 
-def _day(place):
-    return None if place is None else place["day"]
-
-
 class Lists:
     def todo_list(self):
         """4.1: [(heading, [task, ...]), ...] as shown; a group with no
@@ -76,7 +72,7 @@ class Lists:
         `day` is None: {"task": id, "text": ...}, or None.  Its Undo is
         `undo(task, "place")`."""
         left = [o for o in self._offers("place")
-                if self.visible(o[1]) and _day(o[2]) == day]
+                if self.visible(o[1]) and items.day_of(o[2]) == day]
         if not left:
             return None
         _, task, _, after = max(left, key=lambda o: o[0])

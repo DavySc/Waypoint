@@ -27,10 +27,6 @@ from harness.reference.timer import MINUTE
 from harness.reference.usually import AMBER, GREY, round_usual, simple_lower
 
 
-def _day(place):
-    return None if place is None else place["day"]
-
-
 # ---- 0.1 actions that had to wait ----------------------------------------------
 
 class WaitedTickTakesTheControlShownNow(App):
@@ -524,7 +520,7 @@ class MovedLineOnTheDayTheTaskWentTo(App):
     """7.5: "at the top of the day (or To-do list) the task left"."""
     def moved_line(self, day=None):
         left = [o for o in self._offers("place")
-                if self.visible(o[1]) and _day(o[3]) == day and _day(o[2]) != day]
+                if self.visible(o[1]) and items.day_of(o[3]) == day and items.day_of(o[2]) != day]
         if not left:
             return None
         _, task, _, after = max(left, key=lambda o: o[0])
@@ -696,13 +692,13 @@ class DoneTaskKeepsItsStopControl(App):
 class StampFromTheClockAlone(App):
     """1.12 step 3, S3: "otherwise `(L, C + 1, install id)`"."""
     def edit(self, now, writes):
-        real = storage.next_stamp
-        storage.next_stamp = lambda cache, now, d: \
+        real = install_module.next_stamp
+        install_module.next_stamp = lambda cache, now, d: \
             (now, 0, d) if now > 0 else real(cache, now, d)
         try:
             return super().edit(now, writes)
         finally:
-            storage.next_stamp = real
+            install_module.next_stamp = real
 
 
 class WriteEqualToTheEffectiveValueIsDropped(App):
