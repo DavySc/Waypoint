@@ -110,9 +110,9 @@ def test_every_step_and_event_runs():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 33
+    assert len(controls) == 34
     assert {"press " + name for name in controls} <= set(REACHED.events)
-    for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump",
+    for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
                   "put", "unreadable", "fault_at",
                   "fault fail_append", "fault fail_flush", "fault tear_append",
@@ -126,12 +126,14 @@ def test_every_step_and_event_runs():
 
 
 def test_every_way_an_edit_ends_is_reached():
+    # covers: 1.10, 1.12
     got = {name for name in REACHED.outcomes if not name.startswith("user action")}
     assert got == OUTCOMES
     assert not got & NOT_REACHED
 
 
 def test_every_view_and_what_is_open_on_it_is_reached():
+    # covers: 1.8, 1.10, 5.3, 5.4, 6.5, 8.5, 10.2
     states = set(REACHED.states)
     for view in ("day", "todo", "settings"):
         assert view in states and view + " + question" in states
@@ -148,6 +150,7 @@ def test_every_view_and_what_is_open_on_it_is_reached():
 
 
 def test_every_part_of_the_screen_held_something():
+    # covers: 1.9, 1.10, 1.14, 3.10, 5.2, 5.3, 6.5, 7.5, 8.5, 10.4, 10.7
     keys = set(REACHED.keys)
     for key in ("banner", "can_edit = True", "can_edit = False", "deleted.text",
                 "day.line.text", "day.line.tappable = True", "day.moved.text",
@@ -259,7 +262,7 @@ def test_first_difference():
 
 def test_the_interface_is_all_the_comparison_uses():
     # An implementation that is not a subclass of the reference: it hands
-    # everything on, through the eight calls of the interface.
+    # everything on, through the nine calls of the interface.
     calls = set()
 
     class Wrapped(Implementation):
@@ -272,7 +275,7 @@ def test_the_interface_is_all_the_comparison_uses():
             return getattr(self.inner, name)(*args)
         return call
     names = ("start", "close", "press", "field_changed", "field_enter", "read_pass",
-             "thirty_seconds_passed", "screen")
+             "thirty_seconds_passed", "time_passed", "screen")
     for name in names:
         setattr(Wrapped, name, hand_on(name))
     for number in range(6):

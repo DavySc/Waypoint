@@ -15,7 +15,9 @@ A day planner for Windows and Android that works without a server.
 
 ## Harness
 
-Needs Python 3.12 or later with `pytest` and `hypothesis`; the model export
+Needs Python 3.13 or later (its Unicode 15.1, see
+`harness/reference/usually.py`) with `pytest` and `hypothesis` (the
+versions CI pins are in `.github/workflows/harness.yml`); the model export
 also needs Java and `tla2tools.jar`.
 
 ```bash
@@ -31,8 +33,10 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
 ```
 
 - `harness/coverage/` lists every rule and guarantee of `spec/SPEC.md` that
-  no check names. A check names its rules in a comment line:
-  `# covers: 1.3, S1`.
+  no check run against an implementation names (layers 2-4 and the golden
+  lines; tests of the reference alone do not count). A check names its
+  rules in a comment line: `# covers: 1.3, S1`. With `--strict`, as in CI,
+  a gap fails.
 - `harness/tlc/` runs the model checker on one model and writes every state
   and step it found as JSON, for replay against the core.
 - `harness/fakes/` holds fake versions of the clock, folder, random source
@@ -43,10 +47,19 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
   fit", undo, the timer, "usually", fields, views and controls, and
   `screen()`, the whole visible state as plain data.
 - `harness/replay/` replays every step of an exported model against an
-  implementation (HARNESS.md layer 2). The Move, Store and Undo adapters run
-  against the reference today and will run against the core unchanged.
+  implementation (HARNESS.md layer 2). The Move, Store and Undo adapters and
+  the timer driver run against the reference today. Against the core they
+  need the test entry points of `core/include/waypoint_test.h` (clone, the
+  cache's entries, effective values, offers and the day line for any day,
+  the last step of a read pass alone) and a small adapter from those to
+  the methods they call; `test_compare_core.py` lists which entry point
+  each call uses. Each model step is replayed once, from one state that
+  reached the model state before it (a spanning tree of the state graph),
+  not along every path: a core whose hidden state depends on the path to
+  a model state is not tried on every path.
   Set `TLA_JAR` to run them; without it they are skipped (in CI they fail).
-  The two largest replays take minutes and run only in CI or with
+  The largest replays and the timer driver at the sizes of the
+  `WaypointTimer` configs take minutes and run only in CI or with
   `WAYPOINT_SLOW=1`.
 - `harness/sim/` is the seeded simulator (HARNESS.md layer 4): two or three
   installs on the fakes, random steps and faults from one seed, the
@@ -74,6 +87,15 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
   `hints.json` says in which sequence each plant is found, and the tests
   only use it to look there first.
 - `core/include/waypoint.h` is the draft of the core's API.
+
+Not built yet, because each needs the core: the layer 1 build check that
+the core calls no file, clock, random or platform API but through its
+host; Mull mutation runs on the core (layer 5); fuzzing of the line
+parser and the read pass; the golden files of layer 6 run on Windows and
+Android builds; sanitizer runs of layers 2 to 4 against the core; a C
+Host and Install for the simulator (layer 4). The golden lines of 1.3 do
+already run through the entry point a core will have
+(`harness/tests/test_golden_lines.py`).
 
 ## Build
 

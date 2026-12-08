@@ -63,6 +63,12 @@ class Install:
         """30 seconds have passed (1.8, 1.10)."""
         raise NotImplementedError
 
+    def time_passed(self):
+        """The clock or the time zone changed: the local date may have
+        changed, or the time the screen said it next changes has come
+        (wp_time_passed)."""
+        raise NotImplementedError
+
     def change_folder(self, path):
         """3.10.  Afterwards `exit` is RESTART when the folder was
         changed."""
@@ -228,6 +234,9 @@ class ReferenceInstall(Install):
 
     def thirty_seconds(self):
         self.app.thirty_seconds_passed()
+
+    def time_passed(self):
+        self.app.time_passed()
 
     def change_folder(self, path):
         return self.app.change_folder(path)

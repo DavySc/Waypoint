@@ -14,7 +14,10 @@ else happens.
 
 Time: the world has one true time; a device's clock shows true time plus
 the device's offset.  "advance" moves true time (all clocks with it),
-"jump" changes one device's offset.
+"jump" changes one device's offset, "zone" its time zone (the UTC offset
+its clock reports).  After each the shell of every running app whose
+clock changed calls time_passed (the core reports when what it shows
+next changes; a shell also calls it when the local date changes).
 
 The ops, and the fault of HARNESS.md layer 4 each one is:
 
@@ -44,7 +47,8 @@ The ops, and the fault of HARNESS.md layer 4 each one is:
                             flush fails (the whole line is in the file),
                             the transaction of step 6 fails
     cache_delete, cache_unreadable, cache_fail
-                            "the cache is deleted", cannot be opened at
+                            "the cache is deleted" (between a close and
+                            a start, 1.9), cannot be opened at
                             the next start, or a later transaction fails
                             (with count 2 the rebuild fails too: "Cannot
                             open local data")
@@ -63,6 +67,9 @@ The ops, and the fault of HARNESS.md layer 4 each one is:
                             same name"                          (kind.rough)
     folder n path True pick "the folder is changed ... with ... unreadable
                             logs"                               (kind.rough)
+    power n                 the power goes off: the app ends without
+                            closing, and what it appended and did not
+                            flush is lost (1.12 step 5, 1.8)
 
 The simulator never puts a cache back to an older state.
 """
@@ -81,6 +88,7 @@ LENGTHS = (0, 15, 30, 45, 60, 120, 240, 30, 60)
 BUDGETS = (0, 30, 60, 90, 45, 60, 480)
 ADVANCES = (1, 1, 50, 1_000, 31_000, 60_000, 60_000, 600_000, 600_000, 2_700_000,
             2_700_000, 2_700_000, 10_800_000, 93_600_000)
+ZONES = (0, -600, 60, 540, -300, 840, 330, 120)     # minutes east of UTC
 JUMPS = (-93_600_000, -3_600_000, -60_000, -1, 1, 60_000, 3_600_000, 93_600_000)
 OFFSETS = (0, 0, 7_000, -7_000, 3_600_000, -3_600_000, 90_000_000)
 DIE_AT = (1, 9, 10, 40, 80, -1, -1, -1, -1, -2, -30, 10_000)
@@ -494,15 +502,29 @@ class World:
     def _op_advance(self, ms):
         self.t += ms
         self._set_clocks()
-        self.checks.time_passed()
+        self._time_passed(self.devices)
         return "true time +%d ms" % ms
 
     def _op_jump(self, n, delta):
         d = self._dev(n)
         d.offset += delta
         self._set_clocks()
-        self.checks.time_passed()
+        self._time_passed([d])
         return "the clock of device %d is now %+d ms off" % (d.index, d.offset)
+
+    def _op_zone(self, n, offset_min):
+        """The device's time zone changes, or daylight saving time starts
+        or ends: its local date can change with no change of its clock."""
+        d = self._dev(n)
+        d.clock.utc_offset_min = offset_min
+        self._time_passed([d])
+        return "device %d is now at UTC%+d min" % (d.index, offset_min)
+
+    def _time_passed(self, devices):
+        for d in devices:
+            if d.app is not None and d.app.exit is None:
+                self._call(d, ("time",), lambda a: a.time_passed())
+        self.checks.time_passed()
 
     # -- the sync tool
 
@@ -548,8 +570,19 @@ class World:
     # -- faults that destroy no line
 
     def _op_cache_delete(self, n):
-        self._dev(n).private.delete_cache()
-        return "cache deleted"
+        """1.9: "The cache is found missing only when the app starts (a
+        cache deleted while the app runs is noticed at the next start)".
+        So the fault matters only across a restart: a running app is
+        closed, the cache deleted, and the app started again.  (What a
+        running app does meanwhile is compared in layer 3, the `delete_cache`
+        step.)"""
+        d = self._dev(n)
+        if d.app is None:
+            d.private.delete_cache()
+            return "cache deleted"
+        closed = self._close(d)
+        d.private.delete_cache()
+        return "%s; cache deleted; %s" % (closed, self._start(d))
 
     def _op_cache_unreadable(self, n):
         d = self._dev(n)
@@ -655,6 +688,31 @@ class World:
         d.folder().damage(name, offset, byte % 256)
         self.checks.destroyed = True
         return "byte %d of %s is now %d" % (offset, name, byte % 256)
+
+    def _op_power(self, n):
+        """The power goes off and comes back: the app ends at once, every
+        byte it appended and did not flush is lost, and it starts again.
+        Not while bytes of an append or flush the app was told had failed
+        are unflushed: those may hold a line it has since read (1.12 step 5
+        leaves the line in the log), and losing it would destroy a line."""
+        # covers: 1.8, 1.12
+        d = self._dev(n)
+        if d.app is None:
+            return "not running"
+        for path, folder in d.disk.folders.items():
+            # Between calls an app has flushed all it appended (1.8, 1.12
+            # step 5), but for an append or flush it was told had failed.
+            for name, data in folder.not_flushed().items():
+                raise Failure("1.12", "device %d appended %r to %s in %s and did not "
+                              "flush it (1.8, 1.12 step 5)" % (d.index, data[:40], name, path))
+        if any(folder.unflushed for folder in d.disk.folders.values()):
+            return "the power stays on (a failed write is not flushed)"
+        d.app = None
+        d.private.release_lock()
+        self.checks.closed(d)
+        for folder in d.disk.folders.values():
+            folder.power_cut()
+        return "power cut; " + self._start(d)
 
     def _op_shrink(self, n, pick, own, cut):
         d = self._dev(n)
@@ -787,6 +845,7 @@ class World:
         ]
         if kind.jumps:
             table.append((5, lambda: ("jump", n, rng.choice(JUMPS))))
+            table.append((1.5, lambda: ("zone", n, rng.choice(ZONES))))
         if kind.rough:
             table += [
                 (1.5, lambda: ("damage", n, pick, rng.randrange(100_000), rng.randrange(256))),
@@ -795,6 +854,7 @@ class World:
                                rng.randrange(len(self.devices)))),
                 (0.4, lambda: ("folder", n, rng.randrange(3), True, pick)),
             ]
+        table.append((0.4 * kind.faults, lambda: ("power", n)))
         return _weighted(rng, table)()
 
     # ---- the end of a run ------------------------------------------------------

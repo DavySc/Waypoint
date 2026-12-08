@@ -237,8 +237,12 @@ class Fields:
             return
         content = self._entered(field, content)
         # Input that leaves the content as it was does not make a field
-        # dirty; a dirty field stays dirty whatever its content.
-        if field in self.ui.dirty or content != self.field_content(field):
+        # dirty; a dirty field stays dirty whatever its content.  Input
+        # that had to wait "makes the field dirty when that content
+        # differs from the text the field showed when the user made it"
+        # (0.7), whatever the field shows now.
+        was = self.field_content(field) if before is None else self._entered(field, before)
+        if field in self.ui.dirty or content != was:
             self.ui.dirty[field] = content
 
     def field_enter(self, field):

@@ -304,6 +304,35 @@ def test_log_cannot_be_read_for_a_while(new_app=App):
     assert fields(app) == ["f1", "f2"]
 
 
+def test_a_log_is_read_to_its_end_before_its_lines_are_applied(new_app=App):
+    # covers: 1.7
+    # "A log's bytes from `pos` to its end are read before any of its lines
+    # is applied.  A log that ... cannot be ... read to its end during a
+    # pass is left for the next pass, none of those lines applied".
+    d = Device(watched(new_app))
+    app = d.start()
+    one, two, three = lines_for(OTHER, 3)
+    d.folder.deliver(B, one)
+    app.read_pass()
+    assert fields(app) == ["f1"] and app.store.logs[B] == (len(one), crc32(one))
+    d.folder.deliver(B, one + two + three)
+    # From `pos` on, the second line can be read and the third cannot.
+    d.folder.unreadable_from[B] = len(one + two) + 3
+    app.read_pass()
+    assert fields(app) == ["f1"] and app.store.logs[B] == (len(one), crc32(one))
+    assert not app.unavailable and len(app.passes()) == 3
+    del d.folder.unreadable_from[B]
+    app.read_pass()
+    assert fields(app) == ["f1", "f2", "f3"]
+    # An own-id log the same way: the pass stops there (1.10), nothing of
+    # it applied.
+    copy = ID + ".sync-conflict-1.log"
+    d.folder.deliver(copy, line(9, 0, ID, "c1", 1) + line(10, 0, ID, "c2", 1))
+    d.folder.unreadable_from[copy] = len(line(9, 0, ID, "c1", 1)) + 1
+    app.read_pass()
+    assert fields(app) == ["f1", "f2", "f3"] and app.unavailable
+
+
 def test_own_id_log_that_cannot_be_read_stops_the_pass(new_app=App):
     # covers: 1.7, 1.10
     d = Device(watched(new_app))
@@ -449,6 +478,29 @@ class ForgetsALogThatVanished(App):
         return super()._read_logs()
 
 
+class AppliesTheLinesBeforeAnUnreadableByte(App):
+    """1.7 as a core that reads a log in pieces and applies each piece:
+    the lines before the byte that cannot be read are applied."""
+    def _read_logs(self):
+        try:
+            folder = self._folder()
+        except Exception:
+            return super()._read_logs()
+        plain = folder.read
+
+        def read(name, offset, length):
+            k = folder.unreadable_from.get(name)
+            if k is not None and name not in folder.unreadable and offset < k < offset + length:
+                data = plain(name, offset, k - offset)
+                return data[:data.rfind(b"\n") + 1]
+            return plain(name, offset, length)
+        folder.read = read
+        try:
+            return super()._read_logs()
+        finally:
+            del folder.read
+
+
 class UnreadableLogStopsThePass(App):
     def _read_logs(self):
         folder = self._folder()
@@ -509,6 +561,8 @@ PLANTED = [
     (StopsAtADamagedLine, test_damaged_line_in_the_middle),
     (ForgetsALogThatVanished, test_log_vanishes_and_comes_back),
     (UnreadableLogStopsThePass, test_log_cannot_be_read_for_a_while),
+    (AppliesTheLinesBeforeAnUnreadableByte,
+     test_a_log_is_read_to_its_end_before_its_lines_are_applied),
     (GoesOnPastAnUnreadableOwnIdLog, test_own_id_log_that_cannot_be_read_stops_the_pass),
     (ClockReadTwiceInAPass, test_read_pass_takes_one_clock_reading),
 ]

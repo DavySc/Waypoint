@@ -27,8 +27,97 @@ wp_status wp_test_next_stamp(wp_core *core, bool *refused, int64_t *l, int64_t *
 
 /* Faults of the cache (1.9), as FakePrivateStorage has them: after
    `good` more cache transactions have succeeded, the next `failing` ones
-   fail and change nothing.  (0, 0) ends it. */
+   fail and change nothing.  (0, 0) ends it.
+
+   So that the counts mean the same on the core as on the reference
+   (reference/storage.py), each of these is one transaction, and nothing
+   else is:
+     - making the new, empty cache after the old one was deleted (1.9);
+     - in a read pass into an empty cache whose damaged-line count N is
+       not 0, setting N to 0, before any log is read;
+     - for a log whose resume test fails (1.7), setting its pos and head
+       to 0;
+     - for each line a read pass reads, valid or damaged: applying it
+       (or counting it in N) together with the log's new pos and head;
+     - step 6 of each edit (1.12): the line and the own log's pos and
+       head;
+     - step 3 of a folder change (3.10): forgetting every pos and head. */
 void wp_test_fail_cache(wp_core *core, size_t good, size_t failing);
+
+/* ---- What layers 2 and 4 ask (HARNESS.md) ---------------------------------
+   The replay adapters (harness/replay) and the simulator's Install
+   (harness/sim/adapter.py) ask an implementation for more than the
+   screen shows.  These are those calls; harness/tests/test_compare_core.py
+   holds the list of which call each method uses.  Strings are UTF-8 and
+   stay valid until the next call on the core. */
+
+/* An independent copy of the core: its cache is copied to the
+   `cache_path` of `host` and it uses `host` from then on (the replays
+   branch at every model state).  The copy's own log is its own: the
+   folder in `host` must hold a copy of the original's files. */
+wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy);
+
+/* Every entry of the cache (1.5), in no particular order. */
+wp_status wp_test_each_entry(wp_core *core,
+                             void (*each)(void *arg, const char *item, const char *field,
+                                          int64_t l, int64_t c, const char d[17],
+                                          const uint8_t *value, size_t value_len),
+                             void *arg);
+
+/* (L, C) of 1.11: the newest `l` and `c` in the cache. */
+wp_status wp_test_newest_lc(wp_core *core, int64_t *l, int64_t *c);
+
+/* The effective value of a field (1.6) as JSON text: the default when
+   the cache has no entry or its value is not allowed. */
+wp_status wp_test_value(wp_core *core, const char *item, const char *field,
+                        const char **json);
+
+/* The last step of a read pass alone (6.3), at `now`: the timer driver
+   applies lines one at a time with wp_test_apply_line and then this. */
+wp_status wp_test_after_read_pass(wp_core *core, int64_t now);
+
+/* This install's run (2.4): `*running` false when it is null. */
+wp_status wp_test_own_run(wp_core *core, bool *running, wp_id *task, int64_t *start);
+
+/* The minutes of 6.4 for a task. */
+wp_status wp_test_measured_minutes(wp_core *core, wp_id task, int64_t *minutes);
+
+/* "Does the day fit" (5.1, 5.2) for any day, not only the one shown:
+   free minutes (negative when over), the text of the day line and
+   whether it is amber. */
+wp_status wp_test_day(wp_core *core, wp_day day, int64_t *free_minutes,
+                      const char **line, bool *amber);
+
+/* The tasks offered for a move from any day (5.3-5.5), in the order
+   shown, with the blue mark. */
+wp_status wp_test_offers(wp_core *core, wp_day day,
+                         void (*each)(void *arg, wp_id task, bool blue), void *arg);
+
+/* Undo on offer (7.2) for any task and field, also one not shown. */
+wp_status wp_test_undo_offered(wp_core *core, wp_id task, wp_undo_field field,
+                               bool *offered);
+
+/* A user action of sections 3, 5.6, 6, 7.3 and 8.5 carried out as if its
+   control had been used, without the navigation and fields the screen
+   needs for it (the simulator acts on tasks it does not show).  `name`
+   and `args_json` (a JSON array) are those of the methods of
+   harness/sim/adapter.py Install, e.g. "set_length", "[\"t...\", 30]". */
+wp_status wp_test_user_action(wp_core *core, const char *name, const char *args_json);
+
+/* The cache read from outside, also when no process runs: opens the
+   cache file at `cache_path` read-only.  `*exists` is false when there
+   is none.  `*generation` is a number stored when the cache was made
+   (1.9), different for every cache made.  `each_log` is called with the
+   `pos` and `head` (1.7) of every log the cache records. */
+wp_status wp_test_read_cache_file(const char *cache_path, bool *exists, uint64_t *generation,
+                                  void (*each_log)(void *arg, const char *name,
+                                                   uint64_t pos, uint32_t head),
+                                  void *arg);
+
+/* "The app dies" (1.8, 1.12) cannot cross a C call: a callback cannot
+   unwind the core.  The harness makes every callback fail and touch
+   nothing from the point of death on, and drops the core without
+   calling it again (harness/compare/core_adapter.py, `Trouble`). */
 
 #ifdef __cplusplus
 }

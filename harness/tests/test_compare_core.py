@@ -17,7 +17,7 @@ from harness.compare import core_adapter as ca
 from harness.compare import generate
 from harness.compare.compare import record
 from harness.fakes.interfaces import (
-    FakeClock, FakeDisk, FakePrivateStorage, FakeRandom)
+    Died, FakeClock, FakeDisk, FakePrivateStorage, FakeRandom)
 from harness.reference import views
 from harness.reference.fields import NUMBER, OF_THE_TASK_VIEW
 from harness.reference.storage import App
@@ -78,8 +78,8 @@ SAMPLE_ARGS = {
     "clear_start": (TASK,), "tick_step": (STEP,), "untick_step": (STEP,),
     "delete_step": (STEP,), "move_step": (STEP, None), "change_folder": ("/shared/a",),
     "move_to_next_day": (TASK,), "start_timer": (TASK,), "stop_timer": (TASK,),
-    "undo": (TASK, "len", [5, 0, "0123456789abcdef"]), "use_usual": (TASK,),
-    "keep_length": (TASK,)}
+    "undo": (TASK, "len", [5, 0, "0123456789abcdef"]), "use_usual": (TASK, 30),
+    "keep_length": (TASK,), "close_task": (TASK,), "close_note": (TASK,)}
 
 
 def test_every_event_has_a_function_in_the_header():
@@ -90,7 +90,7 @@ def test_every_event_has_a_function_in_the_header():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 33 and controls == set(ca.PRESSES)
+    assert len(controls) == 34 and controls == set(ca.PRESSES)
     assert views.EDITING <= controls
     app = Device(App).start()
     for name, (function, convert) in ca.PRESSES.items():
@@ -102,6 +102,7 @@ def test_every_event_has_a_function_in_the_header():
         app.press("no_such_control")
     for function in ("wp_status wp_field_changed(", "wp_status wp_field_enter(",
                      "wp_status wp_folder_changed(", "wp_status wp_thirty_seconds_passed(",
+                     "wp_status wp_time_passed(",
                      "wp_status wp_open(", "void wp_close(",
                      "const wp_screen *wp_screen_now(", "const char *wp_exit_message("):
         assert function in text
@@ -146,7 +147,7 @@ def test_a_screen_the_header_cannot_hold_is_noticed():
     # And a note without its task comes back different.
     screen = record([("create", 0, 0, "x")])[-1][2][0][0]
     c, keep = ca.screen_to_c(dict(screen, note={"task": "t" + "1" * 16, "use": "Use 5 min",
-                                                "keep": "Keep 1 h"}))
+                                                "keep": "Keep 1 h", "minutes": 5}))
     c.note_task = ca.WpId()
     assert ca.screen_from_c(c)["note"]["task"] == ""
 
@@ -196,9 +197,245 @@ def test_interfaces_on_the_fakes():
     assert store.default_folder == b"/private/logs" and store.cache_path == b"/tmp/cache"
 
 
+def host_on_fakes(plant=None):
+    """(host, keep, private, disk, trouble); `plant` changes the host."""
+    clock, rng = FakeClock(now_ms=5), FakeRandom(1)
+    private, disk = FakePrivateStorage(), FakeDisk()
+    trouble = plant.Trouble() if plant and hasattr(plant, "Trouble") else ca.Trouble()
+    host, keep = ca.make_host(clock, rng, private, disk, "/tmp/cache", trouble)
+    if plant and hasattr(plant, "change"):
+        plant.change(host, keep, private, disk, trouble)
+    return host, keep, private, disk, trouble
+
+
+def _replace(host, keep, struct, part, name, trouble, function, failed=False):
+    made = dict(struct._fields_)[name](trouble.guard(function, failed))
+    keep.append(made)
+    setattr(getattr(host, part), name, made)
+
+
+class CreatesAnExistingFolder:
+    def change(host, keep, private, disk, trouble):
+        _replace(host, keep, ca.WpFolder, "folder", "create", trouble,
+                 lambda ctx, folder: disk.create(folder.decode()) or True)
+
+
+class AppendsNoBytes:
+    def change(host, keep, private, disk, trouble):
+        def append(ctx, folder, name, data, length):
+            disk.folder(folder.decode()).append(name.decode(), bytes(data[:length]))
+            return True
+        _replace(host, keep, ca.WpFolder, "folder", "append", trouble, append)
+
+
+class NoLengthWhenItDoesNotFit:
+    def change(host, keep, private, disk, trouble):
+        def get(ctx, key, out, cap, length):
+            value = private.get(key.decode()) or b""
+            if len(value) > cap:
+                return False
+            out[:len(value)] = value
+            length[0] = len(value)
+            return True
+        _replace(host, keep, ca.WpPrivate, "private_storage", "get", trouble, get)
+
+
+class SwallowsErrors:
+    class Trouble(ca.Trouble):
+        def check(self):
+            self.error = None
+            super().check()
+
+
+class GoesOnAfterDying:
+    class Trouble(ca.Trouble):
+        def guard(self, body, failed=False):
+            def call(*args):
+                try:
+                    return body(*args)
+                except ca.FolderError:
+                    return failed
+                except Died as died:
+                    self.died = died
+                return failed
+            return call
+
+
+class ForgetsTheDeath:
+    class Trouble(ca.Trouble):
+        def check(self):
+            self.died = None
+            super().check()
+
+
+def test_the_fakes_mean_what_the_header_means(plant=None):
+    # covers: 1.1, 1.8, 1.12
+    host, keep, private, disk, trouble = host_on_fakes(plant)
+    folder, store = host.folder, host.private_storage
+    data = (ctypes.c_uint8 * 4)(*b"one\n")
+    # "Create the folder if it does not exist": an existing folder is not
+    # created again, so a fault of creating does not meet it.
+    disk.create("/x")
+    disk.fail_create = True
+    assert folder.create(None, b"/x") and not folder.create(None, b"/y")
+    # "`len` 0 only creates": no fault of appending is used up by it.
+    disk.folders["/x"].fail_append = 1
+    assert folder.append(None, b"/x", b"a.log", data, 0)
+    assert bytes(disk.folders["/x"].files["a.log"]) == b""
+    assert not folder.append(None, b"/x", b"a.log", data, 4)
+    assert disk.folders["/x"].fail_append == 0
+    # A value that does not fit: false, and the length it needs.
+    assert store.put(None, b"install id", data, 4)
+    length, out = ctypes.c_size_t(), (ctypes.c_uint8 * 8)()
+    assert not store.get(None, b"install id", out, 3, ctypes.byref(length))
+    assert length.value == 4
+    trouble.check()                                     # nothing went wrong
+    # An exception that is not a fault cannot cross C: it fails the test.
+    assert not folder.flush(None, b"/x", b"no such file")
+    with pytest.raises(ca.HarnessError):
+        trouble.check()
+
+
+def test_the_app_dies_inside_a_callback(plant=None):
+    # covers: 1.8, 1.12, S3
+    # ctypes cannot carry Died through C.  The process is gone from that
+    # point: no later callback reaches the fakes, and Died is raised when
+    # the core returns.
+    host, keep, private, disk, trouble = host_on_fakes(plant)
+    folder = host.folder
+    disk.create("/x")
+    data = (ctypes.c_uint8 * 4)(*b"one\n")
+    disk.folders["/x"].die_in_append = 2
+    assert not folder.append(None, b"/x", b"a.log", data, 4)
+    assert bytes(disk.folders["/x"].files["a.log"]) == b"on"
+    assert not folder.append(None, b"/x", b"a.log", data, 4)
+    assert not folder.flush(None, b"/x", b"a.log")
+    assert not host.private_storage.put(None, b"folder", data, 4)
+    assert bytes(disk.folders["/x"].files["a.log"]) == b"on"
+    assert private.get("folder") is None and "a.log" not in disk.folders["/x"].flushed
+    with pytest.raises(Died):
+        trouble.check()
+
+
+def test_every_storage_has_its_own_cache_file():
+    # covers: 1.9
+    # Kept on the storage object: an id() is used again by later objects.
+    first, second = FakePrivateStorage(), FakePrivateStorage()
+    path = ca.cache_file(first)
+    assert ca.cache_file(first) == path and ca.cache_file(second) != path
+    wrapped = first.delete_cache
+    ca.cache_file(first)
+    assert first.delete_cache is wrapped                # wrapped once
+    with open(path, "wb") as f:
+        f.write(b"x")
+    first.delete_cache()
+    assert not os.path.exists(path) and first.cache is None
+
+
+PLANTED = [
+    (CreatesAnExistingFolder, test_the_fakes_mean_what_the_header_means),
+    (AppendsNoBytes, test_the_fakes_mean_what_the_header_means),
+    (NoLengthWhenItDoesNotFit, test_the_fakes_mean_what_the_header_means),
+    (SwallowsErrors, test_the_fakes_mean_what_the_header_means),
+    (GoesOnAfterDying, test_the_app_dies_inside_a_callback),
+    (ForgetsTheDeath, test_the_app_dies_inside_a_callback),
+]
+
+
+@pytest.mark.parametrize("plant, test", PLANTED, ids=[p.__name__ for p, _ in PLANTED])
+def test_planted_adapter_bugs_are_caught(plant, test):
+    # covers: 1.1, 1.8, 1.12
+    with pytest.raises((AssertionError, pytest.fail.Exception)):
+        test(plant)
+
+
+# ---- layers 2 and 4 against the core ---------------------------------------------
+
+USER_ACTIONS = ("create_task", "set_title", "set_icon", "set_priority", "set_length",
+                "tick", "untick", "delete", "put_on_todo", "put_on_day", "set_start",
+                "change_budget", "create_step", "rename_step", "tick_step", "untick_step",
+                "delete_step", "move_step", "move", "start_timer", "stop_timer",
+                "still_working", "stop_now", "save_minutes", "undo")
+
+# What each call the replays (harness/replay) and the simulator's Host and
+# Install (harness/sim/adapter.py) make on an implementation is on the
+# core: a function of the headers, a part of `wp_screen`, or the fakes.
+ENTRY_POINTS = dict({
+    "start": "wp_open", "exit": "wp_status", "call": "wp_status",
+    "cache_token": "wp_test_read_cache_file", "positions": "wp_test_read_cache_file",
+    "read_pass": "wp_folder_changed", "thirty_seconds": "wp_thirty_seconds_passed",
+    "time_passed": "wp_time_passed", "change_folder": "wp_change_folder",
+    "install_id": "WP_KEY_INSTALL_ID", "entries": "wp_test_each_entry",
+    "entry": "wp_test_entry", "newest_lc": "wp_test_newest_lc",
+    "next_stamp": "wp_test_next_stamp", "value": "wp_test_value",
+    "unavailable": "banner", "question_shown": "question", "todo_list": "todo",
+    "start_shown": "timer", "own_run": "wp_test_own_run",
+    "undo_offered": "wp_test_undo_offered", "day_line": "wp_test_day", "free": "wp_test_day",
+    "offers": "wp_test_offers", "clone": "wp_test_clone", "apply_line": "wp_test_apply_line",
+    "after_read_pass": "wp_test_after_read_pass",
+    "measured_minutes": "wp_test_measured_minutes",
+    "clock": "the fakes", "log": "the fakes",
+}, **{name: "wp_test_user_action" for name in USER_ACTIONS})
+
+
+def calls_of_layers_2_and_4():
+    """The names of every method or attribute the replays and the
+    simulator's adapter use on an implementation."""
+    from harness.replay import move, store, timer_driver, undo
+    from harness.sim import adapter
+    names = {n for cls in (adapter.Host, adapter.Install) for n in vars(cls)
+             if not n.startswith("_")}
+    listed = timer_driver.__doc__.split("The driver calls exactly these on it:")[1] \
+        .split("The actions")[0]
+    names |= set(re.findall(r"^    ([a-z_]+)", listed, re.M))
+    for module in (move, store, undo):
+        with open(module.__file__, encoding="utf-8") as f:
+            names |= set(re.findall(r"\bimpl(?:\[[^]]*\])?\.([a-z_]+)", f.read()))
+    return names - {"names"}            # the adapters' own note of the task ids
+
+
+def missing_entry_points(text):
+    """The calls of layers 2 and 4 the headers `text` have no place for."""
+    screen = text.split("typedef struct wp_screen {")[1].split("} wp_screen;")[0]
+    missing = []
+    for name in sorted(calls_of_layers_2_and_4()):
+        where = ENTRY_POINTS.get(name)
+        if where is None:
+            missing.append(name)
+        elif where.startswith("wp_") and where not in ("wp_status",):
+            if not re.search(r"\b%s\(" % where, text) and where not in text:
+                missing.append(name)
+        elif where in ("banner", "question", "todo", "timer"):
+            if where not in screen:
+                missing.append(name)
+    return missing
+
+
+def both_headers():
+    with open(os.path.join(HEADERS, "waypoint_test.h"), encoding="utf-8") as f:
+        return header() + f.read()
+
+
+def test_every_call_of_layers_2_and_4_has_an_entry_point(text=None):
+    # covers: S1, S4, M1, U1, T5
+    assert {"apply_line", "clone", "entries", "positions", "offers", "set_length",
+            "after_read_pass"} <= calls_of_layers_2_and_4()
+    assert missing_entry_points(text or both_headers()) == []
+
+
+def test_a_missing_entry_point_is_noticed():
+    # covers: S1
+    text = both_headers()
+    for cut in ("wp_test_clone(", "wp_test_each_entry(", "wp_test_read_cache_file(",
+                "wp_test_user_action("):
+        with pytest.raises(AssertionError):
+            test_every_call_of_layers_2_and_4_has_an_entry_point(text.replace(cut, "x("))
+
+
 def test_text_and_dates_for_the_core():
     assert ca.to_c_text("a\x00b") == b"a\xc0\x80b"
     assert ca.to_c_text("\ud800") == b"\xed\xa0\x80"
+    assert ca.to_c_text("\ud83d\ude00") == b"\xed\xa0\xbd\xed\xb8\x80"   # modified UTF-8
     assert ca.to_c_text("café") == "café".encode("utf-8")
     first = datetime.date(1970, 1, 1)
     for days in (0, 1, 58, 59, 60, 365, 20_000, 2_932_896, -1, -719_162):

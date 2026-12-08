@@ -11,7 +11,7 @@ import zlib
 LIMIT = 2 ** 53
 
 _HEX8 = re.compile(rb"[0-9a-f]{8}")
-_HEX16 = re.compile(r"[0-9a-f]{16}")
+HEX16 = re.compile(r"[0-9a-f]{16}")
 _NUMBER = re.compile(rb"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 _INTEGER = re.compile(r"0|-?[1-9][0-9]*")
 _WHITE = b" \t\n\r"
@@ -297,7 +297,7 @@ def parse_line(line):
         v = top[name]
         if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v < LIMIT:
             raise Invalid(name + " is not an integer in range")     # (e)
-    if not isinstance(top["d"], str) or not _HEX16.fullmatch(top["d"]):
+    if not isinstance(top["d"], str) or not HEX16.fullmatch(top["d"]):
         raise Invalid("d is not 16 hex digits")             # (f)
     w = top["w"]
     if not isinstance(w, list) or not w:
@@ -328,8 +328,16 @@ def _string(s):
     return "".join(out)
 
 
+# The object values of section 2, their members in the order it lists them
+# (2.1 `place`, 2.3 `seg`, 2.4 `run`).
+OBJECT_ORDERS = (("day", "part", "start", "at"), ("task", "by", "start", "end"),
+                 ("task", "start"))
+
+
 def value_text(value):
-    """A value as 1.12 step 4 writes it."""
+    """A value as 1.12 step 4 writes it: an object value of section 2 with
+    its members in the order section 2 lists them, whatever order it was
+    read in (a write of Undo is a value read from a line)."""
     if value is None:
         return "null"
     if value is True:
@@ -344,8 +352,11 @@ def value_text(value):
         return _string(value)
     if isinstance(value, list):
         return "[" + ",".join(value_text(v) for v in value) + "]"
-    return "{" + ",".join(_string(k) + ":" + value_text(v)
-                          for k, v in value.items()) + "}"
+    keys = list(value)
+    for order in OBJECT_ORDERS:
+        if set(order) == set(keys):
+            keys = list(order)
+    return "{" + ",".join(_string(k) + ":" + value_text(value[k]) for k in keys) + "}"
 
 
 def write_line(l, c, d, writes):

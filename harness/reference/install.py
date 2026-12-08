@@ -32,10 +32,6 @@ from harness.reference.usually import Usually
 from harness.reference.views import Ui, Views
 
 
-def _day(place):
-    return None if place is None else place["day"]
-
-
 class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
     def __init__(self, install_id, clock, rng, private=None):
         self.id = install_id
@@ -118,21 +114,35 @@ class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
         (step 3).  With a folder (storage.py) there are more outcomes; for
         every outcome but "written" no stamp and no writes are returned."""
         cache = self.cache()
+        kept = self._kept(cache, writes)                                # step 1
+        if not kept:
+            return "dropped", None, []
+        stamp, line = self._stamped(cache, now, kept)                   # steps 3, 4
+        if stamp is None:
+            return "refused", None, []
+        self.log += line                                                # step 5
+        self.edits.append(parse_line(line))                             # step 6
+        return "written", stamp, kept
+
+    @staticmethod
+    def _kept(cache, writes):
+        """1.12 step 1: the writes whose value does not equal the raw
+        cache value (the default where the cache has none)."""
         kept = []
-        for item, field, value in writes:                               # step 1
+        for item, field, value in writes:
             entry = cache.get((item, field))
             raw = entry[1].value if entry else items.default(item, field)
             if not equal(value, raw):
                 kept.append((item, field, value))
-        if not kept:
-            return "dropped", None, []
-        stamp = next_stamp(cache, now, self.id)                         # step 3
+        return kept
+
+    def _stamped(self, cache, now, kept):
+        """1.12 steps 3 and 4: (stamp, line), or (None, None) when step 3
+        stops.  Used by `App.edit` too, so each step is written once."""
+        stamp = next_stamp(cache, now, self.id)
         if stamp is None:
-            return "refused", None, []
-        line = write_line(stamp[0], stamp[1], stamp[2], kept)           # step 4
-        self.log += line                                                # step 5
-        self.edits.append(parse_line(line))                             # step 6
-        return "written", stamp, kept
+            return None, None
+        return stamp, write_line(stamp[0], stamp[1], stamp[2], kept)
 
     # ---- undo (section 7) ------------------------------------------------
 
@@ -157,7 +167,7 @@ class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
             if items.kind_of(item) != "t" or field not in ("place", "len", "deleted"):
                 continue
             was = before[item, field]
-            if field == "place" and (creating or _day(was) == _day(value)):
+            if field == "place" and (creating or items.day_of(was) == items.day_of(value)):
                 slots.pop((item, field), None)
             else:
                 slots[item, field] = (was, value, stamp)

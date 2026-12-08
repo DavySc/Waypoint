@@ -26,11 +26,11 @@ class Steps:
 
     def create_step(self, task, text):
         """3.8.  Returns the new id, or None when the text is empty."""
-        # SPEC? 3.8 does not say what creating a step on a task that is
-        # not visible does.  Reading 1: the create-step input belongs to
-        # an open task view (0.7), and a task view exists only for a
-        # visible task (10.7), so the action cannot happen.  Reading 2
-        # (taken, the literal one): the step is written; the task has no
+        # Unreachable from a user event: the create-step input belongs to
+        # an open task view (0.7), a task view exists only for a visible
+        # task (10.7), and its commit follows refresh(), which closes the
+        # view of a task that is no longer visible.  Called directly (the
+        # tests do), the step is written as 3.8 says: the task has no
         # visible steps, so `pos` is 1; the step is not visible (2.6).
         title = items.clean_title(items.entered_text(text))
         if title == "":

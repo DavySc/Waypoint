@@ -3,7 +3,7 @@
 import datetime
 import re
 
-from harness.reference.line import LIMIT
+from harness.reference.line import HEX16, LIMIT
 
 ICONS = ("task", "code", "cards", "ask", "run", "home", "mail", "phone",
          "shop", "book", "health", "people")                        # 10.6
@@ -18,7 +18,6 @@ WHITE_SPACE = frozenset(
     + list(range(0x09, 0x0E)) + list(range(0x2000, 0x200B)))
 
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-_HEX16 = re.compile(r"[0-9a-f]{16}")
 _KIND = re.compile(r"([tsgr])[0-9a-f]{16}")
 
 
@@ -60,6 +59,11 @@ def part_of(start):
     return 1 if start < 720 else 2 if start < 1080 else 3
 
 
+def day_of(place):
+    """The `day` of a `place` value (2.1), None for the To-do list."""
+    return None if place is None else place["day"]
+
+
 def minutes_text(n):
     """N as text (0.4)."""
     if n < 60:
@@ -70,13 +74,21 @@ def minutes_text(n):
 
 
 def entered_text(text):
-    """Text as it enters the app (0.3)."""
+    """Text as it enters the app (0.3): "turned into a sequence of Unicode
+    scalar values" (a high surrogate directly followed by a low one, as
+    UTF-16 and JNI's modified UTF-8 carry a character past U+FFFF, is
+    that character); "an unpaired surrogate is dropped"."""
     out = []
-    for ch in text:
-        cp = ord(ch)
-        if 0xD800 <= cp <= 0xDFFF:
+    i = 0
+    while i < len(text):
+        cp = ord(text[i])
+        i += 1
+        if 0xD800 <= cp <= 0xDBFF and i < len(text) and 0xDC00 <= ord(text[i]) <= 0xDFFF:
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (ord(text[i]) - 0xDC00)
+            i += 1
+        elif 0xD800 <= cp <= 0xDFFF:
             continue
-        out.append(" " if cp < 0x20 or 0x7F <= cp <= 0x9F else ch)
+        out.append(" " if cp < 0x20 or 0x7F <= cp <= 0x9F else chr(cp))
     return "".join(out)
 
 
@@ -116,7 +128,7 @@ def _is_place(v):
 def _is_seg(v):
     return (isinstance(v, dict) and set(v) == {"task", "by", "start", "end"}
             and isinstance(v["task"], str)
-            and isinstance(v["by"], str) and bool(_HEX16.fullmatch(v["by"]))
+            and isinstance(v["by"], str) and bool(HEX16.fullmatch(v["by"]))
             and is_time(v["start"]) and is_time(v["end"]) and v["end"] > v["start"])
 
 

@@ -1,0 +1,3 @@
+# Rules only tests of the reference check, not a check run against an
+# implementation (HARNESS.md layer 6).  One id per line, then why that is
+# enough.

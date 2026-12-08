@@ -11,8 +11,14 @@ tuple; its first entry is its kind:
     ("field_enter", dev, field)
     ("read_pass", dev)
     ("thirty", dev)
-    ("advance", ms)                      every clock goes forward
-    ("jump", dev, now_ms)                one clock is set
+    ("advance", ms)                      every clock goes forward; on the
+                                         way each shell calls time_passed at
+                                         each local midnight and at the
+                                         screen's `next_change` (9.1, 6.5)
+    ("jump", dev, now_ms)                one clock is set; its shell calls
+                                         time_passed
+    ("zone", dev, offset_min)            the device's time zone changes; its
+                                         shell calls time_passed
     ("deliver", dev, name, data)         the sync tool puts this content in
                                          place of a file in the folder in use
     ("append", dev, name, data)          bytes are added to a file behind
@@ -21,6 +27,9 @@ tuple; its first entry is its kind:
     ("damage", dev, name, offset)        one byte of a file is changed on disk
     ("fault", dev, what, *args)          a fault of the fakes is set
     ("restart", dev)                     the app is closed and started
+    ("power", dev)                       the power goes off: the app ends
+                                         without closing, what it appended
+                                         and did not flush is lost; started
     ("reinstall", dev, key)              closed; "install id" or "folder" is
                                          taken out of app-private storage;
                                          started (10.1)
@@ -34,6 +43,8 @@ its shell would.
 """
 
 import datetime
+
+DAY_MS = 86_400_000
 
 from harness.fakes.interfaces import (
     FakeClock, FakeDisk, FakePrivateStorage, FakeRandom)
@@ -113,11 +124,32 @@ class World:
         """The devices an operation can change anything on."""
         return range(DEVICES) if op[0] == "advance" else (op[1],)
 
+    def _time_passes(self, device, until):
+        """The shell of a device while its clock goes on to `until`: it
+        calls time_passed when the local date changes and when the clock
+        reaches the `next_change` of the screen."""
+        clock = device.clock
+        while True:
+            local = clock.now() + clock.utc_offset_min * 60_000
+            due = (local // DAY_MS + 1) * DAY_MS - clock.utc_offset_min * 60_000
+            shown = device.app.screen()
+            if "exit" not in shown and shown["next_change"] is not None \
+                    and shown["next_change"] > clock.now():
+                # (one that is not ahead is a difference the comparison
+                # shows; it must not hold the clock here)
+                due = min(due, shown["next_change"])
+            if due > until:
+                break
+            clock.jump_to(due)
+            if "exit" not in shown:
+                device.app.time_passed()
+        clock.jump_to(until)
+
     def apply(self, op):
         kind = op[0]
         if kind == "advance":
             for device in self.devices:
-                device.clock.advance(op[1])
+                self._time_passes(device, device.clock.now() + op[1])
             return
         device = self.devices[op[1]]
         device.second = None
@@ -132,8 +164,13 @@ class World:
             app.read_pass()
         elif kind == "thirty":
             app.thirty_seconds_passed()
-        elif kind == "jump":
-            device.clock.jump_to(op[2])
+        elif kind in ("jump", "zone"):
+            if kind == "jump":
+                device.clock.jump_to(op[2])
+            else:
+                device.clock.utc_offset_min = op[2]
+            if "exit" not in app.screen():
+                app.time_passed()
         elif kind in ("deliver", "append", "remove", "damage"):
             folder = self.folder(op[1])
             if folder is None:
@@ -170,6 +207,13 @@ class World:
                 folder.unreadable_from[op[3]] = op[4]
         elif kind == "restart":
             self._close(device)
+            self._start(device)
+        elif kind == "power":
+            # The process ends at once, without closing; what it appended
+            # and did not flush is not on disk (1.12 step 5).
+            device.app = None
+            for folder in device.disk.folders.values():
+                folder.power_cut()
             self._start(device)
         elif kind == "reinstall":
             self._close(device)

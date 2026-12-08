@@ -1,8 +1,10 @@
 """The bounded exhaustive timer driver (HARNESS.md layer 2) on the
 reference, and on references with one planted bug each (STYLE.md TEST-5).
 
-The configs follow those of WaypointTimer in SPEC.md section 11, cut down
-to what an enumeration in Python finishes in seconds.
+The configs follow those of WaypointTimer in SPEC.md section 11: CONFIGS
+cut down to what an enumeration in Python finishes in seconds, SLOW (only
+in CI or with WAYPOINT_SLOW=1) up to the sizes of the WaypointTimer
+configs themselves.
 """
 
 import pytest
@@ -53,6 +55,13 @@ SLOW = {
                           passes=True), 43260, 92089),
     "jumps_d_full": (Bounds((0, 1), tasks=2, max_t=0, max_starts=2, max_done=1,
                             jumps=(0,), limits={1: (0, 1)}), 79227, 259770),
+    # The sizes of the WaypointTimer configs (HARNESS.md layer 2):
+    # WaypointTimer.cfg (2 devices with skews 0 and 2, 2 tasks, MaxT 2,
+    # MaxStarts 1, MaxDone 2; about 20 minutes) and _jumps1 (1 device
+    # with skew 1, MaxT 3, MaxStarts 3, MaxDone 1, jumps).
+    "config": (Bounds((0, 2), tasks=2, max_t=2, max_starts=1, max_done=2), 2134189, 4017582),
+    "config_jumps1": (Bounds((1,), max_t=3, max_starts=3, max_done=1, jumps=(0,)),
+                      108081, 289257),
 }
 
 

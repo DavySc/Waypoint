@@ -47,7 +47,15 @@ typedef enum wp_status {
     /* 3.10 step 3: close this core and open a new one. */
     WP_RESTART,
     /* Out of memory.  Nothing was changed. */
-    WP_NO_MEMORY
+    WP_NO_MEMORY,
+    /* An argument that no control or field can give (STYLE.md MEM-4):
+       an enum value outside its enum, a `prio` outside 0..3, an icon that
+       is not a name of 10.6, a part outside 0..3, a `wp_day` that is not a
+       day of 1970-01-01..9999-12-31, a `start` outside 0..1439, a NULL
+       text where text is asked for.  Nothing was done, not even the
+       commit of 0.7.  (A task, step or stamp the screen does not show is
+       not invalid: see "Every call below".) */
+    WP_INVALID_ARGUMENT
 } wp_status;
 
 /* The text to show before the process ends: "Cannot open local data" for
@@ -70,7 +78,21 @@ typedef struct wp_clock {
 
 typedef struct wp_random {
     void *ctx;
-    /* Fill `out` with `len` random bytes (0.3, 1.2). */
+    /* Fill `out` with `len` random bytes (0.3, 1.2).
+
+       The rule book says only that ids are random.  So that two
+       implementations given the same bytes make the same ids (the
+       comparison of HARNESS.md layer 3 compares them byte for byte), the
+       core draws exactly as the reference does: one call of 8 bytes per
+       new id, and no other call; the id is its kind letter and the 16
+       lowercase hex digits of the 8 bytes in the order drawn.  It draws
+         - the install id at a start that finds none (1.2, 10.1);
+         - a task id when 3.2 creates a task whose cleaned title is not
+           empty, and a step id when 3.8 creates a step whose cleaned
+           title is not empty, before the edit is made (also when the
+           edit then stops, 1.12);
+         - a segment id for each segment 6.2 writes, in the order of the
+           writes, and none for an end that writes no segment. */
     void (*bytes)(void *ctx, uint8_t *out, size_t len);
 } wp_random;
 
@@ -83,14 +105,18 @@ typedef struct wp_folder {
     /* Call `each` once per file (not subfolder) in the folder (1.1). */
     bool (*list)(void *ctx, const char *folder,
                  void (*each)(void *arg, const char *name), void *arg);
-    /* Create the folder if it does not exist (1.1). */
+    /* Create the folder if it does not exist (1.1).  True when it exists
+       afterwards, also when it existed before. */
     bool (*create)(void *ctx, const char *folder);
     /* True when a file can be created and written in the folder (3.10). */
     bool (*can_write)(void *ctx, const char *folder);
     /* The length of a file in bytes. */
     bool (*size)(void *ctx, const char *folder, const char *name, uint64_t *size);
     /* Read up to `len` bytes at `offset`; `*got` is the number read, less
-       than `len` only at the end of the file. */
+       than `len` only at the end of the file.  The core may read a log in
+       pieces, but it applies none of its lines before it has read its
+       bytes from `pos` to its end (1.7): when any read of them fails, the
+       log is left for the next pass with none of those lines applied. */
     bool (*read)(void *ctx, const char *folder, const char *name,
                  uint64_t offset, uint8_t *out, size_t len, size_t *got);
     /* Append all `len` bytes in one write call, creating the file if it
@@ -110,9 +136,12 @@ typedef struct wp_folder {
 
 typedef struct wp_private {
     void *ctx;
-    /* Copy the value into `out` (capacity `cap`) and set `*len`.  A key
-       that was never put has `*len` 0.  False if it does not fit or the
-       storage cannot be read. */
+    /* Copy the value into `out` (capacity `cap`) and set `*len` to its
+       length.  False if the storage cannot be read, or if the value does
+       not fit: then `*len` is the length it needs and nothing is copied
+       (the core grows its buffer and asks again; it never cuts a value).
+       A key that was never put and a key put with no bytes both give
+       `*len` 0, and the core treats them alike. */
     bool (*get)(void *ctx, const char *key, uint8_t *out, size_t cap, size_t *len);
     bool (*put)(void *ctx, const char *key, const uint8_t *data, size_t len);
     /* Take the one-process lock (1.13).  False when another process
@@ -212,8 +241,10 @@ typedef struct wp_field {
    when it is not, it is not a user action and nothing happens.  The core
    applies 0.3 to both texts, so a shell passes what it has: besides
    UTF-8 the core accepts the two bytes C0 80 for U+0000 and the
-   three-byte form of an unpaired surrogate (what a plain conversion from
-   UTF-16, and JNI's modified UTF-8, give). */
+   three-byte form of a surrogate (what a plain conversion from UTF-16,
+   and JNI's modified UTF-8, give).  A high surrogate directly followed by
+   a low one, each in three bytes (six in all), is the one character past
+   U+FFFF they stand for; only an unpaired surrogate is dropped (0.3). */
 wp_status wp_field_changed(wp_core *core, wp_field field, const char *content,
                            const char *before);
 /* The user pressed Enter in the field (a user action; in the field of
@@ -229,7 +260,13 @@ wp_status wp_field_enter(wp_core *core, wp_field field);
    action on the same item is shown and enabled; otherwise it does
    nothing more and returns WP_OK.  So a call that names a field or
    control the screen does not show, or one that is disabled, still
-   commits that field first. */
+   commits that field first.
+
+   0.1 says what "the same action on the same item" is.  A close control
+   names the task whose view or note it closes, and "Use N" its N.  The
+   controls that name nothing, because a control of their kind that is
+   shown is the same control: the views and days, wp_open_panel,
+   wp_close_panel, and the three controls of the question of 6.5. */
 
 /* ---- Moving between views (10.2) ----------------------------------------- */
 
@@ -243,14 +280,16 @@ wp_status wp_show_previous_day(wp_core *core);
 wp_status wp_show_next_day(wp_core *core);
 wp_status wp_show_today(wp_core *core);
 wp_status wp_open_task(wp_core *core, wp_id task);  /* 10.7: a tap on its card */
-wp_status wp_close_task(wp_core *core);
+/* 0.1: closes the task view only while it is the one of `task`. */
+wp_status wp_close_task(wp_core *core, wp_id task);
 wp_status wp_open_panel(wp_core *core);             /* 5.3: a tap on the day line */
 wp_status wp_close_panel(wp_core *core);
 /* 8.5: a tap on the text of the task's note.  `in_task_view` says where:
    false on the card in the view, true in the open task view (10.2: only
    then the task view stays open). */
 wp_status wp_open_note(wp_core *core, wp_id task, bool in_task_view);
-wp_status wp_close_note(wp_core *core);
+/* 0.1: closes the opened note only while it is the one of `task`. */
+wp_status wp_close_note(wp_core *core, wp_id task);
 
 /* ---- User actions --------------------------------------------------------- */
 
@@ -277,7 +316,12 @@ wp_status wp_tick_step(wp_core *core, wp_id step);
 wp_status wp_untick_step(wp_core *core, wp_id step);
 wp_status wp_delete_step(wp_core *core, wp_id step);
 wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before);
-/* 3.10.  WP_RESTART when the folder was changed. */
+/* 3.10.  A tap on "Change" in Settings is a user action of its own
+   (it commits a dirty field, 0.7, and ends "Cannot use this folder");
+   the shell then shows its folder picker.  A picker the user cancels is
+   reported as nothing more; one that chooses a folder as
+   wp_change_folder.  WP_RESTART when the folder was changed. */
+wp_status wp_change_folder_tapped(wp_core *core);
 wp_status wp_change_folder(wp_core *core, const char *folder);
 /* 5.6: a tap on Move in the open panel. */
 wp_status wp_move_to_next_day(wp_core *core, wp_id task);
@@ -300,14 +344,17 @@ typedef struct wp_stamp {
     char d[17];
 } wp_stamp;
 wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp);
-/* 8.5: "Use N" and "Keep N'" of the open note of `task`. */
-wp_status wp_use_usual(wp_core *core, wp_id task);
+/* 8.5: "Use N" and "Keep N'" of the open note of `task`.  `minutes` is
+   the N the note showed (wp_screen.note_minutes): 0.1, "a 'Use N'
+   control only with the same N". */
+wp_status wp_use_usual(wp_core *core, wp_id task, int minutes);
 wp_status wp_keep_length(wp_core *core, wp_id task);
 
 /* ---- What is shown (section 10) ------------------------------------------- */
 
 /* The shell draws exactly this.  It asks again after every call above,
-   and at least once a second while `timer_display` is on screen (10.4). */
+   at least once a second while `timer_display` is on screen (10.4), and
+   after each wp_time_passed (below). */
 
 typedef enum wp_colour { WP_COLOUR_PLAIN = 0, WP_COLOUR_AMBER, WP_COLOUR_GREY } wp_colour;
 
@@ -435,15 +482,38 @@ typedef struct wp_screen {
     const char *note_use;           /* "Use N", or NULL when closed */
     const char *note_keep;          /* "Keep N'" */
     wp_id note_task;                /* the task it belongs to */
+    int note_minutes;               /* the N of "Use N" (8.5), for wp_use_usual */
 
     /* 6.5: "Did you forget this timer?", or NULL when it is not shown. */
     const char *question;
     wp_input minutes_spent;         /* WP_FIELD_MINUTES_SPENT */
+
+    /* The clock time (0.1, as the core reads the clock) at which this
+       screen next changes with nothing but time passing, or INT64_MAX
+       when nothing is due.  Exactly the earlier of: the moment the
+       question of 6.5 comes (the running timer's `start` plus T, or the
+       snooze, in minutes), while it is not shown and the app is not in
+       "Folder unavailable" mode; and, in Settings, the moment the line
+       of 1.14 goes (`L` - 600000), while it is shown.  INT64_MAX while
+       the clock reads out of range (0.1: time stands at 0).  Not in it: the
+       seconds of `timer_display` (above) and the local date (see
+       wp_time_passed).  The shell calls wp_time_passed when its clock
+       reaches this time. */
+    int64_t next_change;
 } wp_screen;
 
 /* Everything shown, now (the clock is read at this moment, 0.1).  NULL
    only when memory ran out. */
 const wp_screen *wp_screen_now(wp_core *core);
+
+/* Time has passed (6.5, 9.1, 7.4, 1.14).  The shell calls this when its
+   clock reaches wp_screen.next_change, and whenever the device's local
+   date changes, the time zone changes or the clock is set, at once (the
+   system tells it).  The core then applies what happens by itself: at a
+   change of the local date the undo slots are emptied and the offers of
+   a day now in the past go (9.1, 7.4), also when the clock goes back
+   again before the next call.  No edit is made (9.1). */
+wp_status wp_time_passed(wp_core *core);
 
 #ifdef __cplusplus
 }

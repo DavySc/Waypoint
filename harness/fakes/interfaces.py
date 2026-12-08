@@ -160,6 +160,9 @@ class FakeFolder:
       die_in_append = k       the next append writes only its first k bytes
                               (k < 0: all but the last -k), then the app dies
       die_after_flush = True  the next flush succeeds, then the app dies
+
+    The power going off is `power_cut()`: every byte the app appended and
+    did not flush is lost (what the sync tool wrote is on disk).
     """
 
     def __init__(self):
@@ -175,6 +178,12 @@ class FakeFolder:
         self.die_in_append = None
         self.die_after_flush = False
         self.flushed = {}
+        self.unflushed = {}             # name -> its length before the first
+                                        # append not yet flushed
+        self.excused = {}               # name -> the length up to which its
+                                        # unflushed bytes come from an append
+                                        # or flush that failed, or from an
+                                        # app that died while appending
 
     def _check(self, name=None):
         if not self.available:
@@ -224,20 +233,30 @@ class FakeFolder:
             raise FolderError("append failed")
         if self.tear_append is not None:
             k, self.tear_append = self.tear_append, None
-            self.files[name] += data[:k]
+            self._write(name, data[:k])
+            self.excused[name] = len(self.files[name])
             raise FolderError("append torn after %d bytes" % k)
         if self.die_in_append is not None:
             k, self.die_in_append = self.die_in_append, None
-            self.files[name] += data[:k]
+            self._write(name, data[:k])
+            self.excused[name] = len(self.files[name])
             raise Died("during an append")
+        self._write(name, data)
+
+    def _write(self, name, data):
+        if data:
+            self.unflushed.setdefault(name, len(self.files[name]))
         self.files[name] += data
 
     def flush(self, name):
         self._check(name)
         if self.fail_flush > 0:
             self.fail_flush -= 1
+            self.excused[name] = len(self.files[name])
             raise FolderError("flush failed")
         self.flushed[name] = len(self.files[name])
+        self.unflushed.pop(name, None)
+        self.excused.pop(name, None)
         if self.die_after_flush:
             self.die_after_flush = False
             raise Died("after a flush")
@@ -247,9 +266,32 @@ class FakeFolder:
     def deliver(self, name, data):
         """The sync tool puts this content in place of the file."""
         self.files[name] = bytearray(data)
+        self.unflushed.pop(name, None)
+        self.excused.pop(name, None)
 
     def remove(self, name):
         self.files.pop(name, None)
+        self.unflushed.pop(name, None)
+        self.excused.pop(name, None)
+
+    def power_cut(self):
+        """The power goes off: what the app appended and did not flush is
+        not on disk."""
+        for name, length in self.unflushed.items():
+            if name in self.files:
+                del self.files[name][length:]
+        self.unflushed.clear()
+        self.excused.clear()
+
+    def not_flushed(self):
+        """{name: the bytes appended and not flushed that no failure
+        excuses}: what an app between two calls must not leave."""
+        out = {}
+        for name, length in self.unflushed.items():
+            data = bytes(self.files.get(name, b""))[max(length, self.excused.get(name, 0)):]
+            if data:
+                out[name] = data
+        return out
 
     def damage(self, name, offset, byte):
         self.files[name][offset] = byte

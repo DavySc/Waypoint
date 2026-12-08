@@ -21,8 +21,7 @@ import re
 from harness.fakes.interfaces import CacheError, FolderError
 from harness.reference import items
 from harness.reference.install import Install
-from harness.reference.line import Invalid, crc32, equal, parse_line, write_line
-from harness.reference.merge import next_stamp
+from harness.reference.line import Invalid, crc32, parse_line
 
 # Values of `App.exit`.
 ALREADY_RUNNING = "already running"         # 1.13; nothing is shown
@@ -150,9 +149,11 @@ class App(Install):
 
     def _transaction(self):
         """The start of a cache transaction.  Raises CacheError when it
-        fails; also when the cache has been deleted behind the app."""
-        if self.private.cache is not self.store:
-            raise CacheError("the cache is missing")
+        fails.  1.9: "The cache is found missing only when the app starts
+        (a cache deleted while the app runs is noticed at the next
+        start)": a cache deleted behind the running app is not a failed
+        transaction; this process goes on with the cache it has open, as
+        an open SQLite connection does with a file that was unlinked."""
         self.private.commit_cache()
 
     def _rebuild(self):
@@ -212,8 +213,6 @@ class App(Install):
         # that stops before it has read a log (1.10) is not that pass.
         self._rebuilding = False
         try:
-            if self.private.cache is not self.store:
-                raise CacheError("the cache is missing")
             complete = self._read_logs()
         except CacheError:
             # 1.9: a cache error in the read pass that rebuilds the cache
@@ -356,12 +355,7 @@ class App(Install):
         if self.exit is not None or self.unavailable:
             return "disabled", None, []
         cache = self.cache()
-        kept = []
-        for item, field, value in writes:                               # step 1
-            entry = cache.get((item, field))
-            raw = entry[1].value if entry else items.default(item, field)
-            if not equal(value, raw):
-                kept.append((item, field, value))
+        kept = self._kept(cache, writes)                                # step 1
         if not kept:
             return "dropped", None, []
         log = self._own_log()                                           # step 2
@@ -371,10 +365,9 @@ class App(Install):
         if log is None or not resume_passes(log, pos, head) or pos != len(log):
             self._after_this("catch up")
             return "behind", None, []
-        stamp = next_stamp(cache, now, self.id)                         # step 3
+        stamp, line = self._stamped(cache, now, kept)                   # steps 3, 4
         if stamp is None:
             return "refused", None, []
-        line = write_line(stamp[0], stamp[1], stamp[2], kept)           # step 4
         try:                                                            # step 5
             folder = self._folder()
             folder.create(self.own)

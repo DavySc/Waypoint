@@ -177,6 +177,58 @@ def test_folder_short_write_and_the_app_dying():
     folder.flush("a.log")
 
 
+def test_the_power_goes_off(new_folder=FakeFolder):
+    # covers: 1.8, 1.12
+    # What the app appended and did not flush is lost; what was flushed,
+    # and what the sync tool wrote, stays.
+    folder = new_folder()
+    folder.create("a.log")
+    folder.append("a.log", b"one\n")
+    folder.flush("a.log")
+    folder.append("a.log", b"two\n")
+    assert folder.not_flushed() == {"a.log": b"two\n"}
+    folder.tear_append = 2
+    with pytest.raises(FolderError):
+        folder.append("a.log", b"three\n")
+    assert folder.not_flushed() == {}           # the app was told it failed
+    folder.deliver("b.log", b"synced\n")
+    assert folder.read("a.log", 0, 99) == b"one\ntwo\nth"
+    folder.power_cut()
+    assert folder.read("a.log", 0, 99) == b"one\n"
+    assert folder.read("b.log", 0, 99) == b"synced\n"
+    folder.append("a.log", b"four\n")
+    folder.flush("a.log")
+    folder.append("a.log", b"five\n")
+    assert folder.not_flushed() == {"a.log": b"five\n"}
+    folder.power_cut()
+    assert folder.read("a.log", 0, 99) == b"one\nfour\n"
+    folder.power_cut()                          # nothing more to lose
+    assert folder.read("a.log", 0, 99) == b"one\nfour\n"
+
+
+class PowerCutLosesNothing(FakeFolder):
+    def power_cut(self):
+        pass
+
+
+class FlushedBytesAreLostToo(FakeFolder):
+    def flush(self, name):
+        kept = self.unflushed.get(name)
+        super().flush(name)
+        if kept is not None:
+            self.unflushed[name] = kept
+
+
+PLANTED = [PowerCutLosesNothing, FlushedBytesAreLostToo]
+
+
+@pytest.mark.parametrize("planted", PLANTED, ids=[p.__name__ for p in PLANTED])
+def test_planted_fake_bugs_are_caught(planted):
+    # covers: 1.8
+    with pytest.raises(AssertionError):
+        test_the_power_goes_off(planted)
+
+
 def test_folder_log_replaced_by_a_different_one_of_the_same_name():
     folder = FakeFolder()
     folder.deliver("a.log", b"one\ntwo\n")

@@ -18,7 +18,7 @@ import datetime
 import re
 
 from harness.reference import items
-from harness.reference.line import LIMIT, Number, write_line
+from harness.reference.line import LIMIT, Invalid, Number, crc32, parse_line, write_line
 
 REMOTE = "00000000000000ee"             # an install that is only lines
 PINNER = "00000000000000ff"             # its line stops every edit (1.12 step 3)
@@ -47,6 +47,9 @@ TITLES = (
 )
 # 2.1 counts code points: 120 of them here, 240 UTF-16 units, 480 bytes.
 TITLES += ("😀" * 120, "     " + "d" * 200, "é" * 150)
+# 0.3: as UTF-16 and JNI's modified UTF-8 carry a character past U+FFFF:
+# a pair is that character, the wrong order is two unpaired surrogates.
+TITLES += ("pair \ud83d\ude00 as UTF-16", "\ude00\ud83d backwards")
 # The titles the "sample" and "usual" steps use.
 KEYS = (("Write report", "write  report", "WRITE REPORT", "Write　Report"),
         ("Café", "CAFÉ", "café", "CAFÉ"),
@@ -65,6 +68,7 @@ NUMBERS = ("30", "45", "60", "5", "0", "1", "15", "90", "120", "240", "480",
            "-5", "007", "2", "12345", "01234", "a1b2c3d4e5", "35")
 ADVANCES = (1, 1_000, 30_000, MINUTE, 5 * MINUTE, 25 * MINUTE, 61 * MINUTE,
             3 * 60 * MINUTE, DAY, 7 * DAY, 999, 59_999)
+ZONES = (0, -600, 60, 540, -300, 840, 330)  # minutes from UTC (0.1)
 COUNTDOWNS = (1, 5, 25, 30, 60)         # lengths the "countdown" step plans
 FORGOTTEN = (25, 40, 61, 121, 180, 300)     # minutes the "forgot" step waits
 SAMPLE_MINUTES = (1, 4, 21, 22, 23, 48, 90, 0, 1500, 1600, 2)
@@ -78,8 +82,16 @@ END_OF_TIME = (datetime.date(9999, 12, 31) - datetime.date(1970, 1, 1)).days * D
 
 # kind -> (weight, argument ranges).  "d": a device; an integer n: 0..n-1;
 # "t": a title text; "u": a number text.
+#
+# The `covers:` lines name the rules each group of steps reaches; after
+# every operation the comparison holds the implementation's screen and
+# files against the reference's (compare.py), so these are the rules
+# layer 3 checks on an implementation.  test_compare.py shows that the
+# corpus reaches every step, event, edit outcome and part of the screen.
 VOCABULARY = {
     # fields (0.7) and the actions that go through them (3.2, 3.3, 3.8, 3.9, 6.5)
+    # covers: 0.3, 0.4, 0.5, 0.7, 2.1, 2.2, 2.5, 2.6, 3.1, 3.2, 3.3, 3.8, 3.9
+    # covers: 4.3, 6.5, 10.7
     "create": (12, ("d", 4, "t")),
     "type": (7, ("d", 8, "t", "u")),
     "enter": (4, ("d", 8)),
@@ -96,6 +108,7 @@ VOCABULARY = {
     "redo": (2, ("d", 8, "u")),
     "reorder": (3, ("d", 8, 4, 4)),
     # navigation (10.2, 10.7)
+    # covers: 4.1, 4.2, 5.2, 5.3, 8.5, 10.2, 10.7
     "view": (5, ("d", 3)),
     "next": (3, ("d",)),
     "prev": (2, ("d",)),
@@ -107,6 +120,9 @@ VOCABULARY = {
     "open_note": (4, ("d", 8, 2)),
     "close_note": (1, ("d",)),
     # user actions (section 3, 5.6, 6, 7.3, 8.5)
+    # covers: 1.1, 2.3, 2.4, 2.6, 3.4, 3.5, 3.6, 3.7, 3.8, 3.10, 4.4
+    # covers: 5.1, 5.3, 5.4, 5.5, 5.6, 6.1, 6.2, 6.4, 6.5, 7.1, 7.2, 7.3, 7.5
+    # covers: 8.1, 8.2, 8.3, 8.4, 8.5, 10.3, 10.4, 10.5, 10.6
     "tick": (4, ("d", 8)),
     "untick": (2, ("d", 8)),
     "icon": (1, ("d", 8, len(items.ICONS))),
@@ -120,7 +136,7 @@ VOCABULARY = {
     "untick_step": (2, ("d", 4)),
     "delete_step": (3, ("d", 4)),
     "move_step": (3, ("d", 4, 4)),
-    "folder": (2, ("d", len(PATHS))),
+    "folder": (2, ("d", len(PATHS) + 1)),
     "move": (4, ("d", 4)),
     "start": (6, ("d", 8)),
     "stop": (2, ("d",)),
@@ -139,13 +155,16 @@ VOCABULARY = {
     "noted": (5, ("d", 2, 5, 11, len(SAMPLE_MINUTES))),
     "panel": (3, ("d", 6, 8)),
     "edge": (1, ("d", 2, 2)),
-    "waited": (8, ("d", 10, 8, 4, 2, "t")),
+    "waited": (8, ("d", 12, 8, 4, 2, "t")),
     # read passes, 30-second ticks, clocks
+    # covers: 0.1, 0.2, 1.7, 1.14, 6.3, 6.5, 7.4, 9.1
     "pass": (3, ("d",)),
     "thirty": (4, ("d",)),
     "advance": (9, (len(ADVANCES),)),
     "jump": (2, ("d", 9)),
+    "zone": (2, ("d", 7, 2)),
     # the other installs
+    # covers: 1.3, 1.4, 1.5, 1.6, 1.7, 1.9, 1.11, 1.14, 5.6, 6.3
     "sync": (6, ("d", 4, 2)),
     "remote": (10, ("d", 16, 8, 8, "t")),
     "usual": (4, ("d", len(KEYS), len(LENGTHS), 4)),
@@ -157,18 +176,32 @@ VOCABULARY = {
     "litter": (2, ("d", 5)),
     "copy": (3, ("d", len(PATHS), 7)),
     # stopped edits (1.12 steps 2, 3, 5, 6) and other faults
+    # covers: 1.2, 1.5, 1.8, 1.9, 1.10, 1.12, 1.13, 7.4, 10.1
     "behind": (2, ("d", 8)),
-    "limit": (1, ("d",)),
+    "limit": (1, ("d", 2)),
     "heal": (1, ("d",)),
     "fail_append": (2, ("d", 3)),
     "fail_cache": (2, ("d", 3)),
-    "delete_cache": (1, ("d",)),
+    "delete_cache": (1, ("d", 2)),
     "folder_off": (1, ("d", 4)),
     "cold": (3, ("d", 4, 2, 6)),
     "folder_on": (2, ("d",)),
     "restart": (3, ("d",)),
     "reinstall": (1, ("d", 2)),
     "second": (1, ("d",)),
+    # lines another writer formats in its own way
+    # covers: 0.6, 1.3, 1.4
+    "order": (1, ("d", 8, 2)),
+    "golden": (3, ("d", 12, 64)),
+    # the power goes off
+    # covers: 1.8, 1.12
+    "power": (2, ("d", 3)),
+    # input whose characters are all dropped; samples done at one time; a
+    # step with no title between two others
+    # covers: 0.7, 2.6, 3.8, 8.2, 8.3
+    "dropped": (1, ("d", 8, "t")),
+    "tie": (1, ("d", len(KEYS))),
+    "untitled": (1, ("d", 8, 4)),
 }
 
 
@@ -423,7 +456,7 @@ class Resolver:
             yield ("press", d, "open_task", card["task"])
 
     def _close_task(self, d):
-        yield ("press", d, "close_task")
+        yield self.close_press(d, "close_task")
 
     def _open_panel(self, d):
         yield ("press", d, "open_panel")
@@ -443,7 +476,16 @@ class Resolver:
             yield ("press", d, "open_note", card["task"], False)
 
     def _close_note(self, d):
-        yield ("press", d, "close_note")
+        yield self.close_press(d, "close_note")
+
+    def close_press(self, d, name):
+        """The close control of the task view or the note the screen
+        shows, which names its task (0.1); of none when none is shown."""
+        screen = self.screens[d]
+        if name == "close_task":
+            return ("press", d, name, screen["task"]["card"]["task"]
+                    if screen.get("task") else None)
+        return ("press", d, name, screen["note"]["task"] if screen.get("note") else None)
 
     # user actions
 
@@ -541,8 +583,12 @@ class Resolver:
         return None if place == 3 or not steps else pick(steps, place)["step"]
 
     def _folder(self, d, n):
+        """3.10: "Change" is tapped, then a folder is chosen in the
+        picker, or (the last `n`) the picker is cancelled."""
         yield from self._to_view(d, "settings")
-        yield ("press", d, "change_folder", PATHS[n])
+        yield ("press", d, "change_folder_tapped")
+        if n < len(PATHS):
+            yield ("press", d, "change_folder", PATHS[n])
 
     def _move(self, d, n):
         screen = self.screens[d]
@@ -585,8 +631,12 @@ class Resolver:
         return ("press", d, "undo", task, field, stamp)
 
     def note_press(self, d, name):
-        """"Use N" or "Keep N'" of the note the screen shows, if any."""
+        """"Use N" or "Keep N'" of the note the screen shows, if any;
+        "Use N" names its N (0.1)."""
         note = self.screens[d].get("note")
+        if name == "use_usual":
+            return ("press", d, name) + ((note["task"], note["minutes"]) if note
+                                         else (None, None))
         return ("press", d, name, note["task"] if note else None)
 
     def _still(self, d):
@@ -710,6 +760,131 @@ class Resolver:
         else:
             yield ("press", d, "untick", task)
 
+    def _order(self, d, n, part):
+        """A valid line of another writer with the members of a `place`
+        object in another order than section 2's (1.3 accepts any order);
+        the user moves the task and undoes the move, which writes that
+        value back (1.12 step 4: in the order of section 2)."""
+        task = yield from self._open(d, n)
+        if task is None:
+            return
+        self.made += 1
+        now = self.now(d)
+        j = ('{"w":[["%s","place",{"at":%d,"start":null,"part":%d,"day":"%s"}]],'
+             '"d":"%s","c":%d,"l":%d}' % (task, now, part + 1, self.today(d), REMOTE,
+                                          self.made, now + 1)).encode("utf-8")
+        yield ("append", d, REMOTE_LOG, b"%08x %s\n" % (crc32(j), j))
+        yield ("read_pass", d)
+        if self.screens[d].get("task"):
+            yield ("press", d, "put_on_todo", task)
+            yield self.undo_press(d, task, "place")
+
+    def _power(self, d, how):
+        """The power goes off (1.12 step 5: "flush"): right after an edit,
+        after a short write, or after a flush that failed."""
+        if how == 1:
+            yield ("fault", d, "tear_append", 5)
+        elif how == 2:
+            yield ("fault", d, "fail_flush", 1)
+        yield from self._create(d, 0, "Before the power went")
+        yield ("power", d)
+
+    def _dropped(self, d, n, text):
+        """0.7: "in a number field input whose characters are all dropped
+        is input".  The title is left dirty, then letters are typed after
+        the length shown: the length keeps its content, and the title is
+        committed first."""
+        task = yield from self._open(d, n)
+        if task is None or not self.screens[d].get("task"):
+            return
+        yield ("field_changed", d, ("title", None), text)
+        if self.screens[d].get("task"):
+            shown = self.screens[d]["task"]["length"]["content"]
+            yield ("field_changed", d, ("length", None), shown + " min")
+
+    def _tie(self, d, key):
+        """8.2: samples are ordered by `done`, then id.  Four tasks of one
+        key: two done now (10 and 50 minutes), two done 100 minutes ago
+        (20 and 40 minutes); the third sample is the one of the smaller
+        id, so a fifth task of 90 minutes usually takes 20 (8.3, 8.4)."""
+        now = self.now(d)
+        writes = []
+        for k, (back, minutes) in enumerate(((0, 10), (0, 50), (100, 20), (100, 40))):
+            done = self._id("t")
+            end = max(1, now - back * MINUTE)
+            writes += [(done, "created", now), (done, "title", KEYS[key][0]),
+                       (done, "done", end),
+                       (self._id("g"), "seg", {"task": done, "by": REMOTE, "end": end,
+                                               "start": max(0, end - minutes * MINUTE)})]
+        new = self._id("t")
+        writes += [(new, "created", now), (new, "title", KEYS[key][0]), (new, "len", 90),
+                   (new, "place", {"day": self.day(d, 0), "part": 0, "start": None,
+                                   "at": now})]
+        yield ("append", d, REMOTE_LOG, self._line(d, writes))
+        yield ("read_pass", d)
+
+    def _untitled(self, d, n, place):
+        """3.8: a move writes `pos` to the task's visible steps only.
+        Another install adds three steps to the task of the open task
+        view; the middle one has no title (2.6: not shown).  Then a step
+        is moved."""
+        task = yield from self._open(d, n)
+        if task is None:
+            return
+        writes = []
+        for k, title in enumerate(("Above", None, "Below")):
+            step = self._id("s")
+            writes += [(step, "task", task), (step, "pos", k + 1)]
+            if title is not None:
+                writes.append((step, "title", title))
+        yield ("append", d, REMOTE_LOG, self._line(d, writes))
+        yield ("read_pass", d)
+        if self.screens[d].get("task"):
+            steps = self.screens[d]["task"]["steps"]
+            step = pick(steps, n)
+            if step is not None:
+                yield ("press", d, "move_step", step["step"], self._before(steps, place))
+
+    def _golden(self, d, which, n):
+        """A line of another writer that is just inside or just outside one
+        part of 1.3, or a valid line with one byte of its JSON text
+        changed and the right checksum in front.  It makes a task on today
+        or names it twice, so a wrong verdict shows."""
+        self.made += 1
+        now = self.now(d)
+        task = self._id("t")
+        title = ('"Golden %d"' % which, '"Golden \\ud83d %d"' % which,
+                 '"Golden \\ud83d\\ude00"', '"\\u0047olden"')[
+            {2: 1, 8: 2, 9: 3}.get(which, 0)]
+        w = ('[["%s","created",%d],["%s","title",%s],'
+             '["%s","place",{"day":"%s","part":0,"start":null,"at":%d}]%s]'
+             % (task, now, task, title, task, self.today(d), now,
+                ',["%s","title","Twice"]' % task if which == 7 else ""))
+        l, c, by = now + 1, self.made, REMOTE
+        if which == 5:
+            l = LIMIT                   # (e): 2^53 is out of range
+        if which == 6:
+            by = REMOTE.upper().replace("EE", "EF")     # (f): not lower case
+        j = '{"l":%d,"c":%d,"d":"%s","w":%s}' % (l, c, by, w)
+        if which == 3:
+            j = j[:-1] + ',"c":%d}' % c                 # (c): a name twice
+        elif which in (4, 9):
+            j = ' {"w":%s, "future":[{"a":1}],"d":"%s","c":%d,"l":%d}\t' % (w, by, c, l)
+        raw = j.encode("utf-8")
+        if which == 1:
+            raw = b"\xef\xbb\xbf" + raw               # (b): a byte order mark
+        elif which in (10, 11):         # one byte changed, the checksum right
+            i = n % len(raw)
+            new = (b'"', b"\\", b"}", b"]", b",", b"0", b"A", b"\xff", b"", None)[n % 10]
+            raw = raw[:i] + (raw[i:i + 1] * 2 if new is None else new) + raw[i + 1:]
+        head = b"%08x" % crc32(raw)
+        if which == 0:
+            head = head.upper() if head != head.upper() else b"%08X" % (crc32(raw) ^ 1)
+        yield ("append", d, REMOTE_LOG, head + b" " + raw + b"\n")
+        yield ("read_pass", d)
+        if which == 5:                  # a stamp at the limit would stop the next edit
+            yield from self._create(d, 0, "After the golden line")
+
     def _stray(self, d, which, n):
         """An event that names something the screen does not show, or a
         control that is not there: it must do nothing at all."""
@@ -771,6 +946,13 @@ class Resolver:
 
     def _advance(self, n):
         yield ("advance", ADVANCES[n])
+
+    def _zone(self, d, n, then):
+        """The device's time zone changes (a trip, daylight saving time):
+        "today" can move with no clock change (0.1, 9.1)."""
+        yield ("zone", d, ZONES[n])
+        if then:
+            yield ("press", d, "show_today")
 
     def _jump(self, d, n):
         now = self.world.devices[d].clock.now()
@@ -928,13 +1110,40 @@ class Resolver:
 
     def _conflict(self, d, n):
         """A conflict copy of the own log (1.1, 1.7): another device with
-        this install id has written a line."""
+        this install id has written a line.  For `n` of 6 and 7 that line
+        has the whole stamp of a line of the own log and another value for
+        its first write: two devices with one install id made one stamp
+        (1.5 decides by the value)."""
         own = self.world.install_id(d)
         task = pick(self.tasks, n) or self._id("t")
-        yield ("append", d, own + ".sync-conflict-20261207-090000-ABCDEFG.log",
-               self._line(d, [(task, "prio", (n + 1) % 4)], by=own))
+        line = self._line(d, [(task, "prio", (n + 1) % 4)], by=own)
+        if n >= 6:
+            line = self._same_stamp(d, n) or line
+        yield ("append", d, own + ".sync-conflict-20261207-090000-ABCDEFG.log", line)
         if n % 4:
             yield ("read_pass", d)
+
+    def _same_stamp(self, d, n):
+        """A line with the stamp of the last valid line of the own log that
+        writes `prio` or `title`, giving that write another value; None
+        when there is none."""
+        folder = self.world.folder(d)
+        data = bytes(folder.files.get(self.world.install_id(d) + ".log", b"")) \
+            if folder is not None else b""
+        for raw in reversed(data.splitlines(keepends=True)):
+            try:
+                edit = parse_line(raw)
+            except Invalid:
+                continue
+            for w in edit.writes:
+                if w.field == "prio" and isinstance(w.value, int) and 0 <= w.value <= 3:
+                    value = (w.value + (1, 3)[n % 2]) % 4
+                elif w.field == "title" and isinstance(w.value, str):
+                    value = (w.value + "!", "!" + w.value)[n % 2]
+                else:
+                    continue
+                return write_line(edit.l, edit.c, edit.d, [(w.item, w.field, value)])
+        return None
 
     def _damage(self, d, n):
         """A line is damaged on disk (1.3, 1.7); for odd `n` the cache is
@@ -948,6 +1157,7 @@ class Resolver:
                 yield ("damage", d, name, (len(folder.files[name]) * (3 + n)) // 11)
         if n % 2:
             yield ("fault", d, "delete_cache")
+            yield ("restart", d)        # found missing at the start (1.9)
         yield ("read_pass", d)
 
     def _usual(self, d, key, length, spelling):
@@ -1019,7 +1229,7 @@ class Resolver:
         if then == 1:
             yield ("field_enter", d, field)
         elif then == 2:
-            yield ("press", d, "close_task")
+            yield ("press", d, "close_task", task)
         elif then == 3:
             yield self.undo_press(d, task, "len")
 
@@ -1074,7 +1284,7 @@ class Resolver:
             field, echo = "place", None
         else:
             # Delete is a control of the task view (10.7).
-            yield ("press", d, "close_task")
+            yield self.close_press(d, "close_task")
             if action == 3 and len(cards) > 1:      # two deletes: the newer is `task`
                 other = pick([c for c in cards if c["task"] != task], n)["task"]
                 yield ("press", d, "open_task", other)
@@ -1111,7 +1321,7 @@ class Resolver:
         note = self.screens[d].get("note")
         if not note:
             return
-        task = note["task"]
+        task, usual = note["task"], note["minutes"]
         titles = [c["title"] for c in all_cards(self.screens[d]) if c["task"] == task]
         now = self.now(d)
         if change == 0 and titles:      # one more sample of the key, the newest
@@ -1132,9 +1342,11 @@ class Resolver:
         if writes:
             yield ("append", d, REMOTE_LOG, self._line(d, writes))
             yield ("read_pass", d)
-        taps = (None, ("open_note", task, False), ("use_usual", task), ("keep_length", task),
-                ("show_next_day",), ("show_view", "todo"), ("close_note",), ("close_task",),
-                ("open_note", task, True), ("open_panel",), ("use_usual", task))[tap]
+        view = self.screens[d].get("task")
+        taps = (None, ("open_note", task, False), ("use_usual", task, usual),
+                ("keep_length", task), ("show_next_day",), ("show_view", "todo"),
+                ("close_note", task), ("close_task", view["card"]["task"] if view else None),
+                ("open_note", task, True), ("open_panel",), ("use_usual", task, usual))[tap]
         if tap == 10 and self.screens[d].get("task"):
             # The commit of this length closes the note: "Use" is not
             # carried out (0.7, "the control is still shown").
@@ -1180,7 +1392,7 @@ class Resolver:
             yield from self._behind(d, 0)
         elif fault == 3:
             yield from self._limit(d)
-        yield ("press", d) + (("tick", task), ("delete_task", task), ("close_task",),
+        yield ("press", d) + (("tick", task), ("delete_task", task), ("close_task", task),
                               ("show_view", "todo"), ("set_priority", task, 3))[action]
 
     def _asked(self, d, n, how, number):
@@ -1381,6 +1593,7 @@ class Resolver:
             yield ("read_pass", d)
             yield ("remove", d, name)
             yield ("fault", d, "delete_cache")
+            yield ("restart", d)        # found missing at the start (1.9)
         else:
             yield ("append", d, name, line)
         yield ("read_pass", d)
@@ -1396,10 +1609,25 @@ class Resolver:
         name = REMOTE_LOG if REMOTE_LOG in names else own
         other = self._line(d, [(self._id("t"), "title", "Was there")])
         if how == 0:
-            # its damaged lines were counted (1.9)
+            # its damaged lines were counted (1.9: only a read pass that
+            # starts from an empty cache counts them, so the cache is
+            # rebuilt first); the new folder's pass counts anew
             yield ("append", d, name, b"junk\njunk\n")
-            yield ("read_pass", d)
+            yield ("fault", d, "delete_cache")
+            yield ("restart", d)
             yield ("unreadable", d, None, name, 0)
+        elif how == 1 and n % 2 == 0 and name == REMOTE_LOG:
+            # 1.7: "A log's bytes from `pos` to its end are read before any
+            # of its lines is applied": two new lines, the second cannot
+            # be read, and a read pass applies neither.
+            task = self._id("t")
+            yield ("append", d, name, self._line(
+                d, [(task, "created", self.now(d)), (task, "title", "Read in pieces"),
+                    (task, "place", {"day": self.today(d), "part": 0, "start": None,
+                                     "at": self.now(d)})])
+                + self._line(d, [(task, "prio", 1)]))
+            yield ("unreadable", d, None, name, len(source.files[name]) - 3)
+            yield ("read_pass", d)
         elif how == 1:
             size = len(source.files.get(name, b"")) if source is not None else 0
             yield ("unreadable", d, None, name, max(1, size // 2))
@@ -1419,11 +1647,14 @@ class Resolver:
                                                  by=own[:16]))
             yield ("put", d, path, long, other)
         yield from self._to_view(d, "settings")
+        yield ("press", d, "change_folder_tapped")
         yield ("press", d, "change_folder", path)
         if how in (0, 1):
             yield ("unreadable", d, None, name, None)
         elif how == 5:
             yield ("unreadable", d, path, name, None)
+        if how == 0:
+            yield from self._to_view(d, "settings")
 
     # actions that had to wait (0.1)
 
@@ -1448,6 +1679,11 @@ class Resolver:
         if between == 0 and writes:
             yield ("append", d, REMOTE_LOG, self._line(d, writes))
             yield ("read_pass", d)
+            if op[2] == "use_usual" and op[3] is not None:
+                # The note is opened again, with the N of now (8.5); the
+                # "Use N" that waited names the N of before (0.1).
+                yield ("press", d, "close_note", op[3])
+                yield ("press", d, "open_note", op[3], False)
         elif between == 1:
             yield ("read_pass", d)
         elif between == 2:
@@ -1466,7 +1702,7 @@ class Resolver:
             card = next((c for c in others if c["timer"] == "start"), None)
             if card is not None:
                 return ("press", d, "start_timer", card["task"])
-        if op[2] in ("use_usual", "keep_length"):
+        if op[2] in ("use_usual", "keep_length", "close_note"):
             card = next((c for c in others if any(t["tappable"] for t in c["texts"])), None)
             if card is not None:
                 return ("press", d, "open_note", card["task"], False)
@@ -1488,7 +1724,7 @@ class Resolver:
             name = ("tick", "untick", None, None, None, None, None, None, "open_task")[what]
             return ("press", d, name, task), [
                 [(task, "done", now if what != 1 else None)],
-                [(task, "deleted", True)], [(task, "title", text or "x")],
+                [(task, "deleted", True)], [(task, "title", items.entered_text(text) or "x")],
                 [(task, "place", None)]][n % 4]
         if what == 2:                   # Undo
             offers = [(c["task"], "len") for c in all_cards(self.screens[d])
@@ -1542,9 +1778,13 @@ class Resolver:
                 yield from self._usually_25(d)
                 yield from self._a_note(d)
             op = self.note_press(d, ("use_usual", "keep_length")[n % 2])
-            if op[-1] is None:
+            if op[3] is None:
                 return None
-            return op, [(op[-1], "len", LENGTHS[n])]
+            titles = [c["title"] for c in all_cards(self.screens[d]) if c["task"] == op[3]]
+            if n % 4 == 0 and titles:
+                # three newer samples of the task's key: another U (8.2)
+                return op, self._samples(titles[0], (95, 100, 97))
+            return op, [(op[3], "len", LENGTHS[n])]
         if what in (6, 7):              # input in the title or the length
             task = yield from self._open(d, n)
             view = self.screens[d].get("task")
@@ -1561,11 +1801,43 @@ class Resolver:
                 if what == 6 else LENGTHS[n]
             return ("field_changed", d, (kind, task), content, before), \
                 [(task, ("title", "len")[what - 6], value)]
+        if what == 10:                  # close the task view
+            task = yield from self._open(d, n)
+            if task is None:
+                return None
+            return ("press", d, "close_task", task), \
+                [[(task, "title", items.entered_text(text) or "x")], [(task, "deleted", True)]][n % 2]
+        if what == 11:                  # close the note
+            noted = [c for c in view_cards(self.screens[d])
+                     if any(t["tappable"] for t in c["texts"])]
+            for _ in range(2 - len(noted) if n % 2 == 0 else 0):
+                yield from self._usually_25(d)      # another note to open meanwhile
+            yield from self._a_note(d)
+            if not self.screens[d].get("note"):
+                yield from self._usually_25(d)
+                yield from self._a_note(d)
+            op = self.close_press(d, "close_note")
+            if op[3] is None:
+                return None
+            return op, [(op[3], "len", LENGTHS[n])]
         # what == 9: a control of the task view
         task = yield from self._open(d, n)
         if task is None:
             return None
         return ("press", d, "set_priority", task, 1 + n % 3), [(task, "deleted", True)]
+
+    def _samples(self, title, minutes):
+        """Writes of done tasks with this title, measured these minutes,
+        newer than any sample before (8.2)."""
+        now = max(len(minutes), self.now(0), self.now(1))
+        writes = []
+        for k, m in enumerate(minutes):
+            done = self._id("t")
+            end = now - k
+            writes += [(done, "created", end), (done, "title", title), (done, "done", end),
+                       (self._id("g"), "seg", {"task": done, "by": REMOTE, "end": end,
+                                               "start": max(0, end - m * MINUTE)})]
+        return writes
 
     # stopped edits and other faults
 
@@ -1581,14 +1853,24 @@ class Resolver:
         yield ("append", d, own + ".log",
                self._line(d, [(task, "prio", n % 4)], ahead=0, by=own))
 
-    def _limit(self, d):
+    def _limit(self, d, then=0):
         """1.12 step 3: a line with `c` = 2^53 - 1 and an `l` ahead of the
-        clock."""
+        clock.  `then`: a timer runs, and the pass that reads that line
+        also reads a tick elsewhere, so the edit of 6.3 in its last step
+        is refused."""
+        if then:
+            task = yield from self._new_task(d, 0, "Pinned while it runs")
+            if task is not None:
+                self.timed[d] = task
+                yield ("press", d, "start_timer", task)
         self.made += 1
         yield ("append", d, PINNER_LOG,
                write_line(min(LIMIT - 1, self.now(d) + 1000 * DAY), LIMIT - 1, PINNER,
                           [("pinned", "by", self.made)]))
-        yield ("read_pass", d)
+        if then:
+            yield from self._rival(d, 0, 1, 0)
+        else:
+            yield ("read_pass", d)
         self.mending[d, "limit"] = LASTS
 
     def _heal(self, d):
@@ -1596,6 +1878,7 @@ class Resolver:
         self.mending.pop((d, "limit"), None)
         yield ("remove", d, PINNER_LOG)
         yield ("fault", d, "delete_cache")
+        yield ("restart", d)            # found missing at the start (1.9)
         yield ("read_pass", d)
 
     def _fail_append(self, d, how):
@@ -1606,8 +1889,16 @@ class Resolver:
         """1.12 step 6, 1.9: a cache transaction fails."""
         yield ("fault", d, "fail_cache", 1, good)
 
-    def _delete_cache(self, d):
+    def _delete_cache(self, d, how):
+        """1.9: the cache is deleted.  It is "found missing only when the
+        app starts": for `how` 1 the running app first reads and edits
+        on with the cache it has open; the restart then finds it missing
+        and rebuilds it."""
         yield ("fault", d, "delete_cache")
+        if how:
+            yield ("read_pass", d)
+            yield from self._create(d, 0, "While the cache is gone")
+        yield ("restart", d)
 
     def _folder_off(self, d, how):
         yield ("fault", d) + (("available", False), ("read_only", True),

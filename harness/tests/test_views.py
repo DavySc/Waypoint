@@ -615,7 +615,7 @@ def test_note_taps_that_had_to_wait(new=Install):
     later(a, a.set_length, t2, 60)
     later(a, a.press, "open_note", x)
     use = a.chosen("use_usual")
-    assert use == ("use_usual", x)
+    assert use == ("use_usual", x, 30)
     # Its note closes and the note of another task opens: "Use N" is of
     # another note, not carried out.
     later(a, a.set_title, t2, "report")
@@ -626,6 +626,53 @@ def test_note_taps_that_had_to_wait(new=Install):
     assert count(a) == before and a.value(x, "len") == 10 and a.value(t2, "len") == 60
     later(a, a.press, "use_usual", t2)
     assert a.value(t2, "len") == 30
+    # 0.1: "a 'Use N' control (8.5) only with the same N".  The note of x
+    # is closed and opened again after U became 60: the "Use 30 min" the
+    # user tapped before is not carried out.
+    later(a, a.press, "open_note", x)
+    close, reopen, use = (a.chosen("close_note"), a.chosen("open_note", x, False),
+                          a.chosen("use_usual"))
+    assert close == ("close_note", x) and use == ("use_usual", x, 30)
+    for n in (103, 104):
+        sample(a, n, "report", 60)
+    assert a.usually(x) == 60
+    later(a, a.press, *close)
+    later(a, a.press, *reopen)
+    assert a.screen()["note"] == {"task": x, "use": "Use 1 h", "keep": "Keep 10 min",
+                                  "minutes": 60}
+    before = count(a)
+    later(a, a.press, *use)
+    assert count(a) == before and a.value(x, "len") == 10 and a.screen()["note"]
+    later(a, a.press, "use_usual", x, 60)
+    assert a.value(x, "len") == 60 and a.screen()["note"] is None
+
+
+def test_close_controls_that_had_to_wait(new=Install):
+    # covers: 0.1, 8.5, 10.7
+    # "a control that closes a task view or a note only if it would close
+    # the same task's view or note".
+    a, t1, t2, x = over(new)
+    later(a, a.press, "open_task", t1)
+    close = a.chosen("close_task")
+    assert close == ("close_task", t1)
+    later(a, a.press, "open_task", t2)          # a quick tap on another card first
+    later(a, a.press, *close)
+    assert on_top(a) == (t2, False, None)
+    later(a, a.press, "close_task", t2)
+    assert on_top(a) == (None, False, None)
+    later(a, a.press, "open_note", x)
+    close = a.chosen("close_note")
+    assert close == ("close_note", x)
+    later(a, a.set_title, t2, "report")
+    later(a, a.set_length, t2, 60)
+    later(a, a.press, "open_note", t2)
+    later(a, a.press, *close)
+    assert on_top(a)[2] == t2
+    later(a, a.press, "close_note", t2)
+    assert on_top(a)[2] is None
+    # Nothing is closed by the close control of no view or note.
+    later(a, a.press, "close_task", None)
+    later(a, a.press, "close_note", None)
 
 
 def test_controls_of_the_task_view(new=Install):
@@ -814,6 +861,44 @@ def test_midnight_leaves_what_is_open(new=Install):
     assert where(a) == ("settings", MONDAY) and a.ui.dirty == {budget(3): "5"}
 
 
+def test_midnight_that_no_event_saw(new=Install):
+    # covers: 9.1, 7.4
+    # The local date changes while nothing happens in the app, and the
+    # clock goes back before the next event.  The shell said the date
+    # changed (time_passed, wp_time_passed): the slots were emptied then.
+    a, t1, t2, x = over(new)
+    later(a, a.put_on_day, x, TUESDAY, 3)
+    assert a.undo_offered(x, "place") and a.today() == MONDAY
+    gap = DAY - a.now() % DAY
+    a.clock.advance(gap + 1000)
+    a.time_passed()
+    a.clock.jump_to(a.now() - gap - 2000)
+    assert a.today() == MONDAY
+    assert not a.undo_offered(x, "place") and a.screen()["day"]["moved"] is None
+
+
+def test_when_the_screen_next_changes(new=Install):
+    # covers: 6.5, 10.4
+    # The question of 6.5 comes by itself; the screen says when.
+    a = install(new)
+    t = task(a, 1, "One", MONDAY, 1)
+    later(a, a.set_length, t, 30)
+    assert a.screen()["next_change"] is None
+    later(a, a.press, "start_timer", t)
+    start = a.own_run()["start"]
+    assert a.screen()["next_change"] == start + 60 * M      # T = max(2 x 30, 30 + 30)
+    a.clock.jump_to(start + 60 * M - 1)
+    assert a.screen()["question"] is None and a.screen()["next_change"] == start + 60 * M
+    a.clock.advance(1)
+    shown = a.screen()
+    assert shown["question"] is not None and shown["next_change"] is None
+    later(a, a.press, "still_working")                      # snoozed: 60 + 60 minutes
+    assert a.screen()["question"] is None
+    assert a.screen()["next_change"] == start + 120 * M
+    later(a, a.press, "stop_timer", t)
+    assert a.screen()["next_change"] is None
+
+
 # ---- "Folder unavailable" (1.10) ------------------------------------------------
 
 def test_controls_in_folder_unavailable_mode(new=App):
@@ -891,6 +976,19 @@ def test_change_the_folder_from_settings(new=App):
     later(a, a.press, "show_view", "settings")  # does nothing, but is an action
     assert a.screen()["settings"]["folder_error"] is None
     assert a.value("settings", "budget")[0] == 1    # committed before it
+    # The tap on "Change" is a user action: it ends the message and
+    # commits a dirty field before the picker shows.  A cancelled picker
+    # is nothing more.
+    assert a.press("change_folder", "/nowhere") == "Cannot use this folder"
+    assert a.press("change_folder_tapped") is None
+    assert a.screen()["settings"]["folder_error"] is None
+    a.field_changed(budget(0), "3")
+    assert a.press("change_folder_tapped") is None
+    assert a.value("settings", "budget")[0] == 3 and a.exit is None
+    assert a.folder_path == "/private/logs"
+    later(a, a.press, "show_view", "day")
+    assert a.press("change_folder_tapped") is None  # only in Settings
+    later(a, a.press, "show_view", "settings")
     # It works in "Folder unavailable" mode too (1.10).
     a.disk.folders["/new"].read_only = False
     a.disk.folders[a.folder_path].available = False
@@ -904,6 +1002,24 @@ def test_change_the_folder_from_settings(new=App):
     assert a.screen() == {"exit": "restart"} and a.ui.view == "settings"
 
 
+class ChangeTappedIsNoUserAction(App):
+    """3.10, 0.7: the tap on "Change" is taken for no action at all."""
+    def press(self, name, *args):
+        if name == "change_folder_tapped":
+            return None
+        return super().press(name, *args)
+
+
+class ChangeTappedKeepsTheFolderError(App):
+    """3.10: "until the user's next action": not the tap on "Change"."""
+    def press(self, name, *args):
+        error = self.ui.folder_error
+        result = super().press(name, *args)
+        if name == "change_folder_tapped":
+            self.ui.folder_error = error
+        return result
+
+
 TESTS = [test_start, test_day_names, test_previous_day_next_day_and_today, test_views,
          test_the_four_parts_and_the_todo_groups, test_open_and_close_a_task_view,
          test_the_card_of_the_open_task_view_does_nothing,
@@ -911,8 +1027,10 @@ TESTS = [test_start, test_day_names, test_previous_day_next_day_and_today, test_
          test_opening_a_note_closes_other_things,
          test_the_task_view_closes_when_its_task_is_not_visible, test_controls_of_a_card,
          test_the_stop_control_is_on_the_running_card, test_actions_that_had_to_wait,
-         test_note_taps_that_had_to_wait, test_controls_of_the_task_view,
-         test_undo_controls, test_midnight, test_midnight_leaves_what_is_open]
+         test_note_taps_that_had_to_wait, test_close_controls_that_had_to_wait,
+         test_controls_of_the_task_view,
+         test_undo_controls, test_midnight, test_midnight_leaves_what_is_open,
+         test_midnight_that_no_event_saw, test_when_the_screen_next_changes]
 
 
 @pytest.mark.parametrize("test", TESTS, ids=[t.__name__ for t in TESTS])
@@ -957,15 +1075,16 @@ class StartsWhereItWasClosed(App):
 
 
 class StartsOnTheDayItLastShowed(App):
-    left = {}
-
+    # The day is kept on the device's app-private storage object, not in
+    # a table by id(): an id is reused once its object is gone, and the
+    # day of one run would then leak into another.
     def __init__(self, clock, rng, private, disk):
         super().__init__(clock, rng, private, disk)
-        self.ui.day = self.left.get(id(private), self.ui.day)
+        self.ui.day = getattr(private, "left_day", self.ui.day)
 
     def press(self, name, *args):
         result = super().press(name, *args)
-        self.left[id(self.private)] = self.ui.day
+        self.private.left_day = self.ui.day
         return result
 
 
@@ -1603,6 +1722,56 @@ class NoteTapOfAnyNote(Install):
         return super()._control(name, args)
 
 
+class TimePassedDoesNothing(Install):
+    """9.1: the slots are emptied when the date changes; here only when
+    the next event sees the date changed."""
+    def time_passed(self):
+        pass
+
+
+class NextChangeIgnoresTheSnooze(Install):
+    """6.5: with a snooze the question comes at its minutes; here the
+    screen says it comes at T."""
+    def snooze(self):
+        import inspect
+        if any(f.function == "next_change" for f in inspect.stack()[1:3]):
+            return None
+        return super().snooze()
+
+
+class NextChangeIgnoresTheQuestion(Install):
+    """6.5: the question comes by itself; here the screen never says when."""
+    def next_change(self):
+        return None
+
+
+class UseOfAnyN(Install):
+    """0.1: "a 'Use N' control (8.5) only with the same N"; here "Use N"
+    of a note opened again with another N writes the new N."""
+    def _control(self, name, args):
+        if name == "use_usual" and self.ui.note is not None and self.ui.note[0] == args[0]:
+            return not self.unavailable
+        return super()._control(name, args)
+
+
+class CloseOfAnyTaskView(Install):
+    """0.1: a waited close closes a task view "only if it would close the
+    same task's view"; here it closes the one open then."""
+    def _control(self, name, args):
+        if name == "close_task":
+            return self.ui.task is not None
+        return super()._control(name, args)
+
+
+class CloseOfAnyNote(Install):
+    """0.1: a waited close closes a note only if it is "the same task's
+    note"; here it closes the one open then."""
+    def _control(self, name, args):
+        if name == "close_note":
+            return self.ui.note is not None
+        return super()._control(name, args)
+
+
 class NoCommitBeforeAnActionNotCarriedOut(Install):
     """0.7: "Wherever this book says that a user action ... 'is not
     carried out', this commit before it is made all the same"."""
@@ -1953,6 +2122,8 @@ class ActsAfterTheAppHasEnded(App):
 
 
 PLANTED = [
+    (ChangeTappedIsNoUserAction, test_change_the_folder_from_settings),
+    (ChangeTappedKeepsTheFolderError, test_change_the_folder_from_settings),
     (StartsInTheTodoView, test_start),
     (StartsOnTheFirstDay, test_start),
     (StartsOnTheUtcDate, test_start_on_the_local_date),
@@ -2048,6 +2219,12 @@ PLANTED = [
     (StopOfAnyRunningCard, test_actions_that_had_to_wait),
     (NoCommitBeforeAnActionNotCarriedOut, test_actions_that_had_to_wait),
     (NoteTapOfAnyNote, test_note_taps_that_had_to_wait),
+    (UseOfAnyN, test_note_taps_that_had_to_wait),
+    (TimePassedDoesNothing, test_midnight_that_no_event_saw),
+    (NextChangeIgnoresTheSnooze, test_when_the_screen_next_changes),
+    (NextChangeIgnoresTheQuestion, test_when_the_screen_next_changes),
+    (CloseOfAnyTaskView, test_close_controls_that_had_to_wait),
+    (CloseOfAnyNote, test_close_controls_that_had_to_wait),
     (IconAndPriorityOnTheCard, test_controls_of_the_task_view),
     (StartTimeOnTheCard, test_controls_of_the_task_view),
     (StartTimeOnTheTodoList, test_controls_of_the_task_view),

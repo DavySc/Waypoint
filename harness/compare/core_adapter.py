@@ -8,11 +8,20 @@ fakes, and that every `screen()` of the reference survives the way into
 a `wp_screen` and back (so the header has a place for all of it).  The
 calls into the library (`Core`) are written from the header alone.
 
-Open points for whoever builds the core:
+How the fakes reach the core:
   - Cache faults.  The fakes' `fail_cache` is passed on with
-    `wp_test_fail_cache` before every call; a cache deleted behind the
-    app is the file at `cache_path` removed.  Whether the counts mean the
-    same transactions as on the reference must be seen when both run.
+    `wp_test_fail_cache` before every call; waypoint_test.h lists what
+    one transaction is, as the reference counts them.  A cache deleted
+    behind the app is the file at `cache_path` removed; 1.9 notices it
+    only at the next start, and an open SQLite file that is unlinked
+    goes on working on POSIX.  (On Windows the removal of an open file
+    fails; this adapter is for POSIX.)
+  - Every storage object gets a cache file of its own (`cache_file`).
+  - Exceptions do not cross C: see `Trouble`.  The fakes' "the app dies"
+    faults end the process at that point (no later callback reaches the
+    fakes) and `Died` is raised when the core returns.
+
+Open points for whoever builds the core:
   - The keys of app-private storage are taken to be WP_KEY_INSTALL_ID
     and WP_KEY_FOLDER of the header.
   - Unicode: the reference uses Python's tables (reference/usually.py);
@@ -27,7 +36,7 @@ from ctypes import (
     c_size_t, c_uint8, c_uint64, c_void_p)
 
 from harness.compare.adapter import Implementation
-from harness.fakes.interfaces import FolderError
+from harness.fakes.interfaces import Died, FolderError
 
 PARTS = 4
 VIEWS = ("day", "todo", "settings")
@@ -36,7 +45,8 @@ TIMERS = (None, "start", "stop")
 UNDO_FIELDS = ("place", "len", "deleted")
 FIELD_KINDS = ("title", "length", "step_title", "budget", "create_task",
                "create_todo", "create_step", "minutes_spent")
-OK, EXIT_ALREADY_RUNNING, EXIT_NO_LOCAL_DATA, RESTART, NO_MEMORY = range(5)
+OK, EXIT_ALREADY_RUNNING, EXIT_NO_LOCAL_DATA, RESTART, NO_MEMORY, INVALID_ARGUMENT = range(6)
+NOTHING_DUE = 2 ** 63 - 1             # INT64_MAX: wp_screen.next_change
 EXITS = {EXIT_ALREADY_RUNNING: "already running",
          EXIT_NO_LOCAL_DATA: "Cannot open local data", RESTART: "restart"}
 
@@ -163,7 +173,9 @@ class WpScreen(Structure):
         ("panel_open", c_bool), ("offers", POINTER(WpOffer)),
         ("offer_count", c_size_t),
         ("note_use", c_char_p), ("note_keep", c_char_p), ("note_task", WpId),
-        ("question", c_char_p), ("minutes_spent", WpInput)]
+        ("note_minutes", c_int),
+        ("question", c_char_p), ("minutes_spent", WpInput),
+        ("next_change", c_int64)]
 
 
 STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
@@ -177,9 +189,9 @@ STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
 # ---- text ---------------------------------------------------------------------
 
 def to_c_text(text):
-    """Text for the core: UTF-8 with U+0000 as C0 80 and an unpaired
-    surrogate in its three-byte form, as the header allows for the
-    content of a field."""
+    """Text for the core: UTF-8 with U+0000 as C0 80 and a surrogate in
+    its three-byte form (a pair as two of them, six bytes, as JNI gives
+    it), as the header allows for the content of a field."""
     return text.encode("utf-8", "surrogatepass").replace(b"\x00", b"\xc0\x80")
 
 
@@ -203,16 +215,59 @@ def civil(days):
 
 # ---- the four interfaces on the fakes ---------------------------------------
 
-def make_host(clock, rng, private, disk, cache_path):
-    """A `wp_host` whose calls go to the fakes.  Returns (host, keep):
-    `keep` must stay alive as long as the host is used."""
-    def folder_call(body):
+class Trouble:
+    """What went wrong inside the callbacks of one process of the core.
+
+    ctypes cannot carry an exception through C: one raised in a callback
+    is printed and the C caller gets an arbitrary value.  So every
+    callback catches everything.  `FolderError` is the fault the fake
+    stands for and becomes `false`.  `Died` is the process dying at that
+    point: from then on every callback does nothing and fails, as if the
+    process were gone, and the caller of the core raises `Died` when the
+    core returns (nothing the core did after that point reaches the
+    fakes).  Anything else is a bug of the harness or a call the header
+    does not allow, and fails the test (STYLE.md TEST-7)."""
+
+    def __init__(self):
+        self.died = None
+        self.error = None
+
+    def guard(self, body, failed=False):
         def call(*args):
+            if self.died is not None or self.error is not None:
+                return failed
             try:
-                return bool(body(*args))
+                return body(*args)
             except FolderError:
-                return False
+                return failed
+            except Died as died:
+                self.died = died
+            except Exception as error:      # noqa: BLE001 -- see the class
+                self.error = error
+            return failed
         return call
+
+    def check(self):
+        """Raise what happened inside the callbacks of the last call."""
+        if self.error is not None:
+            raise HarnessError("a callback of the core raised %r" % (self.error,)) \
+                from self.error
+        if self.died is not None:
+            raise self.died
+
+
+class HarnessError(Exception):
+    """Something went wrong in the harness, not in the core (TEST-7)."""
+
+
+def make_host(clock, rng, private, disk, cache_path, trouble=None):
+    """A `wp_host` whose calls go to the fakes.  Returns (host, keep):
+    `keep` must stay alive as long as the host is used.  `trouble`
+    (a Trouble) collects what the callbacks could not return to C."""
+    trouble = trouble or Trouble()
+
+    def folder_call(body):
+        return trouble.guard(lambda *args: bool(body(*args)), False)
 
     def now_ms(_ctx):
         return max(-2 ** 63, min(clock.now(), 2 ** 63 - 1))
@@ -221,6 +276,9 @@ def make_host(clock, rng, private, disk, cache_path):
         year[0], month[0], day[0] = [
             max(-2 ** 31, min(v, 2 ** 31 - 1)) for v in civil(clock.local_day())]
 
+    # Ids are compared byte for byte.  The rule book leaves open how ids
+    # are made from random bytes; waypoint.h (wp_random) pins it to what
+    # the reference does, so a core that draws otherwise is reported.
     def random_bytes(_ctx, out, length):
         for i, byte in enumerate(rng.bytes(length)):
             out[i] = byte
@@ -234,7 +292,11 @@ def make_host(clock, rng, private, disk, cache_path):
         return True
 
     def create(_ctx, folder):
-        disk.create(path(folder))
+        # The header: "create the folder if it does not exist"; a folder
+        # that exists is not created again, so no fault of creating meets
+        # it (the reference does not create an existing folder).
+        if not disk.exists(path(folder)):
+            disk.create(path(folder))
         return True
 
     def can_write(_ctx, folder):
@@ -254,7 +316,8 @@ def make_host(clock, rng, private, disk, cache_path):
     def append(_ctx, folder, name, data, length):
         target = disk.folder(path(folder))
         target.create(path(name))       # the header: append creates the file
-        target.append(path(name), bytes(data[:length]))
+        if length:                      # "`len` 0 only creates": no fault of
+            target.append(path(name), bytes(data[:length]))     # appending meets it
         return True
 
     def flush(_ctx, folder, name):
@@ -263,6 +326,7 @@ def make_host(clock, rng, private, disk, cache_path):
 
     def get(_ctx, key, out, cap, length):
         value = private.get(path(key)) or b""
+        length[0] = len(value)          # also when it does not fit: the size needed
         if len(value) > cap:
             return False
         for i, byte in enumerate(value):
@@ -289,17 +353,19 @@ def make_host(clock, rng, private, disk, cache_path):
         keep.append(made)
         return made
 
-    host.clock.now_ms = wrap(WpClock, "now_ms", now_ms)
-    host.clock.local_date = wrap(WpClock, "local_date", local_date)
-    host.random.bytes = wrap(WpRandom, "bytes", random_bytes)
+    host.clock.now_ms = wrap(WpClock, "now_ms", trouble.guard(now_ms, 0))
+    host.clock.local_date = wrap(WpClock, "local_date", trouble.guard(local_date, None))
+    host.random.bytes = wrap(WpRandom, "bytes", trouble.guard(random_bytes, None))
     for name, function in (("list", list_), ("create", create), ("can_write", can_write),
                            ("size", size), ("read", read), ("append", append),
                            ("flush", flush)):
         setattr(host.folder, name, wrap(WpFolder, name, folder_call(function)))
-    host.private_storage.get = wrap(WpPrivate, "get", get)
-    host.private_storage.put = wrap(WpPrivate, "put", put)
-    host.private_storage.take_lock = wrap(WpPrivate, "take_lock", take_lock)
-    host.private_storage.delete_cache = wrap(WpPrivate, "delete_cache", delete_cache)
+    host.private_storage.get = wrap(WpPrivate, "get", trouble.guard(get, False))
+    host.private_storage.put = wrap(WpPrivate, "put", trouble.guard(put, False))
+    host.private_storage.take_lock = wrap(WpPrivate, "take_lock",
+                                          trouble.guard(take_lock, False))
+    host.private_storage.delete_cache = wrap(WpPrivate, "delete_cache",
+                                             trouble.guard(delete_cache, False))
     host.private_storage.default_folder = private.default_folder.encode("utf-8")
     host.private_storage.cache_path = cache_path.encode("utf-8")
     return host, keep
@@ -360,7 +426,8 @@ def screen_from_c(c):
     out = {"view": view, "banner": from_c_text(c.banner), "can_edit": bool(c.can_edit),
            "day": None, "todo": None, "settings": None,
            "deleted": _undo(c.delete_undo), "task": None, "panel": None,
-           "note": None, "question": None}
+           "note": None, "question": None,
+           "next_change": None if c.next_change == NOTHING_DUE else c.next_change}
     if view == "day":
         out["day"] = {"day": c.day.text.decode("ascii"),
                       "weekday": from_c_text(c.weekday), "date": from_c_text(c.date),
@@ -399,7 +466,7 @@ def screen_from_c(c):
                         for o in (c.offers[i] for i in range(c.offer_count))]
     if c.note_use is not None:
         out["note"] = {"task": _id(c.note_task), "use": from_c_text(c.note_use),
-                       "keep": from_c_text(c.note_keep)}
+                       "keep": from_c_text(c.note_keep), "minutes": c.note_minutes}
     if c.question is not None:
         out["question"] = {"text": from_c_text(c.question),
                            "minutes_spent": _input(c.minutes_spent)}
@@ -497,9 +564,11 @@ def screen_to_c(screen):
     if screen["note"]:
         c.note_use, c.note_keep = text(screen["note"]["use"]), text(screen["note"]["keep"])
         c.note_task = c_id(screen["note"]["task"])
+        c.note_minutes = screen["note"]["minutes"]
     if screen["question"]:
         c.question = text(screen["question"]["text"])
         c.minutes_spent = c_input(screen["question"]["minutes_spent"])
+    c.next_change = NOTHING_DUE if screen["next_change"] is None else screen["next_change"]
     return c, keep
 
 
@@ -528,12 +597,12 @@ PRESSES = {
     "show_next_day": ("wp_show_next_day", None),
     "show_today": ("wp_show_today", None),
     "open_task": ("wp_open_task", "task"),
-    "close_task": ("wp_close_task", None),
+    "close_task": ("wp_close_task", lambda task: (id_to_c(task),)),
     "open_panel": ("wp_open_panel", None),
     "close_panel": ("wp_close_panel", None),
     "open_note": ("wp_open_note", lambda task, where=False: (
         WpId(task.encode("ascii")), c_bool(where))),
-    "close_note": ("wp_close_note", None),
+    "close_note": ("wp_close_note", lambda task: (id_to_c(task),)),
     "set_icon": ("wp_set_icon", lambda task, icon: (
         WpId(task.encode("ascii")), icon.encode("ascii"))),
     "set_priority": ("wp_set_priority", lambda task, prio: (
@@ -553,6 +622,7 @@ PRESSES = {
     "move_step": ("wp_move_step", lambda step, before: (
         WpId(step.encode("ascii")),
         None if before is None else ctypes.pointer(WpId(before.encode("ascii"))))),
+    "change_folder_tapped": ("wp_change_folder_tapped", None),
     "change_folder": ("wp_change_folder", lambda path: (path.encode("utf-8"),)),
     "move_to_next_day": ("wp_move_to_next_day", "task"),
     "start_timer": ("wp_start_timer", "task"),
@@ -562,7 +632,8 @@ PRESSES = {
     "save_minutes_spent": ("wp_save_minutes_spent", None),
     "undo": ("wp_undo", lambda task, field, stamp: (
         WpId(task.encode("ascii")), c_int(UNDO_FIELDS.index(field)), stamp_to_c(stamp))),
-    "use_usual": ("wp_use_usual", lambda task: (id_to_c(task),)),
+    # N is 5 or more (8.3); 0 is the N of no note.
+    "use_usual": ("wp_use_usual", lambda task, n: (id_to_c(task), c_int(n or 0))),
     "keep_length": ("wp_keep_length", lambda task: (id_to_c(task),)),
 }
 
@@ -574,8 +645,6 @@ class Core(Implementation):
     INSTALL_ID_KEY = "install id"       # WP_KEY_INSTALL_ID
     FOLDER_KEY = "folder"               # WP_KEY_FOLDER
 
-    _cache_paths = {}                   # id(private storage) -> its cache file
-
     def __init__(self, library_path):
         self.lib = ctypes.CDLL(library_path)
         self.lib.wp_screen_now.restype = POINTER(WpScreen)
@@ -583,31 +652,38 @@ class Core(Implementation):
         self.exit = None
         self.private = None
         self._keep = None
+        self._trouble = Trouble()
 
     def start(self, clock, rng, private, disk):
         self.private = private
-        if id(private) not in self._cache_paths:
-            folder = tempfile.mkdtemp(prefix="waypoint-cache-")
-            self._cache_paths[id(private)] = os.path.join(folder, "cache.sqlite")
-        cache_path = self._cache_paths[id(private)]
-        real_delete = private.delete_cache
-
-        def delete_cache():             # the cache is deleted behind the app
-            real_delete()
-            if os.path.exists(cache_path):
-                os.remove(cache_path)
-        private.delete_cache = delete_cache
-        host, self._keep = make_host(clock, rng, private, disk, cache_path)
+        host, self._keep = make_host(clock, rng, private, disk, cache_file(private),
+                                     self._trouble)
         self._status(self.lib.wp_open(ctypes.byref(host), ctypes.byref(self.core)))
+        self._after()
 
     def close(self):
         if self.core:
             self.lib.wp_close(self.core)
         self.core = c_void_p()
 
+    def _after(self):
+        """After a call of the core: what its callbacks could not return.
+        A process that died is gone: its core is never called again (it
+        is left as it is; its callbacks do nothing any more)."""
+        try:
+            self._trouble.check()
+        except Died:
+            self.core = c_void_p()
+            self.exit = "died"
+            raise
+
     def _status(self, status):
         if status == NO_MEMORY:
             raise MemoryError("the core ran out of memory")
+        if status == INVALID_ARGUMENT:
+            # The reference raises ValueError for an argument no control
+            # can give (reference/views.py, _checked).
+            raise ValueError("the core refused an argument as invalid")
         if status != OK:
             self.exit = EXITS[status]
 
@@ -619,6 +695,7 @@ class Core(Implementation):
                                         c_size_t(self.private.fail_cache))
             self.private.fail_cache = self.private.fail_cache_after = 0
         self._status(getattr(self.lib, name)(self.core, *args))
+        self._after()
 
     def press(self, name, *args):
         function, convert = PRESSES[name]
@@ -642,13 +719,54 @@ class Core(Implementation):
     def thirty_seconds_passed(self):
         self._call("wp_thirty_seconds_passed")
 
+    def time_passed(self):
+        self._call("wp_time_passed")
+
+    def apply_line(self, line):
+        """wp_test_apply_line (waypoint_test.h): True when the line is
+        valid (1.3) and was applied.  For the golden lines."""
+        valid = ctypes.c_bool()
+        data = (ctypes.c_uint8 * max(1, len(line))).from_buffer_copy(line or b"\0")
+        self._status(self.lib.wp_test_apply_line(self.core, data, c_size_t(len(line)),
+                                                 ctypes.byref(valid)))
+        self._after()
+        return valid.value
+
     def screen(self):
         if self.exit is not None:
             return {"exit": self.exit}
         shown = self.lib.wp_screen_now(self.core)
+        self._after()
         if not shown:
             raise MemoryError("the core ran out of memory")
         return screen_from_c(shown.contents)
+
+
+_CACHES = None          # the directory of the caches of this test run
+
+
+def cache_file(private):
+    """The cache file of one app-private storage: a new one for every
+    FakePrivateStorage object, kept on the object itself (an id() can be
+    used again by a later object, and that object would find a cache that
+    is not its own).  The deletion of the cache, a fault of the fake,
+    removes the file too.  The files go when the test run ends."""
+    global _CACHES
+    path = getattr(private, "core_cache_file", None)
+    if path is not None:
+        return path
+    if _CACHES is None:
+        _CACHES = tempfile.TemporaryDirectory(prefix="waypoint-caches-")
+    path = os.path.join(tempfile.mkdtemp(dir=_CACHES.name), "cache.sqlite")
+    private.core_cache_file = path
+    real_delete = private.delete_cache
+
+    def delete_cache():                 # once per storage, however many starts
+        real_delete()
+        if os.path.exists(path):
+            os.remove(path)
+    private.delete_cache = delete_cache
+    return path
 
 
 def core(library_path):

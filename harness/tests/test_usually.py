@@ -84,6 +84,18 @@ def test_title_key(new=Install):
     assert count(a) == 0
 
 
+def test_the_reference_runs_on_unicode_15_1(version=None):
+    # covers: 8.1
+    # The case mapping and normalisation of 8.1 come from Python's
+    # unicodedata; the reference is written for Unicode 15.1 (Python 3.13).
+    assert (version or unicodedata.unidata_version) == UNICODE_VERSION == "15.1.0"
+
+
+def test_another_unicode_version_is_noticed():
+    with pytest.raises(AssertionError):
+        test_the_reference_runs_on_unicode_15_1("15.0.0")
+
+
 def test_title_key_function():
     # covers: 8.1, 0.5
     for one, two in SAME_KEY:
@@ -93,7 +105,7 @@ def test_title_key_function():
     assert title_key("") == ""
     # Every code point of the White_Space property, and no other, is
     # white space (0.5); the list is that of Unicode 15.1.
-    assert UNICODE_VERSION == unicodedata.unidata_version
+    test_the_reference_runs_on_unicode_15_1()
     white = [cp for cp in range(0x110000) if not 0xD800 <= cp <= 0xDFFF
              and title_key("a%sb" % chr(cp)) == "a b"]
     assert white == sorted(items.WHITE_SPACE) and len(white) == 25
@@ -242,7 +254,7 @@ def opened(new, length=60):
     a, x = with_samples(new, (30, 31, 29), length)
     later(a, a.press, "open_note", x)
     assert a.screen()["note"] == {"task": x, "use": "Use 30 min",
-                                  "keep": "Keep " + items.minutes_text(length)}
+                                  "keep": "Keep " + items.minutes_text(length), "minutes": 30}
     return a, x
 
 
@@ -259,20 +271,20 @@ def test_open_a_note(new=Install):
         later(a, a.press, "open_note", t)
         assert a.screen()["note"] is None
     later(a, a.press, "open_note", x)
-    assert a.screen()["note"] == {"task": x, "use": "Use 30 min", "keep": "Keep 1 h"}
+    assert a.screen()["note"] == {"task": x, "use": "Use 30 min", "keep": "Keep 1 h", "minutes": 30}
     # N is the U shown when the note was opened; N' is `len` at each moment.
     sample(a, 200, "report", 90)
     sample(a, 201, "report", 91)
     assert a.usually(x) == 90 and a.note(x) == usual(AMBER, "1 h 30")
     later(a, a.set_length, x, 75)
-    assert a.screen()["note"] == {"task": x, "use": "Use 30 min", "keep": "Keep 1 h 15"}
+    assert a.screen()["note"] == {"task": x, "use": "Use 30 min", "keep": "Keep 1 h 15", "minutes": 30}
     # A tap on the text of a note that is open does nothing: its N stays.
     later(a, a.press, "open_note", x)
     assert a.screen()["note"]["use"] == "Use 30 min"
     later(a, a.press, "close_note")
     assert a.screen()["note"] is None
     later(a, a.press, "open_note", x)
-    assert a.screen()["note"] == {"task": x, "use": "Use 1 h 30", "keep": "Keep 1 h 15"}
+    assert a.screen()["note"] == {"task": x, "use": "Use 1 h 30", "keep": "Keep 1 h 15", "minutes": 90}
     # Nothing of this is an edit.
     before = count(a)
     later(a, a.press, "close_note")
@@ -387,7 +399,7 @@ def test_note_closes_by_itself(new=Install):
     sample(a, 201, "report", 120)
     later(a, a.start_timer, task(a, 300, "else"))
     assert a.usually(x) == 120
-    assert a.screen()["note"] == {"task": x, "use": "Use 30 min", "keep": "Keep 3 h 20"}
+    assert a.screen()["note"] == {"task": x, "use": "Use 30 min", "keep": "Keep 3 h 20", "minutes": 30}
 
 
 TESTS = [test_title_key, test_samples, test_usually_is_the_middle_sample_rounded,
@@ -849,7 +861,7 @@ class NoteInPlainNumbers(Install):
     def _note(self):
         task, n = self.ui.note
         return {"task": task, "use": "Use %d" % n,
-                "keep": "Keep %d" % self.value(task, "len")}
+                "keep": "Keep %d" % self.value(task, "len"), "minutes": n}
 
 
 class UseWritesTheUsualOfNow(Install):

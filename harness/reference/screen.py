@@ -41,9 +41,13 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
         [{"task": id, "title": str, "length": str,
           "lines": [text, ...], "primary": bool}, ...],
      "note": None, or the opened note                               8.5
-        {"task": id, "use": "Use 45 min", "keep": "Keep 1 h"},
+        {"task": id, "use": "Use 45 min", "keep": "Keep 1 h",
+         "minutes": 45},     the N of "Use N", which its press names (0.1)
      "question": None, or                                           6.5
-        {"text": "Did you forget this timer?", "minutes_spent": field}}
+        {"text": "Did you forget this timer?", "minutes_spent": field},
+     "next_change": None, or the clock time (0.1) at which this value
+                    next changes with no event but time passing: see
+                    `next_change()`}
 
     card = {"task": id, "icon": name of 10.6, "title": str,
             "ticked": bool, "priority": "High" | "Medium" | "Low" | None,
@@ -64,6 +68,7 @@ and nothing else.
 from harness.reference import items
 from harness.reference.fields import (
     CREATE_STEP, LENGTH, MINUTES_SPENT, TITLE, budget, create_task, step_title)
+from harness.reference.timer import MINUTE
 from harness.reference.usually import AMBER, PLAIN
 
 MONTHS = ("January", "February", "March", "April", "May", "June", "July",
@@ -203,7 +208,8 @@ class Screen:
         task, n = self.ui.note
         return {"task": task,
                 "use": "Use " + items.minutes_text(n),
-                "keep": "Keep " + items.minutes_text(self.value(task, "len"))}
+                "keep": "Keep " + items.minutes_text(self.value(task, "len")),
+                "minutes": n}
 
     # An install without a folder has none of the lines of section 1.
 
@@ -215,6 +221,41 @@ class Screen:
 
     def clock_warning(self):
         return None
+
+    # ---- time ---------------------------------------------------------------
+
+    def next_change(self):
+        """The clock time, as the clock is read (0.1), at which what
+        screen() gives next changes with nothing but time passing; None
+        when nothing is due.  It is the earlier of: the moment the
+        question of 6.5 comes ("elapsed minutes >= T", or the snooze), and,
+        in Settings, the moment the warning of 1.14 goes ("more than
+        600000 ahead").  Not in it, and left to the shell: the seconds of
+        a timer display, which with the running card's text change while
+        that card is on the screen (10.4: the shell asks once a second),
+        and the local date (9.1: the shell says when it changes,
+        `time_passed`).  None while the clock reads out of the range of
+        0.1, whose readings are then all replaced by 0."""
+        if self.exit is not None or self.now() != self.clock.now():
+            return None                 # a reading out of range is 0 (0.1): time stands
+        now = self.now()
+        due = []
+        run = self.own_run()
+        if run is not None and not self.question() and not self.unavailable:
+            snooze = self.snooze()
+            limit = snooze[1] if snooze is not None else self.threshold(run["task"])
+            if run["start"] + limit * MINUTE > now:
+                due.append(run["start"] + limit * MINUTE)
+        if self.ui.view == "settings" and self.clock_warning() is not None:
+            due.append(self.newest_lc()[0] - 600000)
+        return min(due) if due else None
+
+    def time_passed(self):
+        """The shell's clock has reached `next_change()`, or the local
+        date, the time zone or the clock has changed: what happens by
+        itself is applied now (9.1: undo slots emptied, offers of a day
+        now in the past gone), not at the next event."""
+        self.refresh()
 
     # ---- everything ---------------------------------------------------------
 
@@ -236,4 +277,5 @@ class Screen:
                 "note": self._note() if ui.note is not None else None,
                 "question": {"text": QUESTION,
                              "minutes_spent": self.field(MINUTES_SPENT)}
-                            if self.question() else None}
+                            if self.question() else None,
+                "next_change": self.next_change()}

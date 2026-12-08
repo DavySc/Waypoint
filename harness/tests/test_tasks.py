@@ -10,8 +10,6 @@ import pytest
 
 from harness.reference import items
 from harness.reference.install import Install
-from harness.reference.line import parse_line, write_line
-from harness.reference.merge import next_stamp
 from harness.reference.storage import App
 from harness.tests.lists_kit import (
     MONDAY, SUNDAY, TUESDAY, count, install, last, later, log, raw, step, task, wrote)
@@ -448,13 +446,10 @@ class EmptyTitleIsWritten(Install):
 
 
 class SameValueWrittenAgain(Install):
-    """Without step 1 of 1.12."""
-    def edit(self, now, writes):
-        stamp = next_stamp(self.cache(), now, self.id)
-        line = write_line(stamp[0], stamp[1], stamp[2], writes)
-        self.log += line
-        self.edits.append(parse_line(line))
-        return "written", stamp, list(writes)
+    """Without step 1 of 1.12: every write is kept."""
+    @staticmethod
+    def _kept(cache, writes):
+        return list(writes)
 
 
 class LengthNotClamped(Install):

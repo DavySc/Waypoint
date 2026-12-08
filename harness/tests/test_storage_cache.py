@@ -90,21 +90,27 @@ def test_cache_deleted_while_the_app_is_closed(new_app=App):
 
 def test_cache_deleted_while_the_app_runs(new_app=App):
     # covers: 1.9, 1.12, S1
+    # 1.9: "The cache is found missing only when the app starts (a cache
+    # deleted while the app runs is noticed at the next start)".  The
+    # running app goes on with the cache it has open, as a SQLite
+    # connection does with a file unlinked behind it.
     d = Device(new_app)
     app = d.start()
     task = app.create_task("x")
     d.folder.deliver(B, b"".join(lines_for(OTHER, 2)))
     app.read_pass()
-    before = shown(app)
+    kept = app.store
     d.private.delete_cache()
-    app.read_pass()                                 # noticed by a read pass
-    assert app.exit is None and shown(app) == before and d.private.cache is app.store
-    d.private.delete_cache()
+    d.folder.remove(B)                              # its lines are only in the cache now
+    app.read_pass()
     d.clock.advance(1)
-    assert app.edit(app.now(), [(task, "len", 30)]) == ("rebuilt", None, [])
-    assert app.exit is None and d.private.cache is app.store
-    assert app.value(task, "len") == 30             # the rebuild read the line
-    assert shown(app) == folded(valid_lines(d.own()) + valid_lines(d.folder.files[B]))
+    assert app.edit(app.now(), [(task, "len", 30)])[0] == "written"
+    assert app.exit is None and app.store is kept and d.private.cache is None
+    assert {"f1", "f2"} <= set(fields(app))         # not rebuilt while it runs
+    app = d.start()                                 # found missing at the start
+    assert app.exit is None and d.private.cache is app.store and app.store is not kept
+    assert not {"f1", "f2"} & set(fields(app)) and app.value(task, "len") == 30
+    assert shown(app) == folded(valid_lines(d.own()))
 
 
 def test_lines_only_in_the_cache_are_gone_after_a_rebuild(new_app=App):
@@ -206,6 +212,27 @@ def test_clock_warning(new_app=App):
     assert app.clock_warning() == "A device clock looks wrong"
 
 
+def test_the_clock_warning_goes_at_next_change(new_app=App):
+    # covers: 1.14
+    # The warning goes by itself when the clock comes within 600000 of L:
+    # the screen says when, so that the shell can draw it then.
+    d = Device(new_app)
+    app = d.start()
+    now = d.clock.now()
+    d.folder.deliver(B, line(now + 700000, 0, OTHER, "f", 1))
+    app.read_pass()
+    assert app.screen()["next_change"] is None      # Settings is not shown
+    app.press("show_view", "settings")
+    shown = app.screen()
+    assert shown["settings"]["clock_warning"] == "A device clock looks wrong"
+    assert shown["next_change"] == now + 100000
+    d.clock.jump_to(now + 100000 - 1)
+    assert app.screen()["settings"]["clock_warning"] is not None
+    d.clock.advance(1)
+    shown = app.screen()
+    assert shown["settings"]["clock_warning"] is None and shown["next_change"] is None
+
+
 # ---- planted bugs (STYLE.md TEST-5) ----------------------------------------
 
 class NoLock(App):
@@ -264,6 +291,27 @@ class LastStepInTheFailedPassToo(App):
         super()._rebuild()
 
 
+class NoticesADeletedCacheWhileRunning(App):
+    """The reading 1.9 no longer allows: a cache deleted behind the
+    running app is a failed transaction, and the cache is rebuilt at once."""
+    def _transaction(self):
+        if self.private.cache is not self.store:
+            raise CacheError("the cache is missing")
+        super()._transaction()
+
+
+class NextChangeWithoutTheClockWarning(App):
+    """1.14: the warning goes when the clock comes within 600000 of L;
+    here the screen does not say when."""
+    def next_change(self):
+        saved = self.clock_warning
+        self.clock_warning = lambda: None
+        try:
+            return super().next_change()
+        finally:
+            del self.clock_warning
+
+
 class WarnsAtTenMinutesExactly(App):
     def clock_warning(self):
         return "A device clock looks wrong" if self.newest_lc()[0] - self.now() >= 600000 \
@@ -291,6 +339,9 @@ PLANTED = [
     (LastStepInTheFailedPassToo, test_cache_transaction_fails_in_a_read_pass),
     (WarnsAtTenMinutesExactly, test_clock_warning),
     (WarnsByTheClockOfTheLastPass, test_clock_warning),
+    (NoticesADeletedCacheWhileRunning, test_cache_deleted_while_the_app_runs),
+    (NextChangeWithoutTheClockWarning, test_the_clock_warning_goes_at_next_change),
+    (WarnsAtTenMinutesExactly, test_the_clock_warning_goes_at_next_change),
 ]
 
 
