@@ -230,8 +230,8 @@ in the last step of a pass, as soon as that pass has ended. In "Folder
 unavailable" mode the rebuild is not run at once: the read pass of the
 next attempt (1.10) is the rebuild. If a cache
 error occurs while the cache is deleted or created, or in the read pass
-that rebuilds it (the first read pass after the cache was deleted or
-found missing, its last step included), the app shows "Cannot open local data" and exits. A cache is **empty** when
+that rebuilds it (the first read pass that reads a log after the cache
+was deleted or found missing, its last step included), the app shows "Cannot open local data" and exits. A cache is **empty** when
 it holds no entry and no log's `pos` above 0. Settings shows "N damaged
 lines skipped" ("1 damaged line skipped" when N is 1), N = the number of
 invalid lines met in the most recent read pass that started from an empty
@@ -250,7 +250,8 @@ counted from entering the mode,
 the app makes an **attempt**: the startup steps of 1.8 from "create the
 default folder" on. An attempt stops at its first step that fails (the
 default folder cannot be created, the repair fails, the folder cannot be
-listed, the pass stops at an own-id log); nothing after that step is
+listed, the pass stops at an own-id log or is ended by a cache error,
+1.9); nothing after that step is
 done and the mode stays. Otherwise the attempt's read pass is an ordinary
 read pass, and the mode ends before the pass's last step, so 6.3 is
 evaluated in that same pass.
@@ -775,7 +776,7 @@ task's effective `title`.
 | | Guarantee | |
 |---|---|---|
 | U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write | checked, including another write with the same stamp |
-| U2 | Undo restores exactly the value before that change, touches no other field, and is then no longer on offer. An Undo on offer can be taken (in the model: unless its write limit is reached) | checked |
+| U2 | Undo restores exactly the value before that change, touches no other field, and is then no longer on offer. An Undo whose control is shown (7.5) and enabled acts when the control is used, unless its edit stops at step 2 or 3 of 1.12 or fails in step 5 or 6 | checked, with every Undo on offer taken as shown (7.5 is not in the model), up to the model's write limit |
 | U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit went through 1.12 without a failure in step 5 or 6, Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
 | U4 | After the app closes or the date changes, no Undo is on offer | checked |
 
@@ -822,8 +823,9 @@ made and the view does not change day.
 
 Layout and styling are on the design canvas. These rules fix the content.
 
-10.1 **Start.** At first run the app generates the install id (1.2) and
-uses the default folder (1.1); nothing is asked. A start that finds an
+10.1 **Start.** At first run the app generates the install id (1.2),
+stores the path of the default folder (1.1) in place of any stored path,
+and uses that folder; nothing is asked. A start that finds an
 install id and no folder path in app-private storage uses the default
 folder too and stores its path. A start that finds no install id is a
 first run, whatever else is stored. Every start of the app,
@@ -990,13 +992,15 @@ back and two tasks exist, which among the configs run before the change
 is `_jumpsS` alone; `_jumpsS` was run again, and `_jumpsD` was first run,
 on the changed model.
 
-Not in `WaypointUndo`: creating a task (7.1), `before` being the
+Not in `WaypointUndo`: where an offer is shown (7.5), creating a task (7.1), `before` being the
 effective value (7.1), an Undo whose write is dropped (7.3), the field
 `deleted` (it follows the same rules as `len`), failed steps of 1.12, and
 a user write of the value the field already has (1.12 step 1 drops it and
 7.1 leaves the slot as it is; the right behaviour is a step that changes
 nothing, so the model has no action for it). Its `place` value 1 stands for a day or the To-do list.
 
+In the timer model a local tick stamps `done` and then `run`, where the
+app's edit has one stamp for both (1.12); every stamp is still fresh.
 The timer model records every timer end, also one that writes no segment,
 with the end that was asked for; T2b's second half is checked on that
 record. `WaypointTimer`, `_skewB` and `_noskew` have the same number of states

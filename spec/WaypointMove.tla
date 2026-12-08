@@ -88,7 +88,7 @@ BlueExact == \A t \in Tasks : Movable(t) =>
 OfferComplete == \A t \in Tasks :
     ( /\ task[t].day \in Days /\ task[t].day < MaxDay
       /\ Free(task[t].day) < 0
-      /\ ~task[t].done /\ ~task[t].fixed /\ task[t].min > 0 ) => ENABLED Move(t)
+      /\ ~task[t].done /\ ~task[t].fixed /\ task[t].min > 0 ) => ENABLED <<Move(t)>>_task
 
 \* The properties below are about steps taken with the Move button.
 \* MoveOf(t) recognises such a step without using Movable or Blue.
