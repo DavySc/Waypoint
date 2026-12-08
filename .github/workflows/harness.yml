@@ -45,7 +45,7 @@ jobs:
           changed=$(git diff --name-only "$BASE"...HEAD)
           echo "$changed"
           if echo "$changed" | grep -E '^(spec/|core/include/|\.github/workflows/|harness/)' |
-               grep -Ev '^harness/(ctests|vectors|build_checks)/' | grep -q .; then
+               grep -Ev '^harness/(ctests|vectors|build_checks|fakes/c)/' | grep -q .; then
             echo "selftest=true" >> "$GITHUB_OUTPUT"
           else
             echo "selftest=false" >> "$GITHUB_OUTPUT"

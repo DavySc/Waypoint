@@ -15,7 +15,7 @@ replays, the comparison).  It does not load the C core: nothing sets
 |---|---|---|
 | `core` (gcc, clang) | every run | rule coverage, format, build with sanitizers, ctest, symbol check |
 | `windows-wine`, `windows-msvc` | every run | MinGW under Wine, MSVC natively |
-| `selftest` (fast, slow 0/6 to 5/6) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`), `spec/`, `core/include/` or the workflow, and a push to main that does; every night | `pytest harness/tests`, split over seven runners, each with pytest-xdist |
+| `selftest` (fast, slow 0/6 to 5/6) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`, `fakes/c/`), `spec/`, `core/include/` or the workflow, and a push to main that does; every night | `pytest harness/tests`, split over seven runners, each with pytest-xdist |
 | `all-green` | always | fails unless every job passed or the self-test was skipped by that rule |
 
 Merge on `all-green`.
