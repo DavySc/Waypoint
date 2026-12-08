@@ -13,6 +13,14 @@ static void parse(const uint8_t *in, size_t len, wp_arena *arena, wp_json_doc *d
         vec_die("vector does not parse");
 }
 
+static bool equal(const wp_json_doc *a, const wp_json_doc *b)
+{
+    bool eq = false;
+    if (wp_json_equal(a, 0, b, 0, &eq) != WP_ERR_OK)
+        vec_die("out of memory");
+    return eq;
+}
+
 int main(int argc, char **argv)
 {
     wp_arena *arena = NULL;
@@ -36,6 +44,33 @@ int main(int argc, char **argv)
         vec_check(wp_json_equal(&da, 0, &da, 0), &v, "0.6", "a value is not equal to itself");
         free(a);
         free(b);
+    }
+    /* MEM-2: two 100,000-deep arrays compare without deep recursion. */
+    size_t depth = 100000;
+    uint8_t *deep = malloc(2 * depth);
+    if (!deep)
+        vec_die("out of memory");
+    memset(deep, '[', depth);
+    memset(deep + depth, ']', depth);
+    wp_json_doc d1, d2;
+    wp_arena_reset(arena);
+    parse(deep, 2 * depth, arena, &d1);
+    parse(deep, 2 * depth, arena, &d2);
+    vec_check(equal(&d1, &d2), NULL, "0.6", "100,000-deep arrays differ");
+    free(deep);
+
+    /* CONV-4: out of memory is an error, never an answer. */
+    static const uint8_t obj[] = "{\"b\":[1,{\"y\":2,\"x\":3}],\"a\":\"s\",\"c\":null}";
+    wp_json_doc o1;
+    wp_arena_reset(arena);
+    parse(obj, sizeof obj - 1, arena, &o1);
+    for (long k = 0; k < 6; k++) {
+        bool eq = false;
+        wp_buf_fail_after(k);
+        wp_err e = wp_json_equal(&o1, 0, &o1, 0, &eq);
+        wp_buf_fail_after(-1);
+        vec_check(e == WP_ERR_OK ? eq : e == WP_ERR_NO_MEMORY, NULL, "CONV-4",
+                  "out of memory at allocation %ld gave error %d", k, (int)e);
     }
     wp_arena_free(arena);
     return vec_done("json_equal");

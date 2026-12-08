@@ -119,7 +119,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - ARCH-1: One mechanism, one owner: call the module that already does it; never write a second one.
 
 ## Checks
-vectors/line_parse.jsonl, about 40,000 lines from harness/reference/line.py: generated valid lines, each then broken one rule at a time. fuzz/line_parse.c, 10 minutes in CI with exactly sized buffers. Mull on line.c: no surviving mutant. Covers 1.3, 1.4.
+harness/vectors line.tsv, about 40,000 lines from harness/reference/line.py: generated valid lines, each then broken one rule at a time. fuzz/line_parse.c, 10 minutes in CI with exactly sized buffers. Mull on line.c: no surviving mutant. Covers 1.3, 1.4.
 
 ## Traps
 "\u0064" is a valid spelling of the member name d. A correct CRC over JSON with a trailing comma is still invalid. 9007199254740991 is allowed, 9007199254740992 is not.

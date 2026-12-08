@@ -63,7 +63,7 @@ uint32_t wp_crc32_update(uint32_t crc, const uint8_t *data, size_t len);""",
        "Incremental and one-shot results are equal for every split point.",
    ], notin="Hex formatting and parsing of the 8 digits (WO-1.09, WO-1.10).",
    style=["MEM-6", "ARCH-2"],
-   checks="vectors/crc32.jsonl: \"123456789\" -> cbf43926, the empty string -> 0, and 2,000 random byte strings from the reference (zlib.crc32); every split point of 50 of them. Covers 1.3, 1.7.",
+   checks="harness/vectors crc32.tsv: \"123456789\" -> cbf43926, the empty string -> 0, and 2,000 random byte strings from the reference (zlib.crc32); every split point of 50 of them. Covers 1.3, 1.7.",
    traps="The rule book's 'CRC-32 of no bytes is 0' is the normal zlib result; do not special-case it in a way that breaks wp_crc32_update(0, ...).")
 
 wo(id="WO-1.02", title="Growable buffer and arena", builder="sonnet", deps=[],
@@ -129,7 +129,7 @@ size_t wp_wtf8_decode(const uint8_t *s, size_t len, uint32_t *cp);""",
        "No BOM handling here: whether a BOM is allowed is decided by the callers (1.3 b).",
    ], notin="Turning invalid input into something valid (WO-1.04).",
    style=["MEM-3", "PROOF-1", "ARCH-2"],
-   checks="vectors/utf8.jsonl from the reference (Python's strict 'utf-8' codec and 'surrogatepass' for WTF-8): every 1- to 4-byte prefix class, all of Markus Kuhn's UTF-8 stress test. fuzz/utf8.c compares wp_utf8_valid with a byte-at-a-time decode loop. Covers 1.3, 0.3.",
+   checks="harness/vectors utf8.tsv from the reference (Python's strict 'utf-8' codec and 'surrogatepass' for WTF-8): every 1- to 4-byte prefix class, all of Markus Kuhn's UTF-8 stress test. fuzz/utf8.c compares wp_utf8_valid with a byte-at-a-time decode loop. Covers 1.3, 0.3.",
    traps="E0 80..9F and F0 80..8F start overlong forms; ED A0..BF starts a surrogate; F4 90.. is above U+10FFFF.")
 
 wo(id="WO-1.04", title="Clean typed text", builder="haiku", deps=["WO-1.03"],
@@ -164,7 +164,7 @@ wp_err wp_title_clean(const uint8_t *in, size_t len, wp_buf *out);""",
        "Counting is in code points, not bytes.",
    ], notin="Deciding what to do with an empty title (callers, 3.2 and 3.3).",
    style=["ARCH-1", "MEM-3"],
-   checks="vectors/title_clean.jsonl from the reference: lengths 199, 200, 201 with and without white space at the cut, every White_Space code point at each end, U+200B (not white space). Covers 0.5, 3.1.",
+   checks="harness/vectors title.tsv from the reference: lengths 199, 200, 201 with and without white space at the cut, every White_Space code point at each end, U+200B (not white space). Covers 0.5, 3.1.",
    traps="U+200B ZERO WIDTH SPACE and U+FEFF are not White_Space; U+0085, U+00A0, U+1680, U+3000 are.")
 
 wo(id="WO-1.06", title="JSON parser", builder="sonnet", deps=["WO-1.02", "WO-1.03"],
@@ -209,14 +209,17 @@ wp_err wp_json_parse(const uint8_t *in, size_t len, wp_arena *arena,
        "Numbers are not converted; their text is kept (0.6). Callers decide what they need.",
    ], notin="Equality (WO-1.07), writing (WO-1.08), anything about lines (WO-1.09).",
    style=["MEM-1", "MEM-2", "MEM-3", "PERF-2", "ARCH-1"],
-   checks="JSONTestSuite y_/n_ cases (i_ cases fixed by these rules: lone surrogate escapes invalid, BOM invalid); vectors/json.jsonl from the reference's parser on generated documents (raw spans and decoded strings compared); fuzz/json.c with exactly sized buffers (TEST-3), 10 minutes in CI; 100,000-deep arrays. Covers 0.6, 1.3.",
+   checks="JSONTestSuite y_/n_ cases (i_ cases fixed by these rules: lone surrogate escapes invalid, BOM invalid); harness/vectors json.tsv from the reference's parser on generated documents (raw spans and decoded strings compared); fuzz/json.c with exactly sized buffers (TEST-3), 10 minutes in CI; 100,000-deep arrays. Covers 0.6, 1.3.",
    traps="Node pointers move when the node array grows: refer to nodes by index (MEM-1). \"\\u0000\" is a valid string that decodes to a NUL byte: decoded strings are spans, not C strings.")
 
 wo(id="WO-1.07", title="JSON equality", builder="haiku", deps=["WO-1.06"],
    files=["core/src/json_equal.c", "core/src/json_equal.h"],
    goal="Equality of two JSON values by 0.6.",
-   iface="""bool wp_json_equal(const wp_json_doc *a, size_t node_a,
-                   const wp_json_doc *b, size_t node_b);""",
+   iface="""/* *equal says whether the two values are equal by 0.6.  The
+   comparison needs memory (CONV-4): WP_ERR_NO_MEMORY leaves *equal
+   unspecified. */
+wp_err wp_json_equal(const wp_json_doc *a, size_t node_a,
+                     const wp_json_doc *b, size_t node_b, bool *equal);""",
    spec=["0.6"], reqs=[
        "(0.6) Numbers are equal only when written with exactly the same characters (1 and 1.0 differ).",
        "(0.6) Strings compare by decoded code points; objects by the same set of member names with equal values, in any order.",
@@ -224,7 +227,7 @@ wo(id="WO-1.07", title="JSON equality", builder="haiku", deps=["WO-1.06"],
        "Iterative or bounded recursion only: equality of two 100,000-deep arrays must not overflow the stack.",
    ], notin="Byte comparison of value texts (1.5 uses raw bytes, WO-1.11).",
    style=["PERF-2", "MEM-2"],
-   checks="vectors/json_equal.jsonl from the reference `equal`: numbers, strings with escapes, member order, nested mixtures. Covers 0.6.",
+   checks="harness/vectors json_equal.tsv from the reference `equal`: numbers, strings with escapes, member order, nested mixtures. Covers 0.6.",
    traps="\"a\" and \"\\u0061\" are equal strings; 0 and -0 are different texts (and -0 is not an integer anyway).")
 
 wo(id="WO-1.08", title="JSON writer", builder="haiku", deps=["WO-1.02", "WO-1.06"],
@@ -281,7 +284,7 @@ wp_err wp_line_parse(const uint8_t *line, size_t len, wp_arena *arena,
        "(1.3 g) w is a non-empty array of arrays of exactly three entries; item and field are strings; no two elements have the same decoded (item, field). Detect repeats by sorting, not pairwise (PERF-2).",
    ], notin="Applying the edit (1.5). Whether values are allowed for their field (1.6, WO-1.16): any JSON value is accepted here.",
    style=["MEM-3", "MEM-4", "MEM-6", "PERF-2", "ARCH-1"],
-   checks="vectors/line_parse.jsonl, about 40,000 lines from harness/reference/line.py: generated valid lines, each then broken one rule at a time. fuzz/line_parse.c, 10 minutes in CI with exactly sized buffers. Mull on line.c: no surviving mutant. Covers 1.3, 1.4.",
+   checks="harness/vectors line.tsv, about 40,000 lines from harness/reference/line.py: generated valid lines, each then broken one rule at a time. fuzz/line_parse.c, 10 minutes in CI with exactly sized buffers. Mull on line.c: no surviving mutant. Covers 1.3, 1.4.",
    traps="\"\\u0064\" is a valid spelling of the member name d. A correct CRC over JSON with a trailing comma is still invalid. 9007199254740991 is allowed, 9007199254740992 is not.")
 
 wo(id="WO-1.10", title="Build one line", builder="haiku", deps=["WO-1.01", "WO-1.08", "WO-1.09"],
@@ -323,7 +326,7 @@ int wp_entry_cmp(const wp_stamp *a, const uint8_t *va, size_t va_len,
        "(MEM-6) Empty values and NULL pointers with length 0 are allowed.",
    ], notin="Storing anything (M2).",
    style=["MEM-6", "PROOF-1"],
-   checks="vectors/entry_cmp.jsonl from the reference merge: equal stamps with different values, prefix values, bytes above 0x7F. Covers 1.5.",
+   checks="harness/vectors stamp.tsv from the reference merge: equal stamps with different values, prefix values, bytes above 0x7F. Covers 1.5.",
    traps="memcmp with length 0 and a NULL pointer is undefined behaviour (MEM-6).")
 
 wo(id="WO-1.12", title="Days", builder="haiku", deps=["WO-1.02"],
@@ -355,7 +358,7 @@ wp_err wp_day_long_text(wp_buf *out, wp_date d);""",
        "(MEM-4) wp_day_today never overflows for INT_MIN or INT_MAX inputs.",
    ], notin="Reading the clock or the device's date (the host interface, M2).",
    style=["MEM-4", "PROOF-1"],
-   checks="Exhaustive: every day 1970-01-01..9999-12-31 (2.9 million) against Python datetime, for parse, format, weekday, next, prev and long text. vectors/day_parse.jsonl for invalid strings. Covers 0.1, 2.1, 10.2.",
+   checks="Exhaustive: every day 1970-01-01..9999-12-31 (2.9 million) against Python datetime, for parse, format, weekday, next, prev and long text. harness/vectors day.tsv for invalid strings. Covers 0.1, 2.1, 10.2.",
    traps="Do not use time_t, mktime or any C library date function: they depend on the platform and the time zone.")
 
 wo(id="WO-1.13", title="Text formats", builder="haiku", deps=["WO-1.02"],
@@ -392,7 +395,7 @@ bool wp_numfield_value(const char content[5], int *value);""",
        "(0.7) The value of \"0042\" is 42; an empty field has no value.",
    ], notin="Dirty tracking, commit and discard (M3).",
    style=["MEM-3"],
-   checks="vectors/numfield.jsonl from the reference fields module, including pasted text with letters, Arabic-Indic and full-width digits, more than four digits. Covers 0.7.",
+   checks="harness/vectors numfield.tsv from the reference fields module, including pasted text with letters, Arabic-Indic and full-width digits, more than four digits. Covers 0.7.",
    traps="Filtering works on code points: a multi-byte character is removed whole.")
 
 wo(id="WO-1.15", title="Item ids", builder="haiku", deps=[],
@@ -415,7 +418,7 @@ bool wp_is_hex16(const uint8_t *s, size_t len);      /* "16 hex" */""",
        "kind_letter is one of t, s, g: asserted.",
    ], notin="Getting the random bytes (host interface, M2).",
    style=["MEM-3"],
-   checks="vectors/id.jsonl: every kind letter, upper-case hex, 15 and 17 digits, \"Settings\", \"settings \". Covers 0.3, 1.2, 2.1.",
+   checks="harness/vectors id.tsv: every kind letter, upper-case hex, 15 and 17 digits, \"Settings\", \"settings \". Covers 0.3, 1.2, 2.1.",
    traps="'r' + install id is a run; 'r' + upper-case hex is OTHER.")
 
 wo(id="WO-1.16", title="Allowed values of every field", builder="sonnet", deps=["WO-1.06", "WO-1.07", "WO-1.12", "WO-1.15"],
@@ -439,7 +442,7 @@ int wp_part_of(int start);""",
        "One table of fields per kind, not a chain of string compares spread over the file (ARCH-1).",
    ], notin="Typed access to values (M3), visibility (2.6).",
    style=["ARCH-1", "MEM-4", "MEM-3"],
-   checks="vectors/values.jsonl from harness/reference/items.py: every field with allowed values, each boundary, and generated values that break one constraint. Covers 1.6, 2.1-2.5.",
+   checks="harness/vectors values.tsv from harness/reference/items.py: every field with allowed values, each boundary, and generated values that break one constraint. Covers 1.6, 2.1-2.5.",
    traps="The title \"\" is not allowed (1-200 characters), so a task's title defaults to \"\"; 1440 is allowed for len and kept but not for a time of day.")
 
 wo(id="WO-1.17", title="Title key", builder="haiku", deps=["WO-1.03", "WO-1.05", "H3"],
@@ -450,10 +453,10 @@ wp_err wp_key(const uint8_t *in, size_t len, wp_buf *out);""",
    spec=["8.1"], reqs=[
        "(8.1) In this order: NFC (utf8proc_NFC or utf8proc_map with UTF8PROC_STABLE | UTF8PROC_COMPOSE); each run of White_Space (wp_unicode_is_white_space) becomes one U+0020; each code point becomes utf8proc_tolower of it (simple mapping).",
        "Nothing from the operating system's Unicode functions.",
-       "Memory utf8proc allocates is freed with utf8proc's own free before returning.",
+       "Memory utf8proc allocates is freed (with free(); utf8proc 2.9.0 has no free of its own) before returning.",
    ], notin="Comparing keys or finding samples (8.2, M6).",
    style=["ARCH-1", "MEM-6"],
-   checks="vectors/key.jsonl from the reference (built with the same Unicode version as the pinned utf8proc): decomposed and composed forms, U+0130 and U+1E9E (simple and full lowercase differ), runs of mixed white space. Covers 8.1.",
+   checks="harness/vectors key.tsv from the reference (built with the same Unicode version as the pinned utf8proc): decomposed and composed forms, U+0130 and U+1E9E (simple and full lowercase differ), runs of mixed white space. Covers 8.1.",
    traps="Python's str.lower() is the full mapping; the reference must use the simple one, or the vectors are wrong for U+0130.")
 
 wo(id="WO-1.18", title="Ids and days that shells pass in", builder="haiku", deps=["WO-1.12", "WO-1.15"],

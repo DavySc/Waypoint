@@ -73,7 +73,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - PROOF-1: Prefer comparisons over bit tricks, indices over pointer trees.
 
 ## Checks
-vectors/entry_cmp.jsonl from the reference merge: equal stamps with different values, prefix values, bytes above 0x7F. Covers 1.5.
+harness/vectors stamp.tsv from the reference merge: equal stamps with different values, prefix values, bytes above 0x7F. Covers 1.5.
 
 ## Traps
 memcmp with length 0 and a NULL pointer is undefined behaviour (MEM-6).

@@ -38,7 +38,7 @@ synced.
 ## Requirements
 1. (8.1) In this order: NFC (utf8proc_NFC or utf8proc_map with UTF8PROC_STABLE | UTF8PROC_COMPOSE); each run of White_Space (wp_unicode_is_white_space) becomes one U+0020; each code point becomes utf8proc_tolower of it (simple mapping).
 2. Nothing from the operating system's Unicode functions.
-3. Memory utf8proc allocates is freed with utf8proc's own free before returning.
+3. Memory utf8proc allocates is freed (with free(); utf8proc 2.9.0 has no free of its own) before returning.
 
 ## Not in this work order
 Comparing keys or finding samples (8.2, M6).
@@ -62,7 +62,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - MEM-6: Guard memcpy/memmove/memset against a NULL pointer with length 0.
 
 ## Checks
-vectors/key.jsonl from the reference (built with the same Unicode version as the pinned utf8proc): decomposed and composed forms, U+0130 and U+1E9E (simple and full lowercase differ), runs of mixed white space. Covers 8.1.
+harness/vectors key.tsv from the reference (built with the same Unicode version as the pinned utf8proc): decomposed and composed forms, U+0130 and U+1E9E (simple and full lowercase differ), runs of mixed white space. Covers 8.1.
 
 ## Traps
 Python's str.lower() is the full mapping; the reference must use the simple one, or the vectors are wrong for U+0130.
