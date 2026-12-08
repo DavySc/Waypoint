@@ -37,11 +37,9 @@ int main(int argc, char **argv)
         wp_arena_reset(arena);
         parse(a, la, arena, &da);
         parse(b, lb, arena, &db);
-        vec_check(wp_json_equal(&da, 0, &db, 0) == want, &v, "0.6", "a = b gave %d, want %d", !want,
-                  want);
-        vec_check(wp_json_equal(&db, 0, &da, 0) == want, &v, "0.6", "b = a gave %d, want %d", !want,
-                  want);
-        vec_check(wp_json_equal(&da, 0, &da, 0), &v, "0.6", "a value is not equal to itself");
+        vec_check(equal(&da, &db) == want, &v, "0.6", "a = b gave %d, want %d", !want, want);
+        vec_check(equal(&db, &da) == want, &v, "0.6", "b = a gave %d, want %d", !want, want);
+        vec_check(equal(&da, &da), &v, "0.6", "a value is not equal to itself");
         free(a);
         free(b);
     }
