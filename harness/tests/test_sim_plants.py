@@ -33,7 +33,7 @@ def find(plant, kinds, budget=BUDGET):
 @pytest.mark.parametrize("plant, kinds, names", PLANTS, ids=[p[0].__name__ for p in PLANTS])
 def test_the_simulator_catches(plant, kinds, names):
     # covers: S1, S2, S3, S4, S5, M1b, M1c, M2, M4, T1, T2, T2b, T3, T4, T5, T6
-    # covers: U1, U2, U3, U4, 1.7, 1.10, 1.12, 1.13, 3.10, 6.3
+    # covers: U1, U2, U3, U4, 1.7, 1.10, 1.12, 1.13, 3.10, 6.3, 7.3
     failure, runs = find(plant, kinds)
     assert failure is not None, "%s survived %d runs" % (plant.__name__, runs)
     assert failure.guarantee in names, str(failure)

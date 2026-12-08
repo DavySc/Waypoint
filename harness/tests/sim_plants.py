@@ -343,6 +343,13 @@ class UndoWithoutAnOffer(App):
                 del self._slots()[task, field]
 
 
+class UndoOnOfferDoesNothing(App):
+    """An Undo that is on offer writes nothing (7.3)."""
+
+    def undo(self, task, field):
+        pass
+
+
 # ---- does the day fit (section 5) ------------------------------------------
 
 class BlueLooksAtTheSourceDayOnly(App):
@@ -639,6 +646,7 @@ PLANTS = [
     (UndoWithinADay, GENTLE, {"U3"}),
     (UndoFillsASlot, GENTLE, {"U2"}),
     (UndoWithoutAnOffer, GENTLE, {"U1"}),
+    (UndoOnOfferDoesNothing, GENTLE, {"7.3"}),
     (BlueLooksAtTheSourceDayOnly, GENTLE, {"M1c", "M4"}),
     (LoadSkipsDoneTasks, GENTLE, {"M1b"}),
     (OffersDoneTasks, GENTLE, {"M2"}),

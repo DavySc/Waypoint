@@ -283,10 +283,10 @@ class Views:
         if name == "move_step":
             # 0.1: "only if the step and the step it was dropped before,
             # if it was not dropped at the end, are still visible steps of
-            # the task"; 3.8: that one is another step.
+            # the task".  Dropped before itself, it is moved to the place
+            # it has, which 3.8 says does nothing.
             there = self.steps(ui.task) if ui.task is not None else []
-            return task in there and (args[1] is None
-                                      or args[1] in there and args[1] != task)
+            return task in there and (args[1] is None or args[1] in there)
         if name == "change_folder":
             return ui.view == "settings" and self.folder_path is not None
         if name == "move_to_next_day":

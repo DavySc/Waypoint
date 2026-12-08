@@ -824,15 +824,18 @@ class InputWhoseCharactersAreDroppedIsNone(Install):
     """0.7: "in a number field input whose characters are all dropped is
     input"."""
     def is_input(self, field, content, before=None):
-        if before is None and self._plain(field)[0] in NUMBER_FIELDS:
-            return self._entered(field, content) != self.field_content(self._plain(field))
+        plain = self._plain(field)
+        if before is None and plain[0] in NUMBER_FIELDS and self.field_shown(plain):
+            return self._entered(field, content) != self.field_content(plain)
         return super().is_input(field, content, before)
 
 
 class InputTestedBeforeCleaning(Install):
     """0.7: the text "cleaned as a whole by 0.3"."""
     def is_input(self, field, content, before=None):
-        was = before if before is not None else self.field_content(self._plain(field))
+        plain = self._plain(field)
+        was = before if before is not None else \
+            self.field_content(plain) if self.field_shown(plain) else ""
         return content != was
 
 

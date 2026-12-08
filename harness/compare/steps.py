@@ -1200,6 +1200,9 @@ class Resolver:
                 yield ("press", d, "open_task", running[0])
             if self.screens[d].get("task"):
                 yield ("field_changed", d, ("title", None), "Typed before the save")
+                # Enter in the field of 6.5 does nothing, after the commit
+                # of the title (0.7).
+                yield ("field_enter", d, ("minutes_spent", None))
             yield ("press", d, "save_minutes_spent")
         elif how == 3:
             yield ("press", d, "still_working")
@@ -1426,7 +1429,8 @@ class Resolver:
         the chosen one is used, as the shell reports it (0.1, 0.7).
         `between`: 0 a change elsewhere to the item it is for, 1 a read
         pass that brings nothing, 2 the same choice made once before it
-        (a second tap), 3 another view is shown.  `dirty`: a field that
+        (a second tap), 3 another action of the user that puts something
+        else where the chosen control was (`_meantime`).  `dirty`: a field that
         edits an existing value is dirty first, so the commit of 0.7
         comes before the chosen action."""
         if "exit" in self.screens[d]:
@@ -1445,8 +1449,26 @@ class Resolver:
         elif between == 2:
             yield op
         elif between == 3:
-            yield ("press", d, "show_view", ("todo", "day")[self.screens[d].get("view") == "todo"])
+            yield self._meantime(d, op)
         yield op
+
+    def _meantime(self, d, op):
+        """Another task's timer started, another task's note or task view
+        opened; else another view shown."""
+        screen = self.screens[d]
+        item = op[3] if len(op) > 3 else None
+        others = [c for c in view_cards(screen) if c["task"] != item]
+        if op[2] == "stop_timer":
+            card = next((c for c in others if c["timer"] == "start"), None)
+            if card is not None:
+                return ("press", d, "start_timer", card["task"])
+        if op[2] in ("use_usual", "keep_length"):
+            card = next((c for c in others if any(t["tappable"] for t in c["texts"])), None)
+            if card is not None:
+                return ("press", d, "open_note", card["task"], False)
+        if screen.get("task") and others:
+            return ("press", d, "open_task", others[-1]["task"])
+        return ("press", d, "show_view", ("todo", "day")[screen.get("view") == "todo"])
 
     def _choose(self, d, what, n, text):
         """The operation the user chooses now, and writes from elsewhere
@@ -1505,6 +1527,10 @@ class Resolver:
             return op, [[(op[-1], "done", now)], [("r" + REMOTE, "run",
                                                     {"task": op[-1], "start": now})]][n % 2]
         if what == 5:                   # "Use N", "Keep N'"
+            noted = [c for c in view_cards(self.screens[d])
+                     if any(t["tappable"] for t in c["texts"])]
+            for _ in range(2 - len(noted) if n % 2 == 0 else 0):
+                yield from self._usually_25(d)      # another note to open meanwhile
             yield from self._a_note(d)
             if not self.screens[d].get("note"):
                 yield from self._usually_25(d)
@@ -1522,6 +1548,9 @@ class Resolver:
             before = view[kind]["content"]
             # the length: characters all dropped, or digits
             content = text if what == 6 else (before + "x", before + "5", "")[n % 3]
+            if what == 6 and n % 3 == 2:
+                # the same text once 0.3 has cleaned it: no input (0.7)
+                content = before.replace(" ", "\t")
             value = items.clean_title(items.entered_text(text)) or "Elsewhere" \
                 if what == 6 else LENGTHS[n]
             return ("field_changed", d, (kind, task), content, before), \

@@ -27,6 +27,33 @@ def _day(place):
     return None if place is None else place["day"]
 
 
+# ---- 0.1 actions that had to wait ----------------------------------------------
+
+class WaitedTickTakesTheControlShownNow(App):
+    """0.1: "a tick control that has become an un-tick control does not"
+    stand for the same action; here it acts as the control shown now."""
+    def _control(self, name, args):
+        if name == "tick" and self.card_shown(args[0]) \
+                and self.value(args[0], "done") is not None:
+            name = "untick"
+        return super()._control(name, args)
+
+    def _perform(self, name, args):
+        if name == "tick" and self.value(args[0], "done") is not None:
+            name = "untick"
+        return super()._perform(name, args)
+
+
+class WaitedControlActsOnTheOpenTaskView(App):
+    """0.1: "the same action on the same item": a control of a task view
+    that had to wait acts on the task view open when its turn comes."""
+    def _complete(self, name, args):
+        args = super()._complete(name, args)
+        if name in ("set_priority", "set_icon") and self.ui.task is not None:
+            args = (self.ui.task,) + tuple(args[1:])
+        return args
+
+
 # ---- 0.7 fields ---------------------------------------------------------------
 
 class NumberFieldKeepsFiveDigits(App):
@@ -810,16 +837,21 @@ KNOWN_MISSES = {
     "test_sim_plants.EditsInFolderUnavailableMode": _NO_SUCH_EVENT
         + " (in the mode every control that edits is disabled)",
     "test_sim_plants.UndoWithoutAnOffer": _NO_SUCH_EVENT
-        + " (Undo is pressed only where the screen offers it; the `stray` step "
-        "does not press Undo)",
+        + " (the `stray` and `waited` steps press Undo where it is not on offer, and "
+        "the control of 0.1 and 7.5 refuses it before 7.3 is reached)",
     "test_sim_plants.MoveActsWithoutAnOffer": _NO_SUCH_EVENT
-        + " (Move is pressed only where the screen offers it)",
+        + " (the `stray` step presses Move for a task the panel does not offer, and "
+        "the control of 5.4 refuses it before 5.6 is reached)",
     "test_sim_plants.StartsATimerOnADoneTask": _NO_SUCH_EVENT
-        + " (a done task shows no start control)",
+        + " (the `stray` step presses Start where it is not shown; a done task "
+        "shows no start control, 10.3, so 6.1 is never reached)",
     "test_fields.CreateStepKeptWhenTheUserCloses":
         "written for the task id of its own test (tid(1)); "
         "compare.CreateStepInputKeptWhenTheUserClosesTheTaskView is the same bug "
         "for any task, and is found",
+    "test_steps.MoveBeforeAStepThatIsNotThereGoesToTheEnd": _NO_SUCH_EVENT
+        + " (a step dropped before a step that is not a visible step of the task "
+        "view: the control of 0.1 refuses it before 3.8 is reached)",
     "test_lists.CardForADeletedTask": _NOT_SHOWN,
     "test_lists.LenLineForAHiddenTask": _NOT_SHOWN,
     "test_lists.LenLineForADeletedTaskOnly": _NOT_SHOWN,
@@ -867,9 +899,6 @@ KNOWN_MISSES = {
     "test_views.ANoteOfAnyTaskInTheTaskView":
         "reachable, rare (sequence 1470): a task view is open, another card has a note to tap, and "
         "the event says that note was tapped in the task view (the \"stray\" step)",
-    "test_views.IconAndPriorityOnTheCard":
-        "reachable, rare (sequence 1110): an icon or priority is set for a card that is shown while "
-        "no task view is open; the \"stray\" step names a task that is not shown",
     "test_views.ActsAfterTheAppHasEnded":
         "changes what view is kept after the app has ended; screen() is then only "
         "the exit reason, and the next start opens the day view",
