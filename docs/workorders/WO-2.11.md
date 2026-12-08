@@ -23,7 +23,9 @@ include guard and includes; do not change the declarations.
 /* Added to store.h (WO-2.09 made it; keep everything there as it is). */
 
 /* Startup (1.8, 1.9, 1.13; 10.1 first three sentences).  `store` is
-   zeroed memory; `host` is copied.  On WP_ERR_OK look at store->exit:
+   zeroed memory, except for test settings the caller may have put in it
+   (fault injection, last_step), which open keeps; `host` is copied.  On
+   WP_ERR_OK look at store->exit:
    WP_EXIT_ALREADY_RUNNING, WP_EXIT_NO_LOCAL_DATA, or WP_OK (running,
    perhaps in "Folder unavailable" mode). */
 wp_err wp_store_open(wp_store *store, const wp_host *host);

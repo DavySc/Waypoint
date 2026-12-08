@@ -33,6 +33,7 @@ BANNER = "Folder unavailable"               # 1.10
 CLOCK_WARNING = "A device clock looks wrong"    # 1.14
 
 _LOG = re.compile(r"[0-9a-f]{16}.*\.log", re.DOTALL)
+_INSTALL_ID = re.compile(rb"[0-9a-f]{16}")
 
 
 def is_log(name):
@@ -85,11 +86,12 @@ class App(Install):
             return
         stored = private.get("install id")
         path = private.get("folder")
-        if stored is None:
+        if stored is None or _INSTALL_ID.fullmatch(stored) is None:
             # 10.1: a start that finds no install id is a first run,
-            # whatever else is stored.  It generates the id (1.2) and
-            # stores the path of the default folder in place of any
-            # stored path.
+            # whatever else is stored.  1.2: a stored id that is not 16
+            # lowercase hex digits counts as none (an empty value too).
+            # It generates the id (1.2) and stores the path of the
+            # default folder in place of any stored path.
             stored = rng.bytes(8).hex().encode("ascii")
             private.put("install id", stored)
             path = None

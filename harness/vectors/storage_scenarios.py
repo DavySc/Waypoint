@@ -579,6 +579,8 @@ def edits_behind(rows):
     dev.edit(T + 3, [(TASK, "title", "Shrunk")])
     dev.remove(own)                                                 # missing
     dev.edit(T + 4, [(TASK, "title", "Missing")])
+    dev.deliver(own, line(T + 4, 0, dev.id, "len", 20))             # not empty: a read can fail
+    dev.read_pass()
     dev.fault("unreadable", own, 1)
     dev.edit(T + 5, [(TASK, "title", "Unreadable")])
     dev.fault("unreadable", own, 0)
@@ -647,6 +649,113 @@ def edits_power_cut(rows):
     dev.end()
 
 
+@scenario
+def edits_own_log_missing_at_zero(rows):
+    dev = first(rows, "edits/own log missing with nothing applied: the edit creates it")
+    dev.remove(dev.own())
+    dev.edit(T, [(TASK, "title", "Created")])
+    dev.remove(dev.own())                                           # missing, pos above 0: behind
+    dev.edit(T + 1, [(TASK, "title", "Gone")])
+    dev.end()
+
+
+@scenario
+def edits_stamp_boundaries(rows):
+    dev = first(rows, "edits/stamp: another install ahead, c just below the limit, c at the limit")
+    dev.deliver(OTHER + ".log", line(T + 10 ** 6, 5, OTHER, "len", 15))
+    dev.read_pass()
+    dev.edit(T, [(TASK, "title", "Behind the other")])               # (L, 6)
+    dev.deliver(THIRD + ".log", line(T + 10 ** 6, LIMIT - 2, THIRD, "len", 17))
+    dev.read_pass()
+    dev.edit(T, [(TASK, "len", 30)])                                 # c = LIMIT - 1
+    dev.edit(T, [(TASK, "prio", 2)])                                 # c = LIMIT
+    dev.edit(T, [(TASK, "prio", 3)])                                 # refused
+    dev.edit(T + 10 ** 7, [(TASK, "prio", 3)])                       # the clock is ahead again
+    dev.end()
+
+
+@scenario
+def edits_own_log_torn(rows):
+    dev = first(rows, "edits/own log grown by a torn line: behind, repaired, then written")
+    dev.edit(T, [(TASK, "title", "Whole")])
+    own = dev.own()
+    data = bytes(dev.disk.folders[ROOT].files[own])
+    dev.deliver(own, data + b'0000 {"l":')
+    dev.edit(T + 1, [(TASK, "title", "Behind")])
+    dev.edit(T + 2, [(TASK, "title", "Written")])
+    dev.end()
+
+
+@scenario
+def edits_folder_calls_fail_in_step2(rows):
+    dev = first(rows, "edits/step 2: the folder cannot be listed, the own log cannot be opened")
+    dev.edit(T, [(TASK, "title", "Before")])
+    dev.fault("available", 0)
+    dev.edit(T + 1, [(TASK, "title", "Cannot list")])               # behind; the repair fails
+    dev.edit(T + 2, [(TASK, "title", "Disabled")])
+    dev.fault("available", 1)
+    dev.thirty()
+    dev.fault("unopenable", dev.own(), 1)
+    dev.edit(T + 3, [(TASK, "title", "Cannot open")])               # behind; the repair fails
+    dev.fault("unopenable", dev.own(), 0)
+    dev.thirty()
+    dev.edit(T + 4, [(TASK, "title", "After")])
+    dev.end()
+
+
+@scenario
+def edits_values_and_order(rows):
+    dev = first(rows, "edits/line bytes: escapes, objects, a timer end, writes dropped in between")
+    place = {"at": T, "start": 600, "part": 1, "day": "2026-12-08"}
+    dev.edit(T, [(TASK, "title", 'Quote " backslash \\ tab \t bell \x07 \u00e9 \u65e5\u672c \U0001f642'),
+                 (TASK, "place", place), (TASK, "len", 0), (TASK, "prio", 2),
+                 (TASK2, "deleted", True), ("settings", "budget", [480] * 7)])
+    run = {"task": TASK, "start": T}
+    dev.edit(T + 1, [("r0000000000000001", "run", run)])
+    seg = {"end": T + 60000, "start": T, "by": dev.id, "task": TASK}
+    dev.edit(T + 2, [("g0000000000000001", "seg", seg), ("r0000000000000001", "run", None)])
+    dev.edit(T + 3, [("settings", "budget", [0, 60, 120, 180, 240, 300, 1440])])
+    dev.edit(T + 4, [(TASK, "place", place), (TASK, "len", 0)])      # both dropped
+    dev.end()
+
+
+@scenario
+def edits_step6_remake_fails(rows):
+    dev = first(rows, "edits/step 6 fails and the cache cannot be remade")
+    dev.edit(T, [(TASK, "title", "Before")])
+    dev.fail_cache(0, 2)
+    dev.edit(T + 1, [(TASK, "title", "Lost")])
+    dev.end()
+
+
+@scenario
+def edits_step6_after_fresh_cache(rows):
+    dev = first(rows, "edits/step 6 fails in the first edit after the cache was remade")
+    dev.edit(T, [(TASK, "title", "Before")])
+    dev.stop()
+    dev.cache_delete()
+    dev.start()
+    dev.fail_cache(0, 1)
+    dev.edit(T + 1, [(TASK, "title", "Rebuilt")])
+    dev.edit(T + 2, [(TASK, "len", 10)])
+    dev.end()
+
+
+@scenario
+def edits_append_fails_creating(rows):
+    dev = first(rows, "edits/the own log is missing and the append, or the flush, fails")
+    dev.remove(dev.own())
+    dev.fault("fail_append", 1)
+    dev.edit(T, [(TASK, "title", "No file")])
+    dev.thirty()
+    dev.remove(dev.own())
+    dev.fault("fail_flush", 1)
+    dev.edit(T + 1, [(TASK, "title", "Flush")])
+    dev.thirty()
+    dev.edit(T + 2, [(TASK, "title", "Fine")])
+    dev.end()
+
+
 # ---- store: WO-2.11 (1.1, 1.2, 1.8, 1.9, 1.10, 1.13) ----------------------------
 
 @scenario
@@ -696,7 +805,7 @@ def store_lock_held(rows):
 @scenario
 def store_cache_missing_junk_other_id(rows):
     dev = first(rows, "store/cache missing, junk, of another id")
-    dev.edit(T, [(TASK, "title", "Kept in the log")])
+    dev.deliver(dev.own(), line(T, 0, dev.id, "title", "Kept in the log"))
     dev.deliver(OTHER + ".log", b"bad\n" + line(T, 1, OTHER, "len", 9))
     dev.read_pass()
     dev.stop()
@@ -726,7 +835,8 @@ def store_default_folder(rows):
 @scenario
 def store_repair(rows):
     dev = first(rows, "store/repair of a torn own log")
-    dev.edit(T, [(TASK, "title", "Whole")])
+    dev.deliver(dev.own(), line(T, 0, dev.id, "title", "Whole"))
+    dev.read_pass()
     own = dev.own()
     data = bytes(dev.disk.folders[ROOT].files[own])
     dev.stop()
@@ -802,11 +912,170 @@ def store_attempt_steps(rows):
     dev.end()
 
 
+def _bad_id(rows, label, value):
+    dev = first(rows, "store/a stored id of %s is a first run with a new id" % label)
+    dev.deliver(dev.own(), line(T, 0, dev.id, "title", "Old id"))
+    dev.mkdir("/elsewhere")
+    dev.put("folder", b"/elsewhere")
+    dev.stop()
+    dev.put("install id", value)
+    dev.force_id("00000000000000ae")
+    dev.start()
+    dev.read_pass()
+    dev.end()
+
+
+for _label, _value in (("uppercase hex", b"00000000000000AB"), ("15 digits", b"00000000000000a"),
+                       ("17 digits", b"000000000000000ab"), ("not hex", b"000000000000000g"),
+                       ("no bytes", b""), ("a trailing newline", b"00000000000000ab\n")):
+    scenario(lambda rows, label=_label, value=_value: _bad_id(rows, label, value))
+
+
+@scenario
+def store_lock_held_first_run(rows):
+    dev = Device(rows, "store/lock held at a first run: nothing is done")
+    dev.force_id("00000000000000aa")
+    dev.lock(True)
+    dev.start()
+    dev.end()
+
+
+@scenario
+def store_other_folder_missing(rows):
+    dev = Device(rows, "store/a stored folder that is not the default is not created")
+    dev.put("install id", b"00000000000000ab")
+    dev.put("folder", b"/elsewhere")
+    dev.start()
+    dev.thirty()
+    dev.mkdir("/elsewhere")
+    dev.thirty()
+    dev.end()
+
+
+@scenario
+def store_default_folder_exists(rows):
+    dev = Device(rows, "store/the default folder that exists is used as it is")
+    dev.force_id("00000000000000aa")
+    dev.mkdir(ROOT)
+    dev.deliver(OTHER + ".log", line(T, 0, OTHER))
+    dev.deliver("notes.txt", b"not a log\n")
+    dev.start()
+    dev.end()
+
+
+def _junk_cache_transaction_fails(rows, n):
+    dev = first(rows, "store/cache transaction %d of the rebuild of a junk cache fails" % n)
+    dev.deliver(OTHER + ".log", line(T, 0, OTHER) + b"junk\n" + line(T + 1, 0, OTHER, "len", 9))
+    dev.read_pass()
+    dev.stop()
+    dev.cache_junk()
+    dev.fail_cache(n, 1)
+    dev.start()
+    dev.read_pass()
+    dev.end()
+
+
+for _n in range(5):
+    scenario(lambda rows, n=_n: _junk_cache_transaction_fails(rows, n))
+
+
+def _pass_transaction_fails(rows, n, failing):
+    dev = first(rows, "store/cache transaction %d of a pass fails, %d failing in all" % (n, failing))
+    dev.deliver(OTHER + ".log", line(T, 0, OTHER) + b"junk\n" + line(T + 1, 0, OTHER, "len", 9))
+    dev.deliver(THIRD + ".log", line(T + 2, 0, THIRD, "title", "C"))
+    dev.fail_cache(n, failing)
+    dev.read_pass()
+    dev.thirty()
+    dev.end()
+
+
+for _n in range(4):
+    scenario(lambda rows, n=_n: _pass_transaction_fails(rows, n, 1))
+for _n in range(3):
+    scenario(lambda rows, n=_n: _pass_transaction_fails(rows, n, 2))
+
+
+def _mode_transaction_fails_twice(rows, n):
+    dev = first(rows, "store/cache transactions %d and the one after it, in an attempt, fail" % n)
+    dev.deliver(OTHER + ".log", line(T, 0, OTHER) + b"junk\n")
+    dev.fault("available", 0)
+    dev.read_pass()
+    dev.fault("available", 1)
+    dev.fail_cache(n, 2)
+    dev.thirty()
+    dev.thirty()
+    dev.end()
+
+
+for _n in range(3):
+    scenario(lambda rows, n=_n: _mode_transaction_fails_twice(rows, n))
+
+
+@scenario
+def store_cache_missing_in_mode(rows):
+    dev = first(rows, "store/cache found missing while the folder cannot be used: the attempt rebuilds")
+    dev.deliver(OTHER + ".log", line(T, 0, OTHER) + b"junk\n" + line(T + 1, 0, OTHER, "len", 9))
+    dev.read_pass()
+    dev.stop()
+    dev.cache_delete()
+    dev.fault("available", 0)
+    dev.start()
+    dev.thirty()
+    dev.fault("available", 1)
+    dev.thirty()
+    dev.read_pass()
+    dev.end()
+
+
+@scenario
+def store_cache_missing_in_mode_attempt_fails(rows):
+    dev = first(rows, "store/cache found missing in the mode, the rebuilding attempt fails in its pass")
+    dev.deliver(OTHER + ".log", line(T, 0, OTHER) + b"junk\n" + line(T + 1, 0, OTHER, "len", 9))
+    dev.read_pass()
+    dev.stop()
+    dev.cache_delete()
+    dev.fault("available", 0)
+    dev.start()
+    dev.fault("available", 1)
+    dev.fail_cache(1, 1)
+    dev.thirty()
+    dev.end()
+
+
+@scenario
+def store_torn_and_read_only(rows):
+    dev = first(rows, "store/torn own log in a folder that cannot be written")
+    dev.deliver(dev.own(), line(T, 0, dev.id, "title", "Whole"))
+    dev.read_pass()
+    own = dev.own()
+    data = bytes(dev.disk.folders[ROOT].files[own])
+    dev.stop()
+    dev.deliver(own, data + b'0000 {"l":')
+    dev.fault("read_only", 1)
+    dev.start()
+    dev.thirty()
+    dev.fault("read_only", 0)
+    dev.thirty()
+    dev.end()
+
+
+@scenario
+def store_second_start_resumes(rows):
+    dev = first(rows, "store/a start with a good cache reads only what is new")
+    dev.deliver(OTHER + ".log", line(T, 0, OTHER) + line(T + 1, 0, OTHER, "len", 9))
+    dev.read_pass()
+    dev.stop()
+    dev.deliver(OTHER + ".log", line(T, 0, OTHER) + line(T + 1, 0, OTHER, "len", 9)
+                + line(T + 2, 0, OTHER, "len", 12))
+    dev.start()
+    dev.end()
+
+
 # ---- folderchange: WO-2.12 (3.10) ------------------------------------------------
 
 def _two_folders(rows, name):
     dev = first(rows, name)
-    dev.edit(T, [(TASK, "title", "Mine")])
+    dev.deliver(dev.own(), line(T, 0, dev.id, "title", "Mine"))
     dev.deliver(OTHER + ".log", line(T, 1, OTHER, "len", 15))
     dev.read_pass()
     dev.mkdir("/new")
@@ -889,6 +1158,84 @@ def folderchange_forget_fails(rows):
     dev = _two_folders(rows, "folderchange/forgetting the positions fails")
     dev.fail_cache(0, 1)
     dev.change_folder("/new")
+    dev.start()
+    dev.end()
+
+
+@scenario
+def folderchange_from_names_collide(rows):
+    dev = _two_folders(rows, "folderchange/two logs of one install whose copies would get one name")
+    own = dev.own()
+    conflict = dev.id + ".sync-conflict-1.log"
+    dev.deliver(conflict, line(T, 3, dev.id, "len", 7))
+    dev.read_pass()
+    dev.set_clock(T + 3000)
+    dev.deliver(own, b"different\n", path="/new")
+    dev.deliver(conflict, b"different too\n", path="/new")
+    dev.deliver("%s.from-%d-1.log" % (own[:16], T + 3000), b"taken\n", path="/new")
+    dev.change_folder("/new")
+    dev.start()
+    dev.end()
+
+
+@scenario
+def folderchange_only_logs(rows):
+    dev = _two_folders(rows, "folderchange/only logs are copied, in the order of their names")
+    dev.deliver("notes.txt", b"not a log\n")
+    dev.deliver("00000000000000BB.log", b"upper case\n")
+    dev.deliver("00000000000000dd.txt", b"wrong end\n")
+    dev.deliver(THIRD + ".log", line(T, 2, THIRD))
+    dev.deliver(dev.id + ".sync-conflict-2.log", line(T, 4, dev.id, "len", 8))
+    dev.set_clock(T + 4000)
+    dev.change_folder("/new")
+    dev.start()
+    dev.end()
+
+
+@scenario
+def folderchange_flush_fails(rows):
+    dev = _two_folders(rows, "folderchange/a flush of a copy fails")
+    dev.fault("fail_flush", 1, path="/new")
+    dev.change_folder("/new")
+    dev.change_folder("/new")
+    dev.start()
+    dev.end()
+
+
+@scenario
+def folderchange_in_the_mode(rows):
+    dev = _two_folders(rows, "folderchange/allowed in Folder unavailable mode, an own-id log unreadable")
+    dev.fault("unreadable", dev.own(), 1)
+    dev.read_pass()
+    dev.change_folder("/new")
+    dev.start()
+    dev.end()
+
+
+@scenario
+def folderchange_forget_fails_in_the_mode(rows):
+    dev = _two_folders(rows, "folderchange/forgetting fails in the mode, the start rebuilds")
+    dev.fault("unreadable", OTHER + ".log", 1)
+    dev.fault("unopenable", dev.own(), 1)
+    dev.read_pass()
+    dev.fail_cache(0, 1)
+    dev.change_folder("/new")
+    dev.fault("unreadable", OTHER + ".log", 0, path=ROOT)
+    dev.fault("unopenable", dev.own(), 0, path=ROOT)
+    dev.start()
+    dev.end()
+
+
+@scenario
+def folderchange_and_back(rows):
+    dev = _two_folders(rows, "folderchange/to another folder and back: copies under .from- names")
+    dev.change_folder("/new")
+    dev.start()
+    dev.deliver(dev.own(), bytes(dev.disk.folders["/new"].files[dev.own()])
+                + line(T + 5, 0, dev.id, "len", 40), path="/new")
+    dev.read_pass()
+    dev.set_clock(T + 9000)
+    dev.change_folder(ROOT)
     dev.start()
     dev.end()
 

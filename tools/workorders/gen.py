@@ -932,7 +932,9 @@ wo(id="WO-2.11", ms="M2", title="Startup, read passes, rebuild and Folder unavai
    iface="""/* Added to store.h (WO-2.09 made it; keep everything there as it is). */
 
 /* Startup (1.8, 1.9, 1.13; 10.1 first three sentences).  `store` is
-   zeroed memory; `host` is copied.  On WP_ERR_OK look at store->exit:
+   zeroed memory, except for test settings the caller may have put in it
+   (fault injection, last_step), which open keeps; `host` is copied.  On
+   WP_ERR_OK look at store->exit:
    WP_EXIT_ALREADY_RUNNING, WP_EXIT_NO_LOCAL_DATA, or WP_OK (running,
    perhaps in "Folder unavailable" mode). */
 wp_err wp_store_open(wp_store *store, const wp_host *host);
@@ -976,7 +978,7 @@ wp_err wp_folderchange_run(wp_store *store, const char *path, int64_t now);""",
    spec=["3.10", "1.1"], reqs=[
        "(3.10 step 1) path equal to store->folder (bytes): nothing. List the new folder (fails: folder_error) and host can_write (false: folder_error).",
        "(3.10 step 2) List the current folder (fails: copy nothing). Logs only (wp_logname_is_log), sorted by name (strcmp; not the order of 1.7). Each is read whole first (wp_files_read_all; fails: left out). A name not in the new folder's listing: copy under it. Same name with identical bytes: skip. Different bytes, or the file there cannot be read: copy under wp_logname_copy(name, now, k) with the smallest k >= 0 not in the listing (the listing grows with each copy made). Copy = wp_files_append of all bytes; false: folder_error and stop.",
-       "(3.10 step 3) put WP_KEY_FOLDER = path (false: folder_error, stop; SPEC 1.2); wp_cache_forget_positions; WP_ERR_CACHE there: close the cache and host delete_cache; in both cases store->exit = WP_RESTART.",
+       "(3.10 step 3) put WP_KEY_FOLDER = path (false: folder_error, stop; SPEC 1.2); wp_cache_forget_positions; WP_ERR_CACHE there: close the cache (store->cache = NULL) and host delete_cache; in both cases store->exit = WP_RESTART.",
        "Does nothing when store->exit != WP_OK.",
    ], notin="Clearing folder_error at the next action (the API, WO-2.13); the restart itself (the shell).",
    style=["ARCH-1", "MEM-7", "PERF-2"],
