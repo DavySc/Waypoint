@@ -1222,6 +1222,119 @@ def gen_entries(rows):
     rows.append(entries_row(lines, [0, 2, 1]))
 
 
+# ---- effective (WO-2.08): 1.6, 1.12 step 1 -------------------------------------------------
+
+EFF_ID = "0123456789abcdef"
+EFF_ITEMS = {"t": "t0123456789abcdef", "s": "s0123456789abcdef", "g": "g0123456789abcdef",
+             "r": "r0123456789abcdef", "settings": "settings"}
+# Items of no kind: wrong letter, short, upper case, a NUL after a valid id, "settings" plus a byte.
+EFF_OTHER = ["x0123456789abcdef", "t0123", "t0123456789ABCDEF", "t0123456789abcdef\u0000",
+             "settings\u0000", "Settings", ""]
+EFF_VALUES = [
+    b'null', b'true', b'false', b'0', b'1', b'2', b'3', b'4', b'5', b'-1', b'7', b'719', b'720',
+    b'1080', b'1439', b'1440', b'1441', b'1700000000000', b'9007199254740991',
+    b'9007199254740992', b'1.5', b'1.0', b'1e0', b'', b'"task"', b'"code"', b'"nothing"',
+    b'"a"', b'"\\u0061"', b'""', b'" a"', b'"a "', b'"0123456789abcdef"', b'"2026-12-08"',
+    b'"\xc3\xa9"', b'"\\u00e9"', b'"' + b"x" * 200 + b'"', b'"' + b"x" * 201 + b'"',
+    b'"t0123456789abcdef"', b'[]', b'[1,2]', b'[480,480,480,480,480,480,480]',
+    b'[480,480,480,480,480,480,1441]', b'[480,480,480,480,480,480]',
+    b'{"day":"2026-12-08","part":1,"start":null,"at":5}',
+    b'{"at":5,"start":null,"part":1,"day":"2026-12-08"}',
+    b'{"day":"2026-12-08","part":2,"start":800,"at":5}',
+    b'{"day":"2026-12-08","part":1,"start":800,"at":5}',
+    b'{"day":"2026-02-30","part":1,"start":null,"at":5}',
+    b'{"task":"t0123456789abcdef","by":"0123456789abcdef","start":10,"end":20}',
+    b'{"end":20,"start":10,"by":"0123456789abcdef","task":"t0123456789abcdef"}',
+    b'{"task":"t0123456789abcdef","by":"0123456789abcdef","start":20,"end":20}',
+    b'{"task":"t0123456789abcdef","start":10}', b'{"start":10,"task":"t0123456789abcdef"}',
+    b'{"a":1,"b":2}', b'{"b":2,"a":1}',
+]
+EFF_VALUES = [v for v in EFF_VALUES if v]
+# Other bytes of a value that is equal to it by 0.6 (0.5, 0.6).
+EFF_ALT = {
+    b'1': [b'1.0', b'1e0', b' 1', b'10e-1'], b'0': [b'-0', b'0.0', b'0e5'],
+    b'"a"': [b'"\\u0061"'], b'"\xc3\xa9"': [b'"\\u00e9"'], b'"task"': [b'"\\u0074ask"'],
+    b'[1,2]': [b'[1, 2]', b'[1.0,2]'],
+    b'{"a":1,"b":2}': [b'{"b":2,"a":1}', b'{ "a" : 1.0, "b":2 }'],
+    b'[480,480,480,480,480,480,480]': [b'[480.0,480,480,480,480,480,4.8e2]'],
+    b'{"day":"2026-12-08","part":1,"start":null,"at":5}': [
+        b'{"at":5,"start":null,"part":1,"day":"2026-12-08"}'],
+    b'null': [b' null '], b'true': [b'true '],
+}
+
+
+def json_dump_ref(value):
+    import json as pyjson
+    return pyjson.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def eff_line(item, field, value):
+    import json as pyjson
+    j = (b'{"l":5,"c":1,"d":"0123456789abcdef","w":[[%s,%s,%s]]}'
+         % (pyjson.dumps(item).encode(), pyjson.dumps(field).encode(), value))
+    return framed_line(j)
+
+
+def eff_rows(rows, item, field, value, candidates):
+    """Rows for one (item, field) and its entry (None: no entry)."""
+    from harness.reference.install import Install
+    inst = Install(EFF_ID, FakeClock(), None)
+    ln = None
+    if value is not None:
+        ln = eff_line(item, field, value)
+        if not inst.apply_line(ln):     # a value or name no valid line can carry
+            return
+    try:
+        got = inst.value(item, field)
+        want = hx(json_dump_ref(got))
+    except KeyError:
+        want = "-"
+    base = (hx(item.encode()), hx(field.encode()), hx(ln) if ln else "-")
+    rows.append(("value",) + base + (want,))
+    for cand in candidates:
+        try:
+            parsed = ref_parse(cand)
+        except ref_line.Invalid:
+            continue
+        try:
+            same = "0" if inst._kept(inst.cache(), [(item, field, parsed)]) else "1"
+        except KeyError:
+            same = "0"      # no entry and no default: never the same
+        rows.append(("same",) + base + (hx(cand), same))
+
+
+@generator("effective")
+def gen_effective(rows):
+    rng = random.Random(208)
+    from harness.reference import items as ref_items
+    all_fields = sorted({f for fs in ref_items.FIELDS.values() for f in fs})
+    for kind, item in EFF_ITEMS.items():
+        own = list(ref_items.FIELDS[kind])
+        for field in all_fields + ["zzz", "Title", "title\u0000", ""]:
+            if field in own:
+                pool = EFF_VALUES
+            else:
+                pool = rng.sample(EFF_VALUES, 5) + [b'""', b'0']      # an unknown field
+            entries = [None] + pool
+            for value in entries:
+                cands = []
+                if value is not None:
+                    cands = [value] + EFF_ALT.get(value, [])
+                dflt = ref_items.FIELDS[kind].get(field)
+                if dflt is not None:
+                    cands.append(json_dump_ref(dflt[1]))
+                cands += rng.sample(EFF_VALUES, 3)
+                eff_rows(rows, item, field, value, cands)
+    for item in EFF_OTHER:
+        for field in ("title", "budget", "zzz", "seg"):
+            for value in (None, b'"a"', b'1', b'null'):
+                eff_rows(rows, item, field, value, [b'"a"', b'1', b'null', b'""'])
+    # The trap of WO-2.08: "" is not an allowed title, and a write of "" to a task with no entry
+    # is dropped, for it equals the default.
+    eff_rows(rows, EFF_ITEMS["t"], "title", None, [b'""', b'"x"'])
+    eff_rows(rows, EFF_ITEMS["t"], "title", b'""', [b'""', b'"x"'])
+
+
 # ---- storage (H11): the scenarios of harness/ctests/scenario.h ----------------
 
 @generator("storage")
