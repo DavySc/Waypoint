@@ -126,7 +126,7 @@ def test_edit_icon_and_priority(new=Install):
     later(a, a.set_icon, t, "task")
     later(a, a.set_priority, t, 0)
     assert count(a) == before
-    # SPEC? pinned: a value the controls do not offer is not an action.
+    # 3.3: the controls offer only the allowed values; another is not an action.
     for call, value in ((a.set_icon, "star"), (a.set_icon, ""), (a.set_icon, 3),
                         (a.set_priority, 4), (a.set_priority, -1), (a.set_priority, True),
                         (a.set_priority, "1")):

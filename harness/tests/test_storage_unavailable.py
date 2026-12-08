@@ -279,8 +279,8 @@ class ReadsInTheMode(App):
 
 
 class LastStepWhenThePassStopped(App):
-    def _read_pass(self, rebuilding=False):
-        super()._read_pass(rebuilding)
+    def _read_pass(self):
+        super()._read_pass()
         if self.unavailable:
             self.after_read_pass(self.now())
 
@@ -300,9 +300,9 @@ class AttemptReadsThoughTheRepairFailed(App):
 
 
 class AttemptCreatesAnyFolder(App):
-    def _open_folder(self, rebuilding=False):
+    def _open_folder(self):
         self.disk.folders.setdefault(self.folder_path, FakeFolder())
-        super()._open_folder(rebuilding)
+        super()._open_folder()
 
 
 class ModeEndsAfterTheLastStep(App):
@@ -315,9 +315,9 @@ class ModeEndsAfterTheLastStep(App):
 
 
 class ModeNeverEnds(App):
-    def _read_pass(self, rebuilding=False):
+    def _read_pass(self):
         was = self.unavailable
-        super()._read_pass(rebuilding)
+        super()._read_pass()
         self.unavailable = self.unavailable or was
 
 

@@ -87,11 +87,8 @@ class Lists:
     def deleted_line(self):
         """7.5: the line at the bottom of the screen: {"task": id,
         "text": ...}, or None.  Its Undo is `undo(task, "deleted")`."""
-        # SPEC? "for the delete with the greatest slot stamp".  Reading 1
-        # (taken, as the `place` line says it outright): the greatest
-        # among the deletes that are on offer.  Reading 2: the greatest
-        # among all filled `deleted` slots, and no line when that one is
-        # no longer on offer.
+        # 7.5: "for the delete on offer with the greatest slot stamp"; a
+        # filled slot that is no longer on offer is passed over.
         deletes = [o for o in self._offers("deleted") if o[2] is False]
         if not deletes:
             return None

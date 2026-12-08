@@ -268,7 +268,7 @@ def test_a_move_that_is_not_one_writes_nothing(new=Install):
     raw(a, sc, "pos", 30)
     raw(a, sd, "pos", 40)
     before = log(a)
-    # SPEC? pinned: the place the step already has is not a new place;
+    # 3.8: moving a step to the place it already has does nothing;
     # the steps are not renumbered.
     for index, s in enumerate((sa, sb, sc, sd)):
         later(a, a.move_step, s, index)

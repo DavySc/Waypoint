@@ -61,11 +61,8 @@ class Cache:
         self.logs = {}                  # log name -> (pos, head) (1.7)
 
     def empty(self):
-        # SPEC? 1.9 "a read pass that started from an empty cache".  Taken
-        # as: the cache holds no line and no byte of any log has been
-        # processed into it.  The other reading is "the first pass after
-        # the cache was created".  They differ when earlier passes found
-        # nothing to read.
+        # 1.9: "A cache is empty when it holds no entry and no log's
+        # `pos` above 0."
         return not self.lines and all(pos == 0 for pos, _ in self.logs.values())
 
 
@@ -79,6 +76,9 @@ class App(Install):
         self.store = None               # the cache this process has open
         self._in_last_step = False
         self._due = None
+        self._fresh = False             # the cache was deleted or found missing
+                                        # and no read pass has run since (1.9)
+        self._rebuilding = False        # the read pass in progress rebuilds it
         if not private.take_lock():                         # 1.13
             super().__init__(None, clock, rng, private)
             self.exit = ALREADY_RUNNING
@@ -92,17 +92,16 @@ class App(Install):
         self.own = self.id + ".log"
         path = private.get("folder")
         if path is None:
-            # SPEC? 10.1 says the first run uses the default folder.  A
-            # missing folder path with an install id present is not
-            # covered; it is treated the same way.
+            # 10.1: the first run, and a start that finds an install id
+            # and no folder path, use the default folder and store its
+            # path.
             path = private.default_folder.encode("utf-8")
             private.put("folder", path)
         self.folder_path = path.decode("utf-8")
-        rebuilding = not self._open_cache()
-        if rebuilding and not self._new_cache():
+        if not self._open_cache() and not self._new_cache():
             self.exit = NO_LOCAL_DATA
             return
-        self._open_folder(rebuilding)
+        self._open_folder()
 
     def clone(self):
         raise NotImplementedError(
@@ -141,6 +140,7 @@ class App(Install):
             return False
         self.private.cache = store
         self._use(store)
+        self._fresh = True
         return True
 
     def _transaction(self):
@@ -155,14 +155,14 @@ class App(Install):
         if not self._new_cache():
             self.exit = NO_LOCAL_DATA
             return
-        self._read_pass(rebuilding=True)
+        self._read_pass()
 
     # ---- start-up, repair and read pass (1.7, 1.8) -----------------------
 
     def _folder(self):
         return self.disk.folder(self.folder_path)
 
-    def _open_folder(self, rebuilding=False):
+    def _open_folder(self):
         """The start-up steps of 1.8 from "create the default folder" on.
         This is also the attempt of 1.10: it stops at its first step that
         fails."""
@@ -176,7 +176,7 @@ class App(Install):
         if not self._repair():
             self.unavailable = True
             return
-        self._read_pass(rebuilding)
+        self._read_pass()
 
     def _repair(self):
         """Repair the own log (1.8).  False when it failed."""
@@ -191,23 +191,28 @@ class App(Install):
             return False
         return True
 
-    def _read_pass(self, rebuilding=False):
-        """One read pass (1.7) with its last step (1.8).  `rebuilding`: this
-        pass rebuilds a cache that 1.9 has just deleted."""
+    def _read_pass(self):
+        """One read pass (1.7) with its last step (1.8).  The first read
+        pass after the cache was deleted or found missing is the one that
+        rebuilds it (1.9), whenever it runs."""
         now = self.now()
+        # SPEC? 1.9 "the first read pass after the cache was deleted or
+        # found missing": when that pass stops (1.10: the folder cannot
+        # be listed, an own-id log cannot be read), reading 1 (taken):
+        # it was the first read pass, and the next one, which fills the
+        # cache, is a pass like any other.  Reading 2: the pass that
+        # rebuilds is the first one that completes.
+        self._rebuilding, self._fresh = self._fresh, False
         try:
             if self.private.cache is not self.store:
                 raise CacheError("the cache is missing")
             complete = self._read_logs()
         except CacheError:
-            # SPEC? 1.9 "if that rebuild fails with a cache error too".
-            # Taken as: any pass that rebuilds from a cache just deleted,
-            # whatever the reason it was deleted for (missing at start-up
-            # included).  The other reading is: only a rebuild that itself
-            # follows a cache error.
-            # SPEC? The pass that met the error ends here, without its last
-            # step; the rebuild is a new read pass with its own "now".
-            if rebuilding:
+            # 1.9: a cache error in the read pass that rebuilds the cache
+            # ends the app.  Any other pass that meets one ends here,
+            # without its last step, and the rebuild is a new read pass
+            # with its own "now", run at once.
+            if self._rebuilding:
                 self.exit = NO_LOCAL_DATA
             else:
                 self._rebuild()
@@ -219,7 +224,8 @@ class App(Install):
         self._in_last_step = True
         self.after_read_pass(now)
         self._in_last_step = False
-        self._run_due()
+        if self.exit is None:
+            self._run_due()
 
     def _read_logs(self):
         """Process the logs in the order of 1.7.  False when the pass
@@ -291,6 +297,7 @@ class App(Install):
         mode no read pass runs except the attempts (1.10)."""
         if self.exit is None and not self.unavailable:
             self._read_pass()
+        self.refresh()
 
     def thirty_seconds_passed(self):
         """30 seconds have passed since the last read pass (1.8) or, in
@@ -302,6 +309,7 @@ class App(Install):
             self._open_folder()
         else:
             self._read_pass()
+        self.refresh()
 
     # ---- making an edit (1.12) -------------------------------------------
 
@@ -326,7 +334,9 @@ class App(Install):
           "rebuilt"   step 6: the transaction failed and 1.9 applied
         After "behind" and "rebuilt" a read pass has run before this
         returns, unless the edit was made in the last step of a read pass:
-        then it runs when that pass has ended."""
+        then it runs when that pass has ended.  After "rebuilt" look at
+        `exit`: the app has ended when the edit was made in the last step
+        of the pass that rebuilds the cache."""
         if self.exit is not None or self.unavailable:
             return "disabled", None, []
         cache = self.cache()
@@ -340,9 +350,8 @@ class App(Install):
             return "dropped", None, []
         log = self._own_log()                                           # step 2
         pos, head = self.store.logs.get(self.own, (0, 0))
-        # SPEC? Step 2 does not say what holds when the own log is in the
-        # folder and cannot be read.  Taken as: the resume test does not
-        # pass, so the log is not caught up.
+        # Step 2: "an own log that is in the folder and cannot be read
+        # does not pass".
         if log is None or not resume_passes(log, pos, head) or pos != len(log):
             self._after_this("catch up")
             return "behind", None, []
@@ -361,7 +370,18 @@ class App(Install):
         try:                                                            # step 6
             self._transaction()
         except CacheError:
-            self._after_this("rebuild")
+            # SPEC? 1.9 says both "when the error was met by an edit made
+            # in the last step of a pass, [the rebuild runs] as soon as
+            # that pass has ended" and "if a cache error occurs ... in the
+            # read pass that rebuilds it ... the app shows 'Cannot open
+            # local data' and exits".  For an edit made in the last step
+            # of the rebuilding pass itself, reading 1 (taken; the last
+            # step is part of the pass, 1.8): the app exits.  Reading 2:
+            # the cache is rebuilt once more.
+            if self._in_last_step and self._rebuilding:
+                self.exit = NO_LOCAL_DATA
+            else:
+                self._after_this("rebuild")
             return "rebuilt", None, []
         self.store.lines.append(parse_line(line))
         self.store.logs[self.own] = (pos + len(line), crc32(log + line))
@@ -405,8 +425,14 @@ class App(Install):
         CANNOT_USE."""
         if self.exit is not None:
             return None
+        # SPEC? Step 1 "if `F` is the folder in use": taken as the same
+        # path, character for character (the path Settings shows, 10.2).
+        # The other reading is the same folder on disk under another
+        # spelling of its path, which the rule book gives no means to test.
+        if path == self.folder_path:                                    # step 1
+            return None
         now = self.now()
-        try:                                                            # step 1
+        try:
             target = self.disk.folder(path)
             there = set(target.list())
             if not target.can_write():

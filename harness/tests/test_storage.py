@@ -333,10 +333,10 @@ class NewIdAtEveryStart(App):
 
 
 class NeverCreatesTheDefaultFolder(App):
-    def _open_folder(self, rebuilding=False):
+    def _open_folder(self):
         self.disk.folders.setdefault("/elsewhere", FakeFolder())
         saved, self.folder_path = self.folder_path, "/elsewhere"
-        super()._open_folder(rebuilding)
+        super()._open_folder()
         self.folder_path = saved
 
 

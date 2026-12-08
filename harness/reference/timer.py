@@ -55,13 +55,10 @@ class Timer:
         return max((seg["end"] for seg in self.segments() if seg["by"] == self.id),
                    default=0)
 
-    # SPEC? 2.4, 6.3, 6.5, 10.3: `run.task` is any string, so a run (written
-    # by a device sharing this install id, or by hand) can name something
-    # that is not a task id.  Section 2 gives such an item no fields, and
-    # the rules do not say what its `done`, `len` and visibility are.
-    # Taken literally it has no `done` (rule 1 of 6.3 does not hold), is
-    # not a visible task (rule 2 holds) and has no length (`len` 0).  The
-    # other reading would be to treat such a run as no run at all.
+    # 2.4: `run.task` may be any string; one that is not the id of a
+    # visible task falls under 6.3.  A string that is not a task id has no
+    # `done` (rule 1 of 6.3 does not hold), is not a visible task (rule 2
+    # holds) and has no length (`len` 0).
 
     def _task_done(self, task):
         return self.value(task, "done") if items.kind_of(task) == "t" else None
@@ -135,12 +132,9 @@ class Timer:
             edit, write = cache[item, field]
             if self.value(item, "run") is None or not edit.stamp > own:
                 continue
-            # SPEC? 6.3 rule 3: "the one with the greatest stamp" does not
-            # say which when two other runs carry the same stamp (one line
-            # that writes two run items; no install writes such a line).
-            # Taken here: the greater by the order of 1.5, stamp then the
-            # bytes of the value.  The other reading would be the order of
-            # the item ids.
+            # 6.3 rule 3: the one with the greatest stamp; of two with
+            # equal stamps the one whose entry is the greater in the order
+            # of 1.5 (stamp, then the bytes of the value).
             rank = (edit.stamp, write.value_bytes)
             if best is None or rank > best[0]:
                 best = (rank, write.value)
@@ -200,12 +194,10 @@ class Timer:
 
     def snooze(self):
         """The snooze (start, minutes) while it counts (6.5), else None."""
-        # SPEC? 6.5: the snooze is compared with `run.start` only and is
-        # never cleared.  A new run can have the `start` of the run the
-        # snooze was made for (the clock went back, the old timer ended at
-        # its start, the new run starts at max(now, E) = that same time).
-        # Taken literally the old snooze then counts for the new run.  The
-        # other reading would be that a snooze ends with its timer.
+        # 6.5: the snooze counts while its `start` equals the current
+        # `run.start`, "also when that is a later timer with the same
+        # `start`" (the clock went back, the old timer ended at its start,
+        # the new run starts at max(now, E) = that same time).
         run = self.own_run()
         pair = self._stored_snooze()
         if run is None or pair is None or pair[0] != run["start"]:
