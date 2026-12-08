@@ -121,4 +121,8 @@ OfferedAfterChange == [][\A t \in Tasks, f \in Fields, v \in Vals :
 
 \* U4  After the app closes or the date changes, no Undo is on offer.
 ExpireClears == [][Expire => \A t \in Tasks, f \in Fields : ~Offered(t, f)']_vars
+\* A check on the model: while a slot is filled, Expire can be taken and
+\* changes something, so ExpireClears cannot pass by Expire doing nothing.
+ExpireLive == (\E t \in Tasks, f \in Fields : slot[t][f] # None)
+                 => ENABLED <<Expire>>_vars
 =============================================================================

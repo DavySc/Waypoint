@@ -39,7 +39,7 @@ over. Weekday names are English: Monday … Sunday.
 kind) followed by 16 lowercase hex digits from 8 random bytes. Strings
 compare by their UTF-8 bytes. Wherever an order ends with "then id", ids
 are in ascending order, whatever the direction of the keys before it.
-Text that enters the app (typed or pasted) is first turned into a sequence
+Text that enters the app, by whatever means (0.7), is first turned into a sequence
 of Unicode scalar values; an unpaired surrogate is dropped. Then every
 code point below U+0020 and every code point from U+007F to U+009F (line
 breaks and tabs included) is replaced by U+0020.
@@ -81,10 +81,12 @@ pasting, deleting, cutting, the field's own undo or redo, text dropped
 on it, text the keyboard puts in. In a number field this includes input
 whose characters are all dropped, so that the content stays as it was.
 Nothing else is input: putting the caret in a field, moving the caret,
-selecting, copying, a key that enters no character, deleting where there
+selecting, copying, a key that enters no character (other than Enter, which is a user
+action: the commit below), deleting where there
 is nothing to delete, and pasting that gives the same text are not input
-and are not user actions. Input acts on the text the field shows at that
-moment, also when it had to wait (0.1).
+and are not user actions. Input acts on the text the field showed when the user made it, also
+when it had to wait (0.1); texts are compared after 0.3. Which of these
+means a field offers is left to each interface.
 
 Input in a field makes no edit. A field is **dirty** from the moment
 input changes its content until it is committed or discarded; input that
@@ -801,7 +803,7 @@ task's effective `title`.
 | U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write. Not after an edit to that field failed in step 5 or 6 of 1.12 and its line, once in the log, could later not be read (the known limit on lost own lines in section 1) | checked, including another write with the same stamp |
 | U2 | An Undo whose edit was written and applied (steps 5 and 6 of 1.12 succeeded), or whose write step 1 dropped, restores exactly the value before that change, touches no other field, and is then no longer on offer | checked, except an Undo whose write step 1 dropped, which the model cannot reach; the model also checks that every Undo on offer in it can be taken, up to the model's write limit, and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.1, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
 | U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit was written and applied (steps 5 and 6 of 1.12 succeeded), Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
-| U4 | After the app closes or the date changes, no Undo is on offer | checked |
+| U4 | After the app closes or the date changes, no Undo is on offer | checked; the model also checks that closing empties something whenever a slot is filled (`ExpireLive`), a check on the model |
 
 ## 8. "Usually"
 
