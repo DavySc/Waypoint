@@ -88,7 +88,7 @@ jobs:
         run: ctest --test-dir build/mingw --output-on-failure
       - name: Smoke test under Wine (WIN-1, a first check only)
         env:
-          WINEDEBUG: -all
+          WINEDEBUG: err+all,fixme-all
         run: |
           mkdir -p smoke
           status=0

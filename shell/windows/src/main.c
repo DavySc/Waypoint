@@ -577,6 +577,9 @@ static void wake_ui(void *ctx)
 
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if (g.hwnd == NULL) {
+        g.hwnd = hwnd; /* messages come before CreateWindowExW returns */
+    }
     switch (msg) {
     case WM_APP_SCREEN:
         take_screen();
