@@ -15,6 +15,7 @@ endif()
 # Third-party code is built before the warning flags are set (it is not ours
 # to change, third_party/*/README.md).
 add_subdirectory(third_party/utf8proc)
+add_subdirectory(third_party/sqlite)
 
 if(MINGW)
   # MinGW's default printf is msvcrt's, which has no %zu; the C checks print
@@ -46,3 +47,8 @@ endif()
 
 add_executable(headers_compile harness/build_checks/headers_compile.c)
 target_include_directories(headers_compile PRIVATE core/include)
+
+# H3: the vendored SQLite is the pinned one, with the pinned options.
+add_executable(sqlite_build harness/build_checks/sqlite_build.c)
+target_link_libraries(sqlite_build PRIVATE sqlite3)
+add_test(NAME sqlite_build COMMAND sqlite_build)
