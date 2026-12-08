@@ -1,0 +1,229 @@
+/* The layout (ui.h) on the stub core's screens, with a fixed-width fake
+   font: every control the screen shows has its hit area, controls lie on
+   top of the card they are on, nothing lands outside the window, and the
+   day and time helpers are exact at their edges. */
+#include "check.h"
+#include "fake_host.h"
+#include "ui.h"
+
+#include <math.h>
+#include <string.h>
+
+static float fake_width(void *ctx, wpw_font f, const char *t)
+{
+    (void)ctx;
+    return (float)strlen(t) * (f == WPW_F_TITLE ? 15.0f : f == WPW_F_HEADING ? 11.0f : 7.0f);
+}
+
+static float fake_height(void *ctx, wpw_font f, const char *t, float w)
+{
+    float tw = fake_width(ctx, f, t);
+    float lines = w > 0 ? ceilf(tw / w) : 1;
+    return (lines < 1 ? 1 : lines) * WPW_FONTS[f].line;
+}
+
+static const wpw_measure M = {NULL, fake_height, fake_width};
+
+static size_t count(const wpw_layout *l, wpw_hit_kind kind, wpw_action_kind act)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < l->hit_count; i++) {
+        if (l->hits[i].kind == kind && (kind != WPW_HIT_ACTION || l->hits[i].action.kind == act)) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static const wpw_hit *find(const wpw_layout *l, wpw_action_kind act, int n)
+{
+    for (size_t i = 0; i < l->hit_count; i++) {
+        if (l->hits[i].kind == WPW_HIT_ACTION && l->hits[i].action.kind == act &&
+            l->hits[i].action.n == n) {
+            return &l->hits[i];
+        }
+    }
+    return NULL;
+}
+
+static const wpw_hit *at_centre(const wpw_layout *l, const wpw_hit *h)
+{
+    return wpw_layout_hit(l, h->r.x + h->r.w / 2, h->r.y + h->r.h / 2);
+}
+
+/* Sound geometry: finite numbers, no negative size, hits in the window. */
+static void sound(const wpw_layout *l, float w, float h)
+{
+    CHECK(!l->failed);
+    for (size_t i = 0; i < l->op_count; i++) {
+        const wpw_op *o = &l->ops[i];
+        CHECK(isfinite(o->r.x) && isfinite(o->r.y) && isfinite(o->r.w) && isfinite(o->r.h));
+        if (o->kind != WPW_OP_LINE) {
+            CHECK(o->r.w >= 0 && o->r.h >= 0);
+        }
+        if (o->kind == WPW_OP_TEXT || o->kind == WPW_OP_ICON) {
+            CHECK(o->text != NULL && o->text[0] != '\0');
+        }
+    }
+    for (size_t i = 0; i < l->hit_count; i++) {
+        const wpw_rect r = l->hits[i].r;
+        CHECK(r.x >= 0 && r.y >= 0 && r.x + r.w <= w + 0.01f && r.y + r.h <= h + 0.01f);
+        CHECK(r.w > 0 && r.h > 0);
+    }
+}
+
+int main(void)
+{
+    wp_host host = fake_host();
+    wp_core *core = NULL;
+    CHECK(wp_open(&host, &core) == WP_OK);
+    wpw_layout l;
+    wpw_layout_init(&l);
+    wpw_ui_state st;
+    memset(&st, 0, sizeof st);
+    strcpy(st.last_day.text, "2026-12-07");
+    const float W = 1280, H = 1000;
+
+    /* Day view. */
+    const wp_screen *s = wp_screen_now(core);
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PREVIOUS_DAY) == 1);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_NEXT_DAY) == 1);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_TODAY) == 1);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SHOW_VIEW) == 3);
+    const wpw_hit *todo = find(&l, WPW_ACT_SHOW_VIEW, WP_VIEW_TODO);
+    CHECK(todo != NULL && at_centre(&l, todo) == todo);
+    size_t cards = 0;
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        cards += s->parts[p].card_count;
+    }
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK) == cards);
+    /* Each tick lies on its card and wins the click. */
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_TICK) + count(&l, WPW_HIT_ACTION, WPW_ACT_UNTICK) ==
+          cards);
+    for (size_t i = 0; i < l.hit_count; i++) {
+        const wpw_hit *h = &l.hits[i];
+        if (h->kind == WPW_HIT_ACTION &&
+            (h->action.kind == WPW_ACT_TICK || h->action.kind == WPW_ACT_UNTICK)) {
+            CHECK(at_centre(&l, h) == h);
+            CHECK(h->action.id.text[0] == 't');
+        }
+    }
+    /* One create field per part, with its index (WP_FIELD_CREATE_TASK). */
+    int parts_seen = 0;
+    for (size_t i = 0; i < l.hit_count; i++) {
+        if (l.hits[i].kind == WPW_HIT_FIELD && l.hits[i].field.kind == WP_FIELD_CREATE_TASK) {
+            parts_seen |= 1 << l.hits[i].field.index;
+            CHECK(l.hits[i].enabled);
+        }
+    }
+    CHECK(parts_seen == 15);
+    /* The stub's day is over: the day line opens the panel. */
+    CHECK(s->day_line.tappable == (count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_PANEL) == 1));
+
+    /* A short window scrolls: the column is taller than its view, and
+       nothing is hit outside it. */
+    wpw_layout_build(&l, s, &st, 700, 400, &M);
+    sound(&l, 700, 400);
+    CHECK(l.content_height > l.view_height);
+    st.scroll = l.content_height - l.view_height;
+    wpw_layout_build(&l, s, &st, 700, 400, &M);
+    sound(&l, 700, 400);
+    st.scroll = 0;
+    /* Very narrow, and empty. */
+    wpw_layout_build(&l, s, &st, 200, 120, &M);
+    CHECK(!l.failed);
+    wpw_layout_build(&l, NULL, &st, W, H, &M);
+    CHECK(!l.failed && l.hit_count == 0 && l.op_count == 1);
+
+    /* The task view of the task with steps. */
+    wp_open_task(core, s->parts[2].cards[0].task);
+    s = wp_screen_now(core);
+    CHECK(s->task != NULL);
+    st.target_delta = 2;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(l.pane.w == WPW_PANE_W);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_ICON) == 12);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_PRIORITY) == 4);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_CLOSE_TASK) == 1);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_TODO) == 1);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_DELETE_TASK) == 1);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_DELETE_STEP) == s->step_count);
+    CHECK(count(&l, WPW_HIT_START, 0) == 1);
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        const wpw_hit *h = find(&l, WPW_ACT_PUT_ON_DAY, p);
+        CHECK(h != NULL && h->pane && strcmp(h->action.day.text, "2026-12-09") == 0);
+    }
+    for (size_t i = 0; i < l.hit_count; i++) {
+        if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_SET_ICON) {
+            CHECK(l.hits[i].arg != NULL && l.hits[i].action.text == NULL);
+        }
+        if (l.hits[i].kind == WPW_HIT_FIELD && l.hits[i].field.kind == WP_FIELD_TITLE) {
+            CHECK(strcmp(l.hits[i].field.item.text, s->task->task.text) == 0);
+        }
+    }
+
+    /* The panel. */
+    wp_open_panel(core);
+    s = wp_screen_now(core);
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(s->offer_count > 0);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_MOVE_TO_NEXT_DAY) == s->offer_count);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_CLOSE_PANEL) == 1);
+
+    /* To-do and Settings. */
+    wp_show_view(core, WP_VIEW_TODO);
+    s = wp_screen_now(core);
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PREVIOUS_DAY) == 0);
+    CHECK(s->group_count == 4);
+    wp_show_view(core, WP_VIEW_SETTINGS);
+    s = wp_screen_now(core);
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    size_t budgets = 0;
+    for (size_t i = 0; i < l.hit_count; i++) {
+        budgets += l.hits[i].kind == WPW_HIT_FIELD && l.hits[i].field.kind == WP_FIELD_BUDGET &&
+                   l.hits[i].number;
+    }
+    CHECK(budgets == 7);
+    CHECK(count(&l, WPW_HIT_PICK_FOLDER, 0) == 1);
+
+    /* Undo lines: delete a task, the bottom line offers its Undo. */
+    wp_show_view(core, WP_VIEW_DAY);
+    s = wp_screen_now(core);
+    wp_delete_task(core, s->parts[0].cards[0].task);
+    s = wp_screen_now(core);
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_UNDO) == 1);
+    wpw_layout_free(&l);
+    wp_close(core);
+
+    /* Days and times at their edges. */
+    wp_day d = {"2026-12-31"}, out;
+    CHECK(wpw_day_add(d, 1, &out) && strcmp(out.text, "2027-01-01") == 0);
+    CHECK(wpw_day_add(d, -365, &out) && strcmp(out.text, "2025-12-31") == 0);
+    wp_day leap = {"2028-02-28"};
+    CHECK(wpw_day_add(leap, 1, &out) && strcmp(out.text, "2028-02-29") == 0);
+    wp_day last = {"9999-12-31"}, first = {"1970-01-01"};
+    CHECK(wpw_day_add(last, 1, &out) && strcmp(out.text, "9999-12-31") == 0);
+    CHECK(wpw_day_add(first, -1, &out) && strcmp(out.text, "1970-01-01") == 0);
+    wp_day bad = {"2026-1-01"}, none = {""};
+    CHECK(!wpw_day_add(bad, 1, &out) && !wpw_day_add(none, 0, &out));
+    int m = -1;
+    CHECK(wpw_parse_time("9:30", &m) && m == 570);
+    CHECK(wpw_parse_time("09:30", &m) && m == 570);
+    CHECK(wpw_parse_time("00:00", &m) && m == 0);
+    CHECK(wpw_parse_time(" 23:59 ", &m) && m == 1439);
+    const char *wrong[] = {"24:00", "9:3", "930", "", ":30", "12:60", "123:00", "9:30x", "a:bc"};
+    for (size_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        CHECK(!wpw_parse_time(wrong[i], &m));
+    }
+    CHECK(!wpw_parse_time(NULL, &m));
+    CHECK_DONE();
+}

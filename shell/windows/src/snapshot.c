@@ -1,0 +1,211 @@
+#include "snapshot.h"
+
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* One walk over the screen, run twice: first to measure, then to copy.
+   Arrays go first in the block, each at an aligned offset; texts follow. */
+typedef struct cursor {
+    char *base;    /* NULL while measuring */
+    size_t arrays; /* next free offset of the array area */
+    size_t texts;  /* next free offset of the text area */
+} cursor;
+
+/* Every array starts at a multiple of 16 bytes: enough for any type the
+   screen holds, on every target (MSVC's C has no max_align_t). */
+#define ALIGN ((size_t)16)
+
+static size_t round_up(size_t n)
+{
+    return (n + ALIGN - 1) / ALIGN * ALIGN;
+}
+
+static const char *text(cursor *c, const char *s)
+{
+    if (s == NULL) {
+        return NULL;
+    }
+    size_t n = strlen(s) + 1;
+    size_t at = c->texts;
+    c->texts += n;
+    if (c->base == NULL) {
+        return NULL;
+    }
+    memcpy(c->base + at, s, n);
+    return c->base + at;
+}
+
+static void *array(cursor *c, const void *src, size_t count, size_t size)
+{
+    if (src == NULL || count == 0) {
+        return NULL;
+    }
+    size_t at = c->arrays;
+    c->arrays += round_up(count * size);
+    if (c->base == NULL) {
+        return NULL;
+    }
+    memcpy(c->base + at, src, count * size);
+    return c->base + at;
+}
+
+static void wtext(cursor *c, wp_text *t)
+{
+    t->text = text(c, t->text);
+}
+
+static void winput(cursor *c, wp_input *in)
+{
+    in->content = text(c, in->content);
+}
+
+static void offer(cursor *c, wp_undo_offer *u)
+{
+    u->text = text(c, u->text);
+}
+
+static void card(cursor *c, wp_card *k)
+{
+    k->icon = text(c, k->icon);
+    k->title = text(c, k->title);
+    k->priority = text(c, k->priority);
+    for (size_t i = 0; i < k->text_count && i < 4; i++) {
+        wtext(c, &k->texts[i]);
+    }
+    k->timer_display = text(c, k->timer_display);
+    offer(c, &k->length_undo);
+}
+
+/* Copies `count` cards and what they point to; returns the copy. */
+static const wp_card *cards(cursor *c, const wp_card *src, size_t count)
+{
+    wp_card *dst = array(c, src, count, sizeof *src);
+    for (size_t i = 0; i < count; i++) {
+        wp_card k = src[i];
+        card(c, &k);
+        if (dst != NULL) {
+            dst[i] = k;
+        }
+    }
+    return dst;
+}
+
+/* `s` is a copy of the screen; its pointers still point into the core's.
+   The walk replaces each with a pointer into the block. */
+static void walk(cursor *c, wp_screen *s)
+{
+    s->banner = text(c, s->banner);
+    s->weekday = text(c, s->weekday);
+    s->date = text(c, s->date);
+    wtext(c, &s->day_line);
+    for (size_t p = 0; p < WP_PART_COUNT; p++) {
+        wp_part *part = &s->parts[p];
+        part->heading = text(c, part->heading);
+        part->cards = cards(c, part->cards, part->card_count);
+        winput(c, &part->create);
+    }
+
+    const wp_group *groups = s->groups;
+    wp_group *gdst = array(c, groups, s->group_count, sizeof *groups);
+    for (size_t g = 0; g < s->group_count; g++) {
+        wp_group grp = groups[g];
+        grp.heading = text(c, grp.heading);
+        grp.cards = cards(c, grp.cards, grp.card_count);
+        if (gdst != NULL) {
+            gdst[g] = grp;
+        }
+    }
+    s->groups = gdst;
+    winput(c, &s->create_todo);
+    offer(c, &s->move_undo);
+
+    for (size_t d = 0; d < 7; d++) {
+        winput(c, &s->budgets[d]);
+    }
+    s->folder = text(c, s->folder);
+    s->damaged_lines = text(c, s->damaged_lines);
+    s->clock_warning = text(c, s->clock_warning);
+    s->folder_error = text(c, s->folder_error);
+    offer(c, &s->delete_undo);
+
+    s->task = cards(c, s->task, s->task != NULL ? 1 : 0);
+    winput(c, &s->task_title);
+    winput(c, &s->task_length);
+    winput(c, &s->create_step);
+    const wp_step *steps = s->steps;
+    wp_step *sdst = array(c, steps, s->step_count, sizeof *steps);
+    for (size_t i = 0; i < s->step_count; i++) {
+        wp_step st = steps[i];
+        winput(c, &st.title);
+        if (sdst != NULL) {
+            sdst[i] = st;
+        }
+    }
+    s->steps = sdst;
+
+    const wp_offer *offers = s->offers;
+    wp_offer *odst = array(c, offers, s->offer_count, sizeof *offers);
+    for (size_t i = 0; i < s->offer_count; i++) {
+        wp_offer o = offers[i];
+        o.title = text(c, o.title);
+        o.length = text(c, o.length);
+        for (size_t l = 0; l < o.line_count && l < 2; l++) {
+            wtext(c, &o.lines[l]);
+        }
+        if (odst != NULL) {
+            odst[i] = o;
+        }
+    }
+    s->offers = odst;
+
+    s->note_use = text(c, s->note_use);
+    s->note_keep = text(c, s->note_keep);
+    s->question = text(c, s->question);
+    winput(c, &s->minutes_spent);
+}
+
+wpw_snapshot *wpw_snapshot_copy(const wp_screen *screen, uint64_t seq)
+{
+    cursor m = {NULL, 0, 0};
+    wp_screen measure = *screen;
+    walk(&m, &measure);
+
+    size_t head = round_up(sizeof(wpw_snapshot));
+    size_t arrays = m.arrays;
+    char *block = malloc(head + arrays + m.texts);
+    if (block == NULL) {
+        return NULL;
+    }
+    wpw_snapshot *snap = (wpw_snapshot *)(void *)block;
+    snap->seq = seq;
+    snap->status = WP_OK;
+    snap->exit_message = NULL;
+    snap->screen = *screen;
+    cursor c = {block + head, 0, arrays};
+    walk(&c, &snap->screen);
+    return snap;
+}
+
+wpw_snapshot *wpw_snapshot_exit(wp_status status, const char *message, uint64_t seq)
+{
+    size_t n = message != NULL ? strlen(message) + 1 : 0;
+    size_t head = round_up(sizeof(wpw_snapshot));
+    char *block = calloc(1, head + n);
+    if (block == NULL) {
+        return NULL;
+    }
+    wpw_snapshot *snap = (wpw_snapshot *)(void *)block;
+    snap->seq = seq;
+    snap->status = status;
+    if (message != NULL) {
+        memcpy(block + head, message, n);
+        snap->exit_message = block + head;
+    }
+    return snap;
+}
+
+void wpw_snapshot_free(wpw_snapshot *snapshot)
+{
+    free(snapshot);
+}

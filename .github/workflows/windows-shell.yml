@@ -1,0 +1,163 @@
+name: windows-shell
+
+# The Windows shell (shell/windows, docs/PLAN.md M8 and "Early Windows
+# build after M4").  Its own workflow, so the harness's stays as it is
+# (docs/CI.md).  Minutes, not hours:
+#   - linux: the shell's checks under ASan/UBSan (gcc, clang) and
+#     ThreadSanitizer, the format, and the TLA+ model of its queues
+#   - mingw: the cross-build, the thread-separation check, the checks and
+#     the smoke test under Wine (PNG of every view as an artifact)
+#   - msvc: the build, the checks and the smoke test on real Windows
+#   - prerelease: on main, the MinGW build as a dated pre-release zip (H10c)
+on:
+  push:
+    branches: [main]
+    paths:
+      - "shell/windows/**"
+      - "core/**"
+      - "third_party/**"
+      - "cmake/**"
+      - ".github/workflows/windows-shell.yml"
+  pull_request:
+    paths:
+      - "shell/windows/**"
+      - "core/include/**"
+      - "cmake/**"
+      - ".github/workflows/windows-shell.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: windows-shell-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Format (STYLE.md CONV-3)
+        run: |
+          files=$(git ls-files 'shell/windows/*.c' 'shell/windows/*.h' 'shell/windows/*.cpp')
+          clang-format --dry-run -Werror $files
+      - name: Checks under ASan and UBSan, gcc and clang (TEST-1, TEST-4)
+        run: |
+          for cc in gcc clang; do
+            cmake -S shell/windows -B build/$cc -DCMAKE_C_COMPILER=$cc -DWPW_SANITIZE=ON
+            cmake --build build/$cc -j 4
+            ctest --test-dir build/$cc --output-on-failure
+          done
+      - name: Checks under ThreadSanitizer (ARCH-3 item 6)
+        run: |
+          # TSan's shadow memory does not fit the runner's default ASLR entropy.
+          sudo sysctl vm.mmap_rnd_bits=28
+          cmake -S shell/windows -B build/tsan -DCMAKE_C_COMPILER=gcc -DWPW_TSAN=ON
+          cmake --build build/tsan -j 4
+          for i in 1 2 3 4 5; do ctest --test-dir build/tsan --output-on-failure -R 'bridge|core_thread'; done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: TLA+ model of the queues, with its plants (ARCH-3 item 6, TEST-5)
+        run: |
+          # The same pinned build as the harness's model checks.
+          curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          echo "28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b  tla2tools.jar" | sha256sum -c -
+          TLA_JAR=$PWD/tla2tools.jar shell/windows/model/check.sh
+
+  mingw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get MinGW-w64, Wine and a virtual display
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mingw-w64 wine64 xvfb
+      - name: Build
+        run: |
+          cmake -S shell/windows -B build/mingw -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/mingw-w64.cmake \
+            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
+          cmake --build build/mingw -j 4
+      - name: The UI and core threads do not call each other (ARCH-3 item 5), with plants
+        run: shell/windows/tools/thread_check_plants.sh build/mingw
+      - name: Checks under Wine
+        env:
+          WINEDEBUG: -all
+        run: ctest --test-dir build/mingw --output-on-failure
+      - name: Smoke test under Wine (WIN-1: a first check only)
+        env:
+          WINEDEBUG: -all
+        run: |
+          mkdir -p smoke
+          xvfb-run -a wine build/mingw/waypoint.exe --smoke "$(winepath -w smoke)"
+          ls -la smoke
+          test "$(ls smoke/*.png | wc -l)" -eq 6
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-wine
+          path: smoke/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waypoint-mingw
+          path: |
+            build/mingw/waypoint.exe
+
+  msvc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with MSVC (STYLE.md WIN-2)
+        run: |
+          cmake -S shell/windows -B build/msvc
+          cmake --build build/msvc --config Release
+      - name: Checks
+        run: ctest --test-dir build/msvc -C Release --output-on-failure
+      - name: Smoke test on real Windows (WIN-1)
+        shell: pwsh
+        run: |
+          $dir = New-Item -ItemType Directory -Force smoke
+          $p = Start-Process -FilePath build\msvc\Release\waypoint.exe `
+                 -ArgumentList '--smoke', $dir.FullName -Wait -PassThru
+          Get-ChildItem smoke
+          if ($p.ExitCode -ne 0) { throw "smoke test exited with $($p.ExitCode)" }
+          if ((Get-ChildItem smoke\*.png).Count -ne 6) { throw "expected 6 screenshots" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-windows
+          path: smoke/
+          if-no-files-found: ignore
+
+  prerelease:
+    # docs/PLAN.md H10c: every merge to main that can change the app gives
+    # a Windows zip on a dated pre-release, for the work device.  The
+    # MinGW build, after its smoke test passed under Wine and the MSVC
+    # build's on real Windows.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [linux, mingw, msvc]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: waypoint-mingw
+          path: dist
+      - name: Zip and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stamp=$(date -u +%Y%m%d-%H%M)
+          sha=$(git rev-parse --short=7 HEAD)
+          tag="windows-$stamp-$sha"
+          mkdir -p "dist/Waypoint"
+          mv dist/waypoint.exe dist/Waypoint/Waypoint.exe
+          cp shell/windows/README-release.txt dist/Waypoint/README.txt
+          cp shell/windows/fonts/*-OFL.txt dist/Waypoint/
+          (cd dist && zip -r "../Waypoint-$tag.zip" Waypoint)
+          gh release create "$tag" "Waypoint-$tag.zip" --prerelease \
+            --target "$GITHUB_SHA" --title "Waypoint for Windows, preview $stamp ($sha)" \
+            --notes "Built from $GITHUB_SHA. A preview of the window on sample data: nothing you type is kept yet (README.txt). Unsigned: Windows SmartScreen warns on first start (More info, Run anyway)."

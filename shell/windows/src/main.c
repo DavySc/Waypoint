@@ -1,0 +1,786 @@
+/*
+ * waypoint.exe: the window, its event loop, and the UI thread's side of
+ * the two queues (STYLE.md CONV-12).  The UI thread lays out and draws
+ * the newest screen the core thread sent, turns clicks and typing into
+ * actions, and calls nothing of the core (tools/thread_check.py).
+ *
+ *   waypoint.exe                the app
+ *   waypoint.exe --smoke DIR    the smoke test: clicks through the views
+ *                               by a fixed script, writes a PNG of each
+ *                               to DIR, exits 0 (README.md)
+ */
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef UNICODE
+#define UNICODE
+#endif
+#include <windows.h>
+
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <shobjidl.h>
+#include <windowsx.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "bridge.h"
+#include "core_thread.h"
+#include "host_win.h"
+#include "render.h"
+#include "resource.h"
+#include "ui.h"
+#include "wtf8.h"
+
+#define WM_APP_SCREEN (WM_APP + 1)
+#define EDIT_ID 100
+#define SMOKE_TIMER 1
+#define CLASS_NAME L"WaypointWindow"
+
+typedef enum focus_kind { FOCUS_NONE = 0, FOCUS_FIELD, FOCUS_START } focus_kind;
+
+typedef struct app {
+    HWND hwnd;
+    HWND edit;
+    WNDPROC edit_proc;
+    HFONT edit_font;
+    HBRUSH edit_brush;
+    wpw_render *render;
+    wpw_bridge *bridge;
+    wpw_core_thread core;
+    wpw_host_win *host;
+    bool core_running;
+    wpw_snapshot *snap; /* the screen drawn now; NULL before the first */
+    uint64_t last_sent; /* sequence number of the last action posted */
+    wpw_layout layout;
+    wpw_ui_state st;
+    float dpi;
+    float width, height; /* client area in DIPs */
+    /* The field being typed in. */
+    focus_kind focus;
+    wp_field field;
+    wp_id start_task;
+    char *edit_text; /* WTF-8 of the field as the user last saw it */
+    bool syncing;    /* setting the text from the screen: not input */
+    /* --smoke */
+    const wchar_t *smoke_dir;
+    int smoke_step;
+    uint64_t smoke_wait;
+    int exit_code;
+} app;
+
+static app g;
+
+/* ---- Actions --------------------------------------------------------------- */
+
+static char *dup_text(const char *s)
+{
+    if (s == NULL) {
+        return NULL;
+    }
+    size_t n = strlen(s) + 1;
+    char *t = malloc(n);
+    if (t != NULL) {
+        memcpy(t, s, n);
+    }
+    return t;
+}
+
+static void post(wpw_action *a)
+{
+    uint64_t seq = wpw_bridge_post(g.bridge, a);
+    if (seq != 0) {
+        g.last_sent = seq;
+    }
+}
+
+static void post_kind(wpw_action_kind kind)
+{
+    wpw_action a;
+    memset(&a, 0, sizeof a);
+    a.kind = kind;
+    post(&a);
+}
+
+/* ---- Layout ------------------------------------------------------------- */
+
+static void relayout(void)
+{
+    wpw_measure m = wpw_render_measure(g.render);
+    float max = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        wpw_layout_build(&g.layout, g.snap != NULL ? &g.snap->screen : NULL, &g.st, g.width,
+                         g.height, &m);
+        /* Keep scrolling inside the content, then lay out again if it moved. */
+        max = g.layout.content_height - g.layout.view_height;
+        float pmax = g.layout.pane_height - (g.height - WPW_TOPBAR_H);
+        float s = g.st.scroll > max ? max : g.st.scroll;
+        float p = g.st.pane_scroll > pmax ? pmax : g.st.pane_scroll;
+        s = s < 0 ? 0 : s;
+        p = p < 0 ? 0 : p;
+        if (s == g.st.scroll && p == g.st.pane_scroll) {
+            break;
+        }
+        g.st.scroll = s;
+        g.st.pane_scroll = p;
+    }
+}
+
+static int px(float dip)
+{
+    return (int)(dip * g.dpi / 96.0f + 0.5f);
+}
+
+/* ---- The text field ------------------------------------------------------- */
+
+static char *edit_wtf8(void)
+{
+    int n = GetWindowTextLengthW(g.edit);
+    wchar_t *w = malloc(((size_t)n + 1) * sizeof *w);
+    if (w == NULL) {
+        return NULL;
+    }
+    n = GetWindowTextW(g.edit, w, n + 1);
+    size_t len = wpw_wtf8_from_utf16((const uint16_t *)w, (size_t)n, NULL);
+    char *s = malloc(len + 1);
+    if (s != NULL) {
+        wpw_wtf8_from_utf16((const uint16_t *)w, (size_t)n, s);
+        s[len] = '\0';
+    }
+    free(w);
+    return s;
+}
+
+static void set_edit_text(const char *utf8)
+{
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
+    wchar_t *w = n > 0 ? malloc((size_t)n * sizeof *w) : NULL;
+    if (w == NULL) {
+        return;
+    }
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w, n);
+    g.syncing = true;
+    SetWindowTextW(g.edit, w);
+    SendMessageW(g.edit, EM_SETSEL, (WPARAM)(n - 1), (LPARAM)(n - 1));
+    g.syncing = false;
+    free(w);
+    free(g.edit_text);
+    g.edit_text = dup_text(utf8);
+}
+
+static bool same_field(wp_field a, wp_field b)
+{
+    return a.kind == b.kind && a.index == b.index && strcmp(a.item.text, b.item.text) == 0;
+}
+
+static void unfocus(void)
+{
+    g.focus = FOCUS_NONE;
+    ShowWindow(g.edit, SW_HIDE);
+    SetFocus(g.hwnd);
+}
+
+static void make_edit_font(void)
+{
+    if (g.edit_font != NULL) {
+        DeleteObject(g.edit_font);
+    }
+    g.edit_font = CreateFontW(-px(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                              DEFAULT_PITCH, L"Figtree");
+    SendMessageW(g.edit, WM_SETFONT, (WPARAM)g.edit_font, TRUE);
+}
+
+/* Puts the edit control over the hit area of the focused field, with the
+   screen's content when nothing the user did is still waiting (0.7: the
+   core owns the content; a number field's is filtered by it). */
+static void place_edit(void)
+{
+    if (g.focus == FOCUS_NONE) {
+        return;
+    }
+    const wpw_hit *found = NULL;
+    for (size_t i = 0; i < g.layout.hit_count; i++) {
+        const wpw_hit *h = &g.layout.hits[i];
+        if ((g.focus == FOCUS_FIELD && h->kind == WPW_HIT_FIELD && same_field(h->field, g.field)) ||
+            (g.focus == FOCUS_START && h->kind == WPW_HIT_START)) {
+            found = h;
+        }
+    }
+    if (found == NULL || !found->enabled) {
+        unfocus();
+        return;
+    }
+    int x = px(found->r.x + 12), y = px(found->r.y + 1);
+    int w = px(found->r.w - 24), h = px(found->r.h - 2);
+    int line = px(20);
+    SetWindowPos(g.edit, HWND_TOP, x, y + (h - line) / 2, w, line, SWP_SHOWWINDOW);
+    bool waiting = g.snap != NULL && g.snap->seq < g.last_sent;
+    if (g.focus == FOCUS_FIELD && !waiting &&
+        (g.edit_text == NULL || strcmp(g.edit_text, found->content) != 0)) {
+        set_edit_text(found->content);
+    }
+}
+
+static void focus_hit(const wpw_hit *h)
+{
+    g.focus = h->kind == WPW_HIT_START ? FOCUS_START : FOCUS_FIELD;
+    g.field = h->field;
+    g.start_task = h->action.id;
+    set_edit_text(h->content != NULL ? h->content : "");
+    place_edit();
+    if (g.focus != FOCUS_NONE) {
+        SetFocus(g.edit);
+    }
+}
+
+/* Each change of the text is input (0.7), reported with the text it had
+   before when an action is still waiting (waypoint.h, wp_field_changed). */
+static void edit_changed(void)
+{
+    if (g.syncing || g.focus != FOCUS_FIELD) {
+        return;
+    }
+    char *now = edit_wtf8();
+    if (now == NULL) {
+        return;
+    }
+    wpw_action a;
+    memset(&a, 0, sizeof a);
+    a.kind = WPW_ACT_FIELD_CHANGED;
+    a.field = g.field;
+    a.text = dup_text(now);
+    bool waiting = g.snap != NULL && g.snap->seq < g.last_sent;
+    a.text2 = waiting ? dup_text(g.edit_text != NULL ? g.edit_text : "") : NULL;
+    post(&a);
+    free(g.edit_text);
+    g.edit_text = now;
+}
+
+static void edit_enter(void)
+{
+    if (g.focus == FOCUS_FIELD) {
+        wpw_action a;
+        memset(&a, 0, sizeof a);
+        a.kind = WPW_ACT_FIELD_ENTER;
+        a.field = g.field;
+        post(&a);
+    } else if (g.focus == FOCUS_START) {
+        char *t = edit_wtf8();
+        int minutes;
+        wpw_action a;
+        memset(&a, 0, sizeof a);
+        a.id = g.start_task;
+        if (t != NULL && t[0] == '\0') {
+            a.kind = WPW_ACT_CLEAR_START;
+            post(&a);
+        } else if (wpw_parse_time(t, &minutes)) {
+            a.kind = WPW_ACT_SET_START;
+            a.n = minutes;
+            post(&a);
+        }
+        free(t);
+        unfocus();
+    }
+}
+
+static LRESULT CALLBACK edit_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == WM_KEYDOWN && wp == VK_RETURN) {
+        edit_enter();
+        return 0;
+    }
+    if (msg == WM_KEYDOWN && wp == VK_ESCAPE) {
+        unfocus();
+        return 0;
+    }
+    if (msg == WM_CHAR && (wp == '\r' || wp == 27)) {
+        return 0; /* no beep */
+    }
+    return CallWindowProcW(g.edit_proc, h, msg, wp, lp);
+}
+
+/* ---- Clicks ------------------------------------------------------------- */
+
+static void pick_folder(void)
+{
+    post_kind(WPW_ACT_CHANGE_FOLDER_TAPPED);
+    IFileOpenDialog *d = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IFileOpenDialog, (void **)&d))) {
+        return;
+    }
+    DWORD opts = 0;
+    d->lpVtbl->GetOptions(d, &opts);
+    d->lpVtbl->SetOptions(d, opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    IShellItem *item = NULL;
+    PWSTR path = NULL;
+    /* A cancelled picker is reported as nothing more (waypoint.h, 3.10). */
+    if (SUCCEEDED(d->lpVtbl->Show(d, g.hwnd)) && SUCCEEDED(d->lpVtbl->GetResult(d, &item)) &&
+        SUCCEEDED(item->lpVtbl->GetDisplayName(item, SIGDN_FILESYSPATH, &path))) {
+        size_t n = wcslen(path);
+        size_t len = wpw_wtf8_from_utf16((const uint16_t *)path, n, NULL);
+        wpw_action a;
+        memset(&a, 0, sizeof a);
+        a.kind = WPW_ACT_CHANGE_FOLDER;
+        a.text = malloc(len + 1);
+        if (a.text != NULL) {
+            wpw_wtf8_from_utf16((const uint16_t *)path, n, a.text);
+            a.text[len] = '\0';
+            post(&a);
+        }
+        CoTaskMemFree(path);
+    }
+    if (item != NULL) {
+        item->lpVtbl->Release(item);
+    }
+    d->lpVtbl->Release(d);
+}
+
+static void click(float x, float y)
+{
+    const wpw_hit *h = wpw_layout_hit(&g.layout, x, y);
+    if (h == NULL) {
+        if (g.focus != FOCUS_NONE) {
+            unfocus();
+        }
+        return;
+    }
+    if (h->kind == WPW_HIT_FIELD || h->kind == WPW_HIT_START) {
+        if (h->enabled) {
+            focus_hit(h);
+        }
+        return;
+    }
+    if (g.focus != FOCUS_NONE) {
+        unfocus();
+    }
+    switch (h->kind) {
+    case WPW_HIT_ACTION: {
+        wpw_action a = h->action;
+        a.text = dup_text(h->arg);
+        a.text2 = NULL;
+        post(&a);
+        break;
+    }
+    case WPW_HIT_TARGET_DAY:
+        g.st.target_delta += h->delta;
+        relayout();
+        InvalidateRect(g.hwnd, NULL, FALSE);
+        break;
+    case WPW_HIT_PICK_FOLDER:
+        pick_folder();
+        break;
+    case WPW_HIT_FIELD:
+    case WPW_HIT_START:
+        break;
+    }
+}
+
+/* ---- Screens ------------------------------------------------------------- */
+
+static void take_screen(void)
+{
+    wpw_snapshot *s = wpw_bridge_take_screen(g.bridge);
+    if (s == NULL) {
+        return;
+    }
+    if (s->status != WP_OK) {
+        /* The core ended (waypoint.h): show its text, if any, then go. */
+        if (s->exit_message != NULL && g.smoke_dir == NULL) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, s->exit_message, -1, NULL, 0);
+            wchar_t *w = n > 0 ? malloc((size_t)n * sizeof *w) : NULL;
+            if (w != NULL) {
+                MultiByteToWideChar(CP_UTF8, 0, s->exit_message, -1, w, n);
+                MessageBoxW(g.hwnd, w, L"Waypoint", MB_OK | MB_ICONERROR);
+                free(w);
+            }
+        }
+        g.exit_code = g.smoke_dir != NULL ? 3 : 0;
+        wpw_snapshot_free(s);
+        DestroyWindow(g.hwnd);
+        return;
+    }
+    const wp_screen *old = g.snap != NULL ? &g.snap->screen : NULL;
+    if (old == NULL || old->task == NULL || s->screen.task == NULL ||
+        strcmp(old->task->task.text, s->screen.task->task.text) != 0) {
+        g.st.target_delta = 0;
+        g.st.pane_scroll = 0;
+    }
+    if (old == NULL || old->view != s->screen.view ||
+        strcmp(old->day.text, s->screen.day.text) != 0) {
+        g.st.scroll = 0;
+    }
+    if (s->screen.view == WP_VIEW_DAY) {
+        g.st.last_day = s->screen.day;
+    }
+    wpw_snapshot_free(g.snap);
+    g.snap = s;
+    relayout();
+    place_edit();
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+/* ---- The smoke test ------------------------------------------------------ */
+
+/* One step: the PNG of the screen now, then the next action.  The steps
+   go through every view, the task view and the panel of the stub core. */
+static void smoke(void)
+{
+    if (g.snap == NULL || g.snap->seq < g.smoke_wait) {
+        return;
+    }
+    static const wchar_t *const names[] = {L"day",  L"task",     L"panel",
+                                           L"todo", L"settings", L"day-dark"};
+    int n = (int)(sizeof names / sizeof names[0]);
+    if (g.smoke_step >= n) {
+        return;
+    }
+    wchar_t path[MAX_PATH];
+    swprintf(path, MAX_PATH, L"%ls\\%02d-%ls.png", g.smoke_dir, g.smoke_step + 1,
+             names[g.smoke_step]);
+    wpw_measure m = wpw_render_measure(g.render);
+    g.st.dark = g.smoke_step == 5;
+    wpw_layout_build(&g.layout, &g.snap->screen, &g.st, 1280, 900, &m);
+    if (g.layout.failed || !wpw_render_png(g.render, &g.layout, 1280, 900, 1.0f, g.st.dark, path)) {
+        fwprintf(stderr, L"smoke: could not draw %ls\n", path);
+        g.exit_code = 4;
+        DestroyWindow(g.hwnd);
+        return;
+    }
+    wprintf(L"smoke: wrote %ls\n", path);
+    fflush(stdout);
+    g.smoke_step++;
+    const wp_screen *s = &g.snap->screen;
+    wpw_action a;
+    memset(&a, 0, sizeof a);
+    switch (g.smoke_step) {
+    case 1: /* open the first task that has steps, else the first card */
+        a.kind = WPW_ACT_OPEN_TASK;
+        for (int p = WP_PART_COUNT - 1; p >= 0; p--) {
+            if (s->parts[p].card_count > 0) {
+                a.id = s->parts[p].cards[0].task;
+            }
+        }
+        for (int p = 0; p < WP_PART_COUNT; p++) {
+            for (size_t i = 0; i < s->parts[p].card_count; i++) {
+                const wp_text *t = s->parts[p].cards[i].texts;
+                for (size_t k = 0; k < s->parts[p].cards[i].text_count; k++) {
+                    if (strchr(t[k].text, '/') != NULL) {
+                        a.id = s->parts[p].cards[i].task;
+                    }
+                }
+            }
+        }
+        break;
+    case 2:
+        a.kind = WPW_ACT_OPEN_PANEL;
+        break;
+    case 3:
+        a.kind = WPW_ACT_SHOW_VIEW;
+        a.n = WP_VIEW_TODO;
+        break;
+    case 4:
+        a.kind = WPW_ACT_SHOW_VIEW;
+        a.n = WP_VIEW_SETTINGS;
+        break;
+    case 5:
+        a.kind = WPW_ACT_SHOW_VIEW;
+        a.n = WP_VIEW_DAY;
+        break;
+    default:
+        g.exit_code = 0;
+        DestroyWindow(g.hwnd);
+        return;
+    }
+    post(&a);
+    g.smoke_wait = g.last_sent;
+}
+
+/* ---- Window -------------------------------------------------------------- */
+
+static bool dark_theme(void)
+{
+    DWORD light = 1, size = sizeof light;
+    RegGetValueW(HKEY_CURRENT_USER,
+                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
+    return light == 0;
+}
+
+static void apply_theme(void)
+{
+    g.st.dark = dark_theme();
+    BOOL dark = g.st.dark;
+    /* DWMWA_USE_IMMERSIVE_DARK_MODE (20): the title bar follows. */
+    DwmSetWindowAttribute(g.hwnd, 20, &dark, sizeof dark);
+    if (g.edit_brush != NULL) {
+        DeleteObject(g.edit_brush);
+    }
+    uint32_t c = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_CARD];
+    g.edit_brush = CreateSolidBrush(RGB((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF));
+}
+
+static void resized(void)
+{
+    RECT rc;
+    GetClientRect(g.hwnd, &rc);
+    g.width = (float)(rc.right - rc.left) * 96.0f / g.dpi;
+    g.height = (float)(rc.bottom - rc.top) * 96.0f / g.dpi;
+    wpw_render_resize(g.render, (UINT)(rc.right - rc.left), (UINT)(rc.bottom - rc.top));
+    relayout();
+    place_edit();
+}
+
+static void wake_ui(void *ctx)
+{
+    /* Core thread: only a message to the UI's loop (ARCH-3 item 4). */
+    PostMessageW((HWND)ctx, WM_APP_SCREEN, 0, 0);
+}
+
+static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_APP_SCREEN:
+        take_screen();
+        if (g.smoke_dir != NULL) {
+            smoke();
+        }
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(hwnd, &ps);
+        if (!wpw_render_window(g.render, hwnd, &g.layout, g.dpi, g.st.dark)) {
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_SIZE:
+        resized();
+        return 0;
+    case WM_DPICHANGED: {
+        g.dpi = (float)HIWORD(wp);
+        const RECT *r = (const RECT *)lp;
+        make_edit_font();
+        SetWindowPos(hwnd, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        resized();
+        return 0;
+    }
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO *mm = (MINMAXINFO *)lp;
+        mm->ptMinTrackSize.x = px(560);
+        mm->ptMinTrackSize.y = px(420);
+        return 0;
+    }
+    case WM_LBUTTONDOWN:
+        click((float)GET_X_LPARAM(lp) * 96.0f / g.dpi, (float)GET_Y_LPARAM(lp) * 96.0f / g.dpi);
+        return 0;
+    case WM_MOUSEWHEEL: {
+        POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(hwnd, &p);
+        float x = (float)p.x * 96.0f / g.dpi;
+        float d = -(float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA * 60.0f;
+        if (g.layout.pane.w > 0 && x >= g.layout.pane.x) {
+            g.st.pane_scroll += d;
+        } else {
+            g.st.scroll += d;
+        }
+        relayout();
+        place_edit();
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(hwnd, &p);
+            const wpw_hit *h =
+                wpw_layout_hit(&g.layout, (float)p.x * 96.0f / g.dpi, (float)p.y * 96.0f / g.dpi);
+            LPCWSTR c = IDC_ARROW;
+            if (h != NULL) {
+                c = h->kind == WPW_HIT_FIELD || h->kind == WPW_HIT_START ? IDC_IBEAM : IDC_HAND;
+            }
+            SetCursor(LoadCursorW(NULL, c));
+            return TRUE;
+        }
+        break;
+    case WM_COMMAND:
+        if (LOWORD(wp) == EDIT_ID && HIWORD(wp) == EN_CHANGE) {
+            edit_changed();
+            return 0;
+        }
+        break;
+    case WM_CTLCOLOREDIT: {
+        HDC dc = (HDC)wp;
+        uint32_t t = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_TEXT];
+        uint32_t b = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_CARD];
+        SetTextColor(dc, RGB((t >> 16) & 0xFF, (t >> 8) & 0xFF, t & 0xFF));
+        SetBkColor(dc, RGB((b >> 16) & 0xFF, (b >> 8) & 0xFF, b & 0xFF));
+        return (LRESULT)g.edit_brush;
+    }
+    case WM_TIMECHANGE:
+        post_kind(WPW_ACT_TIME_PASSED); /* the clock was set (waypoint.h, wp_time_passed) */
+        return 0;
+    case WM_SETTINGCHANGE:
+        if (lp != 0 && wcscmp((const wchar_t *)lp, L"ImmersiveColorSet") == 0) {
+            apply_theme();
+            InvalidateRect(hwnd, NULL, TRUE);
+        }
+        if (lp != 0 && wcscmp((const wchar_t *)lp, L"intl") == 0) {
+            post_kind(WPW_ACT_TIME_PASSED); /* perhaps the time zone */
+        }
+        return 0;
+    case WM_TIMER:
+        if (wp == SMOKE_TIMER) {
+            fwprintf(stderr, L"smoke: timed out at step %d\n", g.smoke_step);
+            g.exit_code = 2;
+            DestroyWindow(hwnd);
+        }
+        return 0;
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(g.exit_code);
+        return 0;
+    default:
+        break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+/* ---- Start and end -------------------------------------------------------- */
+
+static const void *resource(int id, size_t *size)
+{
+    HRSRC r = FindResourceW(NULL, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+    HGLOBAL h = r != NULL ? LoadResource(NULL, r) : NULL;
+    *size = r != NULL ? SizeofResource(NULL, r) : 0;
+    return h != NULL ? LockResource(h) : NULL;
+}
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
+{
+    (void)prev;
+    (void)cmd;
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv != NULL && argc >= 3 && wcscmp(argv[1], L"--smoke") == 0) {
+        g.smoke_dir = argv[2];
+        /* The smoke test reports on the console it was started from. */
+        if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+            freopen("CONOUT$", "w", stdout);
+            freopen("CONOUT$", "w", stderr);
+        }
+    }
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    /* Fonts: for Direct2D from memory, for the edit control through GDI. */
+    const void *fonts[2];
+    size_t sizes[2];
+    size_t count = 0;
+    int ids[2] = {IDR_FONT_FIGTREE, IDR_FONT_FRAUNCES};
+    for (int i = 0; i < 2; i++) {
+        fonts[count] = resource(ids[i], &sizes[count]);
+        if (fonts[count] != NULL) {
+            DWORD installed = 0;
+            AddFontMemResourceEx((void *)fonts[count], (DWORD)sizes[count], NULL, &installed);
+            count++;
+        }
+    }
+    g.render = wpw_render_new(fonts, sizes, count);
+    if (g.render == NULL) {
+        MessageBoxW(NULL, L"Direct2D or DirectWrite is not available.", L"Waypoint",
+                    MB_OK | MB_ICONERROR);
+        return 1;
+    }
+
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof wc);
+    wc.cbSize = sizeof wc;
+    wc.lpfnWndProc = window_proc;
+    wc.hInstance = inst;
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_WAYPOINT));
+    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+    wc.lpszClassName = CLASS_NAME;
+    RegisterClassExW(&wc);
+
+    g.dpi = 96.0f;
+    HDC screen = GetDC(NULL);
+    if (screen != NULL) {
+        g.dpi = (float)GetDeviceCaps(screen, LOGPIXELSX);
+        ReleaseDC(NULL, screen);
+    }
+    g.hwnd = CreateWindowExW(0, CLASS_NAME, L"Waypoint", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                             CW_USEDEFAULT, px(1280), px(900), NULL, NULL, inst, NULL);
+    if (g.hwnd == NULL) {
+        return 1;
+    }
+    UINT (*dpi_for)
+    (HWND) = (UINT(*)(HWND))(void (*)(void))GetProcAddress(GetModuleHandleW(L"user32.dll"),
+                                                           "GetDpiForWindow");
+    if (dpi_for != NULL && dpi_for(g.hwnd) != 0) {
+        g.dpi = (float)dpi_for(g.hwnd);
+        SetWindowPos(g.hwnd, NULL, 0, 0, px(1280), px(900), SWP_NOMOVE | SWP_NOZORDER);
+    }
+    g.edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, g.hwnd,
+                             (HMENU)(INT_PTR)EDIT_ID, inst, NULL);
+    g.edit_proc = (WNDPROC)SetWindowLongPtrW(g.edit, GWLP_WNDPROC, (LONG_PTR)edit_proc);
+    make_edit_font();
+    apply_theme();
+    wpw_layout_init(&g.layout);
+    resized();
+
+    /* The core thread (CONV-12). */
+    g.bridge = wpw_bridge_new(wake_ui, g.hwnd);
+    g.host = g.bridge != NULL ? wpw_host_win_init(&g.core.host) : NULL;
+    if (g.host == NULL) {
+        MessageBoxW(g.hwnd, L"Cannot open local data", L"Waypoint", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    g.core.bridge = g.bridge;
+    g.core.ms_to_next_date = wpw_host_win_ms_to_next_date;
+    g.core.ctx = g.host;
+    g.core_running = wpw_core_thread_start(&g.core);
+    if (!g.core_running) {
+        return 1;
+    }
+    if (g.smoke_dir != NULL) {
+        SetTimer(g.hwnd, SMOKE_TIMER, 60000, NULL);
+    } else {
+        ShowWindow(g.hwnd, show);
+        UpdateWindow(g.hwnd);
+    }
+
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    /* The window is gone: the core closes (7.4, 0.7) on its thread. */
+    post_kind(WPW_ACT_QUIT);
+    wpw_core_thread_join(&g.core);
+    wpw_snapshot_free(g.snap);
+    wpw_bridge_free(g.bridge);
+    wpw_host_win_free(g.host);
+    wpw_layout_free(&g.layout);
+    wpw_render_free(g.render);
+    free(g.edit_text);
+    if (g.edit_font != NULL) {
+        DeleteObject(g.edit_font);
+    }
+    if (g.edit_brush != NULL) {
+        DeleteObject(g.edit_brush);
+    }
+    LocalFree(argv);
+    CoUninitialize();
+    return g.exit_code;
+}

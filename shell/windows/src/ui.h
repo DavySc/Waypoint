@@ -1,0 +1,132 @@
+/*
+ * Layout of the Windows shell, with no Windows in it: from a screen of the
+ * core and the window's size it makes a display list (what to draw) and a
+ * list of hit areas (what a click means).  render.cpp draws the list with
+ * Direct2D; main.c turns clicks into actions.  Being plain C it is tested
+ * on Linux (tests/test_ui.c).
+ *
+ * The shell draws what the core returns and nothing more (spec/STACK.md):
+ * every text below comes from the screen, except the names of controls
+ * that the screen does not name (STRINGS in ui.c).
+ */
+#ifndef WPW_UI_H
+#define WPW_UI_H
+
+#include "action.h"
+#include "tokens.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+
+typedef struct wpw_rect {
+    float x, y, w, h;
+} wpw_rect;
+
+typedef enum wpw_op_kind {
+    WPW_OP_FILL = 0, /* rounded rectangle, filled */
+    WPW_OP_STROKE,   /* rounded rectangle, outline of `width`, `dashed` */
+    WPW_OP_TEXT,     /* `text` in `font`, in `r` */
+    WPW_OP_ICON,     /* icon `text` (icons.h), stroked in `r` */
+    WPW_OP_LINE,     /* from (x, y) to (x + w, y + h), `width` */
+    WPW_OP_CLIP,     /* clip to `r` until WPW_OP_UNCLIP */
+    WPW_OP_UNCLIP,
+} wpw_op_kind;
+
+enum {
+    WPW_TEXT_LEFT = 0,
+    WPW_TEXT_CENTER = 1,
+    WPW_TEXT_RIGHT = 2,
+    WPW_TEXT_WRAP = 4, /* wrap words; otherwise one line, cut with an ellipsis */
+    WPW_TEXT_STRIKE = 8,
+    WPW_TEXT_UNDERLINE = 16,
+    WPW_TEXT_UPPER = 32, /* drawn in capitals (ASCII), a style like CSS text-transform */
+};
+
+typedef struct wpw_op {
+    wpw_op_kind kind;
+    wpw_rect r;
+    wpw_colour colour;
+    float radius;
+    float width;
+    bool dashed;
+    const char *text;
+    wpw_font font;
+    unsigned flags;
+} wpw_op;
+
+typedef enum wpw_hit_kind {
+    WPW_HIT_ACTION = 0,  /* post `action` (texts: `arg` is copied into action.text) */
+    WPW_HIT_FIELD,       /* a field of the core: focus it */
+    WPW_HIT_START,       /* the start-time field of the task view (shell-side text) */
+    WPW_HIT_TARGET_DAY,  /* the day picker of "put on a day": `delta` days */
+    WPW_HIT_PICK_FOLDER, /* "Change": post the tap, then show the folder picker */
+} wpw_hit_kind;
+
+typedef struct wpw_hit {
+    wpw_hit_kind kind;
+    wpw_rect r;
+    wpw_action action; /* text and text2 are always NULL here */
+    const char *arg;
+    /* WPW_HIT_FIELD */
+    wp_field field;
+    const char *content;
+    bool enabled;
+    bool number;
+    wpw_font font;
+    /* WPW_HIT_TARGET_DAY */
+    int delta;
+    bool pane; /* inside the right-hand pane: scrolls with it */
+} wpw_hit;
+
+/* What the shell keeps between screens; none of it is the core's. */
+typedef struct wpw_ui_state {
+    float scroll;      /* of the main column, in DIPs from the top */
+    float pane_scroll; /* of the right-hand pane */
+    /* The day the task view's "put on a day" control puts a task on, as
+       days from the day the Day view shows. */
+    int target_delta;
+    /* The Day view's day as last shown (the core keeps it, 10.2, but the
+       screen of another view does not carry it). */
+    wp_day last_day;
+    bool dark;
+} wpw_ui_state;
+
+typedef struct wpw_measure {
+    void *ctx;
+    /* Height of `text` in `font` wrapped to `width`. */
+    float (*height)(void *ctx, wpw_font font, const char *text, float width);
+    /* Width of `text` on one line (for a letter-spaced font, in capitals). */
+    float (*width)(void *ctx, wpw_font font, const char *text);
+} wpw_measure;
+
+typedef struct wpw_layout {
+    wpw_op *ops;
+    size_t op_count, op_cap;
+    wpw_hit *hits;
+    size_t hit_count, hit_cap;
+    /* Texts the layout made (the capitals of a heading, a day for the
+       picker): blocks freed with the layout. */
+    char **texts;
+    size_t text_count, text_cap;
+    float content_height; /* of the main column, to clamp scrolling */
+    float pane_height;
+    float view_height; /* visible height of the main column */
+    wpw_rect pane;     /* the right-hand pane, or w = 0 */
+    bool failed;       /* memory ran out: draw nothing new */
+} wpw_layout;
+
+void wpw_layout_init(wpw_layout *l);
+void wpw_layout_free(wpw_layout *l);
+/* Lays out `s` in a window of `w` x `h` DIPs.  NULL `s`: an empty window. */
+void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st, float w, float h,
+                      const wpw_measure *m);
+/* The topmost hit area at (x, y), or NULL. */
+const wpw_hit *wpw_layout_hit(const wpw_layout *l, float x, float y);
+
+/* Day arithmetic for the picker: `day` plus `delta` days, clamped to
+   1970-01-01..9999-12-31.  False when `day` is not a day. */
+bool wpw_day_add(wp_day day, int delta, wp_day *out);
+/* "HH:MM" or "H:MM" to minutes 0..1439; false when it is not one. */
+bool wpw_parse_time(const char *text, int *minutes);
+
+#endif

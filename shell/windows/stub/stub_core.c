@@ -1,0 +1,968 @@
+/*
+ * Stub core for the Windows shell (docs/PLAN.md "Dependency graph": the
+ * shells start against a stub core that returns fixed wp_screen values).
+ *
+ * It implements every function of waypoint.h with a small in-memory set
+ * of sample tasks, so that each view, the task view and the panel can be
+ * drawn and clicked through before the real core has them.  It is NOT the
+ * rule book: texts and orders are close to SPEC.md but not checked
+ * against it, nothing is written to the folder, and nothing survives a
+ * restart.  The real core replaces this file when it implements the API
+ * (shell/windows/CMakeLists.txt, WAYPOINT_SHELL_CORE).
+ */
+#include "waypoint.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_TASKS 64
+#define MAX_STEPS 8
+#define TEXT_CAP 256
+#define ARENA_CAP 65536
+
+typedef struct stub_step {
+    wp_id id;
+    char title[TEXT_CAP];
+    bool done;
+    bool deleted;
+} stub_step;
+
+typedef struct stub_task {
+    wp_id id;
+    char title[TEXT_CAP];
+    char icon[16];
+    int prio;
+    int len;
+    int start; /* -1: none */
+    long day;  /* days since 1970-01-01; -1: on the To-do list */
+    int part;
+    bool done;
+    bool deleted;
+    long created;
+    stub_step steps[MAX_STEPS];
+    size_t step_count;
+} stub_task;
+
+struct wp_core {
+    wp_host host;
+    wp_view view;
+    long day; /* the Day view's day */
+    long today;
+    int open_task; /* index, or -1 */
+    bool panel_open;
+    stub_task tasks[MAX_TASKS];
+    size_t task_count;
+    long next_id;
+    long clock;
+    int budget[7];
+    /* Field contents the shell reported. */
+    char create_part[WP_PART_COUNT][TEXT_CAP];
+    char create_todo[TEXT_CAP];
+    char create_step[TEXT_CAP];
+    char task_title[TEXT_CAP];
+    char task_length[TEXT_CAP];
+    char budget_text[7][TEXT_CAP];
+    int deleted_task; /* for the delete Undo line, or -1 */
+    int moved_task;   /* for the move Undo line, or -1 */
+    long moved_from;
+    /* The screen and the texts it points to, rebuilt per call. */
+    wp_screen screen;
+    wp_card cards[WP_PART_COUNT][MAX_TASKS];
+    wp_card todo_cards[4][MAX_TASKS];
+    wp_group groups[4];
+    wp_card task_card;
+    wp_step steps[MAX_STEPS];
+    wp_offer offers[MAX_TASKS];
+    char arena[ARENA_CAP];
+    size_t arena_used;
+};
+
+static const char *const WEEKDAYS[7] = {"Monday", "Tuesday",  "Wednesday", "Thursday",
+                                        "Friday", "Saturday", "Sunday"};
+static const char *const MONTHS[12] = {"January",   "February", "March",    "April",
+                                       "May",       "June",     "July",     "August",
+                                       "September", "October",  "November", "December"};
+static const char *const PARTS[WP_PART_COUNT] = {"Anytime", "Morning", "Afternoon", "Evening"};
+static const char *const PRIOS[4] = {"No priority", "Low", "Medium", "High"};
+
+/* ---- Days ------------------------------------------------------------- */
+
+/* Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm). */
+static long days_from_civil(int y, int m, int d)
+{
+    y -= m <= 2;
+    long era = (y >= 0 ? y : y - 399) / 400;
+    long yoe = y - era * 400;
+    long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+static void civil_from_days(long z, int *y, int *m, int *d)
+{
+    z += 719468;
+    long era = (z >= 0 ? z : z - 146096) / 146097;
+    long doe = z - era * 146097;
+    long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    long mp = (5 * doy + 2) / 153;
+    *d = (int)(doy - (153 * mp + 2) / 5 + 1);
+    *m = (int)(mp < 10 ? mp + 3 : mp - 9);
+    *y = (int)(yoe + era * 400 + (*m <= 2));
+}
+
+static int weekday(long day)
+{
+    /* 1970-01-01 was a Thursday (3 with Monday 0). */
+    long w = (day + 3) % 7;
+    return (int)(w < 0 ? w + 7 : w);
+}
+
+static wp_day day_text(long day)
+{
+    wp_day out;
+    int y, m, d;
+    civil_from_days(day, &y, &m, &d);
+    snprintf(out.text, sizeof out.text, "%04d-%02d-%02d", y, m, d);
+    return out;
+}
+
+static long parse_day(wp_day day)
+{
+    int y = 0, m = 0, d = 0;
+    if (sscanf(day.text, "%4d-%2d-%2d", &y, &m, &d) != 3) {
+        return -1;
+    }
+    return days_from_civil(y, m, d);
+}
+
+/* ---- Texts -------------------------------------------------------------- */
+
+static const char *fmt(wp_core *c, const char *f, ...)
+{
+    va_list ap;
+    va_start(ap, f);
+    char *at = c->arena + c->arena_used;
+    size_t room = ARENA_CAP - c->arena_used;
+    int n = vsnprintf(at, room, f, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= room) {
+        return "";
+    }
+    c->arena_used += (size_t)n + 1;
+    return at;
+}
+
+/* 0.4, near enough: "45 min", "1 h", "1 h 30". */
+static const char *minutes(wp_core *c, int n)
+{
+    if (n < 60) {
+        return fmt(c, "%d min", n);
+    }
+    if (n % 60 == 0) {
+        return fmt(c, "%d h", n / 60);
+    }
+    return fmt(c, "%d h %d", n / 60, n % 60);
+}
+
+/* ---- Tasks -------------------------------------------------------------- */
+
+static wp_id new_id(wp_core *c, char kind)
+{
+    wp_id id;
+    snprintf(id.text, sizeof id.text, "%c%016lx", kind, (unsigned long)++c->next_id);
+    return id;
+}
+
+static stub_task *add(wp_core *c, long day, int part, const char *title, const char *icon, int len,
+                      int start, int prio)
+{
+    if (c->task_count == MAX_TASKS) {
+        return NULL;
+    }
+    stub_task *t = &c->tasks[c->task_count++];
+    memset(t, 0, sizeof *t);
+    t->id = new_id(c, 't');
+    snprintf(t->title, sizeof t->title, "%s", title);
+    snprintf(t->icon, sizeof t->icon, "%s", icon);
+    t->len = len;
+    t->start = start;
+    t->day = day;
+    t->part = part;
+    t->prio = prio;
+    t->created = ++c->clock;
+    return t;
+}
+
+static void add_step(wp_core *c, stub_task *t, const char *title, bool done)
+{
+    if (t == NULL || t->step_count == MAX_STEPS) {
+        return;
+    }
+    stub_step *s = &t->steps[t->step_count++];
+    s->id = new_id(c, 's');
+    snprintf(s->title, sizeof s->title, "%s", title);
+    s->done = done;
+}
+
+static void seed(wp_core *c)
+{
+    long d = c->today;
+    stub_task *t;
+    add(c, d, 0, "Decide the kittymax rewrite", "ask", 20, -1, 0);
+    t = add(c, d, 1, "Day job", "task", 180, 540, 0);
+    t->done = true;
+    t = add(c, d, 1, "Run", "run", 45, -1, 0);
+    t->done = true;
+    t = add(c, d, 2, "Frames: one ready() per frame", "code", 60, -1, 0);
+    add_step(c, t, "Find every ready() call", true);
+    add_step(c, t, "Move the call into the frame loop", true);
+    add_step(c, t, "Run the frame tests", false);
+    add(c, d, 2, "All-caps [ID] names", "code", 90, -1, 0);
+    add(c, d, 3, "Anki reviews", "cards", 15, -1, 0);
+    add(c, d + 1, 1, "Day job", "task", 180, 540, 0);
+    add(c, d + 1, 1, "Intervals, 6 \xC3\x97 800 m", "run", 60, 720, 0);
+    add(c, d + 1, 2, "Diagnostics: undercurl face", "code", 30, -1, 0);
+    add(c, d + 1, 3, "Anki reviews", "cards", 15, -1, 0);
+    add(c, -1, 0, "Extension empties the document when bombus dies", "code", 60, -1, 3);
+    t = add(c, -1, 0, "-- fmt: offset is read as fmt: off", "code", 45, -1, 2);
+    add_step(c, t, "Write a failing test", false);
+    add(c, -1, 0, "Diagnostics: undercurl face", "code", 30, -1, 2);
+    add(c, -1, 0, "Book the next 10K plan block", "run", 10, -1, 1);
+    add(c, -1, 0, "Renew the domain", "home", 5, -1, 0);
+}
+
+static bool visible(const stub_task *t)
+{
+    return !t->deleted && t->title[0] != '\0';
+}
+
+static int find(wp_core *c, wp_id id)
+{
+    for (size_t i = 0; i < c->task_count; i++) {
+        if (strcmp(c->tasks[i].id.text, id.text) == 0 && visible(&c->tasks[i])) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static stub_step *find_step(wp_core *c, wp_id id)
+{
+    for (size_t i = 0; i < c->task_count; i++) {
+        for (size_t s = 0; s < c->tasks[i].step_count; s++) {
+            stub_step *st = &c->tasks[i].steps[s];
+            if (strcmp(st->id.text, id.text) == 0 && !st->deleted) {
+                return st;
+            }
+        }
+    }
+    return NULL;
+}
+
+static int load(wp_core *c, long day)
+{
+    int sum = 0;
+    for (size_t i = 0; i < c->task_count; i++) {
+        if (visible(&c->tasks[i]) && c->tasks[i].day == day) {
+            sum += c->tasks[i].len;
+        }
+    }
+    return sum;
+}
+
+static int free_of(wp_core *c, long day)
+{
+    return c->budget[weekday(day)] - load(c, day);
+}
+
+static bool offered(wp_core *c, const stub_task *t, long day)
+{
+    return visible(t) && t->day == day && day >= c->today && !t->done && t->start < 0 &&
+           t->len > 0 && free_of(c, day) < 0;
+}
+
+static void close_overlays(wp_core *c)
+{
+    c->open_task = -1;
+    c->panel_open = false;
+}
+
+/* ---- Screen ------------------------------------------------------------- */
+
+static void make_card(wp_core *c, wp_card *k, const stub_task *t)
+{
+    memset(k, 0, sizeof *k);
+    k->task = t->id;
+    k->icon = t->icon;
+    k->title = t->title;
+    k->ticked = t->done;
+    k->priority = t->prio > 0 ? PRIOS[t->prio] : NULL;
+    if (t->start >= 0) {
+        k->texts[k->text_count++] =
+            (wp_text){fmt(c, "%02d:%02d", t->start / 60, t->start % 60), WP_COLOUR_PLAIN, false};
+    }
+    if (t->len > 0) {
+        k->texts[k->text_count++] = (wp_text){minutes(c, t->len), WP_COLOUR_PLAIN, false};
+    }
+    size_t n = 0, done = 0;
+    for (size_t s = 0; s < t->step_count; s++) {
+        if (!t->steps[s].deleted) {
+            n++;
+            done += t->steps[s].done;
+        }
+    }
+    if (n > 0) {
+        k->texts[k->text_count++] = (wp_text){fmt(c, "%zu/%zu", done, n), WP_COLOUR_PLAIN, false};
+    }
+    k->timer = WP_TIMER_NONE;
+}
+
+static int by_order(const void *a, const void *b)
+{
+    const stub_task *x = *(const stub_task *const *)a;
+    const stub_task *y = *(const stub_task *const *)b;
+    int xs = x->start >= 0 ? 0 : 1, ys = y->start >= 0 ? 0 : 1;
+    if (xs != ys) {
+        return xs - ys;
+    }
+    if (xs == 0 && x->start != y->start) {
+        return x->start - y->start;
+    }
+    return (x->created > y->created) - (x->created < y->created);
+}
+
+static void build(wp_core *c)
+{
+    wp_screen *s = &c->screen;
+    memset(s, 0, sizeof *s);
+    c->arena_used = 0;
+    s->view = c->view;
+    s->can_edit = true;
+    s->next_change = INT64_MAX;
+
+    if (c->view == WP_VIEW_DAY) {
+        s->day = day_text(c->day);
+        int y, m, d;
+        civil_from_days(c->day, &y, &m, &d);
+        s->weekday = WEEKDAYS[weekday(c->day)];
+        s->date = fmt(c, "%d %s %d", d, MONTHS[m - 1], y);
+        int f = free_of(c, c->day);
+        bool any = false;
+        for (size_t i = 0; i < c->task_count; i++) {
+            any = any || offered(c, &c->tasks[i], c->day);
+        }
+        if (f > 0) {
+            s->day_line = (wp_text){fmt(c, "%s free", minutes(c, f)), WP_COLOUR_PLAIN, false};
+        } else if (f == 0) {
+            s->day_line = (wp_text){"Fits exactly", WP_COLOUR_PLAIN, false};
+        } else {
+            s->day_line = (wp_text){fmt(c, "%s over", minutes(c, -f)), WP_COLOUR_AMBER, any};
+        }
+        if (!any) {
+            c->panel_open = false;
+        }
+        for (int p = 0; p < WP_PART_COUNT; p++) {
+            const stub_task *list[MAX_TASKS];
+            size_t n = 0;
+            for (size_t i = 0; i < c->task_count; i++) {
+                const stub_task *t = &c->tasks[i];
+                if (visible(t) && t->day == c->day && t->part == p) {
+                    list[n++] = t;
+                }
+            }
+            qsort(list, n, sizeof list[0], by_order);
+            for (size_t i = 0; i < n; i++) {
+                make_card(c, &c->cards[p][i], list[i]);
+            }
+            s->parts[p].heading = PARTS[p];
+            s->parts[p].cards = c->cards[p];
+            s->parts[p].card_count = n;
+            s->parts[p].create = (wp_input){c->create_part[p], true};
+        }
+    } else if (c->view == WP_VIEW_TODO) {
+        size_t g = 0;
+        for (int prio = 3; prio >= 0; prio--) {
+            size_t n = 0;
+            for (size_t i = 0; i < c->task_count; i++) {
+                const stub_task *t = &c->tasks[i];
+                if (visible(t) && t->day < 0 && t->prio == prio) {
+                    make_card(c, &c->todo_cards[g][n++], t);
+                }
+            }
+            if (n > 0) {
+                c->groups[g] = (wp_group){PRIOS[prio], c->todo_cards[g], n};
+                g++;
+            }
+        }
+        s->groups = c->groups;
+        s->group_count = g;
+        s->create_todo = (wp_input){c->create_todo, true};
+    } else {
+        for (int d = 0; d < 7; d++) {
+            s->budgets[d] = (wp_input){c->budget_text[d], true};
+        }
+        s->folder = "C:\\Users\\you\\Waypoint\\logs";
+    }
+
+    if (c->moved_task >= 0 && visible(&c->tasks[c->moved_task]) &&
+        ((c->view == WP_VIEW_DAY && c->moved_from == c->day) ||
+         (c->view == WP_VIEW_TODO && c->moved_from < 0))) {
+        const stub_task *t = &c->tasks[c->moved_task];
+        const char *to = t->day < 0 ? "To-do" : WEEKDAYS[weekday(t->day)];
+        s->move_undo.text = fmt(c, "Moved %s to %s" WP_TEXT_SEPARATOR "Undo", t->title, to);
+        s->move_undo.task = t->id;
+        s->move_undo.field = WP_UNDO_PLACE;
+    }
+    if (c->deleted_task >= 0) {
+        const stub_task *t = &c->tasks[c->deleted_task];
+        s->delete_undo.text = fmt(c, "Deleted %s" WP_TEXT_SEPARATOR "Undo", t->title);
+        s->delete_undo.task = t->id;
+        s->delete_undo.field = WP_UNDO_DELETED;
+    }
+
+    if (c->open_task >= 0 && visible(&c->tasks[c->open_task])) {
+        const stub_task *t = &c->tasks[c->open_task];
+        make_card(c, &c->task_card, t);
+        s->task = &c->task_card;
+        s->task_title = (wp_input){c->task_title, true};
+        s->task_length = (wp_input){c->task_length, true};
+        s->create_step = (wp_input){c->create_step, true};
+        s->task_has_start_control = t->day >= 0;
+        s->task_start = t->start;
+        size_t n = 0;
+        for (size_t i = 0; i < t->step_count; i++) {
+            if (!t->steps[i].deleted) {
+                c->steps[n++] =
+                    (wp_step){t->steps[i].id, {t->steps[i].title, true}, t->steps[i].done};
+            }
+        }
+        s->steps = c->steps;
+        s->step_count = n;
+    } else {
+        c->open_task = -1;
+    }
+
+    if (c->panel_open && c->view == WP_VIEW_DAY) {
+        size_t n = 0;
+        const char *wd = WEEKDAYS[weekday(c->day)];
+        const char *next = WEEKDAYS[weekday(c->day + 1)];
+        for (size_t i = 0; i < c->task_count; i++) {
+            const stub_task *t = &c->tasks[i];
+            if (!offered(c, t, c->day)) {
+                continue;
+            }
+            wp_offer *o = &c->offers[n++];
+            memset(o, 0, sizeof *o);
+            o->task = t->id;
+            o->title = t->title;
+            o->length = minutes(c, t->len);
+            int src = free_of(c, c->day) + t->len;
+            int dst = free_of(c, c->day + 1) - t->len;
+            if (src > 0) {
+                o->lines[0] = (wp_text){fmt(c, "%s then has %s free", wd, minutes(c, src)),
+                                        WP_COLOUR_PLAIN, false};
+            } else if (src == 0) {
+                o->lines[0] = (wp_text){fmt(c, "%s then fits exactly", wd), WP_COLOUR_PLAIN, false};
+            } else {
+                o->lines[0] = (wp_text){fmt(c, "%s is still %s over", wd, minutes(c, -src)),
+                                        WP_COLOUR_AMBER, false};
+            }
+            o->line_count = 1;
+            if (dst < 0) {
+                o->lines[1] = (wp_text){fmt(c, "%s would be %s over", next, minutes(c, -dst)),
+                                        WP_COLOUR_AMBER, false};
+                o->line_count = 2;
+            }
+            o->primary = src >= 0 && dst >= 0;
+        }
+        s->panel_open = true;
+        s->offers = c->offers;
+        s->offer_count = n;
+    }
+}
+
+/* ---- API ---------------------------------------------------------------- */
+
+const char *wp_exit_message(wp_status status)
+{
+    return status == WP_EXIT_NO_LOCAL_DATA ? "Cannot open local data" : NULL;
+}
+
+wp_status wp_open(const wp_host *host, wp_core **core)
+{
+    *core = NULL;
+    wp_core *c = calloc(1, sizeof *c);
+    if (c == NULL) {
+        return WP_NO_MEMORY;
+    }
+    c->host = *host;
+    if (c->host.private_storage.take_lock != NULL &&
+        !c->host.private_storage.take_lock(c->host.private_storage.ctx)) {
+        free(c);
+        return WP_EXIT_ALREADY_RUNNING;
+    }
+    int y = 2026, m = 12, d = 7;
+    if (c->host.clock.local_date != NULL) {
+        c->host.clock.local_date(c->host.clock.ctx, &y, &m, &d);
+    }
+    c->today = days_from_civil(y, m, d);
+    c->day = c->today;
+    c->open_task = -1;
+    c->deleted_task = -1;
+    c->moved_task = -1;
+    for (int i = 0; i < 7; i++) {
+        c->budget[i] = i < 5 ? 330 : 240;
+        snprintf(c->budget_text[i], TEXT_CAP, "%d", c->budget[i]);
+    }
+    seed(c);
+    *core = c;
+    return WP_OK;
+}
+
+void wp_close(wp_core *core)
+{
+    free(core);
+}
+
+wp_status wp_folder_changed(wp_core *core)
+{
+    (void)core;
+    return WP_OK;
+}
+
+wp_status wp_thirty_seconds_passed(wp_core *core)
+{
+    (void)core;
+    return WP_OK;
+}
+
+static char *field_text(wp_core *c, wp_field f)
+{
+    switch (f.kind) {
+    case WP_FIELD_TITLE:
+        return c->task_title;
+    case WP_FIELD_LENGTH:
+        return c->task_length;
+    case WP_FIELD_BUDGET:
+        return f.index >= 0 && f.index < 7 ? c->budget_text[f.index] : NULL;
+    case WP_FIELD_CREATE_TASK:
+        return f.index >= 0 && f.index < WP_PART_COUNT ? c->create_part[f.index] : NULL;
+    case WP_FIELD_CREATE_TODO:
+        return c->create_todo;
+    case WP_FIELD_CREATE_STEP:
+        return c->create_step;
+    case WP_FIELD_STEP_TITLE: {
+        stub_step *s = find_step(c, f.item);
+        return s != NULL ? s->title : NULL;
+    }
+    case WP_FIELD_MINUTES_SPENT:
+        return NULL;
+    }
+    return NULL;
+}
+
+wp_status wp_field_changed(wp_core *core, wp_field field, const char *content, const char *before)
+{
+    (void)before;
+    if (content == NULL) {
+        return WP_INVALID_ARGUMENT;
+    }
+    char *t = field_text(core, field);
+    if (t != NULL) {
+        snprintf(t, TEXT_CAP, "%s", content);
+    }
+    return WP_OK;
+}
+
+static void load_task_fields(wp_core *c)
+{
+    if (c->open_task < 0) {
+        return;
+    }
+    const stub_task *t = &c->tasks[c->open_task];
+    snprintf(c->task_title, TEXT_CAP, "%s", t->title);
+    snprintf(c->task_length, TEXT_CAP, "%d", t->len);
+    c->create_step[0] = '\0';
+}
+
+wp_status wp_field_enter(wp_core *c, wp_field f)
+{
+    switch (f.kind) {
+    case WP_FIELD_CREATE_TASK:
+        if (f.index >= 0 && f.index < WP_PART_COUNT && c->create_part[f.index][0] != '\0') {
+            add(c, c->day, f.index, c->create_part[f.index], "task", 0, -1, 0);
+            c->create_part[f.index][0] = '\0';
+        }
+        break;
+    case WP_FIELD_CREATE_TODO:
+        if (c->create_todo[0] != '\0') {
+            add(c, -1, 0, c->create_todo, "task", 0, -1, 0);
+            c->create_todo[0] = '\0';
+        }
+        break;
+    case WP_FIELD_CREATE_STEP:
+        if (c->open_task >= 0 && c->create_step[0] != '\0') {
+            add_step(c, &c->tasks[c->open_task], c->create_step, false);
+            c->create_step[0] = '\0';
+        }
+        break;
+    case WP_FIELD_TITLE:
+        if (c->open_task >= 0 && c->task_title[0] != '\0') {
+            snprintf(c->tasks[c->open_task].title, TEXT_CAP, "%s", c->task_title);
+        }
+        break;
+    case WP_FIELD_LENGTH:
+        if (c->open_task >= 0) {
+            int n = atoi(c->task_length);
+            c->tasks[c->open_task].len = n < 0 ? 0 : n > 1440 ? 1440 : n;
+            load_task_fields(c);
+        }
+        break;
+    case WP_FIELD_BUDGET:
+        if (f.index >= 0 && f.index < 7) {
+            int n = atoi(c->budget_text[f.index]);
+            c->budget[f.index] = n < 0 ? 0 : n > 1440 ? 1440 : n;
+        }
+        break;
+    case WP_FIELD_STEP_TITLE:
+    case WP_FIELD_MINUTES_SPENT:
+        break;
+    }
+    return WP_OK;
+}
+
+wp_status wp_show_view(wp_core *c, wp_view view)
+{
+    if (view != WP_VIEW_DAY && view != WP_VIEW_TODO && view != WP_VIEW_SETTINGS) {
+        return WP_INVALID_ARGUMENT;
+    }
+    if (view != c->view) {
+        c->view = view;
+        close_overlays(c);
+    }
+    return WP_OK;
+}
+
+static wp_status go_day(wp_core *c, long day)
+{
+    if (c->view != WP_VIEW_DAY || day != c->day) {
+        c->view = WP_VIEW_DAY;
+        c->day = day;
+        close_overlays(c);
+    }
+    return WP_OK;
+}
+
+wp_status wp_show_previous_day(wp_core *c)
+{
+    return go_day(c, c->day - 1);
+}
+
+wp_status wp_show_next_day(wp_core *c)
+{
+    return go_day(c, c->day + 1);
+}
+
+wp_status wp_show_today(wp_core *c)
+{
+    return go_day(c, c->today);
+}
+
+wp_status wp_open_task(wp_core *c, wp_id task)
+{
+    int i = find(c, task);
+    if (i >= 0 && i != c->open_task) {
+        c->open_task = i;
+        c->panel_open = false;
+        load_task_fields(c);
+    }
+    return WP_OK;
+}
+
+wp_status wp_close_task(wp_core *c, wp_id task)
+{
+    if (c->open_task >= 0 && find(c, task) == c->open_task) {
+        c->open_task = -1;
+    }
+    return WP_OK;
+}
+
+wp_status wp_open_panel(wp_core *c)
+{
+    c->panel_open = true;
+    c->open_task = -1;
+    return WP_OK;
+}
+
+wp_status wp_close_panel(wp_core *c)
+{
+    c->panel_open = false;
+    return WP_OK;
+}
+
+wp_status wp_open_note(wp_core *c, wp_id task, bool in_task_view)
+{
+    (void)c, (void)task, (void)in_task_view;
+    return WP_OK;
+}
+
+wp_status wp_close_note(wp_core *c, wp_id task)
+{
+    (void)c, (void)task;
+    return WP_OK;
+}
+
+static stub_task *task_of(wp_core *c, wp_id id)
+{
+    int i = find(c, id);
+    return i >= 0 ? &c->tasks[i] : NULL;
+}
+
+wp_status wp_set_icon(wp_core *c, wp_id task, const char *icon)
+{
+    stub_task *t = task_of(c, task);
+    if (icon == NULL) {
+        return WP_INVALID_ARGUMENT;
+    }
+    if (t != NULL) {
+        snprintf(t->icon, sizeof t->icon, "%s", icon);
+    }
+    return WP_OK;
+}
+
+wp_status wp_set_priority(wp_core *c, wp_id task, int prio)
+{
+    if (prio < 0 || prio > 3) {
+        return WP_INVALID_ARGUMENT;
+    }
+    stub_task *t = task_of(c, task);
+    if (t != NULL) {
+        t->prio = prio;
+    }
+    return WP_OK;
+}
+
+wp_status wp_tick(wp_core *c, wp_id task)
+{
+    stub_task *t = task_of(c, task);
+    if (t != NULL) {
+        t->done = true;
+    }
+    return WP_OK;
+}
+
+wp_status wp_untick(wp_core *c, wp_id task)
+{
+    stub_task *t = task_of(c, task);
+    if (t != NULL) {
+        t->done = false;
+    }
+    return WP_OK;
+}
+
+wp_status wp_delete_task(wp_core *c, wp_id task)
+{
+    int i = find(c, task);
+    if (i >= 0) {
+        c->tasks[i].deleted = true;
+        c->deleted_task = i;
+    }
+    return WP_OK;
+}
+
+static void moved(wp_core *c, int i, long from)
+{
+    c->moved_task = i;
+    c->moved_from = from;
+}
+
+wp_status wp_put_on_todo(wp_core *c, wp_id task)
+{
+    int i = find(c, task);
+    if (i >= 0 && c->tasks[i].day >= 0) {
+        moved(c, i, c->tasks[i].day);
+        c->tasks[i].day = -1;
+        c->tasks[i].start = -1;
+    }
+    return WP_OK;
+}
+
+wp_status wp_put_on_day(wp_core *c, wp_id task, wp_day day, int part)
+{
+    long d = parse_day(day);
+    if (d < 0 || part < 0 || part >= WP_PART_COUNT) {
+        return WP_INVALID_ARGUMENT;
+    }
+    int i = find(c, task);
+    if (i < 0) {
+        return WP_OK;
+    }
+    stub_task *t = &c->tasks[i];
+    if (t->day == d && t->part == part) {
+        return WP_OK;
+    }
+    if (t->day != d) {
+        moved(c, i, t->day);
+    }
+    t->day = d;
+    t->part = part;
+    t->start = -1;
+    return WP_OK;
+}
+
+wp_status wp_set_start(wp_core *c, wp_id task, int start)
+{
+    if (start < 0 || start > 1439) {
+        return WP_INVALID_ARGUMENT;
+    }
+    stub_task *t = task_of(c, task);
+    if (t != NULL && t->day >= 0) {
+        t->start = start;
+        t->part = start < 720 ? 1 : start < 1080 ? 2 : 3;
+    }
+    return WP_OK;
+}
+
+wp_status wp_clear_start(wp_core *c, wp_id task)
+{
+    stub_task *t = task_of(c, task);
+    if (t != NULL) {
+        t->start = -1;
+    }
+    return WP_OK;
+}
+
+wp_status wp_tick_step(wp_core *c, wp_id step)
+{
+    stub_step *s = find_step(c, step);
+    if (s != NULL) {
+        s->done = true;
+    }
+    return WP_OK;
+}
+
+wp_status wp_untick_step(wp_core *c, wp_id step)
+{
+    stub_step *s = find_step(c, step);
+    if (s != NULL) {
+        s->done = false;
+    }
+    return WP_OK;
+}
+
+wp_status wp_delete_step(wp_core *c, wp_id step)
+{
+    stub_step *s = find_step(c, step);
+    if (s != NULL) {
+        s->deleted = true;
+    }
+    return WP_OK;
+}
+
+wp_status wp_move_step(wp_core *c, wp_id step, const wp_id *before)
+{
+    (void)c, (void)step, (void)before;
+    return WP_OK;
+}
+
+wp_status wp_change_folder_tapped(wp_core *c)
+{
+    (void)c;
+    return WP_OK;
+}
+
+wp_status wp_change_folder(wp_core *c, const char *folder)
+{
+    (void)c;
+    return folder == NULL ? WP_INVALID_ARGUMENT : WP_OK;
+}
+
+wp_status wp_move_to_next_day(wp_core *c, wp_id task)
+{
+    int i = find(c, task);
+    if (i >= 0 && offered(c, &c->tasks[i], c->day)) {
+        moved(c, i, c->tasks[i].day);
+        c->tasks[i].day++;
+        c->tasks[i].start = -1;
+    }
+    return WP_OK;
+}
+
+wp_status wp_start_timer(wp_core *c, wp_id task)
+{
+    (void)c, (void)task;
+    return WP_OK;
+}
+
+wp_status wp_stop_timer(wp_core *c, wp_id task)
+{
+    (void)c, (void)task;
+    return WP_OK;
+}
+
+wp_status wp_still_working(wp_core *c)
+{
+    (void)c;
+    return WP_OK;
+}
+
+wp_status wp_stop_now(wp_core *c)
+{
+    (void)c;
+    return WP_OK;
+}
+
+wp_status wp_save_minutes_spent(wp_core *c)
+{
+    (void)c;
+    return WP_OK;
+}
+
+wp_status wp_undo(wp_core *c, wp_id task, wp_undo_field field, wp_stamp stamp)
+{
+    (void)stamp;
+    if (field == WP_UNDO_DELETED && c->deleted_task >= 0 &&
+        strcmp(c->tasks[c->deleted_task].id.text, task.text) == 0) {
+        c->tasks[c->deleted_task].deleted = false;
+        c->deleted_task = -1;
+    } else if (field == WP_UNDO_PLACE && c->moved_task >= 0 &&
+               strcmp(c->tasks[c->moved_task].id.text, task.text) == 0) {
+        c->tasks[c->moved_task].day = c->moved_from;
+        c->moved_task = -1;
+    }
+    return WP_OK;
+}
+
+wp_status wp_use_usual(wp_core *c, wp_id task, int minutes_)
+{
+    (void)c, (void)task, (void)minutes_;
+    return WP_OK;
+}
+
+wp_status wp_keep_length(wp_core *c, wp_id task)
+{
+    (void)c, (void)task;
+    return WP_OK;
+}
+
+const wp_screen *wp_screen_now(wp_core *c)
+{
+    build(c);
+    return &c->screen;
+}
+
+wp_status wp_time_passed(wp_core *c)
+{
+    int y = 2026, m = 12, d = 7;
+    c->host.clock.local_date(c->host.clock.ctx, &y, &m, &d);
+    long today = days_from_civil(y, m, d);
+    if (today != c->today) {
+        c->today = today;
+        c->deleted_task = -1;
+        c->moved_task = -1;
+    }
+    return WP_OK;
+}

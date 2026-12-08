@@ -1,0 +1,274 @@
+#include "core_thread.h"
+
+#include <string.h>
+
+#define THIRTY_SECONDS 30000
+
+wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
+{
+    switch (a->kind) {
+    case WPW_ACT_FIELD_CHANGED:
+        return wp_field_changed(core, a->field, a->text != NULL ? a->text : "", a->text2);
+    case WPW_ACT_FIELD_ENTER:
+        return wp_field_enter(core, a->field);
+    case WPW_ACT_SHOW_VIEW:
+        return wp_show_view(core, (wp_view)a->n);
+    case WPW_ACT_PREVIOUS_DAY:
+        return wp_show_previous_day(core);
+    case WPW_ACT_NEXT_DAY:
+        return wp_show_next_day(core);
+    case WPW_ACT_TODAY:
+        return wp_show_today(core);
+    case WPW_ACT_OPEN_TASK:
+        return wp_open_task(core, a->id);
+    case WPW_ACT_CLOSE_TASK:
+        return wp_close_task(core, a->id);
+    case WPW_ACT_OPEN_PANEL:
+        return wp_open_panel(core);
+    case WPW_ACT_CLOSE_PANEL:
+        return wp_close_panel(core);
+    case WPW_ACT_OPEN_NOTE:
+        return wp_open_note(core, a->id, a->flag);
+    case WPW_ACT_CLOSE_NOTE:
+        return wp_close_note(core, a->id);
+    case WPW_ACT_SET_ICON:
+        return wp_set_icon(core, a->id, a->text != NULL ? a->text : "");
+    case WPW_ACT_SET_PRIORITY:
+        return wp_set_priority(core, a->id, a->n);
+    case WPW_ACT_TICK:
+        return wp_tick(core, a->id);
+    case WPW_ACT_UNTICK:
+        return wp_untick(core, a->id);
+    case WPW_ACT_DELETE_TASK:
+        return wp_delete_task(core, a->id);
+    case WPW_ACT_PUT_ON_TODO:
+        return wp_put_on_todo(core, a->id);
+    case WPW_ACT_PUT_ON_DAY:
+        return wp_put_on_day(core, a->id, a->day, a->n);
+    case WPW_ACT_SET_START:
+        return wp_set_start(core, a->id, a->n);
+    case WPW_ACT_CLEAR_START:
+        return wp_clear_start(core, a->id);
+    case WPW_ACT_TICK_STEP:
+        return wp_tick_step(core, a->id);
+    case WPW_ACT_UNTICK_STEP:
+        return wp_untick_step(core, a->id);
+    case WPW_ACT_DELETE_STEP:
+        return wp_delete_step(core, a->id);
+    case WPW_ACT_MOVE_STEP:
+        return wp_move_step(core, a->id, a->flag ? &a->id2 : NULL);
+    case WPW_ACT_CHANGE_FOLDER_TAPPED:
+        return wp_change_folder_tapped(core);
+    case WPW_ACT_CHANGE_FOLDER:
+        return wp_change_folder(core, a->text != NULL ? a->text : "");
+    case WPW_ACT_MOVE_TO_NEXT_DAY:
+        return wp_move_to_next_day(core, a->id);
+    case WPW_ACT_START_TIMER:
+        return wp_start_timer(core, a->id);
+    case WPW_ACT_STOP_TIMER:
+        return wp_stop_timer(core, a->id);
+    case WPW_ACT_STILL_WORKING:
+        return wp_still_working(core);
+    case WPW_ACT_STOP_NOW:
+        return wp_stop_now(core);
+    case WPW_ACT_SAVE_MINUTES_SPENT:
+        return wp_save_minutes_spent(core);
+    case WPW_ACT_UNDO:
+        return wp_undo(core, a->id, a->undo_field, a->stamp);
+    case WPW_ACT_USE_USUAL:
+        return wp_use_usual(core, a->id, a->n);
+    case WPW_ACT_KEEP_LENGTH:
+        return wp_keep_length(core, a->id);
+    case WPW_ACT_FOLDER_CHANGED:
+        return wp_folder_changed(core);
+    case WPW_ACT_TIME_PASSED:
+        return wp_time_passed(core);
+    case WPW_ACT_QUIT:
+    case WPW_ACT_COUNT:
+        break;
+    }
+    return WP_OK;
+}
+
+static bool ends(wp_status s)
+{
+    return s == WP_EXIT_ALREADY_RUNNING || s == WP_EXIT_NO_LOCAL_DATA || s == WP_RESTART;
+}
+
+typedef struct state {
+    wpw_core_thread *t;
+    wp_core *core;
+    uint64_t seq;        /* last action applied */
+    int64_t last_pass;   /* monotonic ms when the last read pass ended */
+    int64_t next_change; /* of the last screen, core clock */
+    bool ticking;        /* the last screen shows seconds (10.4) */
+    int date[3];         /* local date at the last look */
+} state;
+
+static int64_t min_timeout(int64_t a, int64_t b)
+{
+    if (a < 0) {
+        return b;
+    }
+    if (b < 0) {
+        return a;
+    }
+    return a < b ? a : b;
+}
+
+static void publish(state *st)
+{
+    const wp_screen *s = wp_screen_now(st->core);
+    if (s == NULL) {
+        return; /* out of memory: the UI keeps the last screen */
+    }
+    st->next_change = s->next_change;
+    st->ticking = false;
+    if (s->task != NULL && s->task->timer_display != NULL) {
+        st->ticking = true;
+    }
+    for (size_t p = 0; p < WP_PART_COUNT && !st->ticking; p++) {
+        for (size_t i = 0; i < s->parts[p].card_count; i++) {
+            if (s->parts[p].cards[i].timer_display != NULL) {
+                st->ticking = true;
+            }
+        }
+    }
+    wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_copy(s, st->seq));
+}
+
+static void read_date(state *st, int out[3])
+{
+    const wp_clock *c = &st->t->host.clock;
+    c->local_date(c->ctx, &out[0], &out[1], &out[2]);
+}
+
+/* Opens the core.  False when it cannot run: an exit screen was put. */
+static bool open_core(state *st)
+{
+    wp_status s = wp_open(&st->t->host, &st->core);
+    if (s != WP_OK) {
+        st->core = NULL;
+        wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_exit(s, wp_exit_message(s), st->seq));
+        return false;
+    }
+    st->last_pass = wpw_monotonic_ms();
+    read_date(st, st->date);
+    publish(st);
+    return true;
+}
+
+/* After an exit status: the core is closed; only QUIT is waited for. */
+static void wait_for_quit(state *st)
+{
+    wpw_action a;
+    uint64_t seq;
+    for (;;) {
+        if (wpw_bridge_next(st->t->bridge, -1, &a, &seq)) {
+            bool quit = a.kind == WPW_ACT_QUIT;
+            wpw_action_free(&a);
+            if (quit) {
+                return;
+            }
+        }
+    }
+}
+
+/* Applies one status; false when the core is gone for good. */
+static bool after(state *st, wp_status s)
+{
+    if (!ends(s)) {
+        return true; /* WP_NO_MEMORY changed nothing; the rest is WP_OK */
+    }
+    wp_close(st->core);
+    st->core = NULL;
+    if (s == WP_RESTART) {
+        return open_core(st); /* 3.10 step 3 */
+    }
+    wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_exit(s, wp_exit_message(s), st->seq));
+    return false;
+}
+
+static void run(void *arg)
+{
+    state st;
+    memset(&st, 0, sizeof st);
+    st.t = arg;
+    const wp_clock *clock = &st.t->host.clock;
+    if (!open_core(&st)) {
+        wait_for_quit(&st);
+        return;
+    }
+    for (;;) {
+        /* One timeout per round, never negative (STYLE.md TIME-1). */
+        int64_t mono = wpw_monotonic_ms();
+        int64_t wall = clock->now_ms(clock->ctx);
+        int64_t timeout = st.last_pass + THIRTY_SECONDS - mono;
+        if (st.next_change != INT64_MAX) {
+            timeout = min_timeout(timeout, st.next_change - wall);
+        }
+        timeout = min_timeout(timeout, st.t->ms_to_next_date(st.t->ctx));
+        if (st.ticking) {
+            timeout = min_timeout(timeout, 1000 - wall % 1000);
+        }
+        if (timeout < 0) {
+            timeout = 0;
+        }
+
+        wpw_action a;
+        uint64_t seq;
+        bool changed = st.ticking;
+        bool alive = true;
+        /* Every queued action, then one screen for all of them. */
+        while (alive && wpw_bridge_next(st.t->bridge, timeout, &a, &seq)) {
+            timeout = 0;
+            if (a.kind == WPW_ACT_QUIT) {
+                wpw_action_free(&a);
+                wp_close(st.core);
+                return;
+            }
+            wp_status s = wpw_core_apply(st.core, &a);
+            st.seq = seq;
+            if (a.kind == WPW_ACT_FOLDER_CHANGED) {
+                st.last_pass = wpw_monotonic_ms();
+            }
+            wpw_action_free(&a);
+            alive = after(&st, s);
+            changed = true;
+        }
+
+        mono = wpw_monotonic_ms();
+        wall = clock->now_ms(clock->ctx);
+        if (alive && mono - st.last_pass >= THIRTY_SECONDS) {
+            alive = after(&st, wp_thirty_seconds_passed(st.core));
+            st.last_pass = wpw_monotonic_ms();
+            changed = true;
+        }
+        int date[3];
+        if (alive) {
+            read_date(&st, date);
+        }
+        if (alive && (wall >= st.next_change || memcmp(date, st.date, sizeof date) != 0)) {
+            memcpy(st.date, date, sizeof date);
+            alive = after(&st, wp_time_passed(st.core));
+            changed = true;
+        }
+        if (!alive) {
+            wait_for_quit(&st);
+            return;
+        }
+        if (changed) {
+            publish(&st);
+        }
+    }
+}
+
+bool wpw_core_thread_start(wpw_core_thread *t)
+{
+    return wpw_thread_start(&t->thread, run, t);
+}
+
+void wpw_core_thread_join(wpw_core_thread *t)
+{
+    wpw_thread_join(t->thread);
+}
