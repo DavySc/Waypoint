@@ -127,6 +127,10 @@ jobs:
                  -ArgumentList '--smoke', $dir.FullName -Wait -PassThru
           Get-ChildItem smoke
           Get-Content smoke\smoke.log -ErrorAction SilentlyContinue
+          # The screenshots in the log too, for readers that cannot fetch artifacts.
+          foreach ($f in Get-ChildItem smoke\*.png) {
+            "PNG-BEGIN $($f.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)); "PNG-END"
+          }
           if ($p.ExitCode -ne 0) { throw "smoke test exited with $($p.ExitCode)" }
           if ((Get-ChildItem smoke\*.png).Count -ne 6) { throw "expected 6 screenshots" }
       - uses: actions/upload-artifact@v4

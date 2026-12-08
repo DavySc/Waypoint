@@ -99,7 +99,7 @@ static void say(const wchar_t *fmt, ...)
 static int fail(const wchar_t *text)
 {
     if (g.smoke_dir != NULL) {
-        say(L"smoke: %ls\n", text);
+        say(L"smoke: %ls (error %lu)\n", text, (unsigned long)GetLastError());
         return 5;
     }
     MessageBoxW(g.hwnd, text, L"Waypoint", MB_OK | MB_ICONERROR);
@@ -746,7 +746,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(IDI_WAYPOINT));
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wc.lpszClassName = CLASS_NAME;
-    RegisterClassExW(&wc);
+    if (RegisterClassExW(&wc) == 0) {
+        return fail(L"Cannot register the window class.");
+    }
 
     g.dpi = 96.0f;
     HDC screen = GetDC(NULL);
