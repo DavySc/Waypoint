@@ -25,6 +25,10 @@ GitHub repository. Rule numbers refer to `SPEC.md`; layers to `HARNESS.md`.
   Enter, and every other user action; the core keeps which field is
   dirty, filters number fields, and commits or discards. For a drag
   (3.6) an interface reports the task and the target it was dropped on.
+  With every use of a control an interface reports which control it
+  was as the core last described it: the action, the item, and for an
+  "Undo" control the slot stamp, so that the core can apply 0.1 and 0.7
+  to an action that had to wait.
 - One core API, in C, used unchanged by both interfaces.
 
 ## Keeping the two interfaces uniform

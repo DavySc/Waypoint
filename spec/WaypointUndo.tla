@@ -106,7 +106,7 @@ UndoRestores == [][\A t \in Tasks, f \in Fields :
                         /\ slot' = [slot EXCEPT ![t][f] = None]
                         /\ ~Offered(t, f)']_vars
 
-\* U2, second part: an Undo on offer can be taken, and taking it changes
+\* A check on the model, beside U2: an Undo on offer can be taken, and taking it changes
 \* something.  Without this, UndoRestores would hold for an Undo that
 \* never acts or does nothing.
 UndoLive == \A t \in Tasks, f \in Fields :

@@ -22,7 +22,9 @@ for a read pass or another action is carried out only if the control it
 used is still shown and enabled when its turn comes and still stands for
 the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
-`stamp`, 7.1); otherwise it is not carried out at all. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
+`stamp`, 7.1); otherwise it is not carried out at all. The commit of 0.7
+before such an action is made first, when the action's turn comes, and
+the test is made after it. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
 device's current local date, or 1970-01-01 or 9999-12-31 when the
 device's date is before or after that range. Weekday and "next day" are plain calendar
 arithmetic on the date. Tasks stay on the day they were put on; nothing rolls
@@ -92,7 +94,9 @@ only if the commit did not stop at step 2 or 3 of 1.12 and the control
 it used is still shown and enabled after the commit; otherwise it is not
 carried out at all (a task view the user wanted to close stays open). An
 "Undo" control (7.5) counts as still shown only if it offers the same
-change as before the commit (the same slot `stamp`). So at
+change as before the commit (the same slot `stamp`). Wherever this
+book says that a user action "does nothing" or "is not carried out",
+this commit before it is made all the same. So at
 most one field that edits an existing value is dirty at a time.
 
 A dirty create input or 6.5 field is left alone by other user actions.
@@ -369,7 +373,7 @@ Known limits.
   other installs still hold them, an older edit of its own can replace a
   newer one, two of its segments can overlap, and a `run` write it lost
   can outrank its later ones on other installs, so that two timers keep
-  running. From then on S3 and the timer guarantees T1–T7 are not claimed
+  running. From then on S3, U1 and the timer guarantees T1–T7 are not claimed
   for that install, nor T6 for the installs that read its lines, nor T7
   for a task that install has timed. Time in which two segments overlap
   is counted once (6.4), but a timer whose stop was lost runs on and can
@@ -548,7 +552,7 @@ Steps have no Undo.
    is then the rebuild.
 
 "Cannot use this folder" is shown in Settings until the user's next
-action. The old folder is left as it is. Because the cache is kept and every
+action, whatever that action does. The old folder is left as it is. Because the cache is kept and every
 readable log is carried over, nothing shown disappears from this install.
 Lines that were in a log left out and had been applied are still in this
 install's cache, and reach other installs only if that log gets into `F`
@@ -780,8 +784,8 @@ task's effective `title`.
 
 | | Guarantee | |
 |---|---|---|
-| U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write | checked, including another write with the same stamp |
-| U2 | Undo restores exactly the value before that change, touches no other field, and is then no longer on offer | checked; the model also checks that every Undo on offer in it can be taken and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
+| U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write. Not after an edit to that field failed in step 6 of 1.12 and its line could then not be read (the known limit on lost own lines in section 1) | checked, including another write with the same stamp |
+| U2 | An Undo whose edit went through 1.12 without a failure in step 5 or 6 restores exactly the value before that change, touches no other field, and is then no longer on offer | checked; the model also checks that every Undo on offer in it can be taken, up to the model's write limit, and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.1, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
 | U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit went through 1.12 without a failure in step 5 or 6, Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
 | U4 | After the app closes or the date changes, no Undo is on offer | checked |
 
