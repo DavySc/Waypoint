@@ -65,7 +65,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - MEM-3: Test the bound before you read the element.
 
 ## Checks
-vectors/numfield.jsonl from the reference fields module, including pasted text with letters, Arabic-Indic and full-width digits, more than four digits. Covers 0.7.
+harness/vectors numfield.tsv from the reference fields module, including pasted text with letters, Arabic-Indic and full-width digits, more than four digits. Covers 0.7.
 
 ## Traps
 Filtering works on code points: a multi-byte character is removed whole.

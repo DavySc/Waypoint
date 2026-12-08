@@ -20,8 +20,11 @@ The planner's header text. Put it in the header named above with its
 include guard and includes; do not change the declarations.
 
 ```c
-bool wp_json_equal(const wp_json_doc *a, size_t node_a,
-                   const wp_json_doc *b, size_t node_b);
+/* *equal says whether the two values are equal by 0.6.  The
+   comparison needs memory (CONV-4): WP_ERR_NO_MEMORY leaves *equal
+   unspecified. */
+wp_err wp_json_equal(const wp_json_doc *a, size_t node_a,
+                     const wp_json_doc *b, size_t node_b, bool *equal);
 ```
 
 ## Spec (verbatim from spec/SPEC.md)
@@ -63,7 +66,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - MEM-2: No silent limits: grow, or refuse with an error that names the limit.
 
 ## Checks
-vectors/json_equal.jsonl from the reference `equal`: numbers, strings with escapes, member order, nested mixtures. Covers 0.6.
+harness/vectors json_equal.tsv from the reference `equal`: numbers, strings with escapes, member order, nested mixtures. Covers 0.6.
 
 ## Traps
 "a" and "\u0061" are equal strings; 0 and -0 are different texts (and -0 is not an integer anyway).

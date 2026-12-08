@@ -102,7 +102,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - ARCH-2: Smallest change that does the job; no branch that cannot happen.
 
 ## Checks
-vectors/utf8.jsonl from the reference (Python's strict 'utf-8' codec and 'surrogatepass' for WTF-8): every 1- to 4-byte prefix class, all of Markus Kuhn's UTF-8 stress test. fuzz/utf8.c compares wp_utf8_valid with a byte-at-a-time decode loop. Covers 1.3, 0.3.
+harness/vectors utf8.tsv from the reference (Python's strict 'utf-8' codec and 'surrogatepass' for WTF-8): every 1- to 4-byte prefix class, all of Markus Kuhn's UTF-8 stress test. fuzz/utf8.c compares wp_utf8_valid with a byte-at-a-time decode loop. Covers 1.3, 0.3.
 
 ## Traps
 E0 80..9F and F0 80..8F start overlong forms; ED A0..BF starts a surrogate; F4 90.. is above U+10FFFF.

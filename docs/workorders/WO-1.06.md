@@ -125,7 +125,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - ARCH-1: One mechanism, one owner: call the module that already does it; never write a second one.
 
 ## Checks
-JSONTestSuite y_/n_ cases (i_ cases fixed by these rules: lone surrogate escapes invalid, BOM invalid); vectors/json.jsonl from the reference's parser on generated documents (raw spans and decoded strings compared); fuzz/json.c with exactly sized buffers (TEST-3), 10 minutes in CI; 100,000-deep arrays. Covers 0.6, 1.3.
+JSONTestSuite y_/n_ cases (i_ cases fixed by these rules: lone surrogate escapes invalid, BOM invalid); harness/vectors json.tsv from the reference's parser on generated documents (raw spans and decoded strings compared); fuzz/json.c with exactly sized buffers (TEST-3), 10 minutes in CI; 100,000-deep arrays. Covers 0.6, 1.3.
 
 ## Traps
 Node pointers move when the node array grows: refer to nodes by index (MEM-1). "\u0000" is a valid string that decodes to a NUL byte: decoded strings are spans, not C strings.

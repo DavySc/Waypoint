@@ -131,7 +131,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - MEM-3: Test the bound before you read the element.
 
 ## Checks
-vectors/values.jsonl from harness/reference/items.py: every field with allowed values, each boundary, and generated values that break one constraint. Covers 1.6, 2.1-2.5.
+harness/vectors values.tsv from harness/reference/items.py: every field with allowed values, each boundary, and generated values that break one constraint. Covers 1.6, 2.1-2.5.
 
 ## Traps
 The title "" is not allowed (1-200 characters), so a task's title defaults to ""; 1440 is allowed for len and kept but not for a time of day.

@@ -83,7 +83,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - MEM-3: Test the bound before you read the element.
 
 ## Checks
-vectors/id.jsonl: every kind letter, upper-case hex, 15 and 17 digits, "Settings", "settings ". Covers 0.3, 1.2, 2.1.
+harness/vectors id.tsv: every kind letter, upper-case hex, 15 and 17 digits, "Settings", "settings ". Covers 0.3, 1.2, 2.1.
 
 ## Traps
 'r' + install id is a run; 'r' + upper-case hex is OTHER.
