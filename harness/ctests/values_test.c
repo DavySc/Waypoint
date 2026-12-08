@@ -1,6 +1,6 @@
 /* Checks of WO-1.16 (core/src/values.h) against harness/vectors
    values.tsv: allowed values and defaults of section 2, and partOf. */
-// covers: 2, 2.1
+// covers: 2.1, 2.2, 2.3, 2.4, 2.5
 #include "buf.h"
 #include "id.h"
 #include "json.h"
