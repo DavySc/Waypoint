@@ -161,7 +161,11 @@ other files are ignored. Subfolders are not read.
 randomly at first run and kept in app-private storage outside the folder.
 Its **own log** is `<install id>.log`. App-private storage holds exactly:
 the install id, the path of the folder, the snooze (6.5), the lock file
-(1.13), the cache, and the default folder `logs` (1.1).
+(1.13), the cache, and the default folder `logs` (1.1). A stored install
+id that is not 16 lowercase hex digits counts as none: the start is a first
+run with a new id. If app-private storage cannot be read or written at
+start, the app shows "Cannot open local data" and exits; if storing the
+folder path fails in 3.10, it shows "Cannot use this folder".
 
 1.3 A log is a sequence of bytes. A **line** is the bytes up to and
 including a `\n` byte. A line is **valid** when, with the final `\n`
@@ -187,6 +191,9 @@ reading continues with the next line.
   entries `[item, field, value]`: `item` and `field` strings, `value` any
   JSON value. No two elements have the same `(item, field)` (compared
   after decoding escapes).
+- (h) The line, its final `\n` included, is at most 65,536 bytes. (The
+  app's own lines are far shorter; the limit bounds the memory a read
+  pass needs for one line.)
 
 Bytes after the last `\n` of a log are not a line and are not processed.
 The validity test must be implemented by the app's own parser, the same

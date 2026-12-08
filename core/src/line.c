@@ -5,9 +5,6 @@
 #include "crc32.h"
 #include "err.h"
 
-/* 2^53 (SPEC 0.6): an integer must be below it. */
-#define WP_LINE_INT_LIMIT INT64_C(9007199254740992)
-
 /* Value of a lowercase hex digit, or -1. */
 static int line_hex_value(uint8_t c)
 {
@@ -46,7 +43,7 @@ static bool line_small_integer(const uint8_t *s, size_t len, int64_t *value)
             return false;
         v = v * 10 + (s[i] - '0');
     }
-    if (v >= WP_LINE_INT_LIMIT)
+    if (v >= WP_INT_LIMIT)
         return false;
     *value = v;
     return true;

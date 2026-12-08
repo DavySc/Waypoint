@@ -100,7 +100,7 @@ size_t wp_utf8_encode(uint32_t cp, uint8_t out[4])
     return 4;
 }
 
-size_t wp_wtf8_decode(const uint8_t *s, size_t len, uint32_t *cp)
+size_t wp_utf8_decode_wtf8(const uint8_t *s, size_t len, uint32_t *cp)
 {
     return wp_utf8_seq(s, len, true, cp);
 }

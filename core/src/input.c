@@ -11,7 +11,7 @@ static uint32_t wp_input_printable(uint32_t cp)
     return cp;
 }
 
-wp_err wp_input_clean(const uint8_t *in, size_t len, wp_buf *out)
+wp_err wp_input_clean(wp_buf *out, const uint8_t *in, size_t len)
 {
     size_t old_len = out->len;
     size_t i = 0;
@@ -23,7 +23,7 @@ wp_err wp_input_clean(const uint8_t *in, size_t len, wp_buf *out)
     }
     while (i < len) {
         uint32_t cp = 0;
-        size_t n = wp_wtf8_decode(in + i, len - i, &cp);
+        size_t n = wp_utf8_decode_wtf8(in + i, len - i, &cp);
         uint8_t enc[4];
         size_t k;
 
@@ -36,7 +36,7 @@ wp_err wp_input_clean(const uint8_t *in, size_t len, wp_buf *out)
         if (cp >= 0xD800u && cp <= 0xDBFFu) {
             /* High surrogate: joined only with a low surrogate right after it. */
             uint32_t lo = 0;
-            size_t m = i < len ? wp_wtf8_decode(in + i, len - i, &lo) : 0;
+            size_t m = i < len ? wp_utf8_decode_wtf8(in + i, len - i, &lo) : 0;
             if (m == 0 || lo < 0xDC00u || lo > 0xDFFFu) {
                 continue;
             }

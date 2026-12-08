@@ -59,6 +59,9 @@ reading continues with the next line.
   entries `[item, field, value]`: `item` and `field` strings, `value` any
   JSON value. No two elements have the same `(item, field)` (compared
   after decoding escapes).
+- (h) The line, its final `\n` included, is at most 65,536 bytes. (The
+  app's own lines are far shorter; the limit bounds the memory a read
+  pass needs for one line.)
 
 Bytes after the last `\n` of a log are not a line and are not processed.
 The validity test must be implemented by the app's own parser, the same
@@ -85,11 +88,14 @@ Turning invalid input into something valid (WO-1.04).
 ## Style card
 Conventions (docs/STYLE.md CONV-1 to CONV-12, the same in every work order):
 C11, no extensions; gcc, clang, MSVC, NDK clang; -Wall -Wextra -Wpedantic
--Werror -Wconversion -Wsign-conversion. Names wp_<module>_<verb>, types
-lower snake case without _t, constants WP_UPPER. clang-format decides
-layout. A function that can fail returns wp_err (WP_ERR_OK,
-WP_ERR_NO_MEMORY, ...) and leaves its out-parameters untouched on failure;
-invalid input is not an error, it sets bool *valid. Memory grows only
+-Werror -Wconversion -Wsign-conversion. Names wp_<module>_<verb> (<module>
+is the file name; wp_<module> alone for a module's one function, as
+wp_crc32), types lower snake case without _t, constants WP_UPPER.
+clang-format decides layout. A function that can fail returns wp_err
+(WP_ERR_OK, WP_ERR_NO_MEMORY, ...) and leaves its out-parameters untouched
+on failure; invalid input is not an error, it sets bool *valid. Parameter
+order: a wp_buf the function appends to comes first; then the inputs;
+then every other out-parameter, last. Memory grows only
 through wp_buf and wp_arena (core/src/buf.h); keep offsets, not pointers,
 across a call that can grow a buffer. size_t for sizes and indices,
 int64_t for times and stamps, int for minutes, uint8_t for bytes.

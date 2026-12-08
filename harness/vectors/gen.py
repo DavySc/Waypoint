@@ -931,6 +931,137 @@ def gen_usually(rows):
                              str(u if u is not None else 0), kind, text))
 
 
+# ---- logname (WO-2.03): 1.1, 1.7, 3.10 -------------------------------------
+
+LOG_ID = "0123456789abcdef"
+
+
+class _There:
+    """A folder as `App._copy_name` reads it: one file, different bytes."""
+    def size(self, name):
+        return 1
+
+    def read(self, name, off, length):
+        return b"x"
+
+
+def ref_copy_name(name, now, k):
+    """The reference's 3.10 copy name for the k-th free try: the names
+    `from-now-0` to `from-now-(k-1)` are taken."""
+    from harness.reference import storage
+    there = {name} | {"%s.from-%d-%d.log" % (name[:16], now, j) for j in range(k)}
+    return storage.App._copy_name(None, _There(), there, name, b"y", now)
+
+
+def ref_order(names, install_id):
+    """The order of `App._read_logs` (1.7) for these log names."""
+    from harness.reference import storage
+    own = install_id + ".log"
+    own_id = [n for n in names if n.startswith(install_id) and n != own]
+    rest = [n for n in names if not n.startswith(install_id)]
+    return [n for n in names if n == own] + storage.by_name(own_id) + storage.by_name(rest)
+
+
+def name_hex(name):
+    return name.encode("utf-8").hex()
+
+
+@generator("logname")
+def gen_logname(rows):
+    from harness.reference import storage
+    rng = random.Random(203)
+    hexd = "0123456789abcdef"
+    h16 = "0123456789abcdef"
+    names = [
+        h16 + ".log", h16 + ".LOG", h16 + ".Log", h16 + ".log.tmp", h16 + ".logx", h16 + "log",
+        h16 + "xlog", h16 + ".lo", h16, ".log", "", "a", "0123456789abcdeF.log",
+        "0123456789ABCDEF.log", "0123456789abcde.log", "0123456789abcdeg.log",
+        "0123456789abcde.log.log", "0123456789abcdef0.log", h16 + "0.log",
+        "0123456789abcdef.sync-conflict-20240101-120000-ABCDEFG.log", h16 + ".sync-conflict-x.log",
+        h16 + ".from-1700000000000-0.log", h16 + ".log.log", " " + h16 + ".log", h16 + " .log",
+        h16 + "\n.log", h16 + "\t.log", h16 + "\u00e9.log", h16 + "\u20ac.log",
+        h16 + "\U0001f600.log", "\u00e90123456789abcde.log", "0123456789abcde\u00e9.log",
+        "\u00e9" * 10 + ".log", "0123456789abcdef.log\u00e9", h16 + "\u00e9",
+        "0123456789abcdef" + "." * 5 + "log", "g123456789abcdef.log", "0123456789abcdex.log",
+        "0123456789abcde\x7f.log", "0123456789abcde/.log", "x" * 100 + ".log",
+        "0" * 16 + ".log", "f" * 16 + ".log", "0" * 15 + ".log", "0" * 17 + ".log",
+        "0" * 19 + ".log", "0" * 20 + ".log", "0" * 4 + ".log", "0" * 3 + ".log" + "0" * 13,
+    ]
+    for n in names:
+        rows.append(("is", name_hex(n), "1" if storage.is_log(n) else "0"))
+    for _ in range(500):
+        n = "".join(rng.choice(hexd + "ABCDEFxg.-_\u00e9") for _ in range(rng.randrange(0, 30)))
+        n = rng.choice(("", h16, "0123456789abcdef")) + n + rng.choice((".log", ".log", ".LOG", ""))
+        rows.append(("is", name_hex(n), "1" if storage.is_log(n) else "0"))
+
+    def sort_row(install_id, ns):
+        ns = list(ns)
+        rng.shuffle(ns)
+        order = ref_order(ns, install_id)
+        assert sorted(order) == sorted(ns) and all(storage.is_log(n) for n in ns)
+        rows.append(("sort", install_id, ",".join(name_hex(n) for n in ns) or "-",
+                     ",".join(name_hex(n) for n in order) or "-"))
+
+    own = h16 + ".log"
+    mine = [own, h16 + "0.log", h16 + "a.log", h16 + "a.log.log", h16 + ".sync-conflict-1.log",
+            h16 + ".sync-conflict-2.log", h16 + ".from-5-0.log", h16 + ".from-5-1.log",
+            h16 + ".from-10-0.log", h16 + "\u00e9.log", h16 + "z.log", h16 + "Z.log",
+            h16 + "\U0001f600.log", h16 + "\x7f.log", h16 + "-.log", h16 + "..log",
+            h16 + "\U00010000.log"]
+    others = ["0000000000000000.log", "0123456789abcde0.log", "0123456789abcdee.log",
+              "0123456789abcdf0.log", "0123456789abcdee.sync-conflict-1.log", "ffffffffffffffff.log",
+              "0123456789abcdee.log.log", "00000000000000000.log", "0123456789abcdee\u00e9.log",
+              "0123456789abcdef".replace("f", "e") + ".log"]
+    sort_row(h16, [])
+    sort_row(h16, [own])
+    sort_row(h16, mine[1:2])
+    sort_row(h16, mine[1:])               # the own log absent
+    sort_row(h16, others)                 # no own-id log
+    sort_row(h16, mine)
+    sort_row(h16, mine + others)
+    sort_row(h16, mine[1:] + others)
+    sort_row("0000000000000000", mine + others)
+    sort_row("0123456789abcdee", mine + others)
+    sort_row("ffffffffffffffff", mine + others)
+    for _ in range(40):
+        install_id = "".join(rng.choice("01") for _ in range(16))
+        pool = set()
+        for _ in range(rng.randrange(0, 40)):
+            head = rng.choice((install_id, install_id, "".join(rng.choice("01") for _ in range(16))))
+            mid = "".join(rng.choice(".-a\u00e9\u20ac0z") for _ in range(rng.randrange(0, 4)))
+            pool.add(head + mid + ".log")
+        sort_row(install_id, pool)
+    # many names in random order (2,000)
+    install_id = "7f3a9c0e1b2d4f68"
+    pool = {install_id + ".log"}
+    while len(pool) < 2000:
+        kind = rng.randrange(4)
+        if kind == 0:
+            head = install_id
+        elif kind == 1:
+            head = install_id[:rng.randrange(8, 16)] + "".join(rng.choice(hexd) for _ in range(16))
+            head = head[:16]
+        else:
+            head = "".join(rng.choice(hexd) for _ in range(16))
+        mid = "".join(rng.choice(".-a0z\u00e9\u20ac~") for _ in range(rng.randrange(0, 5)))
+        pool.add(head + mid + ".log")
+    sort_row(install_id, pool)
+
+    for now, k in ((0, 0), (0, 1), (1, 0), (1700000000000, 0), (1700000000000, 9),
+                   (1700000000000, 10), (1700000000000, 11), (9, 100), (10, 99),
+                   (2 ** 63 - 1, 0), (0, 25)):
+        for name in (h16 + ".log", h16 + ".sync-conflict-1.log", "ffffffffffffffff.log",
+                     h16 + "\u00e9.log", h16 + ".from-1-2.log", "0000000000000000.log"):
+            rows.append(("copy", name_hex(name), str(now), str(k),
+                         name_hex(ref_copy_name(name, now, k))))
+    for _ in range(100):
+        name = "".join(rng.choice(hexd) for _ in range(16)) + rng.choice(("", ".x", "0", ".from-3-1"))
+        name += ".log"
+        now = rng.choice((rng.randrange(0, 10), rng.randrange(0, 2 ** 40), rng.randrange(0, 2 ** 63)))
+        k = rng.randrange(0, 30)
+        rows.append(("copy", name_hex(name), str(now), str(k), name_hex(ref_copy_name(name, now, k))))
+
+
 # ---- storage (H11): the scenarios of harness/ctests/scenario.h ----------------
 
 @generator("storage")

@@ -45,7 +45,7 @@ int main(int argc, char **argv)
                 vec_die("%s:%ld: need 8 bytes", v.path, v.number);
             char out[17];
             memset(out, 'x', sizeof out);
-            wp_install_id_generate(b, out);
+            wp_id_generate_install(b, out);
             vec_check(out[16] == '\0' && strcmp(out, vec_str(&v, 2)) == 0, &v, "1.2",
                       "generated %.16s, want %s", out, vec_str(&v, 2));
             free(b);
@@ -58,7 +58,7 @@ int main(int argc, char **argv)
         } else if (strcmp(kind, "hex16") == 0) {
             uint8_t *s = vec_bytes(&v, 1, &len);
             bool want = vec_int(&v, 2) == 1;
-            vec_check(wp_is_hex16(s, len) == want, &v, "1.2", "hex16 gave %d", !want);
+            vec_check(wp_id_is_hex16(s, len) == want, &v, "1.2", "hex16 gave %d", !want);
             free(s);
         } else {
             vec_die("%s:%ld: unknown vector kind %s", v.path, v.number, kind);
