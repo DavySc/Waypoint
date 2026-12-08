@@ -124,6 +124,10 @@ static wp_err line_read(const uint8_t *line, size_t len, wp_arena *arena, bool *
 {
     *ok = false;
 
+    /* 1.3 h: the length test comes first, before any CRC, parse or allocation (MEM-2). */
+    if (len > WP_LINE_MAX)
+        return WP_ERR_OK;
+
     /* 1.3: a line ends with its '\n'; a line without one is invalid. */
     if (len == 0 || line[len - 1] != '\n')
         return WP_ERR_OK;
