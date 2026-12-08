@@ -34,4 +34,23 @@ typedef struct wp_store {
     wp_buf bytes;    /* a log's bytes, reused (MEM-7) */
 } wp_store;
 
+/* Startup (1.8, 1.9, 1.13; 10.1 first three sentences).  `store` is
+   zeroed memory, except for test settings the caller may have put in it
+   (fault injection, last_step), which open keeps; `host` is copied.  On
+   WP_ERR_OK look at store->exit:
+   WP_EXIT_ALREADY_RUNNING, WP_EXIT_NO_LOCAL_DATA, or WP_OK (running,
+   perhaps in "Folder unavailable" mode). */
+wp_err wp_store_open(wp_store *store, const wp_host *host);
+/* Frees everything; closes the cache.  The lock is released by the shell. */
+void wp_store_close(wp_store *store);
+/* One read pass with its last step (1.7-1.10). */
+wp_err wp_store_read_pass(wp_store *store);
+/* A file in the folder changed (1.8): a read pass; in the mode nothing (1.10). */
+wp_err wp_store_folder_changed(wp_store *store);
+/* 30 seconds passed (1.8, 1.10): a read pass; in the mode an attempt. */
+wp_err wp_store_thirty_seconds(wp_store *store);
+/* The end of every user action: run store->due (1.9, 1.12 step 2) unless
+   inside the last step of a read pass (then the pass runs it when it ends). */
+wp_err wp_store_after_action(wp_store *store);
+
 #endif /* WP_STORE_H */
