@@ -47,16 +47,20 @@ static void growth(void)
 
 static void failures(void)
 {
-    /* Every allocation made to fail once in turn: the buffer is unchanged. */
-    for (long k = 0; k < 40; k++) {
+    /* Each of the first allocations of a growing buffer made to fail in
+       turn: the buffer is unchanged.  Growth doubles (MEM-2), so 1 MiB
+       takes about 15 allocations; k stays below that. */
+    for (long k = 0; k < 10; k++) {
         wp_buf b;
         wp_buf_init(&b);
         bool seen_failure = false;
+        uint8_t chunk[1000];
+        memset(chunk, 'x', sizeof chunk);
         wp_buf_fail_after(k);
-        for (int i = 0; i < 200; i++) {
+        while (b.len < (size_t)1 << 20) {
             uint8_t *data = b.data;
             size_t len = b.len, cap = b.cap;
-            wp_err e = wp_buf_append(&b, "0123456789", 10);
+            wp_err e = wp_buf_append(&b, chunk, sizeof chunk);
             if (e != WP_ERR_OK) {
                 seen_failure = true;
                 vec_check(e == WP_ERR_NO_MEMORY, NULL, "CONV-4", "error %d", (int)e);
@@ -68,6 +72,15 @@ static void failures(void)
         wp_buf_fail_after(-1);
         vec_check(seen_failure, NULL, "CONV-4", "fail hook %ld never fired", k);
         wp_buf_free(&b);
+    }
+    {
+        wp_arena *a = NULL;
+        wp_buf_fail_after(0);
+        wp_err e = wp_arena_new(&a);
+        wp_buf_fail_after(-1);
+        vec_check(e == WP_ERR_NO_MEMORY && a == NULL, NULL, "CONV-4",
+                  "wp_arena_new does not report a failed allocation");
+        wp_arena_free(a);
     }
 
     /* MEM-2: a size that would overflow is refused, not wrapped. */
