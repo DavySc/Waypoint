@@ -1075,15 +1075,16 @@ class StartsWhereItWasClosed(App):
 
 
 class StartsOnTheDayItLastShowed(App):
-    left = {}
-
+    # The day is kept on the device's app-private storage object, not in
+    # a table by id(): an id is reused once its object is gone, and the
+    # day of one run would then leak into another.
     def __init__(self, clock, rng, private, disk):
         super().__init__(clock, rng, private, disk)
-        self.ui.day = self.left.get(id(private), self.ui.day)
+        self.ui.day = getattr(private, "left_day", self.ui.day)
 
     def press(self, name, *args):
         result = super().press(name, *args)
-        self.left[id(self.private)] = self.ui.day
+        self.private.left_day = self.ui.day
         return result
 
 
