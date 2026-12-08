@@ -23,7 +23,7 @@ used is still shown and enabled when its turn comes and still stands for
 the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
-before are still visible steps of the task); otherwise it is not carried
+before, if it was not dropped at the end, are still visible steps of the task); otherwise it is not carried
 out at all. The commit of 0.7
 before such an action is made first, when the action's turn comes, and
 the test is made after it. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
@@ -88,9 +88,13 @@ dirty. A dirty field keeps its content, whatever a read pass brings.
 A field is **committed** when the user presses Enter in it; the field of
 6.5 instead by its "Save" control (Enter in it does nothing). In addition, a dirty field that edits
 an existing value is committed immediately before any other user action:
-using any other control, input in another field (also input that leaves
-that field's content as it was), going to
-another view or day, closing the task view, the panel or a note. That
+using any other control, input in another field, going to
+another view or day, closing the task view, the panel or a note. Input
+in a field is typing, pasting or deleting in it (cutting is deleting), also when that
+leaves the field's content as it was (a character a number field drops,
+deleting in an empty field, pasting the text already there). Putting the
+caret in a field, moving the caret, selecting and copying are not input
+and are not user actions. That
 commit is a user action of its
 own (its own "now", its own edit). The other action is then carried out
 only if the commit did not stop at step 2 or 3 of 1.12 and the control
@@ -790,8 +794,8 @@ task's effective `title`.
 | | Guarantee | |
 |---|---|---|
 | U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write. Not after an edit to that field failed in step 5 or 6 of 1.12 and its line, once in the log, could later not be read (the known limit on lost own lines in section 1) | checked, including another write with the same stamp |
-| U2 | An Undo whose edit was written and applied (steps 5 and 6 of 1.12 succeeded), or whose write step 1 dropped, restores exactly the value before that change, touches no other field, and is then no longer on offer | checked; the model also checks that every Undo on offer in it can be taken, up to the model's write limit, and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.1, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
-| U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit went through 1.12 without a failure in step 5 or 6, Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
+| U2 | An Undo whose edit was written and applied (steps 5 and 6 of 1.12 succeeded), or whose write step 1 dropped, restores exactly the value before that change, touches no other field, and is then no longer on offer | checked, except an Undo whose write step 1 dropped, which the model cannot reach; the model also checks that every Undo on offer in it can be taken, up to the model's write limit, and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.1, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
+| U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit was written and applied (steps 5 and 6 of 1.12 succeeded), Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
 | U4 | After the app closes or the date changes, no Undo is on offer | checked |
 
 ## 8. "Usually"

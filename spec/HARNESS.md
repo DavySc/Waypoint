@@ -81,7 +81,8 @@ obviously correct and slow: it keeps the list of all lines read and recomputes
 everything from them on each query.
 
 - A generator produces random sequences of user actions (section 3, 5.6,
-  6, 7.3, 8.5), of field events (0.7: a change of a field's content,
+  6, 7.3, 8.5), of field events (0.7: input in a field, also input that
+  leaves its content as it was,
   Enter, "Save", each followed by any other action), of actions that had
 to wait (0.1: a control is chosen from the screen as it is, then a read
 pass or another action runs, then the chosen control is used), of navigation (10.2,
@@ -134,7 +135,7 @@ is asserted only where `SPEC.md` claims it: S3 and the timer guarantees
 not between installs sharing an id; T1 and T6 not for an install that
 cannot make edits; U2 only for an Undo whose edit was written and applied or dropped at
 1.12 step 1 (not one stopped at step 2 or 3 or failed in step 5 or 6);
-U3 not for an edit that failed in 1.12 step 5 or 6; U1 not for
+U3 only for an edit written and applied (1.12 steps 5 and 6 succeeded); U1 not for
 an install with a lost own line (below);
 S3 and T1–T7 not for an install whose cache was rebuilt while lines
 it had read could not be read from the folder (a log missing, unreadable,
@@ -178,7 +179,7 @@ UndefinedBehaviorSanitizer and fails on any report. The log-line parser
 ## Not covered
 
 - Layout and visual design: reviewed against the design canvas by eye.
-- That each interface reports what the user did (the text now in a field,
+- That each interface reports what the user did (each input in a field and the text now in it,
   Enter, a tap, a drop and its target) to the core faithfully. The rules
   for fields (`SPEC.md` 0.7) are in the core and are tested there.
 - The real sync tool and the real file system: layer 4 fakes them. The
