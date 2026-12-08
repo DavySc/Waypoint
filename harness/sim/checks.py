@@ -1001,7 +1001,8 @@ class Checker:
                     change["day"] = None
             if d.app is not None:
                 self._stored(d, self.books[d.index])
-                self._state(d, self.books[d.index])
+                if not self.kind.store:     # store-only runs ask nothing of sections 3-8
+                    self._state(d, self.books[d.index])
 
     def passive(self):
         """After every op: the exclusions, then T6 and T7."""

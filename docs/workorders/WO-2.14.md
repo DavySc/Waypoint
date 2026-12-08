@@ -7,6 +7,11 @@ depends_on: [WO-2.08, WO-2.10, WO-2.13]
 files:
   - core/src/test_entries.c
   - core/include/waypoint_test.h
+extra_checks:
+  - golden
+  - harness/tests/test_golden_lines.py
+  - harness/tests/test_replay.py::test_store_on_the_core
+  - harness/tests/test_replay.py::test_store_with_a_shared_install_id_on_the_core
 check: wo-check WO-2.14
 ---
 
@@ -85,14 +90,14 @@ time.
 
 ## Requirements
 1. Each entry point resets store->arena first; strings and value bytes it returns live there until the next call.
-2. wp_test_apply_line: wp_readpass_apply_line. A cache error: 1.9 as for an edit (store->due = WP_DUE_REBUILD, then wp_store_after_action).
+2. wp_test_apply_line: a line without a final '\n' or with one before its last byte is invalid (reported so, never passed to wp_line_parse, which asserts); otherwise wp_readpass_apply_line. A cache error: 1.9 as for an edit (store->due = WP_DUE_REBUILD, then wp_store_after_action).
 3. wp_test_entry, wp_test_each_entry, wp_test_newest_lc: wp_entries_*; item and field as C strings (no NUL inside).
 4. wp_test_next_stamp: wp_hlc_next(wp_entries_newest, wp_hlc_now(clock), install id).
 5. wp_test_fail_cache: set store->faults to {good, failing}.
 6. wp_test_value: wp_effective_value, NUL-terminated.
 7. wp_test_clone: a new core with `host`; every field of the store copied (buffers deep), the cache copied with wp_cache_copy to host's cache_path; the copy takes no lock.
 8. wp_test_read_cache_file: wp_cache_peek.
-9. wp_test_edit: wp_json_parse of writes_json; not an array of 3-element arrays with string item and field: WP_INVALID_ARGUMENT. Values are written with wp_json_write_node; then wp_edits_make at wp_hlc_now(clock), then wp_store_after_action.
+9. wp_test_edit: wp_json_parse of writes_json; not an array of 3-element arrays with string item and field: WP_INVALID_ARGUMENT. Values are written with wp_json_write_node into buffers owned by this call (not store->arena: wp_edits_make resets it); then wp_edits_make at wp_hlc_now(clock), then wp_store_after_action.
 10. wp_test_store_shown: unavailable = store->unavailable; damaged = wp_fmt_damaged(N) when N >= 1; clock warning "A device clock looks wrong" when wp_hlc_clock_wrong(L, now); folder_error "Cannot use this folder".
 11. Return store->exit when the call ended the app, as the public entry points do.
 

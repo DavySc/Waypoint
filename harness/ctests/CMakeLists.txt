@@ -16,7 +16,13 @@ file(GLOB WP_CTESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*_test.c)
 foreach(src ${WP_CTESTS})
   get_filename_component(name ${src} NAME_WE)
   string(REGEX REPLACE "_test$" "" module ${name})
-  if(EXISTS ${PROJECT_SOURCE_DIR}/core/src/${module}.c)
+  # golden_test.c (layer 6) needs the test entry points of WO-2.14, not a
+  # module of its own.
+  set(needs ${module})
+  if(module STREQUAL "golden")
+    set(needs test_entries)
+  endif()
+  if(EXISTS ${PROJECT_SOURCE_DIR}/core/src/${needs}.c)
     add_executable(${name} ${src})
     # wp_fakes: the C fakes and, with scenario.h, the storage scenarios (H11).
     target_link_libraries(${name} PRIVATE waypoint_core wp_fakes)

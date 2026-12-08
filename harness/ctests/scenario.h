@@ -720,6 +720,7 @@ static inline void scn_run(const char *path, const char *prefix, const scn_drive
             }
             wp_fake_init(&s.device, cache, 1);
             s.skip = false;
+            s.pend_good = s.pend_failing = 0; /* a skipped start leaves them set */
             continue;
         }
         if (!in)
