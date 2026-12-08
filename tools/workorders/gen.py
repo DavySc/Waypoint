@@ -490,9 +490,9 @@ wo(id="WO-4.01", ms="M4", title="Day line and offer texts", builder="haiku", dep
 
 #include "buf.h"
 
-/* 5.2: append the day line for `free` = budget - load ("N free",
+/* 5.2: append the day line for `free_min` = budget - load ("N free",
    "Fits exactly" or "N over"); *amber is true for "N over". */
-wp_err wp_fit_day_line(wp_buf *out, int64_t free, bool *amber);
+wp_err wp_fit_day_line(wp_buf *out, int64_t free_min, bool *amber);
 
 /* One offer of the panel (5.4).  The two lines are in the wp_buf passed
    to wp_fit_offer_lines, at these offsets (MEM-1: offsets, not pointers). */
