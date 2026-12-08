@@ -428,6 +428,11 @@ class Checker:
                           "(1.12 step 6): %s"
                           % (d.index, _writes(self.archive[sorted(b.pending)[0]])))
         self._stored(d, b, own_new + newly)
+        if self.kind.store:
+            # Store-only runs (H15): an implementation of section 1 alone
+            # shows nothing of sections 3-8 (no undo offers, day lines,
+            # offers or timers to ask about).
+            return ", ".join(notes) or "-"
         if user_line is not None:
             self._after_user_line(d, b, pre, act, user_line)
         elif kind == "user" and pre.healthy and not own_new:

@@ -797,15 +797,26 @@ class Core(Implementation):
         return from_c_text(text.value)
 
     def edit(self, writes):
-        """wp_test_edit: one edit of raw writes [(item, field, value)] at
-        the clock's now; the outcome as reference/storage.py App.edit
-        names it."""
+        """wp_test_edit: one edit of raw writes [(item, field, value)] as a
+        user action at the clock's now; the outcome as
+        reference/storage.py App.edit names it (None when the app had
+        ended).  Cache faults of the fakes are passed on, as for any
+        action."""
         from harness.reference.line import _string, value_text
         array = "[" + ",".join("[%s,%s,%s]" % (_string(i), _string(f), value_text(v))
                                for i, f, v in writes) + "]"
         outcome = c_char_p()
-        self._test("wp_test_edit", array.encode("utf-8"), ctypes.byref(outcome))
+        self._call("wp_test_edit", array.encode("utf-8"), ctypes.byref(outcome))
         return from_c_text(outcome.value)
+
+    def store_shown(self):
+        """wp_test_store_shown: (unavailable, damaged lines, clock warning,
+        folder error), the texts None when not shown."""
+        unavailable = c_bool()
+        texts = [c_char_p() for _ in range(3)]
+        self._test("wp_test_store_shown", ctypes.byref(unavailable),
+                   *[ctypes.byref(t) for t in texts])
+        return (unavailable.value,) + tuple(from_c_text(t.value) for t in texts)
 
     def clone(self, clock, rng, private, disk):
         """wp_test_clone: an independent copy of this process on other fakes

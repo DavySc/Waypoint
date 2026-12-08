@@ -96,6 +96,17 @@ FAULTS = ("die before the append", "die during the append", "die after the flush
           "append fails", "short write", "flush fails", "cache transaction fails")
 REST = "0000000000000000.sync-rest.log"     # see World._deliver_all
 
+# Store-only runs (run kind "store", docs/PLAN.md H15): raw edits of these
+# items and fields, with values allowed and not allowed (1.6), so that the
+# merge, the stamps and every fault of section 1 are exercised without
+# the actions of sections 3-8.
+STORE_KEYS = tuple((t, f) for t in ("t0000000000000001", "t0000000000000002")
+                   for f in ("title", "len", "prio", "icon", "done", "kept", "deleted")) + (
+    ("s0000000000000001", "title"), ("s0000000000000001", "pos"),
+    ("s0000000000000001", "done"), ("settings", "budget"))
+STORE_VALUES = ("a", "write the report", "", 0, 15, 30, 1440, 2000, -1, None, True, False,
+                [480, 480, 480, 480, 480, 480, 480], {"b": 1, "a": [2]}, "üben")
+
 
 def install_id(n):
     return "%016x" % (0xa1 + n)
@@ -291,6 +302,16 @@ class World:
         """Resolve a user op to (act, function of the app), or None."""
         name, args = uop[0], uop[1:]
         books = self.checks.books[d.index]
+        if name == "edit":
+            # A raw edit (store-only runs): (field pick, unused, value pick)
+            # per write; a second write of the same field is left out.
+            writes, seen = [], set()
+            for i, _, v in args[0]:
+                key = STORE_KEYS[i % len(STORE_KEYS)]
+                if key not in seen:
+                    seen.add(key)
+                    writes.append(key + (STORE_VALUES[v % len(STORE_VALUES)],))
+            return ("edit", tuple(writes)), lambda a: a.edit(writes)
         if name == "create":
             title, where = TITLES[args[0] % len(TITLES)], args[1]
             if where is None:
@@ -742,6 +763,9 @@ class World:
     # ---- choosing the next op ------------------------------------------------
 
     def _user_op(self, rng):
+        if self.kind.store:
+            return ("edit", tuple((rng.randrange(1000), rng.randrange(1000), rng.randrange(1000))
+                                  for _ in range(rng.choice((1, 1, 1, 2, 3)))))
         r = rng.random
         pick = rng.randrange(1000)
         table = (
@@ -792,15 +816,19 @@ class World:
             _, n, uop = self.last_user
             if n < 2 and uop[0] in ("budget", "length", "prio"):
                 return ("user", 1 - n, uop[:-1] + (uop[-1] + 1,))
+            if n < 2 and uop[0] == "edit":
+                return ("user", 1 - n, ("edit", tuple((i, f, v + 1) for i, f, v in uop[1])))
         n = rng.randrange(len(self.devices))
         d = self.devices[n]
         pick = rng.randrange(1000)
         if d.app is None and rng.random() < 0.6:
             return ("start", n)
         fold = self.checks.books[n].fold
-        if len(view.task_ids(fold)) < 2 and rng.random() < 0.5:
+        if kind.store:
+            pass                        # no tasks to make, nothing offered, no timers
+        elif len(view.task_ids(fold)) < 2 and rng.random() < 0.5:
             return ("user", n, ("create", rng.randrange(4), (rng.randrange(1, 3), 0)))
-        if d.app is not None:
+        elif d.app is not None:
             # Days that are over and their offers are rare by chance alone.
             x = rng.random()
             offered = any(view.offers(fold, day, d.today(), d.id) for day in self.days)
