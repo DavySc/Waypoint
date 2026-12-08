@@ -95,8 +95,12 @@ jobs:
           # running without a display; end it, so this run starts one on Xvfb.
           wineserver -k || true
           wineserver -w || true
+          # Build the Windows path in bash: winepath would start a new
+          # wineserver and desktop outside Xvfb, with no display driver.
+          dir="Z:$PWD/smoke"
+          dir="${dir//\//\\}"
           status=0
-          xvfb-run -a wine build/mingw/waypoint.exe --smoke "$(winepath -w smoke)" || status=$?
+          xvfb-run -a wine build/mingw/waypoint.exe --smoke "$dir" || status=$?
           ls -la smoke
           cat smoke/smoke.log || true
           test "$status" -eq 0
