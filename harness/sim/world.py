@@ -44,7 +44,8 @@ The ops, and the fault of HARNESS.md layer 4 each one is:
                             flush fails (the whole line is in the file),
                             the transaction of step 6 fails
     cache_delete, cache_unreadable, cache_fail
-                            "the cache is deleted", cannot be opened at
+                            "the cache is deleted" (between a close and
+                            a start, 1.9), cannot be opened at
                             the next start, or a later transaction fails
                             (with count 2 the rebuild fails too: "Cannot
                             open local data")
@@ -548,8 +549,19 @@ class World:
     # -- faults that destroy no line
 
     def _op_cache_delete(self, n):
-        self._dev(n).private.delete_cache()
-        return "cache deleted"
+        """1.9: "The cache is found missing only when the app starts (a
+        cache deleted while the app runs is noticed at the next start)".
+        So the fault matters only across a restart: a running app is
+        closed, the cache deleted, and the app started again.  (What a
+        running app does meanwhile is compared in layer 3, the `delete_cache`
+        step.)"""
+        d = self._dev(n)
+        if d.app is None:
+            d.private.delete_cache()
+            return "cache deleted"
+        closed = self._close(d)
+        d.private.delete_cache()
+        return "%s; cache deleted; %s" % (closed, self._start(d))
 
     def _op_cache_unreadable(self, n):
         d = self._dev(n)

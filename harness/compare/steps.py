@@ -162,7 +162,7 @@ VOCABULARY = {
     "heal": (1, ("d",)),
     "fail_append": (2, ("d", 3)),
     "fail_cache": (2, ("d", 3)),
-    "delete_cache": (1, ("d",)),
+    "delete_cache": (1, ("d", 2)),
     "folder_off": (1, ("d", 4)),
     "cold": (3, ("d", 4, 2, 6)),
     "folder_on": (2, ("d",)),
@@ -948,6 +948,7 @@ class Resolver:
                 yield ("damage", d, name, (len(folder.files[name]) * (3 + n)) // 11)
         if n % 2:
             yield ("fault", d, "delete_cache")
+            yield ("restart", d)        # found missing at the start (1.9)
         yield ("read_pass", d)
 
     def _usual(self, d, key, length, spelling):
@@ -1381,6 +1382,7 @@ class Resolver:
             yield ("read_pass", d)
             yield ("remove", d, name)
             yield ("fault", d, "delete_cache")
+            yield ("restart", d)        # found missing at the start (1.9)
         else:
             yield ("append", d, name, line)
         yield ("read_pass", d)
@@ -1596,6 +1598,7 @@ class Resolver:
         self.mending.pop((d, "limit"), None)
         yield ("remove", d, PINNER_LOG)
         yield ("fault", d, "delete_cache")
+        yield ("restart", d)            # found missing at the start (1.9)
         yield ("read_pass", d)
 
     def _fail_append(self, d, how):
@@ -1606,8 +1609,16 @@ class Resolver:
         """1.12 step 6, 1.9: a cache transaction fails."""
         yield ("fault", d, "fail_cache", 1, good)
 
-    def _delete_cache(self, d):
+    def _delete_cache(self, d, how):
+        """1.9: the cache is deleted.  It is "found missing only when the
+        app starts": for `how` 1 the running app first reads and edits
+        on with the cache it has open; the restart then finds it missing
+        and rebuilds it."""
         yield ("fault", d, "delete_cache")
+        if how:
+            yield ("read_pass", d)
+            yield from self._create(d, 0, "While the cache is gone")
+        yield ("restart", d)
 
     def _folder_off(self, d, how):
         yield ("fault", d) + (("available", False), ("read_only", True),

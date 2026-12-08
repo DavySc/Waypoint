@@ -150,9 +150,11 @@ class App(Install):
 
     def _transaction(self):
         """The start of a cache transaction.  Raises CacheError when it
-        fails; also when the cache has been deleted behind the app."""
-        if self.private.cache is not self.store:
-            raise CacheError("the cache is missing")
+        fails.  1.9: "The cache is found missing only when the app starts
+        (a cache deleted while the app runs is noticed at the next
+        start)": a cache deleted behind the running app is not a failed
+        transaction; this process goes on with the cache it has open, as
+        an open SQLite connection does with a file that was unlinked."""
         self.private.commit_cache()
 
     def _rebuild(self):
@@ -212,8 +214,6 @@ class App(Install):
         # that stops before it has read a log (1.10) is not that pass.
         self._rebuilding = False
         try:
-            if self.private.cache is not self.store:
-                raise CacheError("the cache is missing")
             complete = self._read_logs()
         except CacheError:
             # 1.9: a cache error in the read pass that rebuilds the cache
