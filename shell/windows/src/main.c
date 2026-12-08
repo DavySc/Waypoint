@@ -39,6 +39,9 @@
 #define SMOKE_TIMER 1
 #define CLASS_NAME L"WaypointWindow"
 
+/* GetDpiForWindow: Windows 10 1607 and later, so looked up at run time. */
+typedef UINT(WINAPI *dpi_for_window)(HWND);
+
 typedef enum focus_kind { FOCUS_NONE = 0, FOCUS_FIELD, FOCUS_START } focus_kind;
 
 typedef struct app {
@@ -723,9 +726,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (g.hwnd == NULL) {
         return 1;
     }
-    UINT (*dpi_for)
-    (HWND) = (UINT(*)(HWND))(void (*)(void))GetProcAddress(GetModuleHandleW(L"user32.dll"),
-                                                           "GetDpiForWindow");
+    FARPROC proc = GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
+    dpi_for_window dpi_for = (dpi_for_window)(void (*)(void))proc;
     if (dpi_for != NULL && dpi_for(g.hwnd) != 0) {
         g.dpi = (float)dpi_for(g.hwnd);
         SetWindowPos(g.hwnd, NULL, 0, 0, px(1280), px(900), SWP_NOMOVE | SWP_NOZORDER);

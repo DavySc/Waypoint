@@ -373,7 +373,7 @@ static void build(wp_core *c)
                     list[n++] = t;
                 }
             }
-            qsort(list, n, sizeof list[0], by_order);
+            qsort((void *)list, n, sizeof list[0], by_order);
             for (size_t i = 0; i < n; i++) {
                 make_card(c, &c->cards[p][i], list[i]);
             }
