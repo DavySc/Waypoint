@@ -729,8 +729,12 @@ def gen_line_build(rows):
     texts = [ref_parse(t) for t in json_samples(1101, 300)]
     names = ["t0123456789abcdef", "settings", "", "é", "a\"b", "\x01", "😀", "title", "place", "x" * 40]
     for k in range(5000):
-        writes = [(rng.choice(names), rng.choice(names), rng.choice(texts))
-                  for _ in range(rng.randrange(1, 5))]
+        writes, used = [], set()
+        for _ in range(rng.randrange(1, 5)):
+            i, f = rng.choice(names), rng.choice(names)
+            if (i, f) not in used:  # one write per (item, field): 1.3 g, 1.12 step 1
+                used.add((i, f))
+                writes.append((i, f, rng.choice(texts)))
         l = rng.choice([0, 1, 1765000000000, 2 ** 53 - 1])
         c = rng.choice([0, 7, 2 ** 53 - 1])
         d = "".join(rng.choice("0123456789abcdef") for _ in range(16))
