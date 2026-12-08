@@ -6,7 +6,7 @@
 #include "buf.h"
 
 wp_err wp_fmt_minutes(wp_buf *out, int64_t minutes); /* 0.4, minutes >= 0 */
-wp_err wp_fmt_time_of_day(wp_buf *out, int t);   /* 10.7: "09:30", 0 <= t <= 1439 */
+wp_err wp_fmt_time_of_day(wp_buf *out, int t);       /* 10.7: "09:30", 0 <= t <= 1439 */
 /* 10.4: "M:SS" from milliseconds >= 0: whole minutes, colon, two-digit
    seconds, seconds rounded down. */
 wp_err wp_fmt_timer(wp_buf *out, int64_t ms);
