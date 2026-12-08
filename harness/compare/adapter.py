@@ -10,8 +10,15 @@ it: the bytes of the folders are read from the fakes directly.
     close()                             the process ends
     press(name, *args)                  a user action (reference/views.py
                                         lists the controls)
-    field_changed(field, content)       0.7; `field` is (kind, which) as
-    field_enter(field)                  in reference/fields.py
+    field_changed(field, content, before=None)
+                                        0.7; `field` is (kind, which) as
+    field_enter(field)                  in reference/fields.py; `before`,
+                                        the field's text when the user made
+                                        input that had to wait (0.1)
+
+Every press names what the user used as the screen showed it (STACK.md):
+the item, and for "Undo" the slot stamp; a press can name a control of
+an earlier screen (0.1).
     read_pass()                         a file in the folder has changed
     thirty_seconds_passed()             1.8, 1.10
     screen()                            everything shown, as plain data
@@ -47,7 +54,7 @@ class Implementation:
     def press(self, name, *args):
         raise NotImplementedError
 
-    def field_changed(self, field, content):
+    def field_changed(self, field, content, before=None):
         raise NotImplementedError
 
     def field_enter(self, field):
@@ -80,8 +87,8 @@ class Reference(Implementation):
     def press(self, name, *args):
         self.app.press(name, *args)
 
-    def field_changed(self, field, content):
-        self.app.field_changed(field, content)
+    def field_changed(self, field, content, before=None):
+        self.app.field_changed(field, content, before)
 
     def field_enter(self, field):
         self.app.field_enter(field)

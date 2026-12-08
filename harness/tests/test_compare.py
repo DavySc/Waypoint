@@ -108,7 +108,7 @@ NOT_REACHED = {"disabled", "last step: behind", "last step: dropped"}
 def test_every_step_and_event_runs():
     assert set(REACHED.steps) == set(VOCABULARY)
     listed = views.__doc__.split("named after the draft core API")[1] \
-        .split("A press of a control")[0]
+        .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
     assert len(controls) == 33
     assert {"press " + name for name in controls} <= set(REACHED.events)

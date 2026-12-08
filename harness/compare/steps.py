@@ -134,11 +134,12 @@ VOCABULARY = {
     "countdown": (3, ("d", len(COUNTDOWNS), 4)),
     "forgot": (4, ("d", 8, len(FORGOTTEN), 4, "u")),
     "invalid": (3, ("d", 8, 5)),
-    "stray": (3, ("d", 23, 8)),
+    "stray": (3, ("d", 25, 8)),
     "after": (5, ("d", 8, 4, 6, 2)),
     "noted": (5, ("d", 2, 5, 11, len(SAMPLE_MINUTES))),
     "panel": (3, ("d", 6, 8)),
     "edge": (1, ("d", 2, 2)),
+    "waited": (8, ("d", 10, 8, 4, 2, "t")),
     # read passes, 30-second ticks, clocks
     "pass": (3, ("d",)),
     "thirty": (4, ("d",)),
@@ -522,11 +523,18 @@ class Resolver:
         if step is not None:
             yield ("press", d, "delete_step", step["step"])
 
-    def _move_step(self, d, n, index):
+    def _move_step(self, d, n, place):
         step = yield from self._a_step(d, n)
         if step is not None:
-            count = len(self.screens[d]["task"]["steps"])
-            yield ("press", d, "move_step", step["step"], index % count)
+            yield ("press", d, "move_step", step["step"],
+                   self._before(self.screens[d]["task"]["steps"], place))
+
+    @staticmethod
+    def _before(steps, place):
+        """3.8: where a step is dropped, "before step s" or, for `place`
+        3, "at the end" (None).  It can be the step itself: a move to the
+        place the step already has."""
+        return None if place == 3 or not steps else pick(steps, place)["step"]
 
     def _folder(self, d, n):
         yield from self._to_view(d, "settings")
@@ -549,7 +557,33 @@ class Resolver:
             yield ("press", d, "start_timer", card["task"])
 
     def _stop(self, d):
-        yield ("press", d, "stop_timer")
+        yield self.stop_press(d)
+
+    def stop_press(self, d):
+        """The Stop control as the screen shows it: of the running card,
+        or of no card (STACK.md: a shell reports the item it used)."""
+        running = [c["task"] for c in all_cards(self.screens[d]) if c["timer"] == "stop"]
+        return ("press", d, "stop_timer", running[0] if running else None)
+
+    def undo_press(self, d, task, field):
+        """Undo of `field` of `task`, with the slot stamp the screen gives
+        that offer, or None when it shows no such offer (0.1, 7.5)."""
+        screen = self.screens[d]
+        stamp = None
+        if field == "len":
+            stamp = next((c["len_undo_stamp"] for c in all_cards(screen)
+                          if c["task"] == task and c["len_undo"] is not None), None)
+        else:
+            line = screen.get("deleted") if field == "deleted" else \
+                (screen.get("day") or screen.get("todo") or {}).get("moved")
+            if line and line["task"] == task:
+                stamp = line["stamp"]
+        return ("press", d, "undo", task, field, stamp)
+
+    def note_press(self, d, name):
+        """"Use N" or "Keep N'" of the note the screen shows, if any."""
+        note = self.screens[d].get("note")
+        return ("press", d, name, note["task"] if note else None)
 
     def _still(self, d):
         yield ("press", d, "still_working")
@@ -571,7 +605,7 @@ class Resolver:
                 (screen.get("day") or screen.get("todo") or {}).get("moved")
             task = line["task"] if line else pick(self.tasks, n)
         if task is not None:
-            yield ("press", d, "undo", task, field)
+            yield self.undo_press(d, task, field)
 
     def _a_note(self, d):
         """Open a note when none is open and one can be opened."""
@@ -584,11 +618,11 @@ class Resolver:
 
     def _use(self, d):
         yield from self._a_note(d)
-        yield ("press", d, "use_usual")
+        yield self.note_press(d, "use_usual")
 
     def _keep(self, d):
         yield from self._a_note(d)
-        yield ("press", d, "keep_length")
+        yield self.note_press(d, "keep_length")
 
     def _sample(self, d, key, spelling, minutes):
         """A task like the others of its key, timed and ticked (8.2)."""
@@ -663,10 +697,10 @@ class Resolver:
             yield ("field_changed", d, ("length", None), "5")
             yield ("field_changed", d, ("length", None), "0")
             yield ("field_enter", d, ("length", None))
-            yield ("press", d, "undo", task, "len")
+            yield self.undo_press(d, task, "len")
         elif which == 1:
             yield ("press", d, "put_on_todo", task)
-            yield ("press", d, "undo", task, "place")
+            yield self.undo_press(d, task, "place")
         elif which == 2:
             yield ("press", d, "set_priority", task, 0)
         else:
@@ -697,8 +731,8 @@ class Resolver:
         events = (
             ("press", d, "tick", task), ("press", d, "open_task", task),
             ("press", d, "delete_task", task), ("press", d, "set_priority", task, n % 4),
-            ("press", d, "start_timer", task), ("press", d, "undo", task, "len"),
-            ("press", d, "undo", task, "place"), ("press", d, "undo", task, "deleted"),
+            ("press", d, "start_timer", task), self.undo_press(d, task, "len"),
+            self.undo_press(d, task, "place"), self.undo_press(d, task, "deleted"),
             ("press", d, "tick_step", step), ("press", d, "move_to_next_day", task),
             ("press", d, "put_on_day", task, self.day(d, n), n % 4),
             ("press", d, "change_folder", PATHS[n % 2]),
@@ -707,15 +741,20 @@ class Resolver:
             ("press", d, "set_start", near, STARTS[n]),
             ("press", d, "clear_start", near),
             ("press", d, "tick_step", known), ("press", d, "delete_step", known),
-            ("press", d, "move_step", known, 0),
+            ("press", d, "move_step", known, None),
             ("press", d, "move_to_next_day", near),
+            # dropped before a step that is not a visible step of the task
+            # view, or before itself (3.8)
+            ("press", d, "move_step", (pick(there, n) or {"step": known})["step"], step),
             ("press", d, "move_step", (pick(there, n) or {"step": known})["step"],
-             len(there) + n),
-            ("press", d, "move_step", (pick(there, n) or {"step": known})["step"], -1),
+             (pick(there, n) or {"step": known})["step"]),
             # the note of a card, as if it were the note of the open task view
             ("press", d, "open_note", noted, True),
             ("field_changed", d, pick(absent, n) or ("title", None), "Stray"),
-            ("field_enter", d, pick(absent, n) or ("title", None)))
+            ("field_enter", d, pick(absent, n) or ("title", None)),
+            # controls of the task view for a card that is shown (10.7)
+            ("press", d, "set_icon", near, items.ICONS[n % len(items.ICONS)]),
+            ("press", d, "set_priority", near, n % 4))
         yield events[which]
 
     # read passes, 30-second ticks, clocks
@@ -978,7 +1017,7 @@ class Resolver:
         elif then == 2:
             yield ("press", d, "close_task")
         elif then == 3:
-            yield ("press", d, "undo", task, "len")
+            yield self.undo_press(d, task, "len")
 
     def _redo(self, d, n, number):
         """Undo is pressed while the field of the same value is dirty:
@@ -990,7 +1029,7 @@ class Resolver:
         yield ("field_changed", d, ("length", None), "35")
         yield ("field_enter", d, ("length", None))
         yield ("field_changed", d, ("length", None), number)
-        yield ("press", d, "undo", task, "len")
+        yield self.undo_press(d, task, "len")
 
     def _reorder(self, d, n, j, index):
         """A task gets steps until it has two or three, and one is moved
@@ -1005,9 +1044,8 @@ class Resolver:
             yield ("field_enter", d, ("create_step", None))
         view = self.screens[d].get("task")
         if view and view["steps"]:
-            # index 3: a place the list does not have; nothing moves (3.9)
             yield ("press", d, "move_step", pick(view["steps"], j)["step"],
-                   len(view["steps"]) + 1 if index == 3 else index % len(view["steps"]))
+                   self._before(view["steps"], index))
 
     def _after(self, d, n, action, remote, undo):
         """The user does something Undo can take back, and then the same
@@ -1047,7 +1085,7 @@ class Resolver:
             yield ("append", d, REMOTE_LOG, self._line(d, writes))
             yield ("read_pass", d)
         if undo:
-            yield ("press", d, "undo", task, field)
+            yield self.undo_press(d, task, field)
 
     def _noted(self, d, where, change, tap, minutes):
         """A note is open (8.5) when its task, or what the task usually
@@ -1090,9 +1128,9 @@ class Resolver:
         if writes:
             yield ("append", d, REMOTE_LOG, self._line(d, writes))
             yield ("read_pass", d)
-        taps = (None, ("open_note", task, False), ("use_usual",), ("keep_length",),
+        taps = (None, ("open_note", task, False), ("use_usual", task), ("keep_length", task),
                 ("show_next_day",), ("show_view", "todo"), ("close_note",), ("close_task",),
-                ("open_note", task, True), ("open_panel",), ("use_usual",))[tap]
+                ("open_note", task, True), ("open_panel",), ("use_usual", task))[tap]
         if tap == 10 and self.screens[d].get("task"):
             # The commit of this length closes the note: "Use" is not
             # carried out (0.7, "the control is still shown").
@@ -1379,6 +1417,120 @@ class Resolver:
             yield ("unreadable", d, None, name, None)
         elif how == 5:
             yield ("unreadable", d, path, name, None)
+
+    # actions that had to wait (0.1)
+
+    def _waited(self, d, what, n, between, dirty, text):
+        """The user chooses a control, or makes input in a field, on the
+        screen as it is; a read pass or another action runs first; then
+        the chosen one is used, as the shell reports it (0.1, 0.7).
+        `between`: 0 a change elsewhere to the item it is for, 1 a read
+        pass that brings nothing, 2 the same choice made once before it
+        (a second tap), 3 another view is shown.  `dirty`: a field that
+        edits an existing value is dirty first, so the commit of 0.7
+        comes before the chosen action."""
+        if "exit" in self.screens[d]:
+            return
+        if dirty and (yield from self._open(d, n)) is not None:
+            yield ("field_changed", d, ("length", None), "%d" % (n + 41))
+        chosen = yield from self._choose(d, what, n, text)
+        if chosen is None:
+            return
+        op, writes = chosen
+        if between == 0 and writes:
+            yield ("append", d, REMOTE_LOG, self._line(d, writes))
+            yield ("read_pass", d)
+        elif between == 1:
+            yield ("read_pass", d)
+        elif between == 2:
+            yield op
+        elif between == 3:
+            yield ("press", d, "show_view", ("todo", "day")[self.screens[d].get("view") == "todo"])
+        yield op
+
+    def _choose(self, d, what, n, text):
+        """The operation the user chooses now, and writes from elsewhere
+        that make it stand for something else or take it away."""
+        now = self.now(d)
+        if what in (0, 1, 8):           # tick, un-tick, open a task view
+            card = self._card(d, n, lambda c: c["ticked"] == (what == 1))
+            if card is None:
+                return None
+            task = card["task"]
+            name = ("tick", "untick", None, None, None, None, None, None, "open_task")[what]
+            return ("press", d, name, task), [
+                [(task, "done", now if what != 1 else None)],
+                [(task, "deleted", True)], [(task, "title", text or "x")],
+                [(task, "place", None)]][n % 4]
+        if what == 2:                   # Undo
+            offers = [(c["task"], "len") for c in all_cards(self.screens[d])
+                      if c["len_undo"] is not None]
+            screen = self.screens[d]
+            line = (screen.get("day") or screen.get("todo") or {}).get("moved")
+            offers += [(line["task"], "place")] if line else []
+            offers += [(screen["deleted"]["task"], "deleted")] if screen.get("deleted") else []
+            if not offers:
+                task = yield from self._open(d, n)
+                if task is None:
+                    return None
+                yield ("field_changed", d, ("length", None), "%d" % (n + 21))
+                yield ("field_enter", d, ("length", None))
+                offers = [(task, "len")]
+            task, field = pick(offers, n)
+            value = {"len": LENGTHS[n], "place": None, "deleted": False}[field]
+            return self.undo_press(d, task, field), [(task, field, value)]
+        if what == 3:                   # a step is dropped
+            if (yield from self._open(d, n)) is None:
+                return None
+            for k in range(3):
+                view = self.screens[d].get("task")
+                if not view or len(view["steps"]) >= 3:
+                    break
+                yield ("field_changed", d, ("create_step", None), "Step %d" % k)
+                yield ("field_enter", d, ("create_step", None))
+            view = self.screens[d].get("task")
+            if not view or not view["steps"]:
+                return None
+            step = pick(view["steps"], n)["step"]
+            before = self._before([s for s in view["steps"] if s["step"] != step]
+                                  or view["steps"], n // 2)
+            gone = before if before is not None and n % 2 else step
+            return ("press", d, "move_step", step, before), [(gone, "deleted", True)]
+        if what == 4:                   # Stop
+            if not any(c["timer"] == "stop" for c in all_cards(self.screens[d])):
+                yield from self._start(d, n)
+            op = self.stop_press(d)
+            if op[-1] is None:
+                return None
+            return op, [[(op[-1], "done", now)], [("r" + REMOTE, "run",
+                                                    {"task": op[-1], "start": now})]][n % 2]
+        if what == 5:                   # "Use N", "Keep N'"
+            yield from self._a_note(d)
+            if not self.screens[d].get("note"):
+                yield from self._usually_25(d)
+                yield from self._a_note(d)
+            op = self.note_press(d, ("use_usual", "keep_length")[n % 2])
+            if op[-1] is None:
+                return None
+            return op, [(op[-1], "len", LENGTHS[n])]
+        if what in (6, 7):              # input in the title or the length
+            task = yield from self._open(d, n)
+            view = self.screens[d].get("task")
+            if task is None or not view:
+                return None
+            kind = ("title", "length")[what - 6]
+            before = view[kind]["content"]
+            # the length: characters all dropped, or digits
+            content = text if what == 6 else (before + "x", before + "5", "")[n % 3]
+            value = items.clean_title(items.entered_text(text)) or "Elsewhere" \
+                if what == 6 else LENGTHS[n]
+            return ("field_changed", d, (kind, task), content, before), \
+                [(task, ("title", "len")[what - 6], value)]
+        # what == 9: a control of the task view
+        task = yield from self._open(d, n)
+        if task is None:
+            return None
+        return ("press", d, "set_priority", task, 1 + n % 3), [(task, "deleted", True)]
 
     # stopped edits and other faults
 

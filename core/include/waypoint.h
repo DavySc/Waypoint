@@ -118,6 +118,9 @@ typedef struct wp_private {
     /* Take the one-process lock (1.13).  False when another process
        holds it.  The shell releases it when the process ends. */
     bool (*take_lock)(void *ctx);
+    /* Delete the cache file at `cache_path` (1.9: also when SQLite cannot
+       open it).  True when there is no cache file afterwards. */
+    bool (*delete_cache)(void *ctx);
     /* Absolute path of the default folder `logs` (1.1). */
     const char *default_folder;
     /* Path of the cache database (1.5), or ":memory:" in tests. */
@@ -171,10 +174,13 @@ enum { WP_PART_ANYTIME = 0, WP_PART_MORNING, WP_PART_AFTERNOON, WP_PART_EVENING,
 /* ---- Fields (0.7) ---------------------------------------------------------- */
 
 /* The core keeps each field's content and which field is dirty.  A shell
-   reports every change the user makes to a field and every Enter, and
-   draws the content the screen gives back (a number field's content is
-   filtered by the core).  The core commits a dirty field before any other
-   action by itself; a shell never commits or discards. */
+   reports each input in a field (0.7: each change of the text an ordinary
+   text field would hold, by whatever means: typing, pasting, deleting,
+   cutting, the field's own undo or redo, a drop, the keyboard) and every
+   Enter, and draws the content the screen gives back (a number field's
+   content is filtered by the core).  The core decides what is input,
+   commits a dirty field before any other action by itself; a shell never
+   commits or discards. */
 
 typedef enum wp_field_kind {
     WP_FIELD_TITLE = 0,         /* of the open task (3.3) */
@@ -187,24 +193,43 @@ typedef enum wp_field_kind {
     WP_FIELD_MINUTES_SPENT      /* 6.5 */
 } wp_field_kind;
 
+/* WP_FIELD_TITLE, WP_FIELD_LENGTH and WP_FIELD_CREATE_STEP name the task
+   of the task view they were shown in as `item` (all zero: the task view
+   open now), so that input that had to wait (0.1) is not taken for the
+   field of another task. */
 typedef struct wp_field {
     wp_field_kind kind;
     wp_id item;                 /* all zero unless the kind says otherwise */
     int index;                  /* 0 unless the kind says otherwise */
 } wp_field;
 
-/* The user changed the field; `content` is what an ordinary text field
-   would now hold.  The core applies 0.3 to it, so a shell passes what it
-   has: besides UTF-8 the core accepts the two bytes C0 80 for U+0000 and
-   the three-byte form of an unpaired surrogate (what a plain conversion
-   from UTF-16, and JNI's modified UTF-8, give). */
-wp_status wp_field_changed(wp_core *core, wp_field field, const char *content);
-/* The user pressed Enter in the field. */
+/* The user did something in the field that changes the text an ordinary
+   text field would hold; `content` is that text, before a number field
+   is filtered.  `before` is the text the field showed when the user did
+   it, earlier input not yet reported included, or NULL when nothing had
+   to wait since the screen was last drawn: the core then takes the
+   content it shows now.  The core decides whether it is input (0.7);
+   when it is not, it is not a user action and nothing happens.  The core
+   applies 0.3 to both texts, so a shell passes what it has: besides
+   UTF-8 the core accepts the two bytes C0 80 for U+0000 and the
+   three-byte form of an unpaired surrogate (what a plain conversion from
+   UTF-16, and JNI's modified UTF-8, give). */
+wp_status wp_field_changed(wp_core *core, wp_field field, const char *content,
+                           const char *before);
+/* The user pressed Enter in the field (a user action; in the field of
+   6.5 it does nothing). */
 wp_status wp_field_enter(wp_core *core, wp_field field);
 
-/* A call, here or below, that names a field or control the screen does
-   not show, or one that is disabled, does nothing at all and returns
-   WP_OK. */
+/* Every call below, and every input and Enter, names what the user used
+   as the screen showed it when the user used it: the item, and for Undo
+   the slot stamp (STACK.md).  A user action can have had to wait for a
+   read pass or another action (0.1).  When its turn comes, the core
+   first commits a dirty field that edits an existing value (0.7), and
+   then carries the action out only if a control that stands for the same
+   action on the same item is shown and enabled; otherwise it does
+   nothing more and returns WP_OK.  So a call that names a field or
+   control the screen does not show, or one that is disabled, still
+   commits that field first. */
 
 /* ---- Moving between views (10.2) ----------------------------------------- */
 
@@ -246,31 +271,38 @@ wp_status wp_put_on_day(wp_core *core, wp_id task, wp_day day, int part);
 /* 3.7.  `start` is a time of day. */
 wp_status wp_set_start(wp_core *core, wp_id task, int start);
 wp_status wp_clear_start(wp_core *core, wp_id task);
-/* 3.8.  `index` counts the task's visible steps from 0 (4.3). */
+/* 3.8.  A step is dropped before the step `before`, or at the end of the
+   list of 4.3 when `before` is NULL. */
 wp_status wp_tick_step(wp_core *core, wp_id step);
 wp_status wp_untick_step(wp_core *core, wp_id step);
 wp_status wp_delete_step(wp_core *core, wp_id step);
-wp_status wp_move_step(wp_core *core, wp_id step, size_t index);
+wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before);
 /* 3.10.  WP_RESTART when the folder was changed. */
 wp_status wp_change_folder(wp_core *core, const char *folder);
 /* 5.6: a tap on Move in the open panel. */
 wp_status wp_move_to_next_day(wp_core *core, wp_id task);
 /* 6.1, 6.2: the Start control of a card, and the Stop control of the
-   running card (10.3; shown where wp_card.timer says so). */
+   running card `task` (10.3; shown where wp_card.timer says so). */
 wp_status wp_start_timer(wp_core *core, wp_id task);
-wp_status wp_stop_timer(wp_core *core);
+wp_status wp_stop_timer(wp_core *core, wp_id task);
 /* 6.5: "Still working", "Stop now" and "Save" of the question.  They
    are shown exactly while wp_screen.question is not NULL, whether or not
    the running card is on the screen. */
 wp_status wp_still_working(wp_core *core);
 wp_status wp_stop_now(wp_core *core);
 wp_status wp_save_minutes_spent(wp_core *core);
-/* 7.3. */
+/* 7.3.  `stamp` is the one of the offer the user tapped (wp_undo_offer). */
 typedef enum wp_undo_field { WP_UNDO_PLACE = 0, WP_UNDO_LENGTH, WP_UNDO_DELETED } wp_undo_field;
-wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field);
-/* 8.5: "Use N" and "Keep N'" of the open note. */
-wp_status wp_use_usual(wp_core *core);
-wp_status wp_keep_length(wp_core *core);
+/* The stamp of a slot (7.1): `l`, `c` and the install id `d`. */
+typedef struct wp_stamp {
+    int64_t l;
+    int64_t c;
+    char d[17];
+} wp_stamp;
+wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp);
+/* 8.5: "Use N" and "Keep N'" of the open note of `task`. */
+wp_status wp_use_usual(wp_core *core, wp_id task);
+wp_status wp_keep_length(wp_core *core, wp_id task);
 
 /* ---- What is shown (section 10) ------------------------------------------- */
 
@@ -296,12 +328,14 @@ typedef struct wp_input {
 
 /* Undo offers (7.5).  `text` is the whole line as the rule book writes
    it ("Changed from 30 min", WP_TEXT_SEPARATOR, "Undo"); its last word
-   is the control, and a tap on it is wp_undo(task, field).  `text` is
-   NULL when there is no offer; `task` is then all zero. */
+   is the control, and a tap on it is wp_undo(task, field, stamp).
+   `stamp` is not drawn.  `text` is NULL when there is no offer; `task`
+   and `stamp` are then all zero. */
 typedef struct wp_undo_offer {
     const char *text;
     wp_id task;
     wp_undo_field field;
+    wp_stamp stamp;
 } wp_undo_offer;
 
 typedef enum wp_timer_control { WP_TIMER_NONE = 0, WP_TIMER_START, WP_TIMER_STOP } wp_timer_control;

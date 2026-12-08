@@ -6,7 +6,8 @@ world is given exactly the same **operations**.  An operation is a plain
 tuple; its first entry is its kind:
 
     ("press", dev, name, *args)          the events of adapter.py
-    ("field_changed", dev, field, content)
+    ("field_changed", dev, field, content)    with `before` added: input
+                                         that had to wait (0.1, 0.7)
     ("field_enter", dev, field)
     ("read_pass", dev)
     ("thirty", dev)
@@ -124,7 +125,7 @@ class World:
         if kind == "press":
             app.press(op[2], *op[3:])
         elif kind == "field_changed":
-            app.field_changed(tuple(op[2]), op[3])
+            app.field_changed(tuple(op[2]), *op[3:])
         elif kind == "field_enter":
             app.field_enter(tuple(op[2]))
         elif kind == "read_pass":

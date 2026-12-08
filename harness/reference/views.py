@@ -10,8 +10,8 @@ else is recomputed on each question.
 
 `press(control, ...)` is one user action other than a field event
 (fields.py), as a shell reports it: the action, the item, and for "Undo"
-the stamp of the slot (STACK.md).  The controls are named after the draft
-core API (`wp_tick` is "tick"):
+the stamp of the slot (STACK.md).  The controls are
+named after the draft core API (`wp_tick` is "tick"):
 
     show_view(view)                 "day", "todo" or "settings" (10.2)
     show_previous_day()  show_next_day()  show_today()
