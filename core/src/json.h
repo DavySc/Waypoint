@@ -40,7 +40,9 @@ typedef struct wp_json_doc {
 
 /* Parse all of `in` as one JSON text.  *valid is false when it is not a
    JSON text by RFC 8259 with the extra rules below; the doc is then
-   unspecified.  Nodes and strings live in `arena`. */
+   unspecified.  Nodes and strings live in `arena`; doc->input is `in`
+   itself, and raw spans (numbers, value texts) are read from it, so the
+   caller keeps `in` alive and unchanged as long as the doc is used. */
 wp_err wp_json_parse(const uint8_t *in, size_t len, wp_arena *arena, bool *valid, wp_json_doc *doc);
 
 #endif

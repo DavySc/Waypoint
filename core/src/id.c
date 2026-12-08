@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "err.h"
+
 static const char wp_id_hex_digits[] = "0123456789abcdef";
 
 static bool wp_id_is_lower_hex(uint8_t c)
@@ -22,9 +24,7 @@ static void wp_id_hex(const uint8_t bytes[8], char *out)
 
 void wp_id_generate(char kind_letter, const uint8_t bytes[8], char out[18])
 {
-    if (!(kind_letter == 't' || kind_letter == 's' || kind_letter == 'g')) {
-        abort();
-    }
+    WP_ASSERT(kind_letter == 't' || kind_letter == 's' || kind_letter == 'g');
     out[0] = kind_letter;
     wp_id_hex(bytes, out + 1);
     out[17] = '\0';

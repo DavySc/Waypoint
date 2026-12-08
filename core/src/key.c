@@ -1,6 +1,7 @@
 #include "key.h"
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 #include <utf8proc.h>
@@ -20,6 +21,7 @@ wp_err wp_key(const uint8_t *in, size_t len, wp_buf *out)
     wp_err err = WP_ERR_OK;
     wp_buf tmp;
     utf8proc_int32_t *cps = NULL;
+    wp_buf cps_buf;
     utf8proc_int32_t probe[1];
     utf8proc_ssize_t n;
     size_t p = 0;
@@ -30,6 +32,7 @@ wp_err wp_key(const uint8_t *in, size_t len, wp_buf *out)
         return WP_ERR_OK;
 
     wp_buf_init(&tmp);
+    wp_buf_init(&cps_buf);
 
     /* This is utf8proc_map (decompose, then reencode as UTF-8), with one
        difference: utf8proc_map sizes its buffer by calling decompose with
@@ -37,11 +40,15 @@ wp_err wp_key(const uint8_t *in, size_t len, wp_buf *out)
        passes a real buffer of length 0. */
     n = utf8proc_decompose(in, (utf8proc_ssize_t)len, probe, 0, WP_KEY_NFC);
     WP_ASSERT(n >= 0); /* the caller passes valid UTF-8 (CONV-11) */
-    cps = malloc((size_t)n * sizeof *cps + 1);
-    if (cps == NULL) {
+    /* Room for n code points, through the core's buffer (CONV-5). */
+    if ((size_t)n > (SIZE_MAX - 1) / sizeof *cps) {
         err = WP_ERR_NO_MEMORY;
         goto done;
     }
+    err = wp_buf_reserve(&cps_buf, (size_t)n * sizeof *cps + 1);
+    if (err != WP_ERR_OK)
+        goto done;
+    cps = (utf8proc_int32_t *)(void *)cps_buf.data;
     n = utf8proc_decompose(in, (utf8proc_ssize_t)len, cps, n, WP_KEY_NFC);
     WP_ASSERT(n >= 0);
     n = utf8proc_reencode(cps, n, WP_KEY_NFC); /* UTF-8 bytes, in place */
@@ -76,9 +83,7 @@ wp_err wp_key(const uint8_t *in, size_t len, wp_buf *out)
     err = wp_buf_append(out, tmp.data, tmp.len);
 
 done:
-    /* utf8proc allocates with malloc and has no free of its own; the
-       caller frees its result with free (utf8proc.h, utf8proc_map). */
-    free(cps);
+    wp_buf_free(&cps_buf);
     wp_buf_free(&tmp);
     return err;
 }

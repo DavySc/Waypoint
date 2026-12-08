@@ -186,6 +186,7 @@ wp_err wp_day_long_text(wp_buf *out, wp_date d)
         text[n++] = (char)('0' + d.day / 10);
     text[n++] = (char)('0' + d.day % 10);
     text[n++] = ' ';
+    WP_ASSERT(d.month >= 1 && d.month <= 12);
     const char *month = WP_DAY_MONTH_NAMES[d.month - 1];
     for (size_t i = 0; month[i] != '\0'; i++)
         text[n++] = month[i];

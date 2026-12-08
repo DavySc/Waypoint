@@ -61,6 +61,8 @@ void wp_buf_init(wp_buf *b)
 
 void wp_buf_free(wp_buf *b)
 {
+    if (!b)
+        return;
     free(b->data);
     wp_buf_init(b);
 }
@@ -163,6 +165,8 @@ void wp_arena_free(wp_arena *a)
 
 void wp_arena_reset(wp_arena *a)
 {
+    if (!a)
+        return;
     for (wp_block *blk = a->head; blk; blk = blk->next)
         blk->used = 0;
     a->cur = a->head;

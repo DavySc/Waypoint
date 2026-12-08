@@ -400,3 +400,12 @@ already follows them.
    proves them against planted bugs.
 4. M1 runs in five waves, with the cost calibration of section 2.
 5. Fable decomposes M2 while M1 runs.
+
+## M1 review follow-ups (for the M2 architect)
+
+The Opus milestone review of M1 (2026-12-08) found these; the quick ones were fixed in the same PR, these are left for M2 to decide:
+
+1. JSON parse memory: about 80 times the input at peak (56-byte nodes plus a copy into the arena). One huge line with a good CRC could fail every read pass on 32-bit Android. Either set a line-length limit in the spec (MEM-2: refuse with a message) or parse straight into the arena with smaller nodes.
+2. Naming and shape: out-parameters come first in fmt, day, json_write, line_build and last in input, title, key, json, line; several names break `wp_<module>_<verb>` (wp_key, wp_is_hex16, wp_entry_cmp, wp_part_of, wp_value_*, wp_api_*). Settle one rule before M2 adds callers.
+3. wp_stamp, wp_edit and wp_write live in line.h though stamp.h uses them; ids and days use char, values and line use uint8_t.
+4. buf.c's WP_ALIGN is the union's size, not max_align_t's alignment (fine on all targets, wrong on i386).

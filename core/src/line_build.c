@@ -56,7 +56,8 @@ static wp_err line_build_json(wp_buf *out, const wp_stamp *stamp, const wp_out_w
             e = wp_json_write_string(out, w->field, w->field_len);
         if (e == WP_ERR_OK)
             e = wp_buf_append_byte(out, ',');
-        if (e == WP_ERR_OK && w->value_len > 0)
+        WP_ASSERT(w->value_len > 0); /* canonical JSON is never empty */
+        if (e == WP_ERR_OK)
             e = wp_buf_append(out, w->value, w->value_len);
         if (e == WP_ERR_OK)
             e = wp_buf_append_byte(out, ']');

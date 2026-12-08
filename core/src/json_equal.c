@@ -207,6 +207,7 @@ wp_err wp_json_equal(const wp_json_doc *a, size_t node_a, const wp_json_doc *b, 
     wp_buf_free(&stack);
     wp_buf_free(&names_a);
     wp_buf_free(&names_b);
-    *result = equal;
+    if (err == WP_ERR_OK)
+        *result = equal;
     return err;
 }
