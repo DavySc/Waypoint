@@ -91,6 +91,10 @@ jobs:
           WINEDEBUG: err+all,fixme-all
         run: |
           mkdir -p smoke
+          # The checks above left a wineserver (and its desktop process)
+          # running without a display; end it, so this run starts one on Xvfb.
+          wineserver -k || true
+          wineserver -w || true
           status=0
           xvfb-run -a wine build/mingw/waypoint.exe --smoke "$(winepath -w smoke)" || status=$?
           ls -la smoke
