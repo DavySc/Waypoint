@@ -22,8 +22,11 @@ include guard and includes; do not change the declarations.
 ```c
 wp_err wp_json_write_string(wp_buf *out, const uint8_t *s, size_t len); /* valid UTF-8 */
 wp_err wp_json_write_int(wp_buf *out, int64_t v);
-/* A parsed value, in canonical form: no white space, strings re-escaped,
-   numbers as their text, members in their order in the document. */
+/* A parsed value, in the form of 1.12 step 4: no white space, strings
+   re-escaped, numbers as their text.  An object whose member names are
+   exactly those of an object value of section 2 (place: day, part, start,
+   at; seg: task, by, start, end; run: task, start) gets its members in
+   that order, at any depth; any other object keeps the document's order. */
 wp_err wp_json_write_node(wp_buf *out, const wp_json_doc *doc, size_t node);
 ```
 
@@ -54,9 +57,10 @@ matter).
 2. (0.6) Integers in plain decimal, '-' for negatives, no leading zeros.
 3. No white space between tokens.
 4. Iterative over the node tree (no recursion), as in WO-1.06.
+5. (1.12 step 4) Object values of section 2 are written with their members in the order section 2 lists them, whatever order they were read in (Undo writes back a value read from a line).
 
 ## Not in this work order
-Member order of the core's own objects (the code that builds them writes members in section 2's order).
+Choosing which writes go into a line (1.12 steps 1 and 3).
 
 ## Style card
 Conventions (docs/STYLE.md CONV-1 to CONV-12, the same in every work order):
@@ -77,7 +81,7 @@ No file, clock, random or platform call anywhere (a build check fails).
 - MEM-2: No silent limits: grow, or refuse with an error that names the limit.
 
 ## Checks
-vectors/json_write.jsonl: byte-for-byte against the reference writer; round trip parse(write(x)) equal to x. Covers 1.12.
+harness/ctests/json_write_test.c with vectors json_write.tsv: byte-for-byte against the reference writer (line.value_text), including place, seg and run objects read in other member orders; strings and integers through the two direct writers. Covers 1.12.
 
 ## Traps
 U+007F and U+2028 are not escaped. A NUL inside a decoded string is written as \u0000.

@@ -22,6 +22,7 @@ sys.path.insert(0, REPO)
 
 from harness.reference import fields, items  # noqa: E402
 from harness.reference import line as ref_line  # noqa: E402
+from harness.reference import usually  # noqa: E402
 from harness.reference.line import crc32  # noqa: E402
 
 GENERATORS = {}
@@ -479,6 +480,244 @@ def gen_json(rows):
             rows.append(("json", hx(b), "1", json_dump(b)))
         else:
             rows.append(("json", hx(b), "0", "-"))
+
+
+def ref_parse(b):
+    return ref_line._Json(b).text()
+
+
+def json_samples(seed, count):
+    """Valid JSON texts: the parser's vectors plus values of section 2."""
+    rows = []
+    gen_json(rows)
+    texts = [bytes.fromhex(r[1]) if r[1] != "-" else b"" for r in rows if r[2] == "1"]
+    rng = random.Random(seed)
+    shapes = [b'{"at":5,"start":null,"part":1,"day":"2026-12-07"}',
+              b'{"day":"2026-12-07","part":2,"start":750,"at":9}',
+              b'{"end":9,"start":2,"by":"0123456789abcdef","task":"t0123456789abcdef"}',
+              b'{"start":3,"task":"x"}', b'{"task":"x","start":3,"extra":1}',
+              b'[{"start":1,"task":"y"},{"at":1,"day":"d","start":null,"part":0}]',
+              b'{"x":{"start":1,"task":"y"}}', b'"\\u007f\\u0000\\u001f\\"\\\\/"', b'-0',
+              b'1.0', b'1E3', b'[480,480,480,480,480,480,480]']
+    rng.shuffle(texts)
+    return shapes + texts[:count]
+
+
+# ---- json_equal (WO-1.07): 0.6 ---------------------------------------------------
+
+@generator("json_equal")
+def gen_json_equal(rows):
+    rng = random.Random(107)
+    texts = json_samples(1071, 600)
+    pairs = [(b"1", b"1.0"), (b"0", b"-0"), (b'"a"', b'"\\u0061"'), (b'{"a":1,"b":2}', b'{"b":2,"a":1}'),
+             (b'{"a":1}', b'{"a":1,"b":2}'), (b"[1,2]", b"[2,1]"), (b"true", b"1"), (b"null", b"false"),
+             (b"1e3", b"1E3"), (b"[]", b"{}"), (b'""', b"[]"), (b'{"a":[1,{"b":null}]}', b'{"a":[1,{"b":null}]}')]
+    for _ in range(3000):
+        a = rng.choice(texts)
+        b = a if rng.random() < 0.3 else rng.choice(texts)
+        if rng.random() < 0.2:
+            b = ref_line.value_text(ref_parse(a)).encode("utf-8")
+        pairs.append((a, b))
+    for a, b in pairs:
+        eq = ref_line.equal(ref_parse(a), ref_parse(b))
+        rows.append(("eq", hx(a), hx(b), "1" if eq else "0"))
+
+
+# ---- json_write (WO-1.08): 1.12 step 4 ---------------------------------------------
+
+@generator("json_write")
+def gen_json_write(rows):
+    for t in json_samples(1081, 3000):
+        rows.append(("node", hx(t), hx(ref_line.value_text(ref_parse(t)).encode("utf-8"))))
+    rng = random.Random(108)
+    strs = ["", "a", '"', "\\", "/", "\x00", "\x1f", "\x7f", " ", "é€😀", "tab\there"]
+    for _ in range(500):
+        strs.append("".join(chr(rng.choice((rng.randrange(0x20), rng.randrange(0x20, 0x80),
+                                            rng.randrange(0x80, 0xD800), 0x1F600)))
+                            for _ in range(rng.randrange(8))))
+    for t in strs:
+        rows.append(("string", hx(t.encode("utf-8")), hx(ref_line._string(t).encode("utf-8"))))
+    for n in (0, 1, -1, 9, 10, 2 ** 53 - 1, -(2 ** 53), 2 ** 63 - 1, -(2 ** 63)):
+        rows.append(("int", str(n), str(n)))
+
+
+# ---- line (WO-1.09): 1.3, 1.4 -------------------------------------------------------
+
+def line_rows(rows, lines):
+    for ln in lines:
+        try:
+            e = ref_line.parse_line(ln)
+        except ref_line.Invalid:
+            rows.append(("line", hx(ln), "0", "-", "-", "-", "-"))
+            continue
+        writes = ";".join("%s:%s:%s" % (hx(w.item.encode()), hx(w.field.encode()), hx(w.value_bytes))
+                          for w in e.writes)
+        rows.append(("line", hx(ln), "1", str(e.l), str(e.c), e.d, writes))
+
+
+def sample_lines(seed, count):
+    rng = random.Random(seed)
+    items_ = ["t0123456789abcdef", "s0123456789abcdef", "settings", "x", "", "é"]
+    fields_ = ["title", "place", "len", "budget", "run", "zz"]
+    values = [b'"Write"', b'null', b'true', b'0', b'1440', b'-1', b'1.5',
+              b'{"day":"2026-12-07","part":1,"start":null,"at":5}', b'[480,480,480,480,480,480,480]',
+              b'"\\u00e9 \\ud83d\\ude00"', b'{"b":1,"a":[2]}']
+    lines = []
+    for _ in range(count):
+        n = rng.randrange(1, 4)
+        ws = []
+        used = set()
+        for _ in range(n):
+            it, fl = rng.choice(items_), rng.choice(fields_)
+            if (it, fl) in used:
+                continue
+            used.add((it, fl))
+            ws.append(b"[" + ref_line._string(it).encode() + b"," + ref_line._string(fl).encode()
+                      + b"," + rng.choice(values) + b"]")
+        l = rng.choice([0, 1, 1765000000000, 2 ** 53 - 1])
+        c = rng.choice([0, 3, 2 ** 53 - 1])
+        d = "".join(rng.choice("0123456789abcdef") for _ in range(16))
+        j = ('{"l":%d,"c":%d,"d":"%s","w":[' % (l, c, d)).encode() + b",".join(ws) + b"]}"
+        lines.append(b"%08x %s\n" % (ref_line.crc32(j), j))
+    return lines
+
+
+def break_line(rng, ln):
+    """One rule broken, or one byte changed (then the CRC usually breaks)."""
+    body = ln[9:-1]
+    k = rng.randrange(12)
+    swaps = [(b'"l":', b'"L":'), (b'"w":[', b'"w":[ ['), (b'"d":"', b'"d":"A'), (b',"c":', b',"c":0'),
+             (b'"l":', b'"l":-'), (b']}', b'],}'), (b'"w":[', b'"w":[],"x":['), (b'"c":', b'"c":1.0,"cc":'),
+             (b'{', b'{"l":1,')]
+    if k < len(swaps):
+        a, b = swaps[k]
+        body = body.replace(a, b, 1)
+        return b"%08x %s\n" % (ref_line.crc32(body), body)
+    if k == 9:
+        return ln[:-1]
+    if k == 10:
+        return ln.upper()
+    i = rng.randrange(len(ln) - 1)
+    return ln[:i] + bytes([rng.randrange(256)]) + ln[i + 1:]
+
+
+@generator("line")
+def gen_line(rows):
+    rng = random.Random(109)
+    good = sample_lines(1091, 4000)
+    lines = list(good)
+    for ln in good:
+        lines.append(break_line(rng, ln))
+    def framed(j):
+        return b"%08x %s\n" % (ref_line.crc32(j), j)
+    lines += [framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}'),
+              framed(b'{"l":9007199254740991,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}'),
+              framed(b'{"l":9007199254740992,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}'),
+              framed(b'{"l":1,"c":0,"\\u0064":"0123456789abcdef","w":[["a","b",1]]}'),
+              framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b",1],["a","b",2]]}'),
+              framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b",1],["\\u0061","b",2]]}'),
+              framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[]}'),
+              framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b"]]}'),
+              framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b",1,2]]}'),
+              framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a",2,1]]}'),
+              framed(b'{"l":01,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}'),
+              framed(b'{"l":1e0,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}'),
+              framed(b'{"l":true,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}'),
+              framed(b'{"l":1,"c":0,"d":"0123456789ABCDEF","w":[["a","b",1]]}'),
+              framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b",1]],}'),
+              framed(b'\xef\xbb\xbf{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}'),
+              framed(b' {"l":1 , "c":0,"d":"0123456789abcdef","w":[ ["a","b", {"z":1} ] ]} '),
+              framed(b'[1]'), b"", b"\n", b"0000000 {}\n",
+              framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}').replace(b" ", b"  ", 1)]
+    line_rows(rows, lines)
+
+
+# ---- stamp (WO-1.11): 1.5, 0.5 -------------------------------------------------------
+
+@generator("stamp")
+def gen_stamp(rows):
+    rng = random.Random(111)
+    ds = ["0123456789abcdef", "0123456789abcdee", "f123456789abcdef"]
+    vals = [b"", b"1", b"10", b"2", b'"a"', b'"a', b"\xc3\xa9", b"\x7f", b"null"]
+    for _ in range(5000):
+        a = (rng.choice([0, 1, 2 ** 53 - 1]), rng.choice([0, 1, 2]), rng.choice(ds), rng.choice(vals))
+        b = a if rng.random() < 0.1 else (rng.choice([a[0], 0, 1]), rng.choice([a[1], 1]),
+                                          rng.choice([a[2]] + ds), rng.choice([a[3]] + vals))
+        sign = (a > b) - (a < b)
+        st = (a[:3] > b[:3]) - (a[:3] < b[:3])
+        rows.append(("cmp", str(a[0]), str(a[1]), a[2], hx(a[3]), str(b[0]), str(b[1]), b[2],
+                     hx(b[3]), str(sign), str(st)))
+
+
+# ---- values (WO-1.16): 1.6, section 2 -------------------------------------------------
+
+@generator("values")
+def gen_values(rows):
+    rng = random.Random(116)
+    ids = {"t": "t0123456789abcdef", "s": "s0123456789abcdef", "g": "g0123456789abcdef",
+           "r": "r0123456789abcdef", "settings": "settings", None: "x"}
+    cand = [b"null", b"true", b"false", b"0", b"-1", b"1", b"3", b"4", b"719", b"720", b"1439",
+            b"1440", b"1441", b"9007199254740991", b"9007199254740992", b"1.0", b"-0", b'""', b'" "',
+            b'"a"', b'" a"', b'"a\\u3000"', b'"task"', b'"code"', b'"people"', b'"Task"',
+            b'"0123456789abcdef"', b'"t0123456789abcdef"', b"[]", b"{}",
+            b"[480,480,480,480,480,480,480]", b"[480,480,480,480,480,480]",
+            b"[0,0,0,0,0,0,1440]", b"[0,0,0,0,0,0,1441]", b"[0,0,0,0,0,0,1.0]",
+            b'"2"', b'" ' + b"x" * 199 + b'"', b'"\\u0074ask"', b'"\\u00e9t\\u00e9"',
+            b'"' + b"x" * 200 + b'"', b'"' + b"x" * 201 + b'"', '"{}"'.format("é" * 200).encode()]
+    cand += ['"{}"'.format(i).encode() for i in items.ICONS]
+    days = ["2026-12-07", "2026-02-29", "2024-02-29", "1970-01-01", "9999-12-31", "1969-12-31", "x"]
+    for _ in range(600):
+        d = rng.choice(days)
+        start = rng.choice(["null", "0", "719", "720", "1079", "1080", "1439", "1440", "-1", "1.0"])
+        part = rng.choice(["0", "1", "2", "3", "4", "-1"])
+        at = rng.choice(["0", "5", "9007199254740991", "9007199254740992", "-1"])
+        members = [('"day"', '"%s"' % d), ('"part"', part), ('"start"', start), ('"at"', at)]
+        if rng.random() < 0.1:
+            members.pop(rng.randrange(4))
+        if rng.random() < 0.1:
+            members.append(('"x"', "1"))
+        rng.shuffle(members)
+        cand.append(("{" + ",".join(k + ":" + v for k, v in members) + "}").encode())
+    for _ in range(300):
+        st, en = rng.choice([0, 5, 2 ** 53 - 1]), rng.choice([0, 6, 2 ** 53 - 1, 2 ** 53])
+        by = rng.choice(["0123456789abcdef", "0123456789ABCDEF", "x"])
+        cand.append(('{"task":"t1","by":"%s","start":%d,"end":%d}' % (by, st, en)).encode())
+        cand.append(('{"task":%s,"start":%d}' % (rng.choice(['"t1"', "1", "null"]), st)).encode())
+    fields_ = {"t": list(items.FIELDS["t"]) + ["zz"], "s": list(items.FIELDS["s"]) + ["seg"],
+               "g": ["seg", "run"], "r": ["run", "seg"], "settings": ["budget", "title"], None: ["title"]}
+    for kind, item in ids.items():
+        for field in fields_[kind]:
+            known = kind in items.FIELDS and field in items.FIELDS[kind]
+            default = ref_line.value_text(items.default(item, field)) if known else "-"
+            rows.append(("default", hx(item.encode()), hx(field.encode()), hx(default.encode()) if known else "-"))
+            for v in cand:
+                ok = known and items.allowed(item, field, ref_parse(v))
+                rows.append(("allowed", hx(item.encode()), hx(field.encode()), hx(v), "1" if ok else "0"))
+    for s_ in range(1440):
+        rows.append(("part", str(s_), str(items.part_of(s_))))
+
+
+# ---- key (WO-1.17): 8.1 ---------------------------------------------------------------
+
+@generator("key")
+def gen_key(rows):
+    rng = random.Random(117)
+    titles = ["", "Write", "WRITE  report", "été", "İstanbul", "STRASSE ẞ",
+              "ΣΟΣ", "a　 b", " lead", "trail ", "Å", "Å",
+              "ﬃ", "ǅ", "x\u0085y", "\U0001d400"]
+    pool = [0x41, 0x5A, 0x61, 0xC0, 0xC9, 0x130, 0x1E9E, 0x3A3, 0x301, 0x20, 0x3000, 0xA0, 0x212B,
+            0x1C5, 0x10400, 0x1D400, 0xFB03, 0x2160, 0x24B6]
+    for _ in range(4000):
+        titles.append("".join(chr(rng.choice(pool) if rng.random() < 0.7 else rng.randrange(0x20, 0x2FFFF))
+                              for _ in range(rng.randrange(1, 12))))
+    for t in titles:
+        try:
+            k = usually.title_key(t)
+        except ValueError:
+            continue
+        if any(0xD800 <= ord(c) <= 0xDFFF for c in t):
+            continue
+        rows.append(("key", hx(t.encode("utf-8")), hx(k.encode("utf-8"))))
 
 
 def main(argv):

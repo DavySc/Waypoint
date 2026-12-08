@@ -232,17 +232,21 @@ wo(id="WO-1.08", title="JSON writer", builder="haiku", deps=["WO-1.02", "WO-1.06
    goal="Write JSON in the one form 1.12 step 4 fixes.",
    iface="""wp_err wp_json_write_string(wp_buf *out, const uint8_t *s, size_t len); /* valid UTF-8 */
 wp_err wp_json_write_int(wp_buf *out, int64_t v);
-/* A parsed value, in canonical form: no white space, strings re-escaped,
-   numbers as their text, members in their order in the document. */
+/* A parsed value, in the form of 1.12 step 4: no white space, strings
+   re-escaped, numbers as their text.  An object whose member names are
+   exactly those of an object value of section 2 (place: day, part, start,
+   at; seg: task, by, start, end; run: task, start) gets its members in
+   that order, at any depth; any other object keeps the document's order. */
 wp_err wp_json_write_node(wp_buf *out, const wp_json_doc *doc, size_t node);""",
    spec=["1.12#4", "0.6"], reqs=[
        '(1.12 step 4) Strings as raw UTF-8. Escape only `"` as `\\"`, `\\` as `\\\\`, and code points below U+0020 as `\\u00XX` with lowercase hex. No short forms such as `\\n`, `\\t` or `\\/`.',
        "(0.6) Integers in plain decimal, '-' for negatives, no leading zeros.",
        "No white space between tokens.",
        "Iterative over the node tree (no recursion), as in WO-1.06.",
-   ], notin="Member order of the core's own objects (the code that builds them writes members in section 2's order).",
+       "(1.12 step 4) Object values of section 2 are written with their members in the order section 2 lists them, whatever order they were read in (Undo writes back a value read from a line).",
+   ], notin="Choosing which writes go into a line (1.12 steps 1 and 3).",
    style=["ARCH-1", "MEM-2"],
-   checks="vectors/json_write.jsonl: byte-for-byte against the reference writer; round trip parse(write(x)) equal to x. Covers 1.12.",
+   checks="harness/ctests/json_write_test.c with vectors json_write.tsv: byte-for-byte against the reference writer (line.value_text), including place, seg and run objects read in other member orders; strings and integers through the two direct writers. Covers 1.12.",
    traps="U+007F and U+2028 are not escaped. A NUL inside a decoded string is written as \\u0000.")
 
 wo(id="WO-1.09", title="Parse one line into an edit", builder="haiku", deps=["WO-1.01", "WO-1.06"],

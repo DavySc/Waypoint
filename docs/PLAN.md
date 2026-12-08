@@ -253,7 +253,7 @@ Waves (each wave runs in parallel):
 1. 1.01, 1.02, 1.12, 1.15
 2. 1.03, 1.13, 1.18
 3. 1.04, 1.05, 1.06, 1.14
-4. 1.07, 1.08, 1.09, 1.11, 1.16, 1.17
+4. 1.07, 1.08, 1.09, 1.17, then 1.11 and 1.16 (they need 1.09 and 1.07)
 5. 1.10
 
 ### 4.3 One work order written out in full
