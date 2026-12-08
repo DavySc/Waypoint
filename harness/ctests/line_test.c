@@ -69,8 +69,9 @@ int main(int argc, char **argv)
             }
             if (wp_buf_terminate(&got) != WP_ERR_OK)
                 vec_die("out of memory");
-            vec_check(strcmp((const char *)got.data, vec_str(&v, 6)) == 0, &v, "1.3",
-                      "writes %s, want %s", (const char *)got.data, vec_str(&v, 6));
+            const char *want_w = strcmp(vec_str(&v, 6), "-") == 0 ? "" : vec_str(&v, 6);
+            vec_check(strcmp((const char *)got.data, want_w) == 0, &v, "1.3", "writes %s, want %s",
+                      (const char *)got.data, want_w);
         }
         free(line);
     }
