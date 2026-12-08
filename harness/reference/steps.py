@@ -66,11 +66,8 @@ class Steps:
         # not have, cannot be dropped on by the user: nothing to do.
         if step not in order or not items.is_int(index, 0, len(order)):
             return
-        # SPEC? "Move a step to a new place": dropped where it already
-        # is.  Reading 1 (taken): that is not a new place, so it is not
-        # this action and nothing is written.  Reading 2: it is still the
-        # edit of 3.8, which writes 1, 2, 3, ... and so renumbers steps
-        # whose `pos` had gaps or ties.
+        # 3.8: "Moving a step to the place it already has does nothing":
+        # steps whose `pos` had gaps or ties are not renumbered.
         if order.index(step) == index:
             return
         order.remove(step)

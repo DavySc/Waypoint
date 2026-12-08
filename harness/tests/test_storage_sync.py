@@ -75,10 +75,17 @@ class World:
         date, then asserts S1 and S2."""
         d = self.devices[n]
         if d.app.exit == NO_LOCAL_DATA:
-            # 1.9: the cache was deleted and the first transaction of its
-            # rebuild failed.  The user starts the app again.
-            assert d.private.cache is None and d.private.fail_cache == 0
+            # 1.9: a cache error while the cache was deleted or created,
+            # or in the read pass that rebuilds it (the first one after
+            # the cache was deleted or found missing, whenever it runs).
+            # The user starts the app again.
+            assert d.private.cache is None or d.app._rebuilding
             self.start(n)
+            if d.app.exit == NO_LOCAL_DATA:
+                # A planned failure was still waiting and met the making
+                # of the cache at that start.
+                assert d.private.cache is None and d.private.fail_cache == 0
+                self.start(n)
         app = d.app
         assert app.exit is None
         if d.private.cache is not None and d.private.cache is not self.cache[n]:
@@ -393,10 +400,10 @@ class RebuildKeepsTheOldLines(App):
 
 
 class NoRepairAtStart(App):
-    def _open_folder(self, rebuilding=False):
+    def _open_folder(self):
         saved, self._repair = self._repair, lambda: True
         try:
-            super()._open_folder(rebuilding)
+            super()._open_folder()
         finally:
             self._repair = saved
 

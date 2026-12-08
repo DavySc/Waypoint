@@ -1,0 +1,223 @@
+"""Reference for what is shown: SPEC.md 10.6, 10.7 and, as one value, the
+whole of section 10 with every text the other sections define.
+
+A mixin for `Install` (install.py).  `screen()` is the whole visible
+state as plain data (dicts, lists, strings, numbers, booleans, None), for
+HARNESS.md layer 3 to compare with the core after every step.  It holds
+what the rule book fixes and nothing of the layout.
+
+The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
+"grey", "tappable": bool} and `field` = {"content": str, "enabled": bool}:
+
+    {"view": "day" | "todo" | "settings",
+     "banner": "Folder unavailable" | None,                         1.10
+     "can_edit": bool,              False: every control that makes an
+                                    edit is disabled (1.10)
+     "day": None, or in the Day view                                10.2
+        {"day": "2026-12-07", "weekday": "Monday",
+         "date": "7 December 2026",
+         "line": text,              5.2; tappable opens the panel (5.3)
+         "moved": undo line | None, 7.5, the top of the day
+         "parts": [{"heading": "Anytime", "cards": [card, ...],
+                    "create": field}, ... four of them]},
+     "todo": None, or in the To-do view                             4.1
+        {"moved": undo line | None,
+         "groups": [{"heading": "High", "cards": [card, ...]}, ...],
+         "create": field},
+     "settings": None, or in Settings
+        {"budgets": [field, ... seven, Monday first],
+         "folder": absolute path,
+         "folder_error": "Cannot use this folder" | None,           3.10
+         "damaged": "N damaged lines skipped" | None,               1.9
+         "clock_warning": "A device clock looks wrong" | None},     1.14
+     "deleted": undo line | None,   7.5, the bottom of the screen
+     "task": None, or the open task view                            10.7
+        {"card": card, "title": field, "length": field,
+         "start": time of day | None,
+         "has_start_control": bool,                                 3.7
+         "steps": [{"step": id, "title": field, "ticked": bool}, ...],
+         "create_step": field},
+     "panel": None, or the offers of the open panel                 5.3-5.5
+        [{"task": id, "title": str, "length": str,
+          "lines": [text, ...], "primary": bool}, ...],
+     "note": None, or the opened note                               8.5
+        {"task": id, "use": "Use 45 min", "keep": "Keep 1 h"},
+     "question": None, or                                           6.5
+        {"text": "Did you forget this timer?", "minutes_spent": field}}
+
+    card = {"task": id, "icon": name of 10.6, "title": str,
+            "ticked": bool, "priority": "High" | "Medium" | "Low" | None,
+            "texts": [text, ...],   10.7, to be joined by " · "
+            "timer": "start" | "stop" | None,                       10.3
+            "timer_display": "M:SS" | None,                         10.4
+            "len_undo": "Changed from ... · Undo" | None}           7.5
+    undo line = {"task": id, "text": "... · Undo"}
+
+When the app has ended (1.9, 1.13, 3.10) the value is {"exit": reason}
+and nothing else.
+"""
+
+from harness.reference import items
+from harness.reference.fields import (
+    CREATE_STEP, LENGTH, MINUTES_SPENT, TITLE, budget, create_task, step_title)
+from harness.reference.usually import AMBER, PLAIN
+
+MONTHS = ("January", "February", "March", "April", "May", "June", "July",
+          "August", "September", "October", "November", "December")
+PART_HEADINGS = ("Anytime", "Morning", "Afternoon", "Evening")          # 10.2
+PRIORITIES = {3: "High", 2: "Medium", 1: "Low"}                         # 10.7
+QUESTION = "Did you forget this timer?"                                 # 6.5
+SEPARATOR = " · "                                                       # 10.7
+
+
+def text(words, colour=PLAIN, tappable=False):
+    return {"text": words, "colour": colour, "tappable": tappable}
+
+
+def date_text(day):
+    """10.2: "7 December 2026"."""
+    date = items.to_date(day)
+    return "%d %s %04d" % (date.day, MONTHS[date.month - 1], date.year)
+
+
+def start_text(start):
+    """10.7: `HH:MM`, 24-hour, two digits each."""
+    return "%02d:%02d" % (start // 60, start % 60)
+
+
+class Screen:
+
+    # ---- a card (10.3-10.7) ------------------------------------------------
+
+    def card_texts(self, task):
+        """10.7: the texts of a card, in order."""
+        shown = self.card(task)                                     # 4.4
+        texts = []
+        if shown["start"] is not None:                              # text 1
+            texts.append(text(start_text(shown["start"])))
+        running = self.running_text() if task == self.running_card() else None
+        took = self.took_text(task)
+        if running is not None:                                     # text 2
+            texts.append(text(running[0], AMBER if running[1] else PLAIN))  # 10.4
+        elif took is not None:
+            texts.append(text(took))                                # 10.5
+        elif shown["len"] is not None:
+            texts.append(text(items.minutes_text(shown["len"])))
+        note = self.card_note(task)                                 # text 3
+        if note is not None:
+            texts.append(dict(note))
+        steps = self.steps(task)                                    # text 4
+        if steps:
+            done = sum(1 for s in steps if self.value(s, "done"))
+            texts.append(text("%d/%d" % (done, len(steps))))
+        return texts
+
+    def shown_card(self, task):
+        """10.7: everything the card of a visible task shows, or None for
+        a task that has no card."""
+        if not self.visible(task):
+            return None
+        return {"task": task,
+                "icon": self.value(task, "icon"),                   # 10.6, 1.6
+                "title": self.value(task, "title"),
+                "ticked": self.value(task, "done") is not None,
+                "priority": PRIORITIES.get(self.value(task, "prio")),
+                "texts": self.card_texts(task),
+                "timer": self.timer_control(task),
+                "timer_display": self.timer_display(task),
+                "len_undo": self.len_undo_line(task)}
+
+    def card_line(self, task):
+        """The texts of a card as one string, joined as 10.7 says."""
+        return SEPARATOR.join(t["text"] for t in self.card_texts(task))
+
+    # ---- the parts of the screen -------------------------------------------
+
+    def _day_view(self):
+        day = self.ui.day
+        line, amber = self.day_line(day)
+        parts = self.day_parts(day)
+        return {"day": day, "weekday": items.weekday(day), "date": date_text(day),
+                "line": text(line, AMBER if amber else PLAIN, bool(self.offers(day))),
+                "moved": self.shown_moved_line(),
+                "parts": [{"heading": PART_HEADINGS[p],
+                           "cards": [self.shown_card(t) for t in parts[p]],
+                           "create": self.field(create_task(p))}
+                          for p in range(4)]}
+
+    def _todo_view(self):
+        return {"moved": self.shown_moved_line(),
+                "groups": [{"heading": heading,
+                            "cards": [self.shown_card(t) for t in group]}
+                           for heading, group in self.todo_list()],
+                "create": self.field(create_task("todo"))}
+
+    def _settings(self):
+        return {"budgets": [self.field(budget(i)) for i in range(7)],
+                "folder": self.folder_path,
+                "folder_error": self.ui.folder_error,
+                "damaged": self.damaged_text(),
+                "clock_warning": self.clock_warning()}
+
+    def _task_view(self):
+        task = self.ui.task
+        place = self.value(task, "place")
+        return {"card": self.shown_card(task),
+                "title": self.field(TITLE),
+                "length": self.field(LENGTH),
+                "start": None if place is None else place["start"],
+                "has_start_control": place is not None,
+                "steps": [{"step": s, "title": self.field(step_title(s)),
+                           "ticked": self.value(s, "done")}
+                          for s in self.steps(task)],
+                "create_step": self.field(CREATE_STEP)}
+
+    def _panel(self):
+        out = []
+        for offer in self.panel_offers():
+            lines = [text(offer["first"], AMBER if offer["first_amber"] else PLAIN)]
+            if offer["second"] is not None:
+                lines.append(text(offer["second"], AMBER))
+            out.append({"task": offer["task"], "title": offer["title"],
+                        "length": offer["length"], "lines": lines,
+                        "primary": offer["blue"]})
+        return out
+
+    def _note(self):
+        task, n = self.ui.note
+        return {"task": task,
+                "use": "Use " + items.minutes_text(n),
+                "keep": "Keep " + items.minutes_text(self.value(task, "len"))}
+
+    # An install without a folder has none of the lines of section 1.
+
+    def banner(self):
+        return None
+
+    def damaged_text(self):
+        return None
+
+    def clock_warning(self):
+        return None
+
+    # ---- everything ---------------------------------------------------------
+
+    def screen(self):
+        """Everything shown, now (the shape is at the top of this file)."""
+        if self.exit is not None:
+            return {"exit": self.exit}
+        self.refresh()
+        ui = self.ui
+        return {"view": ui.view,
+                "banner": self.banner(),
+                "can_edit": not self.unavailable,
+                "day": self._day_view() if ui.view == "day" else None,
+                "todo": self._todo_view() if ui.view == "todo" else None,
+                "settings": self._settings() if ui.view == "settings" else None,
+                "deleted": self.deleted_line(),
+                "task": self._task_view() if ui.task is not None else None,
+                "panel": self._panel() if ui.panel else None,
+                "note": self._note() if ui.note is not None else None,
+                "question": {"text": QUESTION,
+                             "minutes_spent": self.field(MINUTES_SPENT)}
+                            if self.question() else None}

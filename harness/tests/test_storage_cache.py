@@ -23,7 +23,7 @@ def test_damaged_lines_skipped(new_app=App):
     assert app.damaged_text() is None
     good = lines_for(OTHER, 3)
     d.folder.deliver(B, good[0] + b"junk\n" + good[1])
-    # SPEC? 1.9: this pass starts from a cache into which nothing has been
+    # 1.9: this pass starts from a cache into which nothing has been
     # read yet, so it counts (see Cache.empty).
     app.read_pass()
     assert app.damaged_text() == "1 damaged line skipped"
@@ -55,7 +55,7 @@ def test_damaged_lines_after_a_folder_change(new_app=App):
     d.folder.unreadable.add(B)                      # it is left out
     assert app.change_folder("/new") == RESTART
     assert d.private.cache.damaged == 2             # the cache is kept
-    # SPEC? 1.9: the cache holds no line and every pos was forgotten, so
+    # 1.9: the cache holds no line and every pos was forgotten, so
     # the pass of the restart starts from an empty cache and counts anew
     # (see Cache.empty).
     assert d.start().damaged_text() is None
@@ -177,7 +177,7 @@ def test_cannot_open_local_data(new_app=App):
     app.read_pass()     # 2-4 lines, 5 fails, 6 new cache, 7-9 lines, 10 fails
     assert app.exit == NO_LOCAL_DATA
 
-    # SPEC? 1.9: a start with no cache is a rebuild; when its first
+    # 1.9: a start with no cache is a rebuild; when its first
     # transaction fails the app exits (see App._read_pass).
     d = Device(new_app)
     d.private.fail_cache = 1
@@ -252,8 +252,8 @@ class GivesUpAtTheFirstCacheError(App):
 
 
 class GoesOnWhenTheRebuildFails(App):
-    def _read_pass(self, rebuilding=False):
-        super()._read_pass(rebuilding)
+    def _read_pass(self):
+        super()._read_pass()
         if self.exit == NO_LOCAL_DATA:
             self.exit = None
 

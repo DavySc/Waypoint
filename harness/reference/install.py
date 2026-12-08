@@ -3,28 +3,40 @@
 It keeps every edit it has applied and recomputes everything from them on
 each question (HARNESS.md layer 3).
 
-In so far, here and in the mixins (timer.py, edits.py, steps.py,
-lists.py): 1.6, 1.11, 1.12 steps 1, 3, 4 and 6, 2.6, section 3 except
-3.10, section 4, section 5, section 6, section 7, 10.3-10.5.  The folder,
-the cache and read passes (1.7-1.10, 3.10) are in storage.py.  Not in
-yet: fields (0.7), "usually" (section 8), midnight (section 9) and the
-rest of section 10.
+Here and in the mixins: 1.6, 1.11, 1.12 steps 1, 3, 4 and 6, 2.6,
+section 3 except 3.10, section 4, section 5, section 6, section 7 (here,
+timer.py, edits.py, steps.py, lists.py); section 8 (usually.py); fields,
+0.7 (fields.py); the views and what is open on top of them, 10.2, 10.7
+and section 9 (views.py); the cards and the whole screen, 10.6, 10.7
+(screen.py).  The folder, the cache and read passes (1.7-1.10, 3.10) are
+in storage.py.
+
+Two layers.  The methods named after a rule (`tick`, `set_length`,
+`create_task`, ...) are the rule alone, whatever is on screen.  What a
+user does goes through `press`, `field_changed` and `field_enter`
+(views.py, fields.py), which add 0.7 and section 10: is the control
+shown and enabled, the commit before the action, what the action closes.
+`screen()` (screen.py) is everything shown, as plain data.
 """
 
 from harness.reference import items
 from harness.reference.edits import TaskEdits
+from harness.reference.fields import Fields
 from harness.reference.lists import Lists
+from harness.reference.screen import Screen
 from harness.reference.steps import Steps
 from harness.reference.line import LIMIT, Invalid, equal, parse_line, write_line
 from harness.reference.merge import fold, greatest_lc, next_stamp
 from harness.reference.timer import Timer
+from harness.reference.usually import Usually
+from harness.reference.views import Ui, Views
 
 
 def _day(place):
     return None if place is None else place["day"]
 
 
-class Install(Timer, TaskEdits, Steps, Lists):
+class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
     def __init__(self, install_id, clock, rng, private=None):
         self.id = install_id
         self.clock = clock
@@ -36,6 +48,8 @@ class Install(Timer, TaskEdits, Steps, Lists):
         self._slot_day = None
         self.private = private          # app-private storage, or None
         self._snooze = None             # the snooze (6.5) of an install without storage
+        self.last_outcome = None        # of the newest edit a user action made
+        self.ui = Ui(self.today())      # 10.1: a start opens the Day view on today
 
     def clone(self):
         """An independent copy (edits are never changed, so they are shared)."""
@@ -46,6 +60,7 @@ class Install(Timer, TaskEdits, Steps, Lists):
         other._slot_day = self._slot_day
         other.private = None if self.private is None else self.private.clone()
         other._snooze = self._snooze
+        other.ui = self.ui.clone()
         return other
 
     # ---- state -----------------------------------------------------------
@@ -133,6 +148,7 @@ class Install(Timer, TaskEdits, Steps, Lists):
         slots = self._slots()
         before = {(i, f): self.value(i, f) for i, f, _ in writes}
         outcome, stamp, kept = self.edit(now, writes)
+        self.last_outcome = outcome
         if outcome != "written":
             # Nothing was written: no slot is filled or emptied (1.12
             # steps 5 and 6, section 3 intro).

@@ -350,7 +350,7 @@ def test_deleted_line(new=Install):
     later(a, a.undo, t1, "deleted")
     assert a.visible(t1)
     assert a.deleted_line() == {"task": t3, "text": "Deleted task 1 · Undo"}
-    # SPEC? pinned: a delete that is no longer on offer is passed over.
+    # 7.5 "the delete on offer": a delete that is no longer on offer is passed over.
     raw(a, t3, "deleted", True)
     assert not a.undo_offered(t3, "deleted")
     assert a.deleted_line() == {"task": t2, "text": "Deleted task 2 · Undo"}
@@ -941,7 +941,7 @@ class DeletedLineWhileTheSlotIsFull(_Deleted):
 
 
 class DeletedLineOnlyWhenTheNewestIsOnOffer(_Deleted):
-    """The other reading of the SPEC? in lists.py."""
+    """The greatest among all filled slots, not among those on offer (7.5)."""
     def on_offer(self):
         slots = [(stamp, task, before) for (task, f), (before, _, stamp)
                  in self._slots().items() if f == "deleted"]

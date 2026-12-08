@@ -348,10 +348,10 @@ class CatchesUpWithoutRepair(App):
 
 
 class NoRepairAtStart(App):
-    def _open_folder(self, rebuilding=False):
+    def _open_folder(self):
         saved, self._repair = self._repair, lambda: True
         try:
-            super()._open_folder(rebuilding)
+            super()._open_folder()
         finally:
             self._repair = saved
 

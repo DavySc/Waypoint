@@ -413,7 +413,7 @@ def test_the_snooze_counts_only_for_the_run_it_was_made_for():
 
 def test_a_snooze_counts_for_a_new_run_with_the_same_start():
     # covers: 6.5
-    # SPEC? 6.5, the literal reading (see Timer.snooze).
+    # 6.5: "also when that is a later timer with the same `start`".
     a, task = running(120)
     a.still_working()
     a.clock.jump_to(T0)                         # the clock goes back to the start
