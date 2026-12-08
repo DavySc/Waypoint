@@ -23,7 +23,9 @@ used is still shown and enabled when its turn comes and still stands for
 the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
-before, if it was not dropped at the end, are still visible steps of the task); otherwise it is not carried
+before, if it was not dropped at the end, are still visible steps of the task;
+a "Use N" control (8.5) only with the same N; a control that closes a
+task view or a note only if it would close the same task's view or note); otherwise it is not carried
 out at all. The commit of 0.7
 before such an action is made first, when the action's turn comes, and
 the test is made after it. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
@@ -90,7 +92,9 @@ copying, a key that changes no text (other than Enter, which is a user
 action: the commit below), deleting where there is nothing to delete,
 and pasting that gives the same text are not input and are not user
 actions. Input that had to wait (0.1) is input by this test as made when
-the user made it, and gives the content of that moment.
+the user made it, and gives the content of that moment; it makes the
+field dirty when that content differs from the text the field showed
+when the user made it.
 
 Input in a field makes no edit. A field is **dirty** from the moment
 input changes its content until it is committed or discarded; input that
@@ -229,8 +233,10 @@ applying it.
 
 A log whose resume test fails has its `pos` and `head` set to 0 and is
 processed again from its first byte (applying a line twice changes
-nothing). A log that is in the folder and cannot be opened or read during
-a pass is left for the next pass; if it is an own-id log, the pass stops
+nothing). A log's bytes from `pos` to its end are read before any of its lines
+is applied. A log that is in the folder and cannot be opened or read to
+its end during a pass is left for the next pass, none of those lines
+applied; if it is an own-id log, the pass stops
 there and 1.10 applies. A log that is no longer in the folder is ignored,
 the own log included: the lines read from it stay in the cache. Nothing ever takes a line out of the cache
 except deleting the whole cache (1.9).
@@ -249,7 +255,8 @@ The repair turns bytes left by an interrupted write into a complete line
 another edit.
 
 1.9 The cache records the install id it was built for and the number N
-below. If the cache is missing, unreadable, records another install id,
+below. The cache is found missing only when the app starts (a cache
+deleted while the app runs is noticed at the next start). If the cache is missing, unreadable, records another install id,
 or a cache transaction fails, the cache is deleted and a read pass
 rebuilds it from empty. The read pass or edit that met the error ends
 there, a pass without its last step; the rebuild is a new read pass with
