@@ -12,7 +12,7 @@ static bool same(wp_date a, wp_date b)
     return a.year == b.year && a.month == b.month && a.day == b.day;
 }
 
-static const char *const NAMES[7] = {"Monday", "Tuesday", "Wednesday", "Thursday",
+static const char *const NAMES[7] = {"Monday", "Tuesday",  "Wednesday", "Thursday",
                                      "Friday", "Saturday", "Sunday"};
 
 static wp_date must_parse(const vec_file *v, const char *s)
@@ -49,8 +49,8 @@ static void check_day_row(const vec_file *v, wp_buf *buf)
     if (strcmp(vec_str(v, 4), "-") == 0) {
         vec_check(!has_next, v, "0.1", "%s has a next day", day);
     } else {
-        vec_check(has_next && same(n, must_parse(v, vec_str(v, 4))), v, "0.1",
-                  "%s: wrong next day", day);
+        vec_check(has_next && same(n, must_parse(v, vec_str(v, 4))), v, "0.1", "%s: wrong next day",
+                  day);
     }
     wp_date p = {0, 0, 0};
     bool has_prev = wp_day_prev(d, &p);
@@ -101,7 +101,8 @@ int main(int argc, char **argv)
     int wd = 3; /* 1970-01-01 was a Thursday */
     long days = 1;
     for (;;) {
-        vec_check(wp_day_weekday(d) == wd, NULL, "0.1", "%d-%d-%d: weekday", d.year, d.month, d.day);
+        vec_check(wp_day_weekday(d) == wd, NULL, "0.1", "%d-%d-%d: weekday", d.year, d.month,
+                  d.day);
         vec_check(strcmp(wp_day_weekday_name(wd), NAMES[wd]) == 0, NULL, "0.1", "weekday name");
         char text[11];
         wp_day_format(d, text);
@@ -113,8 +114,7 @@ int main(int argc, char **argv)
             break;
         wp_date p = {0, 0, 0};
         vec_check(wp_day_prev(n, &p) && same(p, d), NULL, "0.1", "%s: prev(next) differs", text);
-        vec_check(wp_day_compare(d, n) < 0 && wp_day_compare(n, d) > 0 &&
-                      wp_day_compare(d, d) == 0,
+        vec_check(wp_day_compare(d, n) < 0 && wp_day_compare(n, d) > 0 && wp_day_compare(d, d) == 0,
                   NULL, "0.1", "%s: compare", text);
         d = n;
         wd = (wd + 1) % 7;

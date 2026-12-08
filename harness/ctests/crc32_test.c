@@ -17,7 +17,8 @@ int main(int argc, char **argv)
         /* 1.7: the CRC is built up as a log is read, so every split agrees. */
         size_t step = len > 64 ? len / 17 + 1 : 1;
         for (size_t cut = 0; cut <= len; cut += step) {
-            uint32_t part = wp_crc32_update(wp_crc32(data, cut), data ? data + cut : NULL, len - cut);
+            uint32_t part =
+                wp_crc32_update(wp_crc32(data, cut), data ? data + cut : NULL, len - cut);
             vec_check(part == want, &v, "1.7", "split at %zu gave %08lx, want %08lx", cut,
                       (unsigned long)part, (unsigned long)want);
         }

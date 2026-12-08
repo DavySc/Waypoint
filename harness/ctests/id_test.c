@@ -6,12 +6,18 @@
 static const char *kind_name(wp_kind k)
 {
     switch (k) {
-    case WP_KIND_TASK: return "task";
-    case WP_KIND_STEP: return "step";
-    case WP_KIND_SEGMENT: return "segment";
-    case WP_KIND_RUN: return "run";
-    case WP_KIND_SETTINGS: return "settings";
-    case WP_KIND_OTHER: return "other";
+    case WP_KIND_TASK:
+        return "task";
+    case WP_KIND_STEP:
+        return "step";
+    case WP_KIND_SEGMENT:
+        return "segment";
+    case WP_KIND_RUN:
+        return "run";
+    case WP_KIND_SETTINGS:
+        return "settings";
+    case WP_KIND_OTHER:
+        return "other";
     }
     return "?";
 }

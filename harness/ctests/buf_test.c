@@ -37,8 +37,8 @@ static void growth(void)
     size_t cap = b.cap;
     wp_buf_clear(&b);
     vec_check(b.len == 0 && b.cap == cap, NULL, "MEM-7", "clear gave back memory");
-    vec_check(wp_buf_append_byte(&b, 'a') == WP_ERR_OK && wp_buf_append_str(&b, "bc") == WP_ERR_OK &&
-                  wp_buf_terminate(&b) == WP_ERR_OK,
+    vec_check(wp_buf_append_byte(&b, 'a') == WP_ERR_OK &&
+                  wp_buf_append_str(&b, "bc") == WP_ERR_OK && wp_buf_terminate(&b) == WP_ERR_OK,
               NULL, "CONV-4", "small appends");
     vec_check(b.len == 3 && memcmp(b.data, "abc", 4) == 0, NULL, "CONV-5", "terminate");
     wp_buf_free(&b);

@@ -150,7 +150,8 @@ static inline uint8_t *vec_bytes(const vec_file *v, int i, size_t *len)
 
 /* Record one check.  `where` names the vector (or NULL), `rules` the rule
    ids it checks. */
-static inline void vec_check(bool ok, const vec_file *where, const char *rules, const char *fmt, ...)
+static inline void vec_check(bool ok, const vec_file *where, const char *rules, const char *fmt,
+                             ...)
 {
     vec_checks++;
     if (ok)
