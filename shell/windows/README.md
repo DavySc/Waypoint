@@ -14,10 +14,13 @@ cmake -S shell/windows -B build/msvc && cmake --build build/msvc --config Releas
 waypoint.exe --smoke DIR   # clicks through every view, writes DIR\01-day.png ... 06-day-dark.png
 ```
 
-CI: `.github/workflows/windows-shell.yml`. Every merge to main that can
-change the app publishes the MinGW build as a dated pre-release zip
+CI: `.github/workflows/windows-shell.yml`. Once the app runs on the real
+core (`WPW_CORE` defaults to `core`), every merge to main that can change
+it publishes the MinGW build as a dated pre-release zip
 (`README-release.txt` goes in it), after the smoke test passed under Wine
-and on real Windows (MSVC).
+and on real Windows (MSVC). Builds on the stub are not published: Davy
+does not want sample-data previews (2026-12-08); the stub is for
+development and the smoke tests.
 
 ## Which core
 
@@ -25,7 +28,8 @@ and on real Windows (MSVC).
 `core/include/waypoint.h` over a few sample tasks in memory, so the views
 can be drawn and clicked before the core implements its API. It is not the
 rule book and saves nothing. `WPW_CORE=core` links the real core once it
-implements the API (after M3 freezes the header). Expect header churn until
+implements the API; switching the default to `core` is also what turns
+on the pre-release (after M3 freezes the header). Expect header churn until
 then; the stub follows the header.
 
 ## Files

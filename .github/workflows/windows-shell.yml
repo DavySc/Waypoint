@@ -8,7 +8,9 @@ name: windows-shell
 #   - mingw: the cross-build, the thread-separation check, the checks and
 #     the smoke test under Wine (PNG of every view as an artifact)
 #   - msvc: the build, the checks and the smoke test on real Windows
-#   - prerelease: on main, the MinGW build as a dated pre-release zip (H10c)
+#   - prerelease: on main, the MinGW build as a dated pre-release zip (H10c),
+#     only once the app runs on the real core (Davy, 2026-12-08: no
+#     builds on the stub's sample data for him)
 on:
   push:
     branches: [main]
@@ -84,7 +86,7 @@ jobs:
         env:
           WINEDEBUG: -all
         run: ctest --test-dir build/mingw --output-on-failure
-      - name: Smoke test under Wine (WIN-1: a first check only)
+      - name: Smoke test under Wine (WIN-1, a first check only)
         env:
           WINEDEBUG: -all
         run: |
@@ -142,11 +144,22 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Only builds on the real core are published
+        id: core
+        run: |
+          if grep -q 'set(WPW_CORE core ' shell/windows/CMakeLists.txt; then
+            echo "real=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The app still runs on the stub core: nothing to publish."
+            echo "real=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v4
+        if: steps.core.outputs.real == 'true'
         with:
           name: waypoint-mingw
           path: dist
       - name: Zip and publish
+        if: steps.core.outputs.real == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -159,5 +172,5 @@ jobs:
           cp shell/windows/fonts/*-OFL.txt dist/Waypoint/
           (cd dist && zip -r "../Waypoint-$tag.zip" Waypoint)
           gh release create "$tag" "Waypoint-$tag.zip" --prerelease \
-            --target "$GITHUB_SHA" --title "Waypoint for Windows, preview $stamp ($sha)" \
-            --notes "Built from $GITHUB_SHA. A preview of the window on sample data: nothing you type is kept yet (README.txt). Unsigned: Windows SmartScreen warns on first start (More info, Run anyway)."
+            --target "$GITHUB_SHA" --title "Waypoint for Windows, $stamp ($sha)" \
+            --notes "Built from $GITHUB_SHA. Unsigned: Windows SmartScreen warns on first start (More info, Run anyway)."
