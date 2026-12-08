@@ -646,8 +646,10 @@ class Core(Implementation):
     FOLDER_KEY = "folder"               # WP_KEY_FOLDER
 
     def __init__(self, library_path):
+        # Symbols are looked up when first called (ctypes does that), so a
+        # core that has only some of the API, as during M2 (no
+        # wp_screen_now), runs every test that needs no more.
         self.lib = ctypes.CDLL(library_path)
-        self.lib.wp_screen_now.restype = POINTER(WpScreen)
         self.core = c_void_p()
         self.exit = None
         self.private = None
@@ -735,11 +737,176 @@ class Core(Implementation):
     def screen(self):
         if self.exit is not None:
             return {"exit": self.exit}
+        self.lib.wp_screen_now.restype = POINTER(WpScreen)
         shown = self.lib.wp_screen_now(self.core)
         self._after()
         if not shown:
             raise MemoryError("the core ran out of memory")
         return screen_from_c(shown.contents)
+
+
+    # ---- the store calls of waypoint_test.h (layers 2 and 4) -------------
+
+    def _test(self, name, *args):
+        """A test entry point: no fault forwarding, no "the app has ended"
+        rule (the harness asks; the user does not act)."""
+        self._status(getattr(self.lib, name)(self.core, *args))
+        self._after()
+
+    def entry(self, item, field):
+        """wp_test_entry: (l, c, d, value bytes) of the cache entry, or None."""
+        found, l, c = c_bool(), c_int64(), c_int64()
+        d = ctypes.create_string_buffer(17)
+        value, length = POINTER(c_uint8)(), c_size_t()
+        self._test("wp_test_entry", item.encode("utf-8"), field.encode("utf-8"),
+                   ctypes.byref(found), ctypes.byref(l), ctypes.byref(c), d,
+                   ctypes.byref(value), ctypes.byref(length))
+        if not found.value:
+            return None
+        return l.value, c.value, d.value.decode("ascii"), ctypes.string_at(value, length.value)
+
+    def next_stamp(self):
+        """wp_test_next_stamp: (l, c) a new edit would get now, or None
+        when step 3 stops."""
+        refused, l, c = c_bool(), c_int64(), c_int64()
+        self._test("wp_test_next_stamp", ctypes.byref(refused), ctypes.byref(l),
+                   ctypes.byref(c))
+        return None if refused.value else (l.value, c.value)
+
+    def each_entry(self):
+        """wp_test_each_entry: {(item, field): (l, c, d, value bytes)}."""
+        out = {}
+
+        def each(_arg, item, field, l, c, d, value, length):
+            out[(item.decode("utf-8"), field.decode("utf-8"))] = (
+                l, c, d.decode("ascii"), ctypes.string_at(value, length))
+        callback = EACH_ENTRY(each)
+        self._test("wp_test_each_entry", callback, None)
+        return out
+
+    def newest_lc(self):
+        l, c = c_int64(), c_int64()
+        self._test("wp_test_newest_lc", ctypes.byref(l), ctypes.byref(c))
+        return l.value, c.value
+
+    def value(self, item, field):
+        """wp_test_value: the effective value (1.6) as JSON text."""
+        text = c_char_p()
+        self._test("wp_test_value", item.encode("utf-8"), field.encode("utf-8"),
+                   ctypes.byref(text))
+        return from_c_text(text.value)
+
+    def edit(self, writes):
+        """wp_test_edit: one edit of raw writes [(item, field, value)] as a
+        user action at the clock's now; the outcome as
+        reference/storage.py App.edit names it (None when the app had
+        ended).  Cache faults of the fakes are passed on, as for any
+        action."""
+        from harness.reference.line import _string, value_text
+        array = "[" + ",".join("[%s,%s,%s]" % (_string(i), _string(f), value_text(v))
+                               for i, f, v in writes) + "]"
+        outcome = c_char_p()
+        self._call("wp_test_edit", array.encode("utf-8"), ctypes.byref(outcome))
+        return from_c_text(outcome.value)
+
+    def store_shown(self):
+        """wp_test_store_shown: (unavailable, damaged lines, clock warning,
+        folder error), the texts None when not shown."""
+        unavailable = c_bool()
+        texts = [c_char_p() for _ in range(3)]
+        self._test("wp_test_store_shown", ctypes.byref(unavailable),
+                   *[ctypes.byref(t) for t in texts])
+        return (unavailable.value,) + tuple(from_c_text(t.value) for t in texts)
+
+    def clone(self, clock, rng, private, disk):
+        """wp_test_clone: an independent copy of this process on other fakes
+        (their folder must hold copies of this one's files)."""
+        other = Core.__new__(Core)
+        other.lib, other.exit, other.private = self.lib, None, private
+        other._trouble = Trouble()
+        other.core = c_void_p()
+        host, other._keep = make_host(clock, rng, private, disk, cache_file(private),
+                                      other._trouble)
+        self._status(self.lib.wp_test_clone(self.core, ctypes.byref(host),
+                                            ctypes.byref(other.core)))
+        other._after()
+        return other
+
+
+EACH_ENTRY = CFUNCTYPE(None, c_void_p, c_char_p, c_char_p, c_int64, c_int64, c_char_p,
+                       POINTER(c_uint8), c_size_t)
+
+
+def read_cache_file(library_path, cache_path):
+    """wp_test_read_cache_file: None when there is no cache file, else
+    (generation, {log name: (pos, head)})."""
+    lib = ctypes.CDLL(library_path)
+    exists, generation = c_bool(), c_uint64()
+    logs = {}
+
+    def each(_arg, name, pos, head):
+        logs[name.decode("utf-8")] = (pos, head)
+    callback = CFUNCTYPE(None, c_void_p, c_char_p, c_uint64, ctypes.c_uint32)(each)
+    status = lib.wp_test_read_cache_file(cache_path.encode("utf-8"), ctypes.byref(exists),
+                                         ctypes.byref(generation), callback, None)
+    if status != OK:
+        raise HarnessError("wp_test_read_cache_file returned %d" % status)
+    return (generation.value, logs) if exists.value else None
+
+
+class CoreStore:
+    """One model device of harness/replay/store.py on the core: the four
+    calls StoreAdapter wants, through waypoint_test.h.  Its install id is
+    the model device's (forced as the first random draw); a clone is a
+    core copied with wp_test_clone onto copies of the fakes."""
+
+    def __init__(self, library_path, device, _from=None):
+        from harness.fakes.interfaces import FakeClock, FakeDisk, FakePrivateStorage, FakeRandom
+        self.library_path = library_path
+        if _from is not None:
+            self.clock, self.rng, self.private, self.disk, self.core = _from
+            return
+        self.clock, self.rng = FakeClock(now_ms=0), FakeRandom(device)
+        self.rng.force(bytes.fromhex("%016x" % device))
+        self.private, self.disk = FakePrivateStorage(), FakeDisk()
+        self.core = Core(library_path)
+        self.core.start(self.clock, self.rng, self.private, self.disk)
+        if self.core.exit is not None:
+            raise HarnessError("the core did not start: " + self.core.exit)
+
+    def clone(self):
+        from harness.fakes.interfaces import FakeDisk, FakeFolder
+        clock, rng, private = self.clock.clone(), self.rng.clone(), self.private.clone()
+        disk = FakeDisk()
+        for path, folder in self.disk.folders.items():
+            copy = FakeFolder()
+            for name, data in folder.files.items():
+                copy.deliver(name, bytes(data))
+            disk.folders[path] = copy
+        core = self.core.clone(clock, rng, private, disk)
+        return CoreStore(self.library_path, None, (clock, rng, private, disk, core))
+
+    def apply_line(self, line):
+        self.core.apply_line(line)
+
+    def entry(self, item, field):
+        """(l, c, d, value) with the value as the reference reads it."""
+        from harness.reference.line import _Json
+        got = self.core.entry(item, field)
+        if got is None:
+            return None
+        l, c, d, raw = got
+        return l, c, d, _Json(raw).text()
+
+    def next_stamp(self, now, install_id):
+        self.clock.now_ms = now
+        got = self.core.next_stamp()
+        return None if got is None else got + (install_id,)
+
+
+def core_store(library_path):
+    """`new_install` for harness/replay/store.py StoreAdapter."""
+    return lambda device: CoreStore(library_path, device)
 
 
 _CACHES = None          # the directory of the caches of this test run

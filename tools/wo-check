@@ -9,6 +9,11 @@
 3. Build with each compiler, sanitizers on, warnings as errors.
 4. Run the work order's checks (harness/ctests/<module>_test.c) and
    the layer 1 symbol check of the core.
+5. Run the extra checks the work order names in `extra_checks:` (H5b):
+   a ctest name runs with the C checks of step 4; a pytest node id
+   (a path ending in .py, with or without ::test) runs against the
+   core's shared library (H12), built without sanitizers, with
+   WAYPOINT_CORE_LIB set.
 
 Prints a digest of at most 40 lines; --full prints everything.  Exit 0
 when every step passed, 1 when a check failed, 2 on a harness error
@@ -29,6 +34,25 @@ def run(cmd, **kw):
     return subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, **kw)
 
 
+def front_list(block, key):
+    """A list in the front matter: `key: [a, b]` or `key:` then `- a` lines."""
+    out, inside = [], False
+    for line in block.splitlines():
+        if line.startswith(key + ":"):
+            rest = line[len(key) + 1:].strip()
+            if rest.startswith("["):
+                return [f.strip() for f in rest.strip("[]").split(",") if f.strip()]
+            inside = True
+            continue
+        if inside:
+            s = line.strip()
+            if s.startswith("- "):
+                out.append(s[2:].split("#")[0].strip())
+            elif s:
+                inside = False
+    return out
+
+
 def front_matter(wo_id):
     path = os.path.join(REPO, "docs", "workorders", wo_id + ".md")
     if not os.path.exists(path):
@@ -37,24 +61,11 @@ def front_matter(wo_id):
     m = re.match(r"---\n(.*?)\n---\n", text, re.S)
     if not m:
         raise SystemExit(f"HARNESS ERROR: {path} has no front matter")
-    files, in_files = [], False
-    for line in m.group(1).splitlines():
-        if line.startswith("files:"):
-            in_files = True
-            rest = line[len("files:"):].strip()
-            if rest.startswith("["):
-                files = [f.strip() for f in rest.strip("[]").split(",") if f.strip()]
-                in_files = False
-            continue
-        if in_files:
-            s = line.strip()
-            if s.startswith("- "):
-                files.append(s[2:].split("#")[0].strip())
-            elif s:
-                in_files = False
+    files = front_list(m.group(1), "files")
+    extra = front_list(m.group(1), "extra_checks")
     if not files:
         raise SystemExit(f"HARNESS ERROR: {path} lists no files")
-    return files
+    return files, extra
 
 
 def changed_files(base):
@@ -85,6 +96,36 @@ def digest_of(text, limit):
     return keep[:limit]
 
 
+def python_checks(node_ids, out):
+    """H5b: pytest node ids against the core's shared library (H12).  True
+    when one failed."""
+    build = os.path.join(REPO, "build", "wo-shared")
+    for cmd in (["cmake", "-S", REPO, "-B", build, "-DWAYPOINT_SHARED=ON", "-DWAYPOINT_SANITIZE=OFF"],
+                ["cmake", "--build", build, "-j", "8", "--target", "waypoint"]):
+        r = run(cmd)
+        if r.returncode != 0:
+            out.append("FAIL [build, shared library]: " + " ".join(cmd[:2]))
+            out.extend(digest_of(r.stdout + r.stderr, 20))
+            return True
+    lib = os.path.join(build, "core", "libwaypoint.so")
+    if not os.path.exists(lib):
+        out.append(f"HARNESS ERROR: no shared library at {lib}")
+        return True
+    env = dict(os.environ, WAYPOINT_CORE_LIB=lib)
+    r = run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *node_ids], env=env)
+    if r.returncode == 5:
+        out.append("HARNESS ERROR: pytest collected nothing for " + " ".join(node_ids))
+        return True
+    if r.returncode != 0:
+        out.append("FAIL [checks, python with the core]: " + " ".join(node_ids))
+        out.extend(digest_of(r.stdout + r.stderr, 25))
+        return True
+    if re.search(r"\bskipped\b", r.stdout) and not re.search(r"\bpassed\b", r.stdout):
+        out.append("HARNESS ERROR: every python check was skipped: " + r.stdout.strip()[-200:])
+        return True
+    return False
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("wo")
@@ -93,7 +134,9 @@ def main(argv):
     ap.add_argument("--full", action="store_true")
     args = ap.parse_args(argv[1:])
 
-    allowed = front_matter(args.wo)
+    allowed, extra = front_matter(args.wo)
+    extra_py = [e for e in extra if e.split("::")[0].endswith(".py")]
+    extra_ct = [e for e in extra if e not in extra_py]
     out, failed = [], False
 
     changed = changed_files(args.base)
@@ -116,7 +159,7 @@ def main(argv):
 
     modules = sorted({os.path.splitext(os.path.basename(f))[0] for f in allowed
                       if f.startswith("core/src/") and f.endswith(".c")})
-    tests = "^(vectors|" + "|".join(re.escape(m) for m in modules) + ")$"
+    tests = "^(vectors|" + "|".join(re.escape(m) for m in modules + extra_ct) + ")$"
     for cc in args.cc.split(","):
         build = os.path.join(REPO, "build", "wo-" + cc)
         steps = [
@@ -138,6 +181,10 @@ def main(argv):
             if not re.search(r"Test\s+#\d+: " + re.escape(m) + r"\s*$", listed.stdout, re.M):
                 failed = True
                 out.append(f"HARNESS ERROR: no check harness/ctests/{m}_test.c for module {m}")
+        for m in extra_ct:
+            if not re.search(r"Test\s+#\d+: " + re.escape(m) + r"\s*$", listed.stdout, re.M):
+                failed = True
+                out.append(f"HARNESS ERROR: no ctest {m} (named in extra_checks)")
         r = run(["ctest", "--test-dir", build, "-R", tests, "--output-on-failure"])
         if r.returncode != 0:
             failed = True
@@ -150,6 +197,9 @@ def main(argv):
             out.extend(r.stdout.splitlines())
         if args.full:
             out.append(r.stdout)
+
+    if extra_py:
+        failed = python_checks(extra_py, out) or failed
 
     if not out:
         out.append(f"{args.wo}: all checks passed ({args.cc})")

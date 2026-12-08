@@ -155,11 +155,84 @@ jobs:
           cmake --build build/msvc --config Debug
           ctest --test-dir build/msvc -C Debug --output-on-failure
 
+  android:
+    # docs/PLAN.md H10b: the core and every C check built by the NDK and
+    # run on an x86_64 emulator (STYLE.md D10: the NDK compiles the core
+    # unchanged).  The vectors are written on the runner and pushed.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Get the NDK (r27c, pinned)
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: false
+      - name: Build with the NDK for x86_64, API 26
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          cmake -S . -B build/android \
+            -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-26
+          cmake --build build/android -j 4
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the C checks on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: python3 harness/build_checks/android_ctest.py build/android
+
+  core-python:
+    # H12: the harness's Python checks that run against the C core through
+    # its shared library (WAYPOINT_CORE_LIB), built without sanitizers.
+    # Which ones: harness/build_checks/core_pytests.txt, grown by the work
+    # orders that make them pass.  Runs on every PR: they depend on core/.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: pip install pytest==9.1.1 hypothesis==6.170.33 pytest-xdist==3.8.0
+      - name: Get the TLA+ tools
+        run: |
+          curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          echo "28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b  tla2tools.jar" | sha256sum -c -
+      - name: Build the core as a shared library
+        run: |
+          cmake -S . -B build/shared -DWAYPOINT_SHARED=ON
+          cmake --build build/shared -j 4
+      - name: Python checks with the core
+        env:
+          TLA_JAR: ${{ github.workspace }}/tla2tools.jar
+        run: |
+          ids=$(sed -e 's/#.*//' harness/build_checks/core_pytests.txt | xargs)
+          if [ -z "$ids" ]; then echo "no Python check runs against the core yet"; exit 0; fi
+          test -f build/shared/core/libwaypoint.so
+          WAYPOINT_CORE_LIB=$PWD/build/shared/core/libwaypoint.so \
+            python -m pytest -q -n auto --dist worksteal $ids
+
   all-green:
     # One status to merge on: every job passed, and the self-test either
     # passed or could not have changed (it was skipped by `changes`).
     if: always()
-    needs: [changes, core, selftest, windows-wine, windows-msvc]
+    needs: [changes, core, selftest, windows-wine, windows-msvc, android, core-python]
     runs-on: ubuntu-latest
     steps:
       - env:

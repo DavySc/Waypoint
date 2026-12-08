@@ -358,3 +358,18 @@ def test_a_timer_ended_in_the_call_that_lost_the_cache():
     assert world.checks.stats["edit in a call that lost the cache"] == 1
     assert world.checks.stats["timer: rule 3 of 6.3"] >= 1
     assert any(key.startswith("exit: ") for key in world.checks.stats)
+
+
+def test_the_store_runs_reach_the_faults():
+    # covers: 1.8, 1.9, 1.10, 1.12, 3.10, S4
+    # docs/PLAN.md H15: the store-only runs meet the faults of section 1.
+    seen = {}
+    for kind in ("store", "store-rough", "store-shared"):
+        for name, count in stats(kind).items():
+            seen[name] = seen.get(name, 0) + count
+    for name in ("death", "new cache", "exit: Cannot open local data", "exit: restart",
+                 "call that ends in Folder unavailable", "edit by a user action",
+                 "line ended by the repair", "S4"):
+        assert seen.get(name, 0) > 0, name
+    assert not any(count and name.startswith(("timer:", "move", "undo", "U3", "M2"))
+               for name, count in seen.items())

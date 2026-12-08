@@ -12,6 +12,15 @@ if(WAYPOINT_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
+# H12: the core also as a shared library, for the Python harness (ctypes:
+# harness/compare/core_adapter.py, WAYPOINT_CORE_LIB).  POSIX only; build
+# it without WAYPOINT_SANITIZE (a sanitized library cannot be loaded into
+# an unsanitized Python).
+option(WAYPOINT_SHARED "Also build the core as a shared library for the Python harness" OFF)
+if(WAYPOINT_SHARED)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
+
 # Third-party code is built before the warning flags are set (it is not ours
 # to change, third_party/*/README.md).
 add_subdirectory(third_party/utf8proc)
