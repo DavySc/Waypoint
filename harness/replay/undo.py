@@ -1,7 +1,8 @@
 """Adapter from WaypointUndo.tla to an install (SPEC.md section 7).
 
-The model's `place` value 1 is the To-do list, 2 and 3 are two parts of
-one day.  Its `len` values 1, 2, 3 are 10, 20 and 30 minutes.  "Remote"
+As HARNESS.md layer 2 says, the model's `place` value 1 is a place on one
+day (day A), 2 and 3 are two parts of another day (day B); the model's
+"a place on day A (or the To-do list)" is taken as day A.  Its `len` values 1, 2, 3 are 10, 20 and 30 minutes.  "Remote"
 is a line from another install with a greater stamp; "RemoteTie" is a
 line with the stamp of the winning entry and a greater value, as a second
 device with the same install id could write.  "Expire" is the local date
@@ -14,7 +15,8 @@ from harness.reference.line import write_line
 
 INSTALL_ID = "00000000000000aa"
 OTHER_ID = "00000000000000bb"
-DAY = "2030-01-01"
+DAY_A = "2030-01-01"
+DAY_B = "2030-01-02"
 DAY_MS = 86_400_000
 
 
@@ -26,7 +28,9 @@ class UndoAdapter:
         self.new_install = new_install
 
     def _place(self, v, at=0):
-        return None if v == 1 else {"day": DAY, "part": v - 2, "start": None, "at": at}
+        if v == 1:
+            return {"day": DAY_A, "part": 0, "start": None, "at": at}
+        return {"day": DAY_B, "part": v - 2, "start": None, "at": at}
 
     def _value(self, field, v):
         return self._place(v) if field == "place" else v * 10
@@ -35,7 +39,9 @@ class UndoAdapter:
         if field == "len":
             return impl.value(task, "len") // 10
         place = impl.value(task, "place")
-        return 1 if place is None else place["part"] + 2
+        if place is None:
+            return None                 # the To-do list: no model value
+        return 1 if place["day"] == DAY_A else place["part"] + 2
 
     def _act(self, impl):
         impl.clock.advance(1)
@@ -48,8 +54,8 @@ class UndoAdapter:
             task = self._act(impl).create_task(name)
             impl.names[name] = task
             # Give each field an entry holding the model's first value.
-            self._act(impl).put_on_day(task, DAY, 0)
-            self._act(impl).put_on_todo(task)
+            self._act(impl).put_on_day(task, DAY_B, 0)
+            self._act(impl).put_on_day(task, DAY_A, 0)
             self._act(impl).set_length(task, 20)
             self._act(impl).set_length(task, 10)
             for field, v in fields.items():
@@ -66,9 +72,9 @@ class UndoAdapter:
         if field == "len":
             self._act(impl).set_length(task, v * 10)
         elif v == 1:
-            self._act(impl).put_on_todo(task)
+            self._act(impl).put_on_day(task, DAY_A, 0)
         else:
-            self._act(impl).put_on_day(task, DAY, v - 2)
+            self._act(impl).put_on_day(task, DAY_B, v - 2)
 
     def step(self, impl, name, args, before, after):
         if name == "Expire":
