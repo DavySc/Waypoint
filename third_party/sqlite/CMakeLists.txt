@@ -14,7 +14,7 @@ else()
 endif()
 # The unix VFS calls fdatasync/fsync etc. from libc; nothing else to link
 # with THREADSAFE=0 and no extension loading, except libm on some libcs.
-if(UNIX AND NOT APPLE AND NOT ANDROID)
+if(UNIX AND NOT APPLE)
   find_library(WP_LIBM m)
   if(WP_LIBM)
     target_link_libraries(sqlite3 PUBLIC ${WP_LIBM})

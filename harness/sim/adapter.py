@@ -76,6 +76,13 @@ class Install:
 
     # ---- user actions: each is at most one edit --------------------------
 
+    def edit(self, writes):
+        """One edit of raw writes [(item, field, value)] at the clock's
+        now, as a user action (1.12; reference/storage.py App.edit,
+        wp_test_edit).  The store-only runs (run kinds "store") use only
+        this one."""
+        raise NotImplementedError
+
     def create_task(self, text, day=None, part=None):       # 3.2
         raise NotImplementedError
 
@@ -240,6 +247,9 @@ class ReferenceInstall(Install):
 
     def change_folder(self, path):
         return self.app.change_folder(path)
+
+    def edit(self, writes):
+        return self.app.edit(self.app.now(), writes)[0]
 
     def install_id(self):
         return self.app.id

@@ -292,6 +292,7 @@ class Checker:
         pre.step5 = None if folder is None else (
             folder.fail_append, folder.fail_flush, folder.tear_append is not None)
         pre.failed5 = False
+        pre.had_read = set(self.books[d.index].read)
         if act[0] == "user" and act[1] == "undo":
             pre.offered = d.app.undo_offered(act[2], act[3])
         if act[0] == "user" and act[1] == "move":
@@ -356,7 +357,10 @@ class Checker:
         if kind == "folder" and ended == RESTART:
             self._carried_over(d, pre)
         if pre.failed5 and d.app is not None and (
-                not d.app.unavailable() or any(raw in b.read for raw, _ in own_new)):
+                not d.app.unavailable()
+                or any(raw in b.read and raw not in pre.had_read for raw, _ in own_new)):
+            # A line read before this call and appended again (a read pass
+            # puts back own lines a shrunk log lost) was not this call's.
             raise Failure("1.12", "device %d: the append or the flush of an edit failed "
                           "(step 5); the app must treat the action as not done and "
                           "enter \"Folder unavailable\"" % d.index)
@@ -428,6 +432,11 @@ class Checker:
                           "(1.12 step 6): %s"
                           % (d.index, _writes(self.archive[sorted(b.pending)[0]])))
         self._stored(d, b, own_new + newly)
+        if self.kind.store:
+            # Store-only runs (H15): an implementation of section 1 alone
+            # shows nothing of sections 3-8 (no undo offers, day lines,
+            # offers or timers to ask about).
+            return ", ".join(notes) or "-"
         if user_line is not None:
             self._after_user_line(d, b, pre, act, user_line)
         elif kind == "user" and pre.healthy and not own_new:

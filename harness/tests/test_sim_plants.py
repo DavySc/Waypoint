@@ -66,3 +66,33 @@ def test_the_plants_are_spread_over_the_rule_book():
     for name in ("S1", "S2", "S3", "S5", "M1b", "M1c", "M2", "T1", "T2", "T2b", "T3",
                  "T4", "T5", "U1", "U2", "U3", "U4"):
         assert name in caught_by, name
+
+
+# ---- the store-only runs (docs/PLAN.md H15) --------------------------------------
+
+STORE_KINDS = ("store", "store-rough", "store-shared")
+# Plants of section 1 that a store-only run cannot meet, and why.
+NOT_IN_STORE_RUNS = {
+    "TickEndsTheTimerInASecondEdit": "a timer and a tick; store runs have neither",
+}
+STORE_PLANTS = [p for p in PLANTS
+                if all(n.startswith(("S", "1.", "3.10")) for n in p[2])
+                and p[0].__name__ not in NOT_IN_STORE_RUNS]
+
+
+@pytest.mark.parametrize("plant, kinds, names", STORE_PLANTS,
+                         ids=[p[0].__name__ for p in STORE_PLANTS])
+def test_the_store_runs_catch(plant, kinds, names):
+    # covers: S1, S2, S3, S5, 1.7, 1.10, 1.12, 1.13, 3.10
+    # The runs a core with only the store (M2) can take find every plant
+    # of section 1 too.
+    failure, runs = find(plant, STORE_KINDS)
+    assert failure is not None, "%s survived %d store runs" % (plant.__name__, runs)
+    assert failure.guarantee in names, str(failure)
+    run(ReferenceHost(), failure.kind, failure.seed)
+
+
+def test_the_store_plants_are_the_plants_of_section_1():
+    # covers: S1
+    assert len(STORE_PLANTS) >= 20
+    assert all(any(p[0].__name__ == name for p in PLANTS) for name in NOT_IN_STORE_RUNS)

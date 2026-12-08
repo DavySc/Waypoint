@@ -1,0 +1,6 @@
+# Python checks of the harness that run against the C core (docs/PLAN.md
+# H12), through its shared library: the `core-python` job of
+# .github/workflows/harness.yml runs every pytest node id below with
+# WAYPOINT_CORE_LIB set.  A work order whose checks make one pass adds it
+# here (and names it in its extra_checks for tools/wo-check, H5b).
+# One node id per line; '#' starts a comment.

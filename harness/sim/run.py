@@ -35,16 +35,22 @@ class Kind:
              claimed for those two; T6 and T7 not in the run)
     rough    faults that destroy lines (no S4 and no T6 at the end)
     faults   how often the other faults come, 0 for never
+    store    store only (docs/PLAN.md H15): the user's actions are raw
+             edits (Install.edit), no timers, no Move, no Undo; only the
+             guarantees of section 1 (S1-S5 and the rules of 1.x, 3.10)
+             are asserted, so an implementation that has only the store
+             (M2) can be run
     """
 
     def __init__(self, name, skew=False, jumps=False, shared=False, rough=False,
-                 faults=1.0):
+                 faults=1.0, store=False):
         self.name = name
         self.skew = skew or jumps
         self.jumps = jumps
         self.shared = shared
         self.rough = rough
         self.faults = faults
+        self.store = store
         self.equal = not self.skew
 
     def __repr__(self):
@@ -59,6 +65,9 @@ KINDS = {kind.name: kind for kind in (
     Kind("shared", skew=True, shared=True),
     Kind("rough", skew=True, rough=True),
     Kind("chaos", jumps=True, shared=True, rough=True),
+    Kind("store", skew=True, store=True),
+    Kind("store-rough", skew=True, rough=True, store=True),
+    Kind("store-shared", skew=True, shared=True, store=True),
 )}
 
 
@@ -172,8 +181,15 @@ def main(argv=None):
     parser.add_argument("--steps", type=int, default=STEPS)
     parser.add_argument("--shrink", action="store_true")
     parser.add_argument("--trace", action="store_true", help="print the trace of a passing run")
+    parser.add_argument("--core", metavar="LIB",
+                        help="run the C core's shared library (H12) instead of the reference; "
+                             "during M2 only the store kinds")
     args = parser.parse_args(argv)
-    host = ReferenceHost()
+    if args.core:
+        from harness.sim.core import CoreHost
+        host = CoreHost(args.core)
+    else:
+        host = ReferenceHost()
     kinds = sorted(KINDS) if args.kind == "all" else [args.kind]
     failed = 0
     started = time.time()
