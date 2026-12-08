@@ -17,11 +17,14 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 CONVENTIONS = """Conventions (docs/STYLE.md CONV-1 to CONV-12, the same in every work order):
 C11, no extensions; gcc, clang, MSVC, NDK clang; -Wall -Wextra -Wpedantic
--Werror -Wconversion -Wsign-conversion. Names wp_<module>_<verb>, types
-lower snake case without _t, constants WP_UPPER. clang-format decides
-layout. A function that can fail returns wp_err (WP_ERR_OK,
-WP_ERR_NO_MEMORY, ...) and leaves its out-parameters untouched on failure;
-invalid input is not an error, it sets bool *valid. Memory grows only
+-Werror -Wconversion -Wsign-conversion. Names wp_<module>_<verb> (<module>
+is the file name; wp_<module> alone for a module's one function, as
+wp_crc32), types lower snake case without _t, constants WP_UPPER.
+clang-format decides layout. A function that can fail returns wp_err
+(WP_ERR_OK, WP_ERR_NO_MEMORY, ...) and leaves its out-parameters untouched
+on failure; invalid input is not an error, it sets bool *valid. Parameter
+order: a wp_buf the function appends to comes first; then the inputs;
+then every other out-parameter, last. Memory grows only
 through wp_buf and wp_arena (core/src/buf.h); keep offsets, not pointers,
 across a call that can grow a buffer. size_t for sizes and indices,
 int64_t for times and stamps, int for minutes, uint8_t for bytes.
@@ -40,6 +43,12 @@ STYLE_LINES = {
     "MEM-7": "Hot paths: buffers grow to the largest size, then stay.",
     "PERF-2": "Look for the square in every scan; no loop over all earlier items per item.",
     "PROOF-1": "Prefer comparisons over bit tricks, indices over pointer trees.",
+    "ARCH-3": "One thread: start none, use no atomics or mutex.",
+    "ARCH-4": "The core's folder and cache calls may block; nothing else in the core waits.",
+    "TIME-2": "Never rely on an event being reported twice: remember it in your own state.",
+    "TIME-5": "Two writes that must appear together are one write (a line is one append call).",
+    "CONV-5": "Init/free pairs, free accepts NULL; one done: label when holding more than one resource.",
+    "TEST-13": "Never weaken a check to get green.",
 }
 
 WO = []
@@ -478,6 +487,571 @@ bool wp_api_day(const wp_day *day, wp_date *out);""",
    traps="A day of 10 characters fills the array exactly with its NUL; one byte more has no room.")
 
 
+# ==== M2: store (docs/PLAN.md "M2 decomposition") ===========================
+# Every M2 work order names its milestone; the conventions block is shared.
+
+STORE_H = """/* core/src/store.h: the state of SPEC section 1 that lives as long as the
+   process.  Shared by readpass.c, edits.c, store.c, folderchange.c and the
+   API (core.h).  Fields are read and written directly by those modules. */
+#include "waypoint.h"
+#include "buf.h"
+#include "cache.h"
+
+/* What 1.9 and 1.12 step 2 leave to run "as soon as the current action
+   or read pass has ended". */
+typedef enum wp_store_due { WP_DUE_NONE = 0, WP_DUE_CATCH_UP, WP_DUE_REBUILD } wp_store_due;
+
+typedef struct wp_store {
+    wp_host host;              /* copied at start */
+    char install_id[17];       /* 16 lowercase hex + NUL (1.2) */
+    char own[21];              /* "<install id>.log" + NUL (1.2) */
+    wp_buf folder;             /* the folder in use, NUL-terminated (1.1) */
+    wp_cache *cache;           /* the open cache; NULL only while it is remade */
+    wp_cache_faults faults;    /* wp_test_fail_cache; outlives each cache */
+    wp_status exit;            /* WP_OK while running, else the exit status */
+    bool unavailable;          /* "Folder unavailable" mode (1.10) */
+    bool fresh;                /* the cache was deleted or found missing and no
+                                  read pass has read a log since (1.9) */
+    bool rebuilding;           /* the pass in progress is the rebuild (1.9) */
+    bool in_last_step;         /* inside the last step of a read pass (1.8) */
+    wp_store_due due;
+    bool folder_error;         /* "Cannot use this folder" is shown (3.10) */
+    /* The last step of a read pass (1.8, 6.3): NULL until M5 sets it. */
+    void (*last_step)(void *ctx, int64_t now);
+    void *last_step_ctx;
+    wp_arena *arena;           /* scratch: reset before each line and each call */
+    wp_buf bytes;              /* a log's bytes, reused (MEM-7) */
+} wp_store;"""
+
+STORAGE_CHECK = ("The scenario runner of H11 (harness/ctests/scenario.h) on the C fakes, "
+                 "with scenarios from harness/vectors storage.tsv, which harness/vectors/gen.py "
+                 "writes by running the same scripted operations on reference/storage.py App "
+                 "and recording what it then holds (entries, pos and head per log, N, mode, exit, "
+                 "folder files, the count of cache transactions).")
+
+wo(id="WO-2.01", ms="M2", title="M1 conventions: one naming rule, one place for wp_stamp",
+   builder="sonnet", deps=[],
+   files=["core/src/input.c", "core/src/input.h", "core/src/title.c", "core/src/title.h",
+          "core/src/key.c", "core/src/key.h", "core/src/id.c", "core/src/id.h",
+          "core/src/stamp.c", "core/src/stamp.h", "core/src/values.c", "core/src/values.h",
+          "core/src/api_values.c", "core/src/api_values.h", "core/src/utf8.c",
+          "core/src/utf8.h", "core/src/line.c", "core/src/line.h", "core/src/line_build.c",
+          "core/src/buf.c",
+          "harness/ctests/input_test.c", "harness/ctests/title_test.c",
+          "harness/ctests/key_test.c", "harness/ctests/id_test.c",
+          "harness/ctests/stamp_test.c", "harness/ctests/values_test.c",
+          "harness/ctests/api_values_test.c", "harness/ctests/utf8_test.c"],
+   goal="The M1 modules follow one naming and parameter-order rule, wp_stamp has one definition, and the 2^53 bound one owner, with no change in behaviour (M1 review follow-ups 2-4).",
+   iface="""/* input.h, title.h, key.h: the buffer appended to comes first. */
+wp_err wp_input_clean(wp_buf *out, const uint8_t *in, size_t len);
+wp_err wp_title_clean(wp_buf *out, const uint8_t *in, size_t len);
+wp_err wp_key(wp_buf *out, const uint8_t *in, size_t len);
+
+/* id.h */
+void wp_id_generate_install(const uint8_t bytes[8], char out[17]);  /* was wp_install_id_generate */
+bool wp_id_is_hex16(const uint8_t *s, size_t len);                  /* was wp_is_hex16 */
+
+/* utf8.h */
+size_t wp_utf8_decode_wtf8(const uint8_t *s, size_t len, uint32_t *cp);  /* was wp_wtf8_decode */
+
+/* stamp.h: includes "waypoint.h" (which defines wp_stamp) and no longer
+   includes line.h; line.h includes stamp.h. */
+#define WP_INT_LIMIT INT64_C(9007199254740992)  /* 2^53: SPEC 0.1, 0.6 with 1.3 (e), 2 */
+int wp_stamp_cmp(const wp_stamp *a, const wp_stamp *b);
+int wp_stamp_entry_cmp(const wp_stamp *a, const uint8_t *va, size_t va_len,
+                       const wp_stamp *b, const uint8_t *vb, size_t vb_len);  /* was wp_entry_cmp */
+
+/* values.h */
+bool wp_values_allowed(wp_kind kind, const uint8_t *field, size_t field_len,
+                       const wp_json_doc *doc, size_t node);              /* was wp_value_allowed */
+const char *wp_values_default(wp_kind kind, const uint8_t *field, size_t field_len);
+int wp_values_part_of(int start);                                       /* was wp_part_of */
+
+/* api_values.h */
+bool wp_api_values_task_id(const wp_id *id);                            /* was wp_api_task_id */
+bool wp_api_values_step_id(const wp_id *id);
+bool wp_api_values_day(const wp_day *day, wp_date *out);""",
+   spec=[], reqs=[
+       "(CONV-2) Rename exactly the functions listed in the interface, in their header, their .c file, every caller in core/src and every call in the listed tests. No other name changes.",
+       "(CONV-4) wp_input_clean, wp_title_clean and wp_key take the wp_buf first; nothing else about them changes.",
+       "(ARCH-1) wp_stamp is defined once, in core/include/waypoint.h. Delete the definition in line.h; stamp.h includes waypoint.h; line.h includes stamp.h for it. line.h keeps wp_write and wp_edit.",
+       "(ARCH-1) The three private copies of 2^53 (WP_LINE_INT_LIMIT in line.c, LINE_BUILD_LIMIT in line_build.c, WP_TIME_LIMIT in values.c) are replaced by WP_INT_LIMIT from stamp.h (cast where the code compares unsigned values).",
+       "buf.c: WP_ALIGN is the alignment of max_align_t (_Alignof(max_align_t) from <stddef.h>), not its size; block header and rounding keep using WP_ALIGN.",
+       "In the test files change only the renamed identifiers and the argument order of the three cleaning calls: the first reviewer rejects any other change to a test (TEST-13).",
+       "No behaviour changes: every M1 check passes as before.",
+   ], notin="New behaviour of any kind; the line-length limit (WO-2.02); renaming files.",
+   style=["ARCH-1", "ARCH-2", "TEST-13"],
+   checks="wo-check runs every M1 C check of the listed modules (input, title, key, id, stamp, values, api_values, utf8, line, line_build, buf); all pass. harness/build_checks/headers_compile.c compiles every header alone (stamp.h now pulls in waypoint.h). A grep in the review: none of the old names is left under core/ or harness/ctests/.",
+   traps="waypoint.h has its own include guard and an extern \"C\" block; including it from stamp.h is fine. api_values.h already includes waypoint.h. values.c compares times as uint64_t: cast WP_INT_LIMIT, do not change the comparison. _Alignof needs <stddef.h> for max_align_t; MSVC accepts it in C11 mode.")
+
+wo(id="WO-2.02", ms="M2", title="Line-length limit (BLOCKED: needs Davy's answer, PLAN M2 Q1)",
+   builder="haiku", deps=["WO-2.01"],
+   files=["core/src/line.c", "core/src/line.h"],
+   goal="A line longer than WP_LINE_MAX bytes is invalid before any memory is used for it, so one huge line cannot exhaust memory in a read pass.",
+   iface="""/* line.h: the longest valid line, its final '\\n' included (SPEC 1.3 (h),
+   proposed; see docs/PLAN.md M2 Q1). */
+#define WP_LINE_MAX 65536
+
+wp_err wp_line_parse(const uint8_t *line, size_t len, wp_arena *arena, bool *valid,
+                     wp_edit *edit);   /* unchanged */""",
+   spec=["1.3"], reqs=[
+       "(1.3 h, proposed) A line of more than WP_LINE_MAX bytes, its '\\n' included, is invalid.",
+       "(MEM-2) The length test comes first: such a line is refused without computing a CRC, parsing, or allocating from the arena.",
+       "A line of exactly WP_LINE_MAX bytes is judged by the other rules as before.",
+   ], notin="Anything else about lines. Do not start this work order before SPEC.md 1.3 has rule (h); the excerpt above must show it.",
+   style=["MEM-2", "MEM-3", "ARCH-2"],
+   checks="harness/vectors line.tsv gets three more vectors (test author, after the reference's parse_line has the rule): valid lines of WP_LINE_MAX - 1 and WP_LINE_MAX bytes, and one of WP_LINE_MAX + 1 with a correct CRC, which is invalid. harness/ctests/line_test.c also checks with the allocation hook (wp_buf_fail_after(0)) that the long line is refused without an allocation.",
+   traps="`len` includes the '\\n'. Test before the CRC, not after.")
+
+wo(id="WO-2.03", ms="M2", title="Log names and the order of a read pass", builder="haiku",
+   deps=["WO-1.02"],
+   files=["core/src/logname.c", "core/src/logname.h"],
+   goal="Tell logs from other files, order them as a read pass reads them, and make the names of copies of 3.10.",
+   iface="""/* 1.1: the name starts with 16 lowercase hex digits and ends with ".log". */
+bool wp_logname_is_log(const char *name);
+
+/* 1.2: "<install id>.log". */
+void wp_logname_own(const char install_id[17], char out[21]);
+
+/* Put `names` (each a log by wp_logname_is_log, all different) in the order
+   of 1.7 for the install `install_id`: the own log; then every other log
+   whose name starts with the install id, by name; then all remaining logs,
+   by name.  "By name" is by the bytes of the names, a prefix first (0.3,
+   0.5).  Sorts in place; needs no memory. */
+void wp_logname_sort(const char **names, size_t count, const char install_id[17]);
+
+/* 3.10 step 2: append to `out` "<first 16 characters of name>.from-<now>-<k>.log",
+   now >= 0 and k >= 0 in decimal digits.  `name` is a log. */
+wp_err wp_logname_copy(wp_buf *out, const char *name, int64_t now, int64_t k);""",
+   spec=["1.1", "1.2", "1.7", "3.10"], reqs=[
+       "(1.1) A log: at least 20 bytes, the first 16 in 0-9a-f, the last 4 exactly \".log\". Anything may be between them, also nothing.",
+       "(1.7) Three groups in this order: the name equal to wp_logname_own; names starting with the 16 bytes of the install id (other than the own log); the rest. Each group is sorted by strcmp, which compares as unsigned char.",
+       "(PERF-2) Partition in one pass, then qsort each group: no loop over all earlier names per name.",
+       "(3.10) The copy name uses the first 16 bytes of `name`; now and k are written without leading zeros (0 is \"0\").",
+       "(MEM-4) No library number formatting (no printf family): write digits directly.",
+   ], notin="Listing the folder or reading files (WO-2.06). Choosing k (the caller tries k = 0, 1, ... in WO-2.12).",
+   style=["PERF-2", "MEM-3", "ARCH-2"],
+   checks="harness/ctests/logname_test.c with vectors logname.tsv from reference/storage.py (is_log, by_name, the order of App._read_logs, App._copy_name's format): names around 20 bytes, upper-case hex, \".LOG\", \".log.tmp\", sync-conflict copies, names with bytes above 0x7F, the own log absent, many names (2,000) in random order. Covers 1.1, 1.7, 3.10.",
+   traps="\"0123456789abcdef.log\" is a log; \"0123456789abcdeF.log\" and \"0123456789abcde.log\" are not. A name that starts with the install id but has more hex after it (\"<id>0.log\") is still an own-id log: the test is \"starts with\". qsort's comparator gets pointers to the array elements (const char *const *), not the strings.")
+
+wo(id="WO-2.04", ms="M2", title="The clock and the stamp of a new edit", builder="haiku",
+   deps=["WO-2.01"],
+   files=["core/src/hlc.c", "core/src/hlc.h"],
+   goal="The three pieces of arithmetic of section 1 that involve the clock: a clock reading, the stamp of a new edit, and the clock warning.",
+   iface="""#include "stamp.h"   /* wp_stamp, WP_INT_LIMIT */
+
+/* 0.1: "A clock reading below 0 or not below 2^53 is replaced by 0." */
+int64_t wp_hlc_now(int64_t reading);
+
+/* 1.12 step 3.  (big_l, big_c) is (L, C) of 1.11, `now` the action's now
+   (from wp_hlc_now), `install_id` 16 lowercase hex + NUL.  True with
+   *stamp filled; false when step 3 stops (l or c would be 2^53 or more),
+   *stamp untouched. */
+bool wp_hlc_next(int64_t big_l, int64_t big_c, int64_t now, const char install_id[17],
+                 wp_stamp *stamp);
+
+/* 1.14: L is more than 600000 ahead of `now` (from wp_hlc_now). */
+bool wp_hlc_clock_wrong(int64_t big_l, int64_t now);""",
+   spec=["1.11", "1.12#3", "1.14"], reqs=[
+       "(0.1) wp_hlc_now: reading < 0 or reading >= WP_INT_LIMIT gives 0; otherwise the reading.",
+       "(1.12 step 3) now > L: (now, 0, id); otherwise (L, C + 1, id). Refused when the l or c chosen is >= WP_INT_LIMIT.",
+       "(1.14) True exactly when big_l - now > 600000.",
+       "Inputs satisfy 0 <= big_l, big_c, now < 2^53 (the cache holds only valid lines): assert it (a programmer error); no arithmetic can overflow.",
+   ], notin="Reading the clock (the store does), reading (L, C) (WO-2.07).",
+   style=["MEM-4", "PROOF-1", "ARCH-1"],
+   checks="harness/ctests/hlc_test.c with vectors hlc.tsv from reference/merge.py next_stamp, Install.now and App.clock_warning: readings -1, 0, 2^53 - 1, 2^53, INT64_MIN, INT64_MAX; now equal to L, one below, one above; C = 2^53 - 2 and 2^53 - 1; L - now = 600000 and 600001. Covers 0.1, 1.11, 1.12, 1.14.",
+   traps="w equal to L takes (L, C + 1), not (w, 0). The d of the stamp is the install id copied with its NUL.")
+
+wo(id="WO-2.05", ms="M2", title="The cache: SQLite file, schema, positions, transactions",
+   builder="sonnet", deps=["H3"],
+   files=["core/src/cache.c", "core/src/cache.h"],
+   goal="Open, make, copy and close the SQLite cache; its schema; the per-log pos and head of 1.7; N of 1.9; transactions counted for fault injection.",
+   iface="""typedef struct wp_cache wp_cache;
+struct sqlite3;
+
+/* Injected faults (waypoint_test.h, wp_test_fail_cache), owned by the
+   caller so that they outlive a cache: after `good` more transactions
+   have begun, each of the next `failing` ones fails and changes nothing.
+   {0, 0}: no fault. */
+typedef struct wp_cache_faults { size_t good, failing; } wp_cache_faults;
+
+/* Open the cache at `path` for `install_id`.  *usable false, *cache
+   untouched, when 1.9 says it must be deleted: no file, SQLite cannot
+   open or read it, it is not this schema, or it records another install
+   id.  Never creates a file.  WP_ERR_NO_MEMORY only when memory ran out. */
+wp_err wp_cache_open(const char *path, const char install_id[17], wp_cache_faults *faults,
+                     bool *usable, wp_cache **cache);
+/* Make a new, empty cache at `path` (the caller deleted the old one):
+   schema, install id, N = 0, a new generation.  This is one transaction
+   (counted).  WP_ERR_CACHE when it fails; nothing is left open. */
+wp_err wp_cache_create(const char *path, const char install_id[17], wp_cache_faults *faults,
+                       wp_cache **cache);
+/* A copy of the whole cache at `path` (wp_test_clone).  Not counted. */
+wp_err wp_cache_copy(wp_cache *cache, const char *path, wp_cache_faults *faults,
+                     wp_cache **copy);
+void wp_cache_close(wp_cache *cache);            /* accepts NULL */
+
+/* One transaction.  begin counts it against the faults first: an
+   injected failure returns WP_ERR_CACHE and starts nothing.  commit:
+   WP_ERR_CACHE when it fails, and then it has rolled back. */
+wp_err wp_cache_begin(wp_cache *cache);
+wp_err wp_cache_commit(wp_cache *cache);
+void wp_cache_rollback(wp_cache *cache);
+
+/* The connection, for entries.c only. */
+struct sqlite3 *wp_cache_db(wp_cache *cache);
+
+/* 1.7: pos and head of a log; *found false when the cache has none.
+   set: inside a transaction the caller began. */
+wp_err wp_cache_position(wp_cache *cache, const char *log, bool *found, uint64_t *pos,
+                         uint32_t *head);
+wp_err wp_cache_set_position(wp_cache *cache, const char *log, uint64_t pos, uint32_t head);
+/* 3.10 step 3: forget every log's pos and head.  One transaction. */
+wp_err wp_cache_forget_positions(wp_cache *cache);
+
+/* N of 1.9.  set: inside a transaction the caller began. */
+wp_err wp_cache_damaged(wp_cache *cache, int64_t *n);
+wp_err wp_cache_set_damaged(wp_cache *cache, int64_t n);
+
+/* 1.9: no entry and no log's pos above 0. */
+wp_err wp_cache_is_empty(wp_cache *cache, bool *empty);
+
+/* waypoint_test.h wp_test_read_cache_file: read-only, also while another
+   connection has the file open.  *exists false when there is no usable
+   cache file. */
+wp_err wp_cache_peek(const char *path, bool *exists, uint64_t *generation,
+                     void (*each_log)(void *arg, const char *name, uint64_t pos, uint32_t head),
+                     void *arg);""",
+   spec=["1.5", "1.9", "1.7"], reqs=[
+       "The schema, exactly (entries.c, WO-2.07, relies on it): `CREATE TABLE meta(key TEXT PRIMARY KEY, value) WITHOUT ROWID; CREATE TABLE entries(item BLOB NOT NULL, field BLOB NOT NULL, l INTEGER NOT NULL, c INTEGER NOT NULL, d TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY(item, field)) WITHOUT ROWID; CREATE INDEX entries_lc ON entries(l, c); CREATE TABLE logs(name BLOB PRIMARY KEY, pos INTEGER NOT NULL, head INTEGER NOT NULL) WITHOUT ROWID;` meta keys: 'schema' = 1, 'install' = the id as TEXT, 'damaged' = N, 'generation' = 8 bytes from SQLite's randomblob(8) as an INTEGER.",
+       "(1.9) wp_cache_open opens with SQLITE_OPEN_READWRITE only (never CREATE) and reads meta; any SQLite error, a missing table, schema != 1 or another install id gives *usable false and closes the connection. \":memory:\" is never usable (tests make it new each time).",
+       "PRAGMA journal_mode=WAL and synchronous=NORMAL on every connection made by open, create and copy (the logs are the truth; docs/PLAN.md M2 decision D-M2-4).",
+       "(waypoint_test.h) Exactly these count as one transaction against the faults: wp_cache_create, wp_cache_forget_positions, and each begin. Reads (position, damaged, is_empty) are not transactions; an SQLite error in a read is WP_ERR_CACHE.",
+       "(1.5, S5) A commit that fails leaves the cache as before the begin.",
+       "wp_cache_copy uses the sqlite3_backup API into a new connection at `path`.",
+       "(CONV-5) The wp_cache struct is allocated from a wp_arena of its own (buf.h), freed with it; all other memory is SQLite's.",
+       "Every statement is a prepared statement with bound values; no SQL built from text.",
+   ], notin="Entries and the merge (WO-2.07). Deleting the file (the host's delete_cache, WO-2.11). Deciding what a cache error means (1.9, WO-2.11).",
+   style=["ARCH-1", "ARCH-4", "MEM-2", "MEM-6", "CONV-5"],
+   checks="harness/ctests/cache_test.c (test author), on temporary files and \":memory:\": open of a missing file, of a file of junk bytes, of another install id, of schema 2; create then reopen; positions and N survive a reopen; begin/commit/rollback; faults: with {good 2, failing 3} the 3rd to 5th transactions fail and change nothing; forget_positions; is_empty after a position of 0 and one above 0; copy is independent; peek while the cache is open. Run under ASan with the allocation hook. Covers 1.7, 1.9, S5.",
+   traps="sqlite3_bind_blob with a NULL pointer binds SQL NULL, not an empty blob: an empty log name or value needs a non-NULL pointer (or sqlite3_bind_zeroblob). sqlite3_open_v2 returns a handle even on failure: close it. A failed sqlite3_step inside a transaction does not end the transaction by itself: roll back. head is a uint32_t stored in a 64-bit INTEGER: convert explicitly both ways (-Wconversion).")
+
+wo(id="WO-2.06", ms="M2", title="The folder calls of the core", builder="haiku",
+   deps=["WO-1.02", "H11"],
+   files=["core/src/files.c", "core/src/files.h"],
+   goal="The few ways the core uses the host's folder interface: list into memory, read a whole file, append and flush, repair the own log.",
+   iface="""#include "waypoint.h"
+#include "buf.h"
+
+/* A failed folder call is not an error of the core: it sets *ok false (or
+   returns false), and the caller decides (1.7, 1.10, 1.12, 3.10).  Only
+   running out of memory is WP_ERR_NO_MEMORY. */
+
+/* The names of the files in `folder` (the host's list), copied into
+   `arena`, in the order the host gave them. */
+wp_err wp_files_list(const wp_folder *f, const char *folder, wp_arena *arena, bool *ok,
+                     const char ***names, size_t *count);
+/* True when `name` is one of `names`. */
+bool wp_files_contains(const char *const *names, size_t count, const char *name);
+/* All bytes of the file: its size, then reads of at most 65536 bytes
+   from offset 0 until that size or a short read.  Replaces the content
+   of `out` (its memory is kept, MEM-7).  *ok false when size or any read
+   fails; `out` is then empty. */
+wp_err wp_files_read_all(const wp_folder *f, const char *folder, const char *name, wp_buf *out,
+                         bool *ok);
+/* Append all `len` bytes in one append call (creating the file), then
+   flush.  False when either fails.  `len` 0 only creates, without flush. */
+bool wp_files_append(const wp_folder *f, const char *folder, const char *name,
+                     const uint8_t *data, size_t len);
+/* 1.8 repair: open for appending, creating it empty if missing; if not
+   empty and its last byte is not '\\n', append one '\\n' and flush.  False
+   when any of these calls fails. */
+bool wp_files_repair(const wp_folder *f, const char *folder, const char *name);""",
+   spec=["1.8"], reqs=[
+       "(1.8) Repair: append(name, 0 bytes); size; when size > 0 read 1 byte at size - 1; when it is not '\\n', append \"\\n\" and flush. Each failing call makes the repair fail.",
+       "(1.12 step 5, TIME-5) wp_files_append makes exactly one append call with all bytes, then one flush.",
+       "(MEM-4) A size that does not fit in size_t is WP_ERR_NO_MEMORY, not a cast.",
+       "A read that returns fewer bytes than asked ends the file there: the bytes read so far are its content (the file shrank since its size was taken).",
+       "(MEM-1) Names are copied into the arena inside the list callback; an allocation failure there is remembered and returned as WP_ERR_NO_MEMORY after the list call.",
+       "(MEM-6) No memcpy with a NULL pointer, also for an empty file.",
+   ], notin="Which files are logs (WO-2.03), the order of a pass, CRCs (WO-2.09), the copies of 3.10 (WO-2.12).",
+   style=["MEM-1", "MEM-4", "MEM-6", "MEM-7", "TIME-5"],
+   checks="harness/ctests/files_test.c (test author) on the C fake folder of H11: list of 0 and 3,000 files; list failing; read of an empty file, of 200,000 bytes (several pieces), of a file that shrinks between size and read; size or read failing; append counted as one host call; append or flush failing; repair of a missing file, an empty file, one ending in '\\n', one not; every allocation failing once in turn. Covers 1.8, 1.12.",
+   traps="The list callback's `name` is only valid during the callback: copy it. `size` is uint64_t; the read's `got` is size_t. Repair must not flush when it appended nothing (the reference does not).")
+
+wo(id="WO-2.07", ms="M2", title="Cache entries: the merge, (L, C), lookups", builder="sonnet",
+   deps=["WO-2.01", "WO-2.05"],
+   files=["core/src/entries.c", "core/src/entries.h"],
+   goal="Apply an edit to the cache by the merge rule of 1.5, and read entries and (L, C) back.",
+   iface="""#include "cache.h"
+#include "line.h"    /* wp_edit, wp_stamp */
+
+/* 1.5: apply every write of `edit`, inside the transaction the caller
+   began.  An entry is stored when the cache has none for its (item,
+   field) or the new (stamp, value) is greater by wp_stamp_entry_cmp. */
+wp_err wp_entries_apply(wp_cache *cache, const wp_edit *edit);
+
+/* The entry of (item, field): its stamp and the bytes of its value, copied
+   into `arena`.  *found false when the cache has none. */
+wp_err wp_entries_get(wp_cache *cache, const uint8_t *item, size_t item_len,
+                      const uint8_t *field, size_t field_len, wp_arena *arena, bool *found,
+                      wp_stamp *stamp, const uint8_t **value, size_t *value_len);
+
+/* 1.11: (L, C), the greatest (l, c) of all entries; (0, 0) when none. */
+wp_err wp_entries_newest(wp_cache *cache, int64_t *l, int64_t *c);
+
+/* Every entry, in no particular order (wp_test_each_entry).  The
+   pointers are valid during the callback only. */
+wp_err wp_entries_each(wp_cache *cache,
+                       void (*each)(void *arg, const uint8_t *item, size_t item_len,
+                                    const uint8_t *field, size_t field_len,
+                                    const wp_stamp *stamp, const uint8_t *value,
+                                    size_t value_len),
+                       void *arg);""",
+   spec=["1.4", "1.5", "1.6", "1.11"], reqs=[
+       "(1.5) item and field are the decoded strings (the nodes' text spans in edit->doc.strings); the value is the raw bytes of the value node (its raw span in edit->doc.input), exactly as in the line.",
+       "(1.5) Compare with wp_stamp_entry_cmp; store only when strictly greater. Applying the same edit twice changes nothing.",
+       "(1.6) Store writes to unknown items and fields like any other.",
+       "(1.11) wp_entries_newest uses the index entries_lc: one `ORDER BY l DESC, c DESC LIMIT 1` query, not a scan in C (PERF-2).",
+       "Schema of WO-2.05, exactly: entries(item BLOB, field BLOB, l INTEGER, c INTEGER, d TEXT, value BLOB, PRIMARY KEY(item, field)).",
+       "A row read back that breaks the schema's promises (d not 16 bytes, l or c outside 0..2^53-1) is WP_ERR_CACHE, never an assert (MEM-4: the file is outside input).",
+   ], notin="Transactions (the caller begins and commits). Whether a value is allowed (WO-2.08). Positions (WO-2.05).",
+   style=["ARCH-1", "MEM-4", "MEM-6", "PERF-2"],
+   checks="harness/ctests/entries_test.c with vectors entries.tsv: sequences of valid lines from reference/line.py sample_lines (also with shared stamps, equal stamps with different value bytes, prefix values, items and fields with escapes and \\u0000), applied in two random orders; after each sequence every entry and (L, C) equal reference/merge.py fold and greatest_lc. Also the WaypointStore replay (layer 2) once WO-2.14 exists. Covers 1.5, 1.6, 1.11, S1, S2.",
+   traps="Decoded strings may contain NUL bytes: bind them as blobs with their length, never as C strings. Empty item, field or value: bind a non-NULL pointer (sqlite3_bind_blob with NULL is SQL NULL). sqlite3_column_blob of an empty blob returns NULL: use the length first (MEM-6).")
+
+wo(id="WO-2.08", ms="M2", title="Effective value and the raw-value test of an edit",
+   builder="haiku", deps=["WO-2.01", "WO-2.07"],
+   files=["core/src/effective.c", "core/src/effective.h"],
+   goal="The effective value of a field (1.6) and the test of 1.12 step 1, read from the cache.",
+   iface="""#include "cache.h"
+
+/* 1.6: the effective value of (item, field) as JSON text in `arena`: the
+   cache value when it is allowed (wp_values_allowed for wp_id_kind(item)),
+   otherwise the default (wp_values_default).  *json NULL when neither
+   exists (a field this version does not know). */
+wp_err wp_effective_value(wp_cache *cache, const uint8_t *item, size_t item_len,
+                          const uint8_t *field, size_t field_len, wp_arena *arena,
+                          const uint8_t **json, size_t *json_len);
+
+/* 1.12 step 1: *same true when `value` (JSON text) equals (0.6) the raw
+   cache value of (item, field), or its default when the cache has no
+   entry.  A field with no entry and no default is never the same. */
+wp_err wp_effective_same(wp_cache *cache, const uint8_t *item, size_t item_len,
+                         const uint8_t *field, size_t field_len, const uint8_t *value,
+                         size_t value_len, wp_arena *arena, bool *same);""",
+   spec=["1.6", "1.12#1"], reqs=[
+       "(1.6) The raw value comes from wp_entries_get; it is parsed with wp_json_parse; a value that does not parse is WP_ERR_CACHE (the cache only holds values from valid lines).",
+       "(1.12 step 1) The raw cache value is used, not the effective one: a stored value that is not allowed and equals the new value makes the write dropped.",
+       "(0.6) Equality is wp_json_equal; never compare bytes.",
+       "(ARCH-1) Use wp_entries_get, wp_json_parse, wp_json_equal, wp_values_allowed, wp_values_default, wp_id_kind; write no parser or table of your own.",
+   ], notin="Typed access to values (M3).",
+   style=["ARCH-1", "MEM-4"],
+   checks="harness/ctests/effective_test.c with vectors effective.tsv from reference Install.value and Install._kept: every field of every kind with no entry, an allowed entry, an entry not allowed; unknown fields and items; values equal by 0.6 but not by bytes (member order, \"\\u0061\"). Covers 1.6, 1.12.",
+   traps="A default is canonical JSON text, so it parses. The task title default \"\" is not an allowed title, yet a write of \"\" to a task without an entry is dropped (it equals the default).")
+
+wo(id="WO-2.09", ms="M2", title="The read pass: logs, resume test, damaged lines", builder="sonnet",
+   deps=["WO-2.03", "WO-2.05", "WO-2.06", "WO-2.07"],
+   files=["core/src/readpass.c", "core/src/readpass.h", "core/src/store.h"],
+   goal="Process the logs of one read pass in the order of 1.7, each from its resume position, every line in its own transaction, counting damaged lines for 1.9; and apply one given line (wp_test_apply_line).",
+   iface=STORE_H + """
+
+/* readpass.h */
+#include "store.h"
+
+/* The logs of one read pass (1.7) and N of 1.9, without the pass's last
+   step.  *complete false when the pass stopped: the folder cannot be
+   listed, or an own-id log in it cannot be read (1.10).  WP_ERR_CACHE
+   when a cache transaction or read failed: the pass ends there and the
+   caller applies 1.9.  When it reads a log while store->fresh is true it
+   sets fresh false and rebuilding true (1.9). */
+wp_err wp_readpass_logs(wp_store *store, bool *complete);
+
+/* Test one line (1.3) and, if valid, apply it (1.5) in one transaction,
+   with no log position (waypoint_test.h wp_test_apply_line). */
+wp_err wp_readpass_apply_line(wp_store *store, const uint8_t *line, size_t len, bool *valid);""",
+   spec=["1.7", "1.9", "1.10"], reqs=[
+       "Create store.h with exactly the text above (the part before readpass.h).",
+       "(1.7) List the folder with wp_files_list; keep logs (wp_logname_is_log); order with wp_logname_sort. A failed list: *complete false.",
+       "(1.9) counting = wp_cache_is_empty at the start of the pass. When counting and N != 0: one transaction setting N to 0, before any log is read.",
+       "For each log, in order: read all its bytes (wp_files_read_all into store->bytes). On failure: an own-id log (name starts with the install id) stops the pass (*complete false); any other is skipped, nothing applied. Only after a successful read: the fresh/rebuilding rule above.",
+       "(1.7) Resume test: pos and head from wp_cache_position (no entry: 0, 0); passes when the log has at least pos bytes and wp_crc32 of its first pos bytes equals head. When it fails: one transaction setting pos and head to 0, then process from 0.",
+       "(1.7) Each line (bytes up to and including a '\\n'; bytes after the last '\\n' are no line): one transaction holding wp_entries_apply of the edit if valid, else N + 1 when counting, and the log's new pos and head. head advances with wp_crc32_update; never recompute it from 0.",
+       "(waypoint_test.h) No other transaction: these counts must equal the reference's, the fault injection depends on it.",
+       "(MEM-7) wp_arena_reset(store->arena) before each line; store->bytes is reused across logs and passes.",
+       "wp_readpass_apply_line: wp_line_parse; if valid, one transaction with wp_entries_apply only.",
+       "A cache error (WP_ERR_CACHE from any cache call or a commit) rolls back and returns at once.",
+   ], notin="The last step of the pass, the mode of 1.10, rebuilding (WO-2.11). Repair (WO-2.06, called by WO-2.11).",
+   style=["ARCH-1", "MEM-1", "MEM-7", "PERF-2", "ARCH-4"],
+   checks="harness/ctests/readpass_test.c: " + STORAGE_CHECK + " The scenarios of this work order: one pass over folders of logs with valid, damaged and torn lines; partial last lines; resume after growth; resume test failing (log shrunk, replaced, first line changed); unreadable own-id and other logs; list failing; counting from an empty cache; cache transaction n failing for every n. Covers 1.7, 1.9, 1.10, S1.",
+   traps="A log can be longer than at the previous pass but changed before pos: the CRC, not the length, decides. pos is uint64_t, an index into store->bytes is size_t: compare before converting (MEM-4). The own log may be missing: nothing to do for it. wp_line_parse's edit points into store->bytes: apply it before the buffer changes (MEM-1).")
+
+wo(id="WO-2.10", ms="M2", title="Making an edit", builder="sonnet",
+   deps=["WO-2.04", "WO-2.06", "WO-2.08", "WO-2.09"],
+   files=["core/src/edits.c", "core/src/edits.h"],
+   goal="Steps 1 to 6 of 1.12: drop unchanged writes, check the own log is caught up, stamp, build, append and flush, apply.",
+   iface="""#include "store.h"
+#include "line_build.h"   /* wp_out_write */
+
+typedef enum wp_edits_outcome {
+    WP_EDITS_WRITTEN = 0,  /* steps 1-6 done */
+    WP_EDITS_DROPPED,      /* step 1 left no write */
+    WP_EDITS_REFUSED,      /* step 3: stamp limit */
+    WP_EDITS_DISABLED,     /* "Folder unavailable" mode or the app has ended (1.10) */
+    WP_EDITS_BEHIND,       /* step 2: not caught up; store->due = WP_DUE_CATCH_UP */
+    WP_EDITS_FAILED,       /* step 5 failed; store->unavailable = true */
+    WP_EDITS_REBUILT       /* step 6 failed; 1.9 (store->due or store->exit) */
+} wp_edits_outcome;
+
+/* Make one edit (1.12) of `count` >= 1 writes, values in the form of 1.12
+   step 4 (wp_json_write_*), at the action's `now` (wp_hlc_now).  On
+   WP_ERR_OK *outcome says how it ended; for WRITTEN *stamp is its stamp
+   and kept[i] (the caller gives `count` of them) says whether step 1 kept
+   write i.  Nothing here runs what store->due asks: the caller does,
+   after the action (wp_store_after_action). */
+wp_err wp_edits_make(wp_store *store, int64_t now, const wp_out_write *writes, size_t count,
+                     bool *kept, wp_edits_outcome *outcome, wp_stamp *stamp);""",
+   spec=["1.12", "1.10"], reqs=[
+       "DISABLED first: store->unavailable, or store->exit != WP_OK.",
+       "(1.12 step 1) wp_effective_same for each write; none left: DROPPED.",
+       "(1.12 step 2) List the folder (fails: BEHIND). Own log not listed: its length is 0. Otherwise wp_files_read_all (fails: BEHIND). Caught up when, with pos and head of the own log from the cache (none: 0, 0), length >= pos, wp_crc32 of the first pos bytes = head, and pos = length. Not caught up: store->due = WP_DUE_CATCH_UP, BEHIND.",
+       "(1.12 step 3) (L, C) from wp_entries_newest; wp_hlc_next with store->install_id; refused: REFUSED.",
+       "(1.12 step 4) wp_line_build of the kept writes in their order.",
+       "(1.12 step 5) wp_files_append of the whole line (creates the file). False: store->unavailable = true, FAILED, cache untouched.",
+       "(1.12 step 6) Parse the built line with wp_line_parse (ARCH-1: the same path as every other line); one transaction: wp_entries_apply and the own log's pos + line length, head = wp_crc32_update(head, line). Failure: if store->in_last_step and store->rebuilding, store->exit = WP_EXIT_NO_LOCAL_DATA; else store->due = WP_DUE_REBUILD. REBUILT.",
+       "(1.12) No read pass and no other folder change between steps 2 and 6.",
+       "A cache error in steps 1-3 (reads) is handled as in step 6 (1.9: \"a cache transaction fails\" covers any cache failure met by an edit).",
+   ], notin="Undo slots (M4); which writes an action makes (M3); running catch-up or the rebuild (WO-2.11).",
+   style=["ARCH-1", "TIME-5", "MEM-1", "MEM-7"],
+   checks="harness/ctests/edits_test.c: " + STORAGE_CHECK + " The scenarios of this work order: every outcome; step 2 with the own log missing, grown behind the app, shrunk, unreadable, replaced with the same length; stamp at the limit (a line with c = 2^53 - 1 and l ahead of the clock); append failing, short write, flush failing; transaction failing in step 6 in and out of the last step of a rebuilding pass; the bytes appended equal reference write_line. Covers 1.10, 1.12, S3, S5.",
+   traps="The head stored for pos 0 is 0, and the CRC of no bytes is 0: a new own log is caught up. After WRITTEN the own log's pos must equal its new length, or the next edit is BEHIND. store->bytes is also used by the read pass: never call into it while holding pointers into the buffer.")
+
+wo(id="WO-2.11", ms="M2", title="Startup, read passes, rebuild and Folder unavailable",
+   builder="sonnet", deps=["WO-2.01", "WO-2.04", "WO-2.06", "WO-2.09"],
+   files=["core/src/store.c", "core/src/store.h"],
+   goal="The life of the store: startup (1.8, 1.13, 10.1), every read pass with its last step, the rebuild and exits of 1.9, the mode and attempts of 1.10, and what runs after an action.",
+   iface="""/* Added to store.h (WO-2.09 made it; keep everything there as it is). */
+
+/* Startup (1.8, 1.9, 1.13; 10.1 first three sentences).  `store` is
+   zeroed memory; `host` is copied.  On WP_ERR_OK look at store->exit:
+   WP_EXIT_ALREADY_RUNNING, WP_EXIT_NO_LOCAL_DATA, or WP_OK (running,
+   perhaps in "Folder unavailable" mode). */
+wp_err wp_store_open(wp_store *store, const wp_host *host);
+/* Frees everything; closes the cache.  The lock is released by the shell. */
+void wp_store_close(wp_store *store);
+/* One read pass with its last step (1.7-1.10). */
+wp_err wp_store_read_pass(wp_store *store);
+/* A file in the folder changed (1.8): a read pass; in the mode nothing (1.10). */
+wp_err wp_store_folder_changed(wp_store *store);
+/* 30 seconds passed (1.8, 1.10): a read pass; in the mode an attempt. */
+wp_err wp_store_thirty_seconds(wp_store *store);
+/* The end of every user action: run store->due (1.9, 1.12 step 2) unless
+   inside the last step of a read pass (then the pass runs it when it ends). */
+wp_err wp_store_after_action(wp_store *store);""",
+   spec=["1.8", "1.9", "1.10", "1.13", "@10.1"], reqs=[
+       "(1.13) host take_lock false: exit = WP_EXIT_ALREADY_RUNNING, nothing else done.",
+       "(10.1, 1.2) Install id from private storage key WP_KEY_INSTALL_ID: none (length 0) or not 16 lowercase hex digits (wp_id_is_hex16): draw 8 bytes (one call of random.bytes), wp_id_generate_install, put it, and treat the folder path as absent. Folder key WP_KEY_FOLDER: absent, empty or holding a NUL byte: the default folder, put its path. get may need a larger buffer: grow and ask again (the interface never cuts). A get or put that fails: exit = WP_EXIT_NO_LOCAL_DATA (PLAN M2 Q2).",
+       "(1.9) wp_cache_open; not usable: new cache = close any open cache, host delete_cache (false is a cache error), wp_cache_create; any failure here: exit = WP_EXIT_NO_LOCAL_DATA. A new cache sets store->fresh.",
+       "(1.8) Attempt = the steps from \"create the default folder\" on: when the folder is the default folder (compare as text), host create (false: mode); repair the own log (wp_files_repair; false: mode); read pass. Startup runs it once; in the mode wp_store_thirty_seconds runs it.",
+       "(1.9, 1.10) Read pass: now = wp_hlc_now(clock) at its start; rebuilding = false; wp_readpass_logs. WP_ERR_CACHE: if rebuilding, exit NO_LOCAL_DATA; else if unavailable, delete and remake the cache only (the next attempt's pass is the rebuild; failure exits); else delete, remake and run a new read pass at once (its own now). Not complete: unavailable = true. Complete: unavailable = false, then in_last_step = true, last_step(ctx, now) if set, in_last_step = false, then run due if the app has not ended.",
+       "(1.12 step 2) due CATCH_UP: repair (false: unavailable = true) then a read pass. due REBUILD: delete, remake, read pass. Clear due before running it.",
+       "Every function does nothing once store->exit != WP_OK.",
+       "store->arena and store->bytes are made at open and freed at close (CONV-5).",
+   ], notin="The edit itself (WO-2.10), the folder change (WO-2.12), the public API (WO-2.13). The 30-second timer itself: the shell calls.",
+   style=["ARCH-1", "ARCH-2", "ARCH-4", "CONV-5", "TIME-2"],
+   checks="harness/ctests/store_test.c: " + STORAGE_CHECK + " The scenarios of this work order: first run, start with an id and no folder, a stored id that is not hex, lock held, cache missing, junk, of another id; default folder missing or not creatable; repair of a torn own log; own log not writable; cache transaction n failing for every n of a pass, of the rebuild, of the pass in the mode; an attempt failing at each step then succeeding; due runs after an action, and after the last step. Covers 1.1, 1.2, 1.8, 1.9, 1.10, 1.13.",
+   traps="The rebuild is a new pass with its own now, not a retry of the old one. \"Rebuilding\" is set by wp_readpass_logs only when the pass reads a log; a rebuild pass that stops before reading one does not exit on a cache error (harness/tests/regressions/rebuilding_pass_that_read_no_log.py). Close the cache before delete_cache (Windows cannot delete an open file).")
+
+wo(id="WO-2.12", ms="M2", title="Change the folder", builder="sonnet",
+   deps=["WO-2.03", "WO-2.05", "WO-2.06", "WO-2.09"],
+   files=["core/src/folderchange.c", "core/src/folderchange.h"],
+   goal="3.10: copy every readable log into the new folder, store it, forget positions, restart.",
+   iface="""#include "store.h"
+
+/* 3.10 for the folder `path` (absolute, UTF-8, NUL-terminated) at `now`
+   (wp_hlc_now of this action).  Afterwards: store->exit == WP_RESTART
+   when step 3 was reached; store->folder_error true when "Cannot use
+   this folder" is to be shown; neither when `path` is the folder in use.
+   Allowed in "Folder unavailable" mode (1.10). */
+wp_err wp_folderchange_run(wp_store *store, const char *path, int64_t now);""",
+   spec=["3.10", "1.1"], reqs=[
+       "(3.10 step 1) path equal to store->folder (bytes): nothing. List the new folder (fails: folder_error) and host can_write (false: folder_error).",
+       "(3.10 step 2) List the current folder (fails: copy nothing). Logs only (wp_logname_is_log), sorted by name (strcmp; not the order of 1.7). Each is read whole first (wp_files_read_all; fails: left out). A name not in the new folder's listing: copy under it. Same name with identical bytes: skip. Different bytes, or the file there cannot be read: copy under wp_logname_copy(name, now, k) with the smallest k >= 0 not in the listing (the listing grows with each copy made). Copy = wp_files_append of all bytes; false: folder_error and stop.",
+       "(3.10 step 3) put WP_KEY_FOLDER = path (false: folder_error, stop; PLAN M2 Q2); wp_cache_forget_positions; WP_ERR_CACHE there: close the cache and host delete_cache; in both cases store->exit = WP_RESTART.",
+       "Does nothing when store->exit != WP_OK.",
+   ], notin="Clearing folder_error at the next action (the API, WO-2.13); the restart itself (the shell).",
+   style=["ARCH-1", "MEM-7", "PERF-2"],
+   checks="harness/ctests/folderchange_test.c: " + STORAGE_CHECK + " The scenarios of this work order: same path; new folder not listable, not writable; same-name files equal, different, unreadable, with .from- names already taken; a source log unreadable; source not listable; a copy failing half-way (what was written stays); forget failing. Covers 3.10.",
+   traps="The listing set must include the names you copied in this run, or two different logs can get the same .from- name. Compare bytes with memcmp only after comparing lengths.")
+
+wo(id="WO-2.13", ms="M2", title="Public API of the store", builder="sonnet",
+   deps=["WO-2.04", "WO-2.11", "WO-2.12"],
+   files=["core/src/core.h", "core/src/api_store.c", "core/include/waypoint.h"],
+   goal="The entry points of waypoint.h that section 1 needs, on a wp_core that holds the store.",
+   iface="""/* core.h */
+#include "store.h"
+struct wp_core {
+    wp_arena *self;      /* the arena this struct was allocated from */
+    wp_store store;
+    /* M3 adds the screen state. */
+};
+
+/* api_store.c implements, from core/include/waypoint.h exactly as declared there:
+   wp_exit_message, wp_open, wp_close, wp_folder_changed,
+   wp_thirty_seconds_passed, wp_change_folder_tapped, wp_change_folder. */""",
+   spec=["1.8", "1.13", "3.10", "@10.1"], reqs=[
+       "wp_open: allocate the core from a new arena; wp_store_open. Exit status: free everything, *core = NULL, return it. WP_ERR_NO_MEMORY: WP_NO_MEMORY, *core = NULL.",
+       "wp_exit_message: \"Cannot open local data\" for WP_EXIT_NO_LOCAL_DATA, NULL for every other status.",
+       "Every other entry point: reset store->arena; call the store; then wp_store_after_action where the call is a user action (wp_change_folder_tapped, wp_change_folder); return store->exit if it is not WP_OK, WP_NO_MEMORY on WP_ERR_NO_MEMORY, else WP_OK.",
+       "wp_change_folder_tapped: folder_error = false (\"until the user's next action\"). wp_change_folder: folder_error = false, then wp_folderchange_run with wp_hlc_now(clock); NULL path: WP_INVALID_ARGUMENT, nothing done.",
+       "wp_close accepts NULL; frees the store and the arena.",
+       "core/include/waypoint.h: only the comment of wp_private.delete_cache changes, to say it also deletes SQLite's side files (`<cache_path>-wal`, `-shm`, `-journal`); no declaration changes.",
+   ], notin="Fields, views, actions and the screen (M3, M6): the commit of 0.7 before an action is added there.",
+   style=["CONV-5", "ARCH-2", "MEM-4"],
+   checks="harness/ctests/api_store_test.c on the H11 fakes: open/close cycles, every exit status, a second open while the lock is held, change folder through the API, WP_INVALID_ARGUMENT, every allocation failing once in turn (no leak under ASan). Covers 1.8, 1.13, 3.10.",
+   traps="After an exit status the shell may only call wp_close: every entry point must still be safe to call (do nothing). The host struct and its strings are the shell's: copy default_folder and cache_path if you keep them beyond the call (the header says the host is copied).")
+
+wo(id="WO-2.14", ms="M2", title="Test entry points of the store", builder="sonnet",
+   deps=["WO-2.08", "WO-2.10", "WO-2.13"],
+   files=["core/src/test_entries.c", "core/include/waypoint_test.h"],
+   goal="The entry points of waypoint_test.h that layers 2, 4 and 6 need for section 1, and two new ones for M2.",
+   iface="""/* Implemented from waypoint_test.h as declared there:
+   wp_test_apply_line, wp_test_entry, wp_test_next_stamp, wp_test_fail_cache,
+   wp_test_clone, wp_test_each_entry, wp_test_newest_lc, wp_test_value,
+   wp_test_read_cache_file.
+
+   Added to waypoint_test.h, in this text, after wp_test_read_cache_file: */
+
+/* Make one edit (1.12) as a user action whose "now" is read now:
+   `writes_json` is a JSON array of [item, field, value] arrays in the
+   order of the line.  *outcome is the outcome as reference/storage.py
+   App.edit names it: "written", "dropped", "refused", "disabled",
+   "behind", "failed" or "rebuilt".  Runs what the edit left to run after
+   it (1.9, 1.12 step 2), as every user action does. */
+wp_status wp_test_edit(wp_core *core, const char *writes_json, const char **outcome);
+
+/* What section 1 shows, before the screen exists: the banner of 1.10, the
+   lines of 1.9, 1.14 and 3.10 (each NULL when not shown). */
+wp_status wp_test_store_shown(wp_core *core, bool *unavailable, const char **damaged_lines,
+                              const char **clock_warning, const char **folder_error);""",
+   spec=["1.6", "1.9", "1.11", "1.12#3", "1.14"], reqs=[
+       "Each entry point resets store->arena first; strings and value bytes it returns live there until the next call.",
+       "wp_test_apply_line: wp_readpass_apply_line. A cache error: 1.9 as for an edit (store->due = WP_DUE_REBUILD, then wp_store_after_action).",
+       "wp_test_entry, wp_test_each_entry, wp_test_newest_lc: wp_entries_*; item and field as C strings (no NUL inside).",
+       "wp_test_next_stamp: wp_hlc_next(wp_entries_newest, wp_hlc_now(clock), install id).",
+       "wp_test_fail_cache: set store->faults to {good, failing}.",
+       "wp_test_value: wp_effective_value, NUL-terminated.",
+       "wp_test_clone: a new core with `host`; every field of the store copied (buffers deep), the cache copied with wp_cache_copy to host's cache_path; the copy takes no lock.",
+       "wp_test_read_cache_file: wp_cache_peek.",
+       "wp_test_edit: wp_json_parse of writes_json; not an array of 3-element arrays with string item and field: WP_INVALID_ARGUMENT. Values are written with wp_json_write_node; then wp_edits_make at wp_hlc_now(clock), then wp_store_after_action.",
+       "wp_test_store_shown: unavailable = store->unavailable; damaged = wp_fmt_damaged(N) when N >= 1; clock warning \"A device clock looks wrong\" when wp_hlc_clock_wrong(L, now); folder_error \"Cannot use this folder\".",
+       "Return store->exit when the call ended the app, as the public entry points do.",
+   ], notin="The entry points of M3-M6 (wp_test_after_read_pass, wp_test_own_run, wp_test_day, wp_test_offers, wp_test_undo_offered, wp_test_user_action, wp_test_measured_minutes).",
+   style=["ARCH-1", "MEM-4", "CONV-5"],
+   checks="harness/ctests/test_entries_test.c: " + STORAGE_CHECK + " Every scenario of WO-2.09 to WO-2.12 again, through the public and test API only. Then, through H12 (wo-check extra checks, H5b): harness/tests/test_golden_lines.py with the core; the WaypointStore replay of harness/tests/test_replay.py (configs WaypointStore_replay and WaypointStore_clones) with the core; harness/ctests/golden_test.c (golden log folders and their expected caches, layer 6). Covers 1.3, 1.5, 1.6, 1.9, 1.11, 1.12, 1.14, S1-S5.",
+   traps="Clone is called at every model state of the replay (over a million times for the clones config): copy, do not re-read logs. A value can be the JSON text of any type: write it with wp_json_write_node, never by copying the input bytes (the line must be in the form of 1.12 step 4).")
+
+
 def render(w, spec_text):
     deps = ", ".join(w["deps"]) or "none"
     files = "\n".join(f"  - {f}" for f in w["files"])
@@ -487,7 +1061,7 @@ def render(w, spec_text):
     return f"""---
 id: {w['id']}
 title: {w['title']}
-milestone: M1
+milestone: {w.get('ms', 'M1')}
 builder: {w['builder']}
 depends_on: [{deps}]
 files:

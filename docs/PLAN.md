@@ -399,9 +399,11 @@ already follows them.
    `tools/workorders/gen.py`); Opus reviews them once the harness lands; Sonnet writes their checks and
    proves them against planted bugs.
 4. M1 runs in five waves, with the cost calibration of section 2.
-5. Fable decomposes M2 while M1 runs.
+5. Fable decomposes M2 while M1 runs (done: "M2 decomposition" below).
 
 ## M1 review follow-ups (for the M2 architect)
+
+Decided in "M2 decomposition" below (D-M2-1 to D-M2-3; item 1 waits on Q1).
 
 The Opus milestone review of M1 (2026-12-08) found these; the quick ones were fixed in the same PR, these are left for M2 to decide:
 
@@ -409,3 +411,137 @@ The Opus milestone review of M1 (2026-12-08) found these; the quick ones were fi
 2. Naming and shape: out-parameters come first in fmt, day, json_write, line_build and last in input, title, key, json, line; several names break `wp_<module>_<verb>` (wp_key, wp_is_hex16, wp_entry_cmp, wp_part_of, wp_value_*, wp_api_*). Settle one rule before M2 adds callers.
 3. wp_stamp, wp_edit and wp_write live in line.h though stamp.h uses them; ids and days use char, values and line use uint8_t.
 4. buf.c's WP_ALIGN is the union's size, not max_align_t's alignment (fine on all targets, wrong on i386).
+
+## Early Windows build after M4 (Davy, 2026-12-08)
+
+Davy chose a usable Windows build on his work device before the full
+release: tasks, lists and day planning, without the timer (M5) or
+"usually" (8.3). It changes the order, not the scope:
+
+1. The Windows shell (M8) starts against the public header as soon as M3
+   freezes it, in its own thread, with the stub core of the dependency graph.
+2. The parts of M6 the early build needs (the screen model of section 10 for
+   lists, the day and fields; not the timer bar or "usually") are pulled
+   forward and built right after M4.
+3. "M8a" is the first shell release: the M8 checks (MSVC and MinGW builds,
+   Wine smoke test, a look on TheAlien) on the core as of M4, shipped as the
+   H10c pre-release zip. Timer and "usually" controls are hidden, not stubbed.
+4. M5, the rest of M6, and M7 continue as planned; the full M8 release follows M7.
+
+Parallel threads (see "Parallel work" below) make this possible without
+slowing the critical path.
+
+## M2 decomposition
+
+Architect's plan for M2 (store: SPEC 1.1–1.14 and 3.10), 2026-12-08.
+The work orders are `WO-2.01` to `WO-2.14` in `tools/workorders/gen.py`
+(regenerate `docs/workorders/` with `python3 tools/workorders/gen.py`).
+
+### Shape
+
+Section 1 becomes one stateful struct, `wp_store` (`core/src/store.h`,
+its text fixed in WO-2.09), and modules that act on it. Leaves first,
+glue last; nothing below the line calls anything above it.
+
+| Layer | Module (work order) | What |
+|---|---|---|
+| API | `api_store.c`, `core.h` (2.13); `test_entries.c` (2.14) | `wp_open`, `wp_close`, the two read-pass triggers, the folder change; the store parts of `waypoint_test.h` |
+| Life | `store.c` (2.11), `folderchange.c` (2.12) | Startup, read pass with its last step, rebuild, exits, "Folder unavailable" and attempts; 3.10 |
+| Steps | `readpass.c` (2.09), `edits.c` (2.10) | The logs of one pass; the six steps of an edit |
+| Cache | `cache.c` (2.05), `entries.c` (2.07), `effective.c` (2.08) | SQLite file, schema, positions, N, counted transactions; the merge, (L, C); 1.6 and 1.12 step 1 |
+| Leaves | `logname.c` (2.03), `hlc.c` (2.04), `files.c` (2.06) | Log names and order; clock clamp, new stamp, clock warning; the host folder calls |
+
+An edit never runs a read pass itself: it sets `store->due` (catch up or
+rebuild) and the action layer calls `wp_store_after_action` when the
+action ends; inside the last step of a pass the pass runs it when it
+ends (1.9, 1.12 step 2). The last step of a read pass is a function
+pointer in the store that M5 sets (6.3); in M2 it is NULL.
+
+### Decisions
+
+| # | Decision |
+|---|---|
+| D-M2-1 | M1 follow-up 2, naming and parameter order. One rule, now in STYLE CONV-2 and CONV-4: `wp_<module>_<verb>` with `<module>` the file name, or `wp_<module>` alone for a module's one function (`wp_crc32`, `wp_key`); a `wp_buf` appended to comes first, other out-parameters last. That leaves three signatures (`wp_input_clean`, `wp_title_clean`, `wp_key`) and nine names to change (WO-2.01). The M1 work order files keep their old interface text as a record. |
+| D-M2-2 | M1 follow-up 3. `wp_stamp` is defined once, in `waypoint.h` (it already is, identically); `stamp.h` includes it, `line.h` includes `stamp.h`. Without this no file can include both `waypoint.h` and `line.h`, which the API layer must. `uint8_t` for byte strings of any content, `char` for fixed NUL-terminated ASCII (ids, days, a stamp's `d`) and host paths: the M1 code already does this; written into CONV-2. The three private copies of 2^53 become `WP_INT_LIMIT` (ARCH-1). |
+| D-M2-3 | M1 follow-up 4. `WP_ALIGN` becomes `_Alignof(max_align_t)` (WO-2.01). |
+| D-M2-4 | M1 follow-up 1, parser memory: see Q1. No parser rewrite in M2. The read pass resets its arena before every line (MEM-7), so peak memory is one line's parse (about 80 times the line), not the pass's. With the proposed limit that is about 5 MB at most. |
+| D-M2-5 | Cache file: SQLite with `journal_mode=WAL`, `synchronous=NORMAL`. Per-line transactions are what 1.7 and the fault counts of `waypoint_test.h` need, and NORMAL in WAL mode does not sync on every commit, so a rebuild of thousands of lines is not thousands of fsyncs. Safe because the logs are the truth: step 5 flushes the line before step 6 commits, so a power cut that loses the newest commits is the "died between steps 5 and 6" case the design already covers. Measured in M7 (PERF-3). Consequence: `wp_private.delete_cache` must delete SQLite's side files too (`-wal`, `-shm`, `-journal`), or a new cache can pick up a stale log of the old one; WO-2.13 changes that comment in `waypoint.h`, H11 and the shells implement it. |
+| D-M2-6 | Objects that outlive a call (`wp_core`, `wp_cache`) are allocated from an arena of their own and freed with it, so all allocation still goes through `buf.c` (CONV-5, ARCH-1). |
+| D-M2-7 | The cache's generation (for `wp_test_read_cache_file`) is SQLite's `randomblob(8)`: it is used only to tell caches apart in tests, so it may not draw on the host's random interface (whose draws are fixed by the header for the comparison). |
+| D-M2-8 | `waypoint_test.h` gets two entry points (WO-2.14): `wp_test_edit` (one edit of raw writes, so layers 4 and 6 can make edits before M3 has actions; mirrors `App.edit` of the reference) and `wp_test_store_shown` (banner, damaged lines, clock warning, folder error, before M6 has the screen). The test entry points are compiled into every build until the shells exist; leaving them out of app builds is an M8 work item. |
+| D-M2-9 | Private storage is outside input (MEM-4): a stored install id that is not 16 lowercase hex digits counts as none (a first run); a folder path that is empty or holds a NUL counts as none. See Q2 for failing calls. |
+
+### Harness items, in the order they are needed
+
+| Order | Item | Needed before | What M2 needs of it |
+|---|---|---|---|
+| 1 | H3 (SQLite part) | Wave 1 (WO-2.05) | Pinned SQLite amalgamation in `third_party/sqlite`, built without our warning flags with `SQLITE_THREADSAFE=0` and `SQLITE_OMIT_LOAD_EXTENSION`, for gcc, clang, MinGW, MSVC and the NDK; `sqlite3_*` added to the layer 1 symbol allowlist |
+| 2 | H11 | Wave 1 (WO-2.06) for the fakes; wave 3 (WO-2.09) for the scenario runner | C fakes of the four interfaces in `harness/fakes/c/`, the same faults as `harness/fakes/interfaces.py` (folder away, read-only, unreadable files and from-offset, fail append, short write, fail flush, die at a point: every later callback fails and touches nothing, lock held, clock set and jumped, forced random bytes; `delete_cache` removes the side files). Plus `harness/ctests/scenario.h`: reads scenarios from `storage.tsv` and replays them on the fakes, and a `storage` generator in `harness/vectors/gen.py` that runs the same scripts on `reference/storage.py App` and records the expected state |
+| 3 | H10b | The M2 gate; best as soon as WO-2.05 merges, so SQLite under the NDK is seen early | NDK build of the core and every C check, run on the emulator, including `golden_test.c` |
+| 4 | H5b (new: extend `wo-check`) | Wave 6 (WO-2.14) | A work order may name extra checks (ctest names and pytest node ids) that `wo-check` runs; the pytest ones against the shared library of H12, built without sanitizers |
+| 5 | H12 | Wave 6 (WO-2.14) | Shared library target with the test entry points; `harness/compare/core_adapter.Core` loads symbols lazily (M2 has no `wp_screen_now`) and gains the store calls of `waypoint_test.h`; an adapter for `harness/replay/store.py` (`clone`, `apply_line`, `entry`, `next_stamp`, the install id forced per model device); a CI job that sets `WAYPOINT_CORE_LIB` |
+| 6 | H15 (subset) | The M2 gate | Store-only runs of `harness/sim`: user ops are raw edits only (`App.edit` on the reference, `wp_test_edit` on the core); faults: die before, during and after the append, append fails, short write, flush fails, cache transaction fails, cache deleted or unreadable, folder away or read-only, log unreadable, vanish and come back, damaged line, power cut, shrink, replace, folder change; checks S1–S5 only. A `CoreHost`/`CoreInstall` pair over H12 |
+
+### Waves
+
+A wave starts when the work orders it depends on are merged and the
+test author has written and planted its checks.
+
+| Wave | Work orders | Builders |
+|---|---|---|
+| 1 | 2.01 M1 conventions; 2.03 log names; 2.05 cache file; 2.06 folder calls | Sonnet, Haiku, Sonnet, Haiku |
+| 2 | 2.04 clock and stamps; 2.07 entries and merge; 2.02 line limit (only once Q1 is answered yes; it blocks nothing) | Haiku, Sonnet, Haiku |
+| 3 | 2.08 effective value; 2.09 read pass | Haiku, Sonnet |
+| 4 | 2.10 edits; 2.11 startup and life; 2.12 folder change | Sonnet ×3 |
+| 5 | 2.13 public API | Sonnet |
+| 6 | 2.14 test entry points | Sonnet |
+
+Gate after wave 6: layer 2 `WaypointStore` replay on the core (both
+configs), the golden lines and golden files on Linux, Wine, MSVC and the
+emulator, the H15 subset over many seeds, `rule_coverage.py --strict` for
+1.1–1.14 and 3.10, Mull on the M2 files, the Opus milestone review.
+
+### Checks the test author writes, per work order
+
+All C checks are `harness/ctests/<module>_test.c` (what `wo-check` runs);
+vector files are `harness/vectors/<name>.tsv` written by
+`harness/vectors/gen.py` from the reference. "Scenarios" means the H11
+runner over `storage.tsv`.
+
+| Work order | Check to write | Rules |
+|---|---|---|
+| 2.01 | None new: the M1 checks with the renames applied (the builder renames identifiers in the tests; the first reviewer rejects any other test change) | |
+| 2.02 | Three vectors in `line.tsv` at WP_LINE_MAX − 1, WP_LINE_MAX, WP_LINE_MAX + 1 bytes, after the reference's `parse_line` has rule (h); an allocation-hook check that the long line takes no memory | 1.3 |
+| 2.03 | `logname_test.c`, `logname.tsv`: `is_log`, `by_name`, the order of `_read_logs`, `_copy_name`'s format | 1.1, 1.7, 3.10 |
+| 2.04 | `hlc_test.c`, `hlc.tsv`: `next_stamp`, `Install.now`, `clock_warning` at their boundaries | 0.1, 1.11, 1.12, 1.14 |
+| 2.05 | `cache_test.c` (no vectors): open/usable cases, create, reopen, positions, N, faults `{good, failing}`, commit failure, copy, peek; ASan and the allocation hook | 1.7, 1.9, S5 |
+| 2.06 | `files_test.c` on the H11 folder: list sizes and failure, read in pieces, shrink during read, append as one call, repair cases, every allocation failing in turn | 1.8, 1.12 |
+| 2.07 | `entries_test.c`, `entries.tsv`: line sequences in two orders against `merge.fold` and `greatest_lc` (shared stamps, value-byte ties, prefixes, escapes, NUL in names) | 1.5, 1.6, 1.11, S1, S2 |
+| 2.08 | `effective_test.c`, `effective.tsv`: `Install.value` and `Install._kept` for every field and kind, no entry / allowed / not allowed, unknown fields, 0.6-equal but byte-different values | 1.6, 1.12 |
+| 2.09 | `readpass_test.c`, scenarios: damaged and torn lines, partial last line, growth, resume test failing (shrunk, replaced, first line changed), unreadable own-id and other logs, list failing, counting N, transaction *n* failing for every *n* | 1.7, 1.9, 1.10, S1 |
+| 2.10 | `edits_test.c`, scenarios: every outcome; own log missing, grown, shrunk, unreadable, replaced at equal length; stamp limit; append, short write, flush failing; step 6 failing in and out of a rebuilding last step; bytes equal `write_line` | 1.10, 1.12, S3, S5 |
+| 2.11 | `store_test.c`, scenarios: first run, id without folder, non-hex id, lock held, cache missing/junk/other id, default folder missing or not creatable, torn own log, read-only folder, transaction *n* failing in a pass, a rebuild and an attempt, `due` after an action and after a last step | 1.1, 1.2, 1.8, 1.9, 1.10, 1.13 |
+| 2.12 | `folderchange_test.c`, scenarios: same path, new folder not listable or not writable, same-name equal/different/unreadable, taken `.from-` names, unreadable source log, unlistable source, copy failing half-way, forget failing | 3.10 |
+| 2.13 | `api_store_test.c` on the H11 fakes: open/close cycles, every exit status, lock held, change folder through the API, `WP_INVALID_ARGUMENT`, allocation failures without leaks | 1.8, 1.13, 3.10 |
+| 2.14 | `test_entries_test.c`: every scenario of 2.09–2.12 through the public and test API. `golden_test.c` with `harness/golden/` (log folders and their expected caches, from the reference; runs without Python, so also on Wine and the emulator). Through H5b and H12: `test_golden_lines.py` with the core, the `WaypointStore` replays with the core | 1.3, 1.5, 1.6, 1.9, 1.11, 1.12, 1.14, S1–S5 |
+
+### Questions for Davy (behaviour)
+
+- **Q1. A line-length limit.** Proposal: add to 1.3 "(h) the line,
+  with its final `\n`, is at most 65,536 bytes". The app's own lines
+  are under 2 KB (a title is at most 200 characters), so nothing it
+  writes is affected; without a limit one huge line with a good CRC
+  (damage, or a buggy other version) makes every read pass fail for
+  lack of memory on a small phone, which the rule book does not
+  describe at all. Being a validity rule, it is the same on every
+  install, so S1 still holds. WO-2.02 implements it once the rule is in
+  the spec and the reference. If no: we shrink the parser's memory
+  instead, but a big enough line still needs a rule for what a pass
+  does when memory runs out.
+- **Q2. App-private storage that fails.** The rule book does not say
+  what happens when reading or writing the install id or the folder
+  path fails (the reference's fake cannot fail). Proposal, as WO-2.11
+  and WO-2.12 now say: at start, "Cannot open local data" and exit;
+  when storing the new folder in 3.10, "Cannot use this folder" (the
+  copies stay, as for a failed copy). Also D-M2-9: a stored id that is
+  not 16 hex digits counts as no id (a first run with a new id).

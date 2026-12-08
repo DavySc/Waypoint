@@ -503,8 +503,13 @@ D1 to D12 of `docs/PLAN.md`) and are not from the lessons. Ids `CONV-n`.
 - **CONV-2. Naming.** Public names start with `wp_`; functions and types are
   lower snake case; constants, enum values and macros are `WP_UPPER`. No
   `_t` suffix (POSIX reserves it). Internal functions are
-  `wp_<module>_<verb>` (`wp_json_parse`). One file pair per module:
-  `core/src/<module>.c` and `<module>.h`.
+  `wp_<module>_<verb>` (`wp_json_parse`), where `<module>` is the file
+  name; a module whose one function is named after it may use
+  `wp_<module>` alone (`wp_crc32`, `wp_key`). One file pair per module:
+  `core/src/<module>.c` and `<module>.h`. Byte strings of any content
+  are `uint8_t`; fixed-size NUL-terminated ASCII texts (ids, days, the
+  `d` of a stamp) and paths and names passed to the host are `char`.
+  (Settled for M2, `docs/PLAN.md` "M2 decomposition".)
 - **CONV-3. Formatting.** Whatever the checked-in `.clang-format` produces:
   4 spaces, a function's opening brace on its own line, other braces on
   the same line, 100 columns. CI fails on any difference; formatting is
@@ -514,7 +519,10 @@ D1 to D12 of `docs/PLAN.md`) and are not from the lessons. Ids `CONV-n`.
   The public API returns `wp_status`; inside the core one `wp_err` enum
   (`WP_ERR_OK`, `WP_ERR_NO_MEMORY`, `WP_ERR_FOLDER`, `WP_ERR_CACHE`).
   Invalid input is not an error: a validator returns OK and sets
-  `bool *valid`.
+  `bool *valid`. Parameter order: a `wp_buf` the function appends to
+  comes first (it is the object written to, as in `wp_buf_append`); then
+  the inputs (an arena after them); then every other out-parameter,
+  last.
 - **CONV-5. Ownership.** Every type that holds memory has an init and a
   free (`wp_x_init`, `wp_x_free`); free accepts NULL. A function that holds
   more than one resource releases them at one `done:` label reached by

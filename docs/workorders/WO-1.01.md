@@ -69,11 +69,14 @@ Hex formatting and parsing of the 8 digits (WO-1.09, WO-1.10).
 ## Style card
 Conventions (docs/STYLE.md CONV-1 to CONV-12, the same in every work order):
 C11, no extensions; gcc, clang, MSVC, NDK clang; -Wall -Wextra -Wpedantic
--Werror -Wconversion -Wsign-conversion. Names wp_<module>_<verb>, types
-lower snake case without _t, constants WP_UPPER. clang-format decides
-layout. A function that can fail returns wp_err (WP_ERR_OK,
-WP_ERR_NO_MEMORY, ...) and leaves its out-parameters untouched on failure;
-invalid input is not an error, it sets bool *valid. Memory grows only
+-Werror -Wconversion -Wsign-conversion. Names wp_<module>_<verb> (<module>
+is the file name; wp_<module> alone for a module's one function, as
+wp_crc32), types lower snake case without _t, constants WP_UPPER.
+clang-format decides layout. A function that can fail returns wp_err
+(WP_ERR_OK, WP_ERR_NO_MEMORY, ...) and leaves its out-parameters untouched
+on failure; invalid input is not an error, it sets bool *valid. Parameter
+order: a wp_buf the function appends to comes first; then the inputs;
+then every other out-parameter, last. Memory grows only
 through wp_buf and wp_arena (core/src/buf.h); keep offsets, not pointers,
 across a call that can grow a buffer. size_t for sizes and indices,
 int64_t for times and stamps, int for minutes, uint8_t for bytes.
