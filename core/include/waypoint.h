@@ -78,7 +78,21 @@ typedef struct wp_clock {
 
 typedef struct wp_random {
     void *ctx;
-    /* Fill `out` with `len` random bytes (0.3, 1.2). */
+    /* Fill `out` with `len` random bytes (0.3, 1.2).
+
+       The rule book says only that ids are random.  So that two
+       implementations given the same bytes make the same ids (the
+       comparison of HARNESS.md layer 3 compares them byte for byte), the
+       core draws exactly as the reference does: one call of 8 bytes per
+       new id, and no other call; the id is its kind letter and the 16
+       lowercase hex digits of the 8 bytes in the order drawn.  It draws
+         - the install id at a start that finds none (1.2, 10.1);
+         - a task id when 3.2 creates a task whose cleaned title is not
+           empty, and a step id when 3.8 creates a step whose cleaned
+           title is not empty, before the edit is made (also when the
+           edit then stops, 1.12);
+         - a segment id for each segment 6.2 writes, in the order of the
+           writes, and none for an end that writes no segment. */
     void (*bytes)(void *ctx, uint8_t *out, size_t len);
 } wp_random;
 
@@ -91,7 +105,8 @@ typedef struct wp_folder {
     /* Call `each` once per file (not subfolder) in the folder (1.1). */
     bool (*list)(void *ctx, const char *folder,
                  void (*each)(void *arg, const char *name), void *arg);
-    /* Create the folder if it does not exist (1.1). */
+    /* Create the folder if it does not exist (1.1).  True when it exists
+       afterwards, also when it existed before. */
     bool (*create)(void *ctx, const char *folder);
     /* True when a file can be created and written in the folder (3.10). */
     bool (*can_write)(void *ctx, const char *folder);
@@ -121,9 +136,12 @@ typedef struct wp_folder {
 
 typedef struct wp_private {
     void *ctx;
-    /* Copy the value into `out` (capacity `cap`) and set `*len`.  A key
-       that was never put has `*len` 0.  False if it does not fit or the
-       storage cannot be read. */
+    /* Copy the value into `out` (capacity `cap`) and set `*len` to its
+       length.  False if the storage cannot be read, or if the value does
+       not fit: then `*len` is the length it needs and nothing is copied
+       (the core grows its buffer and asks again; it never cuts a value).
+       A key that was never put and a key put with no bytes both give
+       `*len` 0, and the core treats them alike. */
     bool (*get)(void *ctx, const char *key, uint8_t *out, size_t cap, size_t *len);
     bool (*put)(void *ctx, const char *key, const uint8_t *data, size_t len);
     /* Take the one-process lock (1.13).  False when another process
