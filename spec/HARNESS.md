@@ -81,8 +81,8 @@ obviously correct and slow: it keeps the list of all lines read and recomputes
 everything from them on each query.
 
 - A generator produces random sequences of user actions (section 3, 5.6,
-  6, 7.3, 8.5), of field events (0.7: input in a field, also input that
-  leaves its content as it was,
+  6, 7.3, 8.5), of field events (0.7: input in a field, also input a number field
+  drops whole,
   Enter, "Save", each followed by any other action), of actions that had
 to wait (0.1: a control is chosen from the screen as it is, then a read
 pass or another action runs, then the chosen control is used), of navigation (10.2,

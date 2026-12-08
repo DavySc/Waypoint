@@ -66,8 +66,7 @@ the same set of member names and equal values (member order does not
 matter).
 
 0.7 **Fields.** A **number field** holds only the digits 0–9, at most
-four of them. After every change the user makes to it (typing, pasting,
-deleting, at any cursor position), its content is: the content an
+four of them. After every input (defined below) at any cursor position, its content is: the content an
 ordinary text field would then have, with every character that is not a
 digit removed, cut to its first four characters. Its value is that decimal number; an empty
 field has no value, and an action that needs the value then does nothing.
@@ -76,10 +75,20 @@ shows it in plain decimal digits ("480"; a length of 0 shows "0"). Lengths (3.3)
 entered in number fields. Titles (3.2, 3.3, 3.8) are entered in text
 fields.
 
-Typing in a field makes no edit. A field is **dirty** from the moment the
-user changes its content until it is committed or discarded; input that
-leaves the content as it was (a character a number field drops) does not
-make it dirty. A field that
+**Input** in a field is anything the user does in it that changes the
+text an ordinary text field would then hold, by whatever means: typing,
+pasting, deleting, cutting, the field's own undo or redo, text dropped
+on it, text the keyboard puts in. In a number field this includes input
+whose characters are all dropped, so that the content stays as it was.
+Nothing else is input: putting the caret in a field, moving the caret,
+selecting, copying, a key that enters no character, deleting where there
+is nothing to delete, and pasting that gives the same text are not input
+and are not user actions. Input acts on the text the field shows at that
+moment, also when it had to wait (0.1).
+
+Input in a field makes no edit. A field is **dirty** from the moment
+input changes its content until it is committed or discarded; input that
+leaves the content as it was does not make it dirty. A field that
 edits an existing value (title, step title, length, budget) and is not
 dirty shows that value as it is at every refresh; the inputs that create
 a task or a step and the field of 6.5 are empty whenever they are not
@@ -88,13 +97,9 @@ dirty. A dirty field keeps its content, whatever a read pass brings.
 A field is **committed** when the user presses Enter in it; the field of
 6.5 instead by its "Save" control (Enter in it does nothing). In addition, a dirty field that edits
 an existing value is committed immediately before any other user action:
-using any other control, input in another field, going to
-another view or day, closing the task view, the panel or a note. Input
-in a field is typing, pasting or deleting in it (cutting is deleting), also when that
-leaves the field's content as it was (a character a number field drops,
-deleting in an empty field, pasting the text already there). Putting the
-caret in a field, moving the caret, selecting and copying are not input
-and are not user actions. That
+using any other control, input in another field (also input that leaves
+its content as it was), going to
+another view or day, closing the task view, the panel or a note. That
 commit is a user action of its
 own (its own "now", its own edit). The other action is then carried out
 only if the commit did not stop at step 2 or 3 of 1.12 and the control

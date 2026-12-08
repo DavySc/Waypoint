@@ -21,8 +21,9 @@ GitHub repository. Rule numbers refer to `SPEC.md`; layers to `HARNESS.md`.
 - The core decides everything and produces every string the rule book
   defines. The two interfaces only draw what the core returns and pass
   user actions in. No rule of `SPEC.md` is implemented in an interface.
-  For fields (0.7) an interface reports each input in a field (typing, pasting, deleting; also
-  input that leaves the content as it was) with the text now in the field,
+  For fields (0.7) an interface reports each input in a field (0.7: each change of the text an
+  ordinary text field would hold, by whatever means) with that text, before
+  number fields are filtered,
   Enter, and every other user action; the core keeps which field is
   dirty, filters number fields, and commits or discards. For a drag
   (3.6) an interface reports the task and the target it was dropped on;
