@@ -1,0 +1,21 @@
+# C checks of the core modules (docs/PLAN.md H4).  harness/ctests/<m>_test.c
+# is built and run once core/src/<m>.c exists, so the test author can
+# write a check before the builder writes the module.
+find_package(Python3 3.13 REQUIRED COMPONENTS Interpreter)
+
+set(WP_VECTORS ${CMAKE_BINARY_DIR}/vectors)
+add_test(NAME vectors
+         COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/harness/vectors/gen.py ${WP_VECTORS})
+set_tests_properties(vectors PROPERTIES FIXTURES_SETUP vectors)
+
+file(GLOB WP_CTESTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*_test.c)
+foreach(src ${WP_CTESTS})
+  get_filename_component(name ${src} NAME_WE)
+  string(REGEX REPLACE "_test$" "" module ${name})
+  if(EXISTS ${PROJECT_SOURCE_DIR}/core/src/${module}.c)
+    add_executable(${name} ${src})
+    target_link_libraries(${name} PRIVATE waypoint_core)
+    add_test(NAME ${module} COMMAND ${name} ${WP_VECTORS})
+    set_tests_properties(${module} PROPERTIES FIXTURES_REQUIRED vectors TIMEOUT 600)
+  endif()
+endforeach()

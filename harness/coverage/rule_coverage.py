@@ -53,6 +53,7 @@ IMPLEMENTATION = (
     "harness/sim/checks.py",            # layer 4: the guarantees asserted per step
     "harness/sim/world.py",             # layer 4: checks made by the fault ops
     "harness/tests/test_golden_lines.py",   # layer 6: golden lines, core included
+    "harness/ctests/",                  # the C checks of the core's modules (docs/PLAN.md H4)
 )
 
 
@@ -145,7 +146,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--spec", default=os.path.join(repo, "spec", "SPEC.md"))
     ap.add_argument("--tests", nargs="*", default=[
-        os.path.join(repo, "harness", d) for d in ("tests", "replay", "compare", "sim")])
+        os.path.join(repo, "harness", d) for d in ("tests", "replay", "compare", "sim", "ctests")])
     ap.add_argument("--exempt", default=os.path.join(here, "not_testable.txt"))
     ap.add_argument("--reference-only", default=os.path.join(here, "reference_only.txt"))
     args = ap.parse_args(argv[1:])

@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""The one loop of a builder: check a work order (docs/PLAN.md H5, H6).
+
+    tools/wo-check WO-1.01 [--base origin/main] [--cc gcc,clang] [--full]
+
+1. Scope: every file changed since BASE (committed, staged, unstaged or
+   untracked) is in the work order's `files` list.
+2. Format: clang-format leaves those files unchanged (STYLE CONV-3).
+3. Build with each compiler, sanitizers on, warnings as errors.
+4. Run the work order's checks (harness/ctests/<module>_test.c) and
+   the layer 1 symbol check of the core.
+
+Prints a digest of at most 40 lines; --full prints everything.  Exit 0
+when every step passed, 1 when a check failed, 2 on a harness error
+(TEST-7: a harness error is always red).
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIGEST_LINES = 40
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, **kw)
+
+
+def front_matter(wo_id):
+    path = os.path.join(REPO, "docs", "workorders", wo_id + ".md")
+    if not os.path.exists(path):
+        raise SystemExit(f"HARNESS ERROR: no work order {path}")
+    text = open(path, encoding="utf-8").read()
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    if not m:
+        raise SystemExit(f"HARNESS ERROR: {path} has no front matter")
+    files, in_files = [], False
+    for line in m.group(1).splitlines():
+        if line.startswith("files:"):
+            in_files = True
+            rest = line[len("files:"):].strip()
+            if rest.startswith("["):
+                files = [f.strip() for f in rest.strip("[]").split(",") if f.strip()]
+                in_files = False
+            continue
+        if in_files:
+            s = line.strip()
+            if s.startswith("- "):
+                files.append(s[2:].split("#")[0].strip())
+            elif s:
+                in_files = False
+    if not files:
+        raise SystemExit(f"HARNESS ERROR: {path} lists no files")
+    return files
+
+
+def changed_files(base):
+    names = set()
+    for cmd in (["git", "diff", "--name-only", base + "...HEAD"],
+                ["git", "diff", "--name-only", "HEAD"],
+                ["git", "ls-files", "--others", "--exclude-standard"]):
+        r = run(cmd)
+        if r.returncode != 0:
+            raise SystemExit("HARNESS ERROR: " + " ".join(cmd) + ": " + r.stderr.strip())
+        names.update(n for n in r.stdout.splitlines() if n)
+    return sorted(names)
+
+
+def digest_of(text, limit):
+    """The lines a builder needs: errors, failures, sanitizer reports."""
+    keep = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if re.search(r"error:|FAIL|HARNESS ERROR|runtime error:|ERROR: AddressSanitizer|"
+                     r"ERROR: LeakSanitizer|undefined reference|Error \d|\*\*\*Failed|"
+                     r"Timeout|Exception", line):
+            keep.append(line)
+            if "Sanitizer" in line:   # the top frames of the report
+                keep.extend(l for l in lines[i + 1:i + 12] if re.match(r"\s+#[0-4] ", l))
+    if not keep:
+        keep = lines[-limit:]
+    return keep[:limit]
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("wo")
+    ap.add_argument("--base", default="origin/main")
+    ap.add_argument("--cc", default="gcc,clang")
+    ap.add_argument("--full", action="store_true")
+    args = ap.parse_args(argv[1:])
+
+    allowed = front_matter(args.wo)
+    out, failed = [], False
+
+    changed = changed_files(args.base)
+    outside = [f for f in changed if f not in allowed]
+    if outside:
+        failed = True
+        out.append("FAIL [scope]: changed files outside the work order: " + ", ".join(outside))
+        out.append("  Only these may change: " + ", ".join(allowed))
+
+    sources = [f for f in allowed if f.endswith((".c", ".h")) and os.path.exists(os.path.join(REPO, f))]
+    missing = [f for f in allowed if f.endswith(".c") and f not in sources]
+    if missing:
+        failed = True
+        out.append("FAIL [scope]: files of the work order do not exist yet: " + ", ".join(missing))
+    if sources and shutil.which("clang-format"):
+        r = run(["clang-format", "--dry-run", "-Werror"] + sources)
+        if r.returncode != 0:
+            failed = True
+            out.append("FAIL [CONV-3]: not formatted; run: clang-format -i " + " ".join(sources))
+
+    modules = sorted({os.path.splitext(os.path.basename(f))[0] for f in allowed
+                      if f.startswith("core/src/") and f.endswith(".c")})
+    tests = "^(vectors|" + "|".join(re.escape(m) for m in modules) + ")$"
+    for cc in args.cc.split(","):
+        build = os.path.join(REPO, "build", "wo-" + cc)
+        steps = [
+            ["cmake", "-S", REPO, "-B", build, "-DCMAKE_C_COMPILER=" + cc, "-DWAYPOINT_SANITIZE=ON"],
+            ["cmake", "--build", build, "-j", "8"],
+        ]
+        ok = True
+        for cmd in steps:
+            r = run(cmd)
+            if r.returncode != 0:
+                failed, ok = True, False
+                out.append(f"FAIL [build, {cc}]: " + " ".join(cmd[:2]))
+                out.extend(digest_of(r.stdout + r.stderr, 20))
+                break
+        if not ok:
+            continue
+        listed = run(["ctest", "--test-dir", build, "-N", "-R", tests])
+        for m in modules:
+            if not re.search(r"Test\s+#\d+: " + re.escape(m) + r"\s*$", listed.stdout, re.M):
+                failed = True
+                out.append(f"HARNESS ERROR: no check harness/ctests/{m}_test.c for module {m}")
+        r = run(["ctest", "--test-dir", build, "-R", tests, "--output-on-failure"])
+        if r.returncode != 0:
+            failed = True
+            out.append(f"FAIL [checks, {cc}]")
+            out.extend(digest_of(r.stdout + r.stderr, 25))
+        lib = os.path.join(build, "core", "libwaypoint_core.a")
+        r = run([sys.executable, "-I", os.path.join(REPO, "harness", "build_checks", "core_symbols.py"), lib])
+        if r.returncode != 0:
+            failed = True
+            out.extend(r.stdout.splitlines())
+        if args.full:
+            out.append(r.stdout)
+
+    if not out:
+        out.append(f"{args.wo}: all checks passed ({args.cc})")
+    print("\n".join(out if args.full else out[:DIGEST_LINES]))
+    if any(l.startswith("HARNESS ERROR") for l in out):
+        return 2
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -14,11 +14,19 @@ endif()
 
 if(MSVC)
   add_compile_options(/W4 /WX)
+  # The C runtime's "use the _s functions" warnings; the core calls none of
+  # those functions (layer 1), the C checks use fopen.
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 else()
   add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 endif()
 
 add_subdirectory(core)
+
+enable_testing()
+if(TARGET waypoint_core)
+  add_subdirectory(harness/ctests)
+endif()
 
 add_executable(headers_compile harness/build_checks/headers_compile.c)
 target_include_directories(headers_compile PRIVATE core/include)

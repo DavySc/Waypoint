@@ -1,9 +1,13 @@
 # The core: every rule of spec/SPEC.md, one static library (spec/STACK.md).
-# List each source file here by name.
-set(WAYPOINT_CORE_SOURCES
-)
+# Every core/src/*.c file is part of it, so a work order adds a module
+# without touching this file (docs/PLAN.md, scope check).
+file(GLOB WAYPOINT_CORE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 
 if(WAYPOINT_CORE_SOURCES)
   add_library(waypoint_core STATIC ${WAYPOINT_CORE_SOURCES})
-  target_include_directories(waypoint_core PUBLIC include)
+  target_include_directories(waypoint_core PUBLIC include src)
+  # docs/STYLE.md CONV-1: the core alone also gets the conversion warnings.
+  if(NOT MSVC)
+    target_compile_options(waypoint_core PRIVATE -Wconversion -Wsign-conversion)
+  endif()
 endif()

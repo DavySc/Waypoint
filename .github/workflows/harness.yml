@@ -32,10 +32,52 @@ jobs:
         run: python -m pytest -q harness/tests
       - name: Rule coverage (HARNESS.md layer 6)
         run: python harness/coverage/rule_coverage.py --strict
-      - name: Build with gcc and clang, sanitizers on (STYLE.md TEST-1, TEST-4)
+      - name: Format of the core (STYLE.md CONV-3)
+        run: |
+          files=$(git ls-files 'core/src/*.c' 'core/src/*.h')
+          if [ -n "$files" ]; then clang-format --dry-run -Werror $files; fi
+      - name: Build with gcc and clang, sanitizers on, and run the C checks (STYLE.md TEST-1, TEST-4)
         run: |
           for cc in gcc clang; do
             cmake -S . -B build/$cc -DCMAKE_C_COMPILER=$cc -DWAYPOINT_SANITIZE=ON
-            cmake --build build/$cc
+            cmake --build build/$cc -j 4
             build/$cc/headers_compile
+            ctest --test-dir build/$cc --output-on-failure
+            if [ -f build/$cc/core/libwaypoint_core.a ]; then
+              python harness/build_checks/core_symbols.py build/$cc/core/libwaypoint_core.a
+            fi
           done
+
+  windows-wine:
+    # docs/PLAN.md section 3, level 1: MinGW cross-build, checks under Wine.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Get MinGW-w64 and Wine
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mingw-w64 wine64
+      - name: Build and run the C checks under Wine
+        env:
+          WINEDEBUG: -all
+        run: |
+          cmake -S . -B build/mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake
+          cmake --build build/mingw -j 4
+          ctest --test-dir build/mingw --output-on-failure
+
+  windows-msvc:
+    # STYLE.md WIN-2: every Windows file compiles on every check; MSVC, run natively.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build with MSVC and run the C checks
+        run: |
+          cmake -S . -B build/msvc
+          cmake --build build/msvc --config Debug
+          ctest --test-dir build/msvc -C Debug --output-on-failure
