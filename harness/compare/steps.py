@@ -496,9 +496,10 @@ class Resolver:
         if task is not None:
             yield ("press", d, "clear_start", task)
 
-    def _a_step(self, d, n):
-        """The n-th step of the open task view; when no task view is
-        open, of the first card that says it has steps (10.7, text 4)."""
+    def _a_step(self, d, n, wanted=lambda step: True):
+        """The n-th step of the open task view (of those `wanted` gives,
+        if any); when no task view is open, of the first card that says
+        it has steps (10.7, text 4)."""
         screen = self.screens[d]
         if not screen.get("task"):
             for card in view_cards(screen):
@@ -506,15 +507,18 @@ class Resolver:
                     yield ("press", d, "open_task", card["task"])
                     break
             screen = self.screens[d]
-        return pick(screen["task"]["steps"], n) if screen.get("task") else None
+        if not screen.get("task"):
+            return None
+        steps = screen["task"]["steps"]
+        return pick([s for s in steps if wanted(s)] or steps, n)
 
     def _tick_step(self, d, n):
-        step = yield from self._a_step(d, n)
+        step = yield from self._a_step(d, n, lambda s: not s["ticked"])
         if step is not None:
             yield ("press", d, "tick_step", step["step"])
 
     def _untick_step(self, d, n):
-        step = yield from self._a_step(d, n)
+        step = yield from self._a_step(d, n, lambda s: s["ticked"])
         if step is not None:
             yield ("press", d, "untick_step", step["step"])
 
@@ -1466,6 +1470,8 @@ class Resolver:
             card = next((c for c in others if any(t["tappable"] for t in c["texts"])), None)
             if card is not None:
                 return ("press", d, "open_note", card["task"], False)
+        if op[2] == "open_task":
+            return ("press", d, "show_view", "settings")
         if screen.get("task") and others:
             return ("press", d, "open_task", others[-1]["task"])
         return ("press", d, "show_view", ("todo", "day")[screen.get("view") == "todo"])

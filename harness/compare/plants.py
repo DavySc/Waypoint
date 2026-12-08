@@ -852,6 +852,9 @@ KNOWN_MISSES = {
     "test_steps.MoveBeforeAStepThatIsNotThereGoesToTheEnd": _NO_SUCH_EVENT
         + " (a step dropped before a step that is not a visible step of the task "
         "view: the control of 0.1 refuses it before 3.8 is reached)",
+    "test_steps.StepTickToggles": _NO_SUCH_EVENT
+        + " (tick on a ticked step: that step shows an un-tick control, and the "
+        "control of 0.1 refuses a tick there before 3.8 is reached)",
     "test_lists.CardForADeletedTask": _NOT_SHOWN,
     "test_lists.LenLineForAHiddenTask": _NOT_SHOWN,
     "test_lists.LenLineForADeletedTaskOnly": _NOT_SHOWN,
