@@ -20,7 +20,7 @@ int main(int argc, char **argv)
             vec_die("out of memory");
         wp_err e = WP_ERR_OK;
         if (strcmp(kind, "minutes") == 0) {
-            e = wp_fmt_minutes(&b, (int)n);
+            e = wp_fmt_minutes(&b, (int64_t)n);
         } else if (strcmp(kind, "time_of_day") == 0) {
             rules = "10.7";
             e = wp_fmt_time_of_day(&b, (int)n);

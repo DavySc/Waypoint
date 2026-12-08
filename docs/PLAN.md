@@ -545,3 +545,25 @@ runner over `storage.tsv`.
   when storing the new folder in 3.10, "Cannot use this folder" (the
   copies stay, as for a failed copy). Also D-M2-9: a stored id that is
   not 16 hex digits counts as no id (a first run with a new id).
+## Leaves of M4–M6 (pulled forward during M2)
+
+Built by their own thread while M2 runs (Davy, 2026-12-08: parallel
+threads on isolated features). Pure functions, no store, new files only:
+
+| Work order | Module | Rules | Builder |
+|---|---|---|---|
+| WO-4.01 | `fit.c`: day line, offer lines and button, offer order | 5.2, 5.4, 5.5 | Haiku |
+| WO-5.01 | `measured.c`: union of intervals, measured minutes | 6.4 | Haiku |
+| WO-5.02 | `timertext.c`: elapsed minutes, running card text, large timer display, "took N" | 6.5 (elapsed), 10.4, 10.5 | Haiku |
+| WO-6.01 | `usually.c`: U from three samples, which note and its text | 8.3, 8.4 | Haiku |
+
+The M4, M5 and M6 planners number their work orders after these and
+call them instead of writing the formulas again (ARCH-1). Their callers
+compute the inputs: free (5.1), which tasks are offered (5.3), a task's
+segments, the samples (8.2).
+
+Decided with them: `wp_fmt_minutes` takes `int64_t` (0.4 has no upper
+limit; a day's free time, an elapsed timer and measured minutes can
+pass 2^31 in theory, and the old `int` clamped them silently, MEM-2).
+Free values and minutes counts are `int64_t` in these modules for the
+same reason; lengths stay `int` (0–1440, section 2).
