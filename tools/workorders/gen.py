@@ -322,7 +322,7 @@ int wp_entry_cmp(const wp_stamp *a, const uint8_t *va, size_t va_len,
    checks="vectors/entry_cmp.jsonl from the reference merge: equal stamps with different values, prefix values, bytes above 0x7F. Covers 1.5.",
    traps="memcmp with length 0 and a NULL pointer is undefined behaviour (MEM-6).")
 
-wo(id="WO-1.12", title="Days", builder="haiku", deps=[],
+wo(id="WO-1.12", title="Days", builder="haiku", deps=["WO-1.02"],
    files=["core/src/day.c", "core/src/day.h"],
    goal="Calendar days: validity, today's clamping, weekday, next and previous day, their texts.",
    iface="""typedef struct wp_date { int year, month, day; } wp_date;

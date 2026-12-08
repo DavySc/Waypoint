@@ -3,7 +3,7 @@ id: WO-1.12
 title: Days
 milestone: M1
 builder: haiku
-depends_on: [none]
+depends_on: [WO-1.02]
 files:
   - core/src/day.c
   - core/src/day.h
