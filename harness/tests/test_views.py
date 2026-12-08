@@ -585,7 +585,7 @@ def test_controls_of_the_task_view(new=Install):
 
 
 def test_undo_controls(new=Install):
-    # covers: 7.5, 7.3, 10.2
+    # covers: 7.5, 7.3, 10.2, U2
     a = install(new)
     t1, t2 = task(a, 1, "One", MONDAY, 1), task(a, 2, "Two", MONDAY, 1)
     gone = task(a, 3, "Gone", MONDAY, 1)

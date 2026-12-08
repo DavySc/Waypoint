@@ -48,6 +48,43 @@ def test_first_run(new_app=App):
     assert app.damaged_text() is None
 
 
+def test_a_start_without_an_install_id_is_a_first_run(new_app=App):
+    # covers: 10.1, 1.2
+    # A path is stored and no install id: the default folder's path is
+    # stored in its place and that folder is used.
+    d = Device(new_app, install_id=None, seed=5)
+    d.private.put("folder", b"/shared/waypoint")
+    d.disk.create("/shared/waypoint")
+    app = d.start()
+    assert app.exit is None and not app.unavailable
+    assert app.id == FakeRandom(5).bytes(8).hex()
+    assert app.folder_path == "/private/logs"
+    assert d.private.get("folder") == b"/private/logs"
+    assert d.disk.folders["/shared/waypoint"].files == {}
+    assert d.folder.files == {app.own: b""}
+    # The same when the stored path is of a folder that does not exist.
+    d = Device(new_app, install_id=None)
+    d.private.put("folder", b"/gone")
+    app = d.start()
+    assert not app.unavailable and d.private.get("folder") == b"/private/logs"
+
+    # An install id and no folder path: the default folder, and its path
+    # is stored; the id is kept.
+    d = Device(new_app)
+    first = d.start()
+    first.create_task("x")
+    d.private.delete("folder")
+    app = d.start()
+    assert app.id == first.id and app.folder_path == "/private/logs"
+    assert d.private.get("folder") == b"/private/logs"
+    # An install id and a folder path: that folder, whatever it is.
+    d.private.put("folder", b"/shared/waypoint")
+    d.disk.create("/shared/waypoint")
+    app = d.start()
+    assert app.id == first.id and app.folder_path == "/shared/waypoint"
+    assert d.private.get("folder") == b"/shared/waypoint"
+
+
 def test_later_start(new_app=App):
     # covers: 1.2, 1.8
     d = Device(watched(new_app))
@@ -433,6 +470,25 @@ class GoesOnPastAnUnreadableOwnIdLog(App):
             folder.unreadable |= saved
 
 
+class AFirstRunKeepsAStoredPath(App):
+    """10.1 as it was read before "in place of any stored path"."""
+    def __init__(self, clock, rng, private, disk):
+        path = private.get("folder")
+        super().__init__(clock, rng, private, disk)
+        if path is not None and self.exit is None \
+                and self.folder_path != path.decode("utf-8"):
+            private.put("folder", path)
+            self.folder_path = path.decode("utf-8")
+            self.unavailable = False
+            self._open_folder()
+
+
+class EveryStartUsesTheDefaultFolder(App):
+    def __init__(self, clock, rng, private, disk):
+        private.delete("folder")
+        super().__init__(clock, rng, private, disk)
+
+
 class ClockReadTwiceInAPass(App):
     def now(self):
         return self.clock.now()
@@ -442,6 +498,8 @@ PLANTED = [
     (NoLock, test_second_process_exits),
     (NewIdAtEveryStart, test_later_start),
     (NeverCreatesTheDefaultFolder, test_first_run),
+    (AFirstRunKeepsAStoredPath, test_a_start_without_an_install_id_is_a_first_run),
+    (EveryStartUsesTheDefaultFolder, test_a_start_without_an_install_id_is_a_first_run),
     (ReadsEveryFile, test_which_files_are_logs),
     (ReadsOnlyPlainLogNames, test_which_files_are_logs),
     (ReadsLogsInNameOrder, test_order_of_logs),
@@ -456,9 +514,10 @@ PLANTED = [
 ]
 
 
-@pytest.mark.parametrize("planted, test", PLANTED,
-                         ids=[planted.__name__ for planted, _ in PLANTED])
+@pytest.mark.parametrize(
+    "planted, test", PLANTED,
+    ids=["%s-%s" % (planted.__name__, test.__name__) for planted, test in PLANTED])
 def test_planted_bugs_are_caught(planted, test):
-    # covers: 1.1, 1.2, 1.7, 1.8, 1.13
+    # covers: 1.1, 1.2, 1.7, 1.8, 1.13, 10.1
     with pytest.raises(AssertionError):
         test(planted)

@@ -37,8 +37,12 @@ extern "C" {
 
 typedef enum wp_status {
     WP_OK = 0,
-    /* The shell must end the process after showing wp_exit_message(). */
-    WP_EXIT_ALREADY_RUNNING,    /* 1.13: another process holds the lock */
+    /* The shell must end the process: at once and without showing
+       anything when wp_exit_message() is NULL, otherwise after showing
+       that text.  After a WP_EXIT_* or WP_RESTART status the only call
+       allowed on the core is wp_close(). */
+    WP_EXIT_ALREADY_RUNNING,    /* 1.13: another process holds the lock;
+                                   nothing is shown */
     WP_EXIT_NO_LOCAL_DATA,      /* 1.9: "Cannot open local data" */
     /* 3.10 step 3: close this core and open a new one. */
     WP_RESTART,
@@ -46,7 +50,9 @@ typedef enum wp_status {
     WP_NO_MEMORY
 } wp_status;
 
-/* The text to show for a WP_EXIT_* status; NULL for any other status. */
+/* The text to show before the process ends: "Cannot open local data" for
+   WP_EXIT_NO_LOCAL_DATA (1.9); NULL for every other status, also for
+   WP_EXIT_ALREADY_RUNNING (1.13: the second process shows nothing). */
 const char *wp_exit_message(wp_status status);
 
 /* ---- The four interfaces (HARNESS.md layer 1) --------------------------- */
@@ -69,7 +75,9 @@ typedef struct wp_random {
 } wp_random;
 
 /* The shared folder, and the folder chosen in 3.10.  `folder` is an
-   absolute path; `name` is a file name inside it, never a path. */
+   absolute path; `name` is a file name inside it, never a path.  There
+   is no call that copies a file: the core makes the copies of 3.10 step
+   2 with read, append and flush (HARNESS.md layer 1). */
 typedef struct wp_folder {
     void *ctx;
     /* Call `each` once per file (not subfolder) in the folder (1.1). */
@@ -90,16 +98,16 @@ typedef struct wp_folder {
        fewer bytes were written. */
     bool (*append)(void *ctx, const char *folder, const char *name,
                    const uint8_t *data, size_t len);
-    /* Flush the file to disk (1.12 step 5). */
+    /* Flush the file to disk (1.12 step 5, 3.10 step 2). */
     bool (*flush)(void *ctx, const char *folder, const char *name);
-    /* Copy a file into another folder under `to_name`, replacing nothing,
-       and flush it (3.10 step 2). */
-    bool (*copy)(void *ctx, const char *folder, const char *name,
-                 const char *to_folder, const char *to_name);
 } wp_folder;
 
-/* App-private storage (1.2).  Keys are short ASCII names chosen by the
-   core; values are small byte strings. */
+/* App-private storage (1.2).  Keys are the short ASCII names below;
+   values are small byte strings. */
+#define WP_KEY_INSTALL_ID "install id"  /* 16 lowercase hex digits, ASCII */
+#define WP_KEY_FOLDER "folder"          /* the absolute path, UTF-8 */
+#define WP_KEY_SNOOZE "snooze"          /* 6.5; the format is the core's */
+
 typedef struct wp_private {
     void *ctx;
     /* Copy the value into `out` (capacity `cap`) and set `*len`.  A key
@@ -131,12 +139,19 @@ typedef struct wp_core wp_core;
    shows the Day view on today.  On any other status `*core` is NULL. */
 wp_status wp_open(const wp_host *host, wp_core **core);
 
+/* The app closes (7.4, 0.7): undo slots and dirty fields are gone. */
 void wp_close(wp_core *core);
 
-/* The shell calls this whenever a file in the folder changed or 30
-   seconds have passed since the last call (1.8).  It runs a read pass,
-   or the attempt of 1.10 while the folder is unavailable. */
-wp_status wp_read_pass(wp_core *core);
+/* The shell calls this whenever a file in the folder has changed (1.8).
+   It runs a read pass; in "Folder unavailable" mode it does nothing
+   (1.10). */
+wp_status wp_folder_changed(wp_core *core);
+
+/* The shell calls this when 30 seconds have passed since the last read
+   pass ended (1.8) or, in "Folder unavailable" mode, since the mode was
+   entered or its last attempt was made (1.10).  It runs a read pass, or
+   in the mode an attempt. */
+wp_status wp_thirty_seconds_passed(wp_core *core);
 
 /* ---- Ids and small values ------------------------------------------------ */
 
@@ -166,7 +181,8 @@ typedef enum wp_field_kind {
     WP_FIELD_LENGTH,            /* of the open task (3.3) */
     WP_FIELD_STEP_TITLE,        /* `item` is the step (3.8) */
     WP_FIELD_BUDGET,            /* `index` is the weekday, 0 Monday (3.9) */
-    WP_FIELD_CREATE_TASK,       /* `index` is the part; To-do view: 0 (3.2) */
+    WP_FIELD_CREATE_TASK,       /* Day view; `index` is the part (3.2) */
+    WP_FIELD_CREATE_TODO,       /* the one input of the To-do view (3.2) */
     WP_FIELD_CREATE_STEP,       /* of the open task (3.8) */
     WP_FIELD_MINUTES_SPENT      /* 6.5 */
 } wp_field_kind;
@@ -178,25 +194,38 @@ typedef struct wp_field {
 } wp_field;
 
 /* The user changed the field; `content` is what an ordinary text field
-   would now hold. */
+   would now hold.  The core applies 0.3 to it, so a shell passes what it
+   has: besides UTF-8 the core accepts the two bytes C0 80 for U+0000 and
+   the three-byte form of an unpaired surrogate (what a plain conversion
+   from UTF-16, and JNI's modified UTF-8, give). */
 wp_status wp_field_changed(wp_core *core, wp_field field, const char *content);
 /* The user pressed Enter in the field. */
 wp_status wp_field_enter(wp_core *core, wp_field field);
+
+/* A call, here or below, that names a field or control the screen does
+   not show, or one that is disabled, does nothing at all and returns
+   WP_OK. */
 
 /* ---- Moving between views (10.2) ----------------------------------------- */
 
 typedef enum wp_view { WP_VIEW_DAY = 0, WP_VIEW_TODO, WP_VIEW_SETTINGS } wp_view;
 
-void wp_show_view(wp_core *core, wp_view view);
-void wp_show_previous_day(wp_core *core);
-void wp_show_next_day(wp_core *core);
-void wp_show_today(wp_core *core);
-void wp_open_task(wp_core *core, wp_id task);       /* 10.7 */
-void wp_close_task(wp_core *core);
-void wp_open_panel(wp_core *core);                  /* 5.3 */
-void wp_close_panel(wp_core *core);
-void wp_open_note(wp_core *core, wp_id task);       /* 8.5 */
-void wp_close_note(wp_core *core);
+/* Each of these is a user action, so a dirty field is committed before
+   it (0.7); that commit is an edit and can end the app (1.9).  Hence the
+   status. */
+wp_status wp_show_view(wp_core *core, wp_view view);
+wp_status wp_show_previous_day(wp_core *core);
+wp_status wp_show_next_day(wp_core *core);
+wp_status wp_show_today(wp_core *core);
+wp_status wp_open_task(wp_core *core, wp_id task);  /* 10.7: a tap on its card */
+wp_status wp_close_task(wp_core *core);
+wp_status wp_open_panel(wp_core *core);             /* 5.3: a tap on the day line */
+wp_status wp_close_panel(wp_core *core);
+/* 8.5: a tap on the text of the task's note.  `in_task_view` says where:
+   false on the card in the view, true in the open task view (10.2: only
+   then the task view stays open). */
+wp_status wp_open_note(wp_core *core, wp_id task, bool in_task_view);
+wp_status wp_close_note(wp_core *core);
 
 /* ---- User actions --------------------------------------------------------- */
 
@@ -226,11 +255,15 @@ wp_status wp_move_step(wp_core *core, wp_id step, size_t index);
 wp_status wp_change_folder(wp_core *core, const char *folder);
 /* 5.6: a tap on Move in the open panel. */
 wp_status wp_move_to_next_day(wp_core *core, wp_id task);
-/* 6.1, 6.2. */
+/* 6.1, 6.2: the Start control of a card, and the Stop control of the
+   running card (10.3; shown where wp_card.timer says so). */
 wp_status wp_start_timer(wp_core *core, wp_id task);
 wp_status wp_stop_timer(wp_core *core);
-/* 6.5: "Still working" and "Save".  "Stop now" is wp_stop_timer. */
+/* 6.5: "Still working", "Stop now" and "Save" of the question.  They
+   are shown exactly while wp_screen.question is not NULL, whether or not
+   the running card is on the screen. */
 wp_status wp_still_working(wp_core *core);
+wp_status wp_stop_now(wp_core *core);
 wp_status wp_save_minutes_spent(wp_core *core);
 /* 7.3. */
 typedef enum wp_undo_field { WP_UNDO_PLACE = 0, WP_UNDO_LENGTH, WP_UNDO_DELETED } wp_undo_field;
@@ -249,11 +282,22 @@ typedef enum wp_colour { WP_COLOUR_PLAIN = 0, WP_COLOUR_AMBER, WP_COLOUR_GREY } 
 typedef struct wp_text {
     const char *text;
     wp_colour colour;
-    bool tappable;              /* only the note of 8.4: opens it (8.5) */
+    /* True for a note of 8.4 that can be opened (a tap is wp_open_note)
+       and for the day line while it opens the panel (5.3; a tap is
+       wp_open_panel).  False for every other text. */
+    bool tappable;
 } wp_text;
 
-/* Undo offers (7.5): `text` up to and including " · ", then "Undo" as
-   the control.  `text` is NULL when there is no offer. */
+/* A field (0.7) as it is drawn. */
+typedef struct wp_input {
+    const char *content;
+    bool enabled;               /* false in "Folder unavailable" mode (1.10) */
+} wp_input;
+
+/* Undo offers (7.5).  `text` is the whole line as the rule book writes
+   it ("Changed from 30 min", WP_TEXT_SEPARATOR, "Undo"); its last word
+   is the control, and a tap on it is wp_undo(task, field).  `text` is
+   NULL when there is no offer; `task` is then all zero. */
 typedef struct wp_undo_offer {
     const char *text;
     wp_id task;
@@ -284,9 +328,17 @@ typedef struct wp_group {
     size_t card_count;
 } wp_group;
 
+/* A part of the Day view (10.2). */
+typedef struct wp_part {
+    const char *heading;            /* "Anytime", "Morning", ... */
+    const wp_card *cards;           /* 4.2 */
+    size_t card_count;
+    wp_input create;                /* WP_FIELD_CREATE_TASK of this part */
+} wp_part;
+
 typedef struct wp_step {
     wp_id step;
-    const char *title;              /* content of its title field */
+    wp_input title;                 /* WP_FIELD_STEP_TITLE of this step */
     bool ticked;
 } wp_step;
 
@@ -302,24 +354,28 @@ typedef struct wp_offer {
 
 typedef struct wp_screen {
     wp_view view;
-    bool folder_unavailable;        /* 1.10: show the banner "Folder unavailable" */
+    const char *banner;             /* "Folder unavailable" (1.10), or NULL */
     bool can_edit;                  /* false: every control that edits is disabled */
 
-    /* WP_VIEW_DAY (10.2): always four groups. */
+    /* WP_VIEW_DAY (10.2); unset in the other views. */
+    wp_day day;                     /* the day shown, "2026-12-07" */
     const char *weekday;
     const char *date;               /* "7 December 2026" */
     wp_text day_line;               /* 5.2; tappable opens the panel (5.3) */
+    wp_part parts[WP_PART_COUNT];   /* always all four, in order */
+
     /* WP_VIEW_TODO (4.1): only the groups that have a task. */
     const wp_group *groups;
     size_t group_count;
-    /* Content of the create-task inputs: one per part in the Day view,
-       the first only in the To-do view. */
-    const char *create_task[WP_PART_COUNT];
-    wp_undo_offer move_undo;        /* 7.5, top of the day or To-do list */
+    wp_input create_todo;           /* WP_FIELD_CREATE_TODO */
+
+    /* WP_VIEW_DAY and WP_VIEW_TODO: 7.5, the top of the day or of the
+       To-do list. */
+    wp_undo_offer move_undo;
 
     /* WP_VIEW_SETTINGS. */
-    const char *budgets[7];         /* field contents, Monday first */
-    const char *folder;
+    wp_input budgets[7];            /* Monday first */
+    const char *folder;             /* absolute path */
     const char *damaged_lines;      /* 1.9, or NULL */
     const char *clock_warning;      /* 1.14, or NULL */
     const char *folder_error;       /* "Cannot use this folder" (3.10), or NULL */
@@ -328,27 +384,31 @@ typedef struct wp_screen {
 
     /* The task view (10.7), when open. */
     const wp_card *task;            /* NULL when closed */
-    const char *task_title;         /* field content */
-    const char *task_length;        /* field content */
-    const char *create_step;        /* field content */
+    wp_input task_title;
+    wp_input task_length;
+    wp_input create_step;
     bool task_has_start_control;    /* 3.7 */
     int task_start;                 /* time of day, or -1 */
     const wp_step *steps;
     size_t step_count;
 
-    /* The panel (5.3), when open. */
-    const wp_offer *offers;
+    /* The panel (5.3). */
+    bool panel_open;
+    const wp_offer *offers;         /* 5.5; at least one while open */
     size_t offer_count;             /* 0 when closed */
 
     /* The opened note (8.5), when open. */
     const char *note_use;           /* "Use N", or NULL when closed */
     const char *note_keep;          /* "Keep N'" */
+    wp_id note_task;                /* the task it belongs to */
 
-    /* 6.5: show "Did you forget this timer?". */
-    bool forgotten_timer;
-    const char *minutes_spent;      /* field content */
+    /* 6.5: "Did you forget this timer?", or NULL when it is not shown. */
+    const char *question;
+    wp_input minutes_spent;         /* WP_FIELD_MINUTES_SPENT */
 } wp_screen;
 
+/* Everything shown, now (the clock is read at this moment, 0.1).  NULL
+   only when memory ran out. */
 const wp_screen *wp_screen_now(wp_core *core);
 
 #ifdef __cplusplus

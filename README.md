@@ -15,8 +15,8 @@ A day planner for Windows and Android that works without a server.
 
 ## Harness
 
-Needs Python 3.12 or later with `pytest`; the model export also needs Java
-and `tla2tools.jar`.
+Needs Python 3.12 or later with `pytest` and `hypothesis`; the model export
+also needs Java and `tla2tools.jar`.
 
 ```bash
 python -m pytest -q harness/tests
@@ -54,6 +54,25 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
   (`harness/sim/adapter.py`); today the one for the reference.
   `python -m harness.sim --kind equal --seed 3` makes one run again;
   `--shrink` makes a failing one smaller.
+- `harness/compare/` is the random comparison (HARNESS.md layer 3): random
+  sequences of events, clock advances, second installs and faults run on
+  the reference and on an implementation under test, and after every
+  operation what each shows and every byte in every folder must be equal.
+  `adapter.py` says what an implementation under test has to offer;
+  `core_adapter.py` is that for the C core (it needs a built core, which
+  does not exist yet). Until then the comparison is tried on planted bugs:
+  every one in `harness/tests` must be found within the first 1000 sequences, or be
+  listed in `plants.py` with the reason. A failure prints its sequence as
+  a file for `harness/tests/regressions/`.
+
+  ```bash
+  python -m harness.compare.measure --reach            # what the sequences reach
+  python -m harness.compare.measure --plants --hints   # which plants they find; rewrites hints.json
+  ```
+
+  Run the second after any change to the generator or to the plants:
+  `hints.json` says in which sequence each plant is found, and the tests
+  only use it to look there first.
 - `core/include/waypoint.h` is the draft of the core's API.
 
 ## Build

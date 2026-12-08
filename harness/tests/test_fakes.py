@@ -92,8 +92,15 @@ def test_folder_sync_side():
     a.append("a.log", b"one\ntwo\n")
     b.deliver("a.log", a.read("a.log", 0, 4))
     assert b.read("a.log", 0, 99) == b"one\n"
-    a.copy_to("a.log", b)
+    b.deliver("a.log", a.read("a.log", 0, 8))
     assert b.size("a.log") == 8
+    assert not hasattr(b, "copy_to")    # HARNESS.md layer 1: no copy call
+    b.unreadable_from["a.log"] = 4      # the first line can be read
+    assert b.read("a.log", 0, 4) == b"one\n"
+    for offset, length in ((0, 5), (4, 1), (7, 1)):
+        with pytest.raises(FolderError):
+            b.read("a.log", offset, length)
+    b.unreadable_from.clear()
     b.damage("a.log", 0, ord("X"))
     assert b.read("a.log", 0, 3) == b"Xne"
     b.remove("a.log")
