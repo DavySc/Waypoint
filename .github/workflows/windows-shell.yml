@@ -74,10 +74,23 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # The runner's Ubuntu mirror can serve at under 100 kB/s (a 45-minute
+      # install, 2026-12-09): the packages are kept in the Actions cache,
+      # and only the 64-bit MinGW tool chain is fetched (mingw-w64 also
+      # brings the 32-bit one).
+      - uses: actions/cache@v4
+        with:
+          path: ~/apt-archives
+          key: apt-mingw-wine-${{ runner.os }}-v1
       - name: Get MinGW-w64, Wine and a virtual display
+        timeout-minutes: 25
         run: |
+          mkdir -p ~/apt-archives/partial
+          apt="-o Dir::Cache::Archives=$HOME/apt-archives -o Acquire::Retries=3 -o Acquire::http::Timeout=30"
           sudo apt-get update -q
-          sudo apt-get install -y -q mingw-w64 wine64 xvfb
+          sudo apt-get install -y -q $apt gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 \
+            binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev wine64 xvfb
+          sudo chown -R "$USER" ~/apt-archives
       - name: Build
         run: |
           # RelWithDebInfo: a smoke crash's stack (smoke.log) maps to lines.
