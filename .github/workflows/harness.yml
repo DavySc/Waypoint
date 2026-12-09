@@ -136,9 +136,8 @@ jobs:
         with:
           python-version: "3.13"
       - name: Get MinGW-w64 and Wine
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q mingw-w64 wine64
+        timeout-minutes: 15
+        uses: ./.github/actions/mingw-wine
       - name: Build and run the C checks under Wine
         env:
           WINEDEBUG: -all

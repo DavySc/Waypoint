@@ -20,6 +20,7 @@ on:
       - "third_party/**"
       - "cmake/**"
       - ".github/workflows/windows-shell.yml"
+      - ".github/actions/mingw-wine/**"
   pull_request:
     paths:
       - "shell/windows/**"
@@ -28,6 +29,7 @@ on:
       - "third_party/**"
       - "cmake/**"
       - ".github/workflows/windows-shell.yml"
+      - ".github/actions/mingw-wine/**"
   workflow_dispatch:
 
 concurrency:
@@ -75,9 +77,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Get MinGW-w64, Wine and a virtual display
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q mingw-w64 wine64 xvfb
+        timeout-minutes: 15
+        uses: ./.github/actions/mingw-wine
+        with:
+          extra: xvfb
       - name: Build
         run: |
           # RelWithDebInfo: a smoke crash's stack (smoke.log) maps to lines.
