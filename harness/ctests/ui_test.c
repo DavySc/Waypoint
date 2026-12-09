@@ -31,6 +31,13 @@
    WO-4.05 (WP_HAS_UNDO_SLOTS, set by CMake once core.h shows the slots): a local date change between
    two calls empties the undo slots and moves "today", and the view's day stays (7.4, 9.1); the copy
    of wp_test_clone has the slots and today.
+   WO-4.09 (WP_HAS_M4_CONTROLS, set by CMake once ui.c or api_ui.c has the panel): rows of ui4.tsv,
+     panel LINES NOW0 VIEW DAY NOW BEFORE AFTER
+   from the reference App (reference/views.py refresh): a core started at NOW0 on the other writer's
+   log LINES, put in VIEW and DAY, the panel open (BEFORE 1) or not, the clock at NOW; after any
+   entry point that refreshes (wp_time_passed here) the panel is open exactly when AFTER says (5.3:
+   it closes when the view is not the Day view or no task is offered on its day, 9.1: a day now in
+   the past has no offers), the view and day have not changed, and nothing was written.
    ui_test VECTOR_DIR [CACHE_DIR] */
 #include <inttypes.h>
 
@@ -1081,6 +1088,34 @@ static void test_clone_slots(void)
 }
 #endif
 
+#ifdef WP_HAS_M4_CONTROLS
+/* One row of ui4.tsv. */
+static void panel_row(const vec_file *v)
+{
+    static seq q;
+    seq_open(&q, "-", vec_str(v, 1), vec_int(v, 2));
+    seq_start(&q);
+    char ui[64];
+    snprintf(ui, sizeof ui, "%s,%s,-", vec_str(v, 3), vec_str(v, 4));
+    put_ui(q.core, ui);
+    if (strcmp(vec_str(v, 6), "1") == 0)
+        wp_views_open_panel(&q.core->ui);
+    q.dev.now_ms = vec_int(v, 5);
+    size_t own = own_len(&q);
+    wp_status st = wp_time_passed(q.core);
+    vec_check(st == WP_OK, v, "9.1", "wp_time_passed gave status %d", (int)st);
+    vec_check(q.core->ui.panel == (strcmp(vec_str(v, 7), "1") == 0), v, "5.3",
+              "the panel is %s after the refresh (%s, %s, clock %s), want %s",
+              q.core->ui.panel ? "open" : "closed", vec_str(v, 3), vec_str(v, 4), vec_str(v, 5),
+              vec_str(v, 7));
+    char day[11];
+    wp_day_format(q.core->ui.day, day);
+    vec_check(strcmp(day, vec_str(v, 4)) == 0, v, "9.1", "the refresh moved the view to %s", day);
+    vec_check(own_len(&q) == own, v, "9.1", "the refresh made an edit");
+    seq_end(&q);
+}
+#endif
+
 /* wp_close frees what is dirty (ASan finds a leak), also after wp_field_changed made many fields
    dirty. */
 static void test_close_with_dirty_fields(void)
@@ -1121,6 +1156,27 @@ int main(int argc, char **argv)
     }
     vec_check(seqs > 200 && events > 2000 && opens > 10, NULL, "0.7", "%ld sequences, %ld events",
               seqs, events);
+#ifdef WP_HAS_M4_CONTROLS
+    {
+        vec_file p;
+        vec_open(&p, vec_path(argc, argv, "ui4.tsv"));
+        long panels = 0, closed = 0, kept = 0;
+        while (vec_next(&p)) {
+            if (strcmp(vec_str(&p, 0), "panel") != 0)
+                vec_die("%s:%ld: unknown row kind %s", p.path, p.number, vec_str(&p, 0));
+            panel_row(&p);
+            panels++;
+            if (strcmp(vec_str(&p, 6), "1") == 0) {
+                if (strcmp(vec_str(&p, 7), "1") == 0)
+                    kept++;
+                else
+                    closed++;
+            }
+        }
+        vec_check(panels > 300 && closed > 30 && kept > 30, NULL, "5.3",
+                  "%ld panel rows, %ld that close the panel, %ld that keep it", panels, closed, kept);
+    }
+#endif
     test_invalid_arguments();
     test_out_of_memory();
     test_open_out_of_memory();

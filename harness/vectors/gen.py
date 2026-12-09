@@ -3148,6 +3148,7 @@ def gen_screen(rows):
             lines, inst = _s_install([(t, "title", "x")], [far])
             inst.ui.view = "settings"
             _s_row(rows, inst, lines, now, False, False, 0, S_FOLDERS[0], rng)
+    _s4_rows(rows)      # M4 (WO-4.07): last, so the rows above stay as they were
 
 
 # ---- ui (WO-3.11): 0.1, 0.7, 10.1 ---------------------------------------------------------
@@ -4443,6 +4444,901 @@ def gen_undoline(rows):
     _undo_sequence(rows, 9000, 120, _ul_extra)
     for kind in ("nul", "moves", "deleted"):
         _ul_hand_sequence(rows, kind)
+
+
+# ---- Wave 3 of M4 (WO-4.07, WO-4.08, WO-4.09): the screen, the test entry points, the controls --
+
+class _M4Off:
+    """H13c: the features of M5 and M6 switched off (no timer, no note, no question); offers, the
+    panel and the undo lines stay on.  next_change has no timer part."""
+
+    def note(self, task):
+        return None
+
+    def took_text(self, task):
+        return None
+
+    def running_card(self):
+        return None
+
+    def timer_control(self, task):
+        return None
+
+    def timer_display(self, task):
+        return None
+
+    def question_shown(self):
+        return False
+
+    def next_change(self):
+        if self.exit is not None or self.now() != self.clock.now():
+            return None
+        if self.ui.view == "settings" and self.clock_warning() is not None:
+            return self.newest_lc()[0] - 600000
+        return None
+
+
+class _M4Install(_M4Off, _UInst):
+    """An install of the reference with the M4 scope and the folder state of App."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.unavailable = False
+        self.damaged = 0
+        self.folder_path = "/private/logs"
+
+    def banner(self):
+        return BANNER_TEXT if self.unavailable else None
+
+    def damaged_text(self):
+        n = self.damaged
+        if n == 0:
+            return None
+        return "1 damaged line skipped" if n == 1 else "%d damaged lines skipped" % n
+
+    def clock_warning(self):
+        return CLOCK_WARNING_TEXT if self.newest_lc()[0] - self.now() > 600000 else None
+
+
+class _M4App(_M4Off, App):
+    """The reference App under the scope of M4."""
+
+
+def _s4_card(c):
+    out = _s_card(c)
+    out["len_undo"] = c["len_undo"]
+    out["len_undo_stamp"] = c["len_undo_stamp"]
+    return out
+
+
+def _project4(s):
+    """H13c: the screen under the M4 projection: the M3 projection plus day.line, day.moved,
+    todo.moved, deleted, panel and the len_undo parts of a card (texts cut at U+0000 by _canon,
+    D-M4-10)."""
+    out = {"view": s["view"], "banner": s["banner"], "can_edit": s["can_edit"],
+           "next_change": s["next_change"], "day": None, "todo": None, "settings": None,
+           "task": None, "deleted": s["deleted"], "panel": s["panel"]}
+    if s["day"] is not None:
+        d = s["day"]
+        out["day"] = {"day": d["day"], "weekday": d["weekday"], "date": d["date"],
+                      "line": d["line"], "moved": d["moved"],
+                      "parts": [{"heading": p["heading"], "create": p["create"],
+                                 "cards": [_s4_card(c) for c in p["cards"]]}
+                                for p in d["parts"]]}
+    if s["todo"] is not None:
+        t = s["todo"]
+        out["todo"] = {"create": t["create"], "moved": t["moved"],
+                       "groups": [{"heading": g["heading"],
+                                   "cards": [_s4_card(c) for c in g["cards"]]}
+                                  for g in t["groups"]]}
+    if s["settings"] is not None:
+        out["settings"] = s["settings"]
+    if s["task"] is not None:
+        t = s["task"]
+        out["task"] = {"card": _s4_card(t["card"]), "title": t["title"], "length": t["length"],
+                       "start": t["start"], "has_start_control": t["has_start_control"],
+                       "steps": t["steps"], "create_step": t["create_step"]}
+    return out
+
+
+M4_TITLES = ["a", "Walk", "x y", "é", "Plan the trip", "Q\"uo\\te", "cut\u0000here", "\u0000z", "Call"]
+M4_LENS = [0, 15, 30, 30, 45, 60, 60, 90, 120, 240, 480, 1440]
+M4_FOLDERS = ["/private/logs", "/new/folder", "/home/é/Waypoint \"x\""]
+
+
+def _m4_state_writes(rng, today, ids, run_own=True, over=0.7):
+    """Writes of a snapshot around `today`: tasks on days from the one before to two after (and
+    some on the To-do list), lengths, titles, done, deleted; a budget that makes a day over."""
+    days = [_o_shift(today, k) for k in (-1, 0, 0, 0, 1, 1, 2)]
+    budget = [rng.choice([0, 30, 60, 100, 240, 480, 480, 1440]) for _ in range(7)]
+    writes = []
+    for t in ids:
+        if rng.random() < 0.06:
+            continue
+        writes.append((t, "title", "" if rng.random() < 0.05 else rng.choice(M4_TITLES)))
+        length = rng.choice(M4_LENS)
+        if length:
+            writes.append((t, "len", length))
+        if rng.random() < 0.88:
+            start = rng.choice([None, None, None, 0, 600, 719, 720, 1080])
+            part = rng.randrange(0, 4) if start is None else items.part_of(start)
+            writes.append((t, "place", {"day": rng.choice(days), "part": part, "start": start,
+                                        "at": rng.randrange(0, 5000)}))
+        if rng.random() < 0.12:
+            writes.append((t, "done", rng.randrange(1, 2 ** 40)))
+        if rng.random() < 0.07:
+            writes.append((t, "deleted", True))
+    if run_own and rng.random() < 0.3:
+        writes.append(("r" + EFF_ID, "run", {"task": rng.choice(ids), "start": rng.randrange(0, 100)}))
+    if rng.random() < over:
+        # a day made over: the budget of today's weekday below its load by a little or a lot
+        load = 0
+        for t in ids:
+            mine = {f: v for i, f, v in writes if i == t}
+            place = mine.get("place")
+            if (place is not None and place["day"] == today and mine.get("title", "") != ""
+                    and not mine.get("deleted")):
+                load += mine.get("len", 0)
+        budget[items.to_date(today).weekday()] = min(1440, max(0, load - rng.choice([0, 0, 1, 10, 30, 90, 200])))
+    writes.insert(0, ("settings", "budget", budget))
+    return writes
+
+
+def _m4_lines(writes, lines=None):
+    """`writes` as lines, each its own line with a newer l (after those of `lines`)."""
+    import json as pyjson
+    lines = [] if lines is None else lines
+    out = []
+    for i, (item, field, value) in enumerate(writes):
+        text = value if isinstance(value, bytes) else ref_line.value_text(value).encode("utf-8")
+        j = (b'{"l":%d,"c":1,"d":"0123456789abcdef","w":[[%s,%s,%s]]}'
+             % (len(lines) + i + 1, pyjson.dumps(item).encode(), pyjson.dumps(field).encode(),
+                text))
+        out.append(framed_line(j))
+    return out
+
+
+def _m4_install(rng, seed, today, ids, over=0.7):
+    inst = _M4Install(EFF_ID, _o_clock_for(today), FakeRandom(seed))
+    lines = []
+    for ln in _m4_lines(_m4_state_writes(rng, today, ids, over=over)):
+        assert inst.apply_line(ln)
+        lines.append(ln)
+    return inst, lines
+
+
+def _m4_ops(rng, inst, tasks, lines, clock, count, after=None):
+    """`count` random operations (the mix of the undo sequences, with Move): the lines they make
+    (own edits, other installs') are appended to `lines`."""
+    for _ in range(count):
+        inst.event = None
+        op = rng.choices(
+            ["create", "put_on_day", "put_on_todo", "set_length", "delete", "undo", "tick",
+             "set_start", "foreign", "garbage", "date", "move", "move", "recreate", "samelc"],
+            [6, 9, 4, 9, 4, 8, 2, 2, 4, 2, 2, 12, 6, 1, 3])[0]
+        if not tasks and op not in ("create", "date"):
+            op = "create"
+        t = rng.choice(tasks) if tasks else None
+        day_here = _o_shift(inst.today(), rng.randrange(-1, 3))
+        if op == "create":
+            new = inst.create_task(rng.choice(["a", "Walk", "x y"]),
+                                   rng.choice([None, day_here]) if rng.random() < 0.8 else None,
+                                   rng.randrange(0, 4))
+            if new is not None and new not in tasks:
+                tasks.append(new)
+        elif op == "recreate":
+            inst.rng.force(bytes.fromhex(t[1:]))
+            inst.create_task("again", day_here, rng.randrange(0, 4))
+        elif op == "put_on_day":
+            inst.put_on_day(t, day_here, rng.randrange(0, 4))
+        elif op == "put_on_todo":
+            inst.put_on_todo(t)
+        elif op == "set_length":
+            inst.set_length(t, rng.choice([0, 15, 30, 60, 60, 120, 480, 1440, 2000, -5]))
+        elif op == "delete":
+            inst.delete(t)
+        elif op == "tick":
+            inst.tick(t) if rng.random() < 0.6 else inst.untick(t)
+        elif op == "set_start":
+            inst.set_start(t, rng.choice([None, 0, 600, 800, 1100]))
+        elif op == "undo":
+            inst.undo(t, rng.choice(UNDO_FIELDS))
+        elif op == "move":
+            inst.move(t, rng.choice([inst.today(), inst.today(), _o_shift(inst.today(), 1), day_here]))
+        elif op in ("foreign", "garbage", "samelc"):
+            inst.event = _u_foreign(rng, inst, tasks, {"foreign": "later"}.get(op, op))
+        elif op == "date":
+            clock.jump_to(clock.now_ms + rng.choice([-3, -1, 1, 1, 2, 30]) * 86_400_000)
+        ev, inst.event = inst.event, None
+        if ev and ev["line"]:
+            lines.append(ev["line"])
+        if after:
+            after()
+
+
+def _s4_slots_text(inst):
+    out = []
+    for (task, field), (before, after, stamp) in sorted(inst._slots().items()):
+        out.append(",".join((task, field, hx(ref_line.value_text(before).encode()),
+                             hx(ref_line.value_text(after).encode()), str(stamp[0]),
+                             str(stamp[1]), stamp[2], "0")))
+    return ";".join(out) or "-"
+
+
+S4_SEEN = {"flags": set()}
+
+
+def _s4_note(shown):
+    """What a shown screen covers (the self-test of gen_screen)."""
+    flags = S4_SEEN["flags"]
+    d, t = shown["day"], shown["todo"]
+    if d is not None:
+        line = d["line"]
+        text = line["text"]
+        form = "free" if text.endswith(" free") else "exact" if text == "Fits exactly" else "over"
+        flags.add(("line", form, line["colour"], line["tappable"]))
+        if d["moved"]:
+            flags.add("moved day")
+    if t is not None and t["moved"]:
+        flags.add("moved todo")
+    if shown["deleted"]:
+        flags.add(("deleted", shown["view"]))
+    cards = []
+    for part in (d["parts"] if d else []):
+        cards += part["cards"]
+    for group in (t["groups"] if t else []):
+        cards += group["cards"]
+    if shown["task"]:
+        cards.append(shown["task"]["card"])
+        if shown["task"]["card"]["len_undo"]:
+            flags.add("len undo in the task view")
+    if any(c["len_undo"] for c in cards):
+        flags.add("len undo")
+    for o in shown["panel"] or []:
+        flags.add(("offer", o["primary"], len(o["lines"]), o["lines"][0]["colour"]))
+
+
+def _s4_row(rows, inst, lines, unavailable, ferr, damaged, folder):
+    """One row of screen.tsv for the M4 projection: the state as the C check sets it up (the
+    cache of `lines`, the slots, today), the state of 0.7 and 10.7 after the refresh."""
+    inst.unavailable = unavailable
+    inst.damaged = damaged
+    inst.folder_path = folder
+    inst.ui.folder_error = CANNOT_USE_FOLDER if ferr else None
+    inst.refresh()
+    ui = inst.ui
+    shown = _project4(inst.screen())
+    _s4_note(shown)
+    rows.append(("screen4", ";".join(ln.hex() for ln in lines) or "-",
+                 "%s,%s,%s,%d" % (ui.view, ui.day, ui.task or "-", 1 if ui.panel else 0), "-",
+                 "1" if unavailable else "0", "1" if ferr else "0", str(damaged),
+                 str(inst.clock.now_ms), hx(folder.encode("utf-8")), inst.today(),
+                 _s4_slots_text(inst), _canon(shown)))
+
+
+def _s4_pick_ui(rng, inst, tasks):
+    ui = inst.ui
+    ui.view = rng.choice(["day"] * 5 + ["todo"] * 2 + ["settings"])
+    base = [inst.today(), inst.today(), _o_shift(inst.today(), 1), _o_shift(inst.today(), -1),
+            _o_shift(inst.today(), 2)]
+    for t in tasks:
+        place = inst.value(t, "place")
+        if place is not None and rng.random() < 0.3:
+            base.append(place["day"])
+    ui.day = rng.choice(base)
+    ui.task = rng.choice(tasks) if tasks and rng.random() < 0.25 else None
+    ui.panel = ui.view == "day" and rng.random() < 0.6
+
+
+def _s4_rows(rows):
+    """The M4 rows of screen.tsv: random sequences (reference states after M4 operations), then
+    fixed states."""
+    S4_SEEN["flags"] = set()
+    todays = ["2026-12-09", "2027-01-15", "2026-12-09", "1970-01-01", "9999-12-30", "9999-12-31",
+              "2028-02-29", "2027-01-15"]
+    for number in range(150):
+        rng = random.Random(7000 + number)
+        today = todays[number % len(todays)]
+        ids = ["t%016x" % n for n in (1, 2, 3, 4, 5, 6, 0xa1, 0xa2)][:rng.randrange(3, 9)]
+        inst, lines = _m4_install(rng, number, today, ids)
+        tasks = list(ids)
+        for stage in range(rng.randrange(2, 5)):
+            _m4_ops(rng, inst, tasks, lines, inst.clock, rng.randrange(1, 9))
+            for _ in range(rng.randrange(1, 3)):
+                _s4_pick_ui(rng, inst, tasks)
+                _s4_row(rows, inst, lines, rng.random() < 0.08, rng.random() < 0.15,
+                        rng.choice([0, 0, 0, 1, 17]), rng.choice(M4_FOLDERS))
+    # Fixed states (TEST-11: after the random phase).
+    day = "2026-12-09"                                    # a Wednesday
+    a1, a2, a3, b0, b1 = ["t%016x" % n for n in (0xa1, 0xa2, 0xa3, 0xb0, 0xb1)]
+
+    def task(t, length, d=day, part=0, start=None, title="a", done=False, deleted=False):
+        w = [(t, "len", length)] if length else []
+        if d:
+            w.append((t, "place", {"day": d, "part": part, "start": start, "at": 1}))
+        if title:
+            w.append((t, "title", title))
+        if done:
+            w.append((t, "done", 100))
+        if deleted:
+            w.append((t, "deleted", True))
+        return w
+
+    def fixed(writes, ui_day=day, view="day", panel=False, today=day, ops=None, task_open=None,
+              unavailable=False):
+        inst = _M4Install(EFF_ID, _o_clock_for(today), FakeRandom(5))
+        lines = []
+        for ln in _m4_lines(writes):
+            assert inst.apply_line(ln)
+            lines.append(ln)
+        if ops:
+            ops(inst, lines)
+        inst.ui.view, inst.ui.day, inst.ui.panel, inst.ui.task = view, ui_day, panel, task_open
+        _s4_row(rows, inst, lines, unavailable, False, 0, M4_FOLDERS[0])
+        return inst
+
+    def log_ops(*calls):
+        def run(inst, lines):
+            for fn, *args in calls:
+                inst.event = None
+                getattr(inst, fn)(*args)
+                ev, inst.event = inst.event, None
+                if ev and ev["line"]:
+                    lines.append(ev["line"])
+        return run
+
+    # 5.2: free > 0, = 0, < 0; the day line in the past and tomorrow; the first and last day.
+    for budget_wed, today in ((480, day), (160, day), (159, day), (100, day), (0, day),
+                              (100, _o_shift(day, 1)), (100, _o_shift(day, -3))):
+        w = [("settings", "budget", [480, 480, budget_wed, 480, 480, 480, 480])] + \
+            task(a1, 60) + task(a2, 100)
+        fixed(w, today=today)
+        fixed(w, today=today, panel=True)
+    for d, today in (("9999-12-31", "9999-12-31"), ("9999-12-30", "9999-12-30"),
+                     ("1970-01-01", "1970-01-01"), ("2028-02-29", "2028-02-28")):
+        w = [("settings", "budget", [0] * 7)] + task(a1, 60, d=d) + task(a2, 30, d=d)
+        fixed(w, ui_day=d, today=today, panel=True)
+    # 5.4, 5.5: blue and outlined, src > 0, = 0, < 0, a second line, ties.
+    for budget_nx in (480, 100, 0):
+        for nxt_len in (0, 30, 120):
+            w = ([("settings", "budget", [480, 480, 200, budget_nx, 480, 480, 480])] +
+                 task(a1, 90) + task(a2, 60) + task(a3, 30) + task(b0, 120) +
+                 (task(b1, nxt_len, d="2026-12-10") if nxt_len else []))
+            fixed(w, panel=True)
+    # 5.5: a blue offer is listed before a longer one that is not (the order is not by length).
+    order = [("settings", "budget", [480, 480, 130, 100, 480, 480, 480])] + task(a1, 120) + \
+        task(a2, 80)
+    fixed(order, panel=True)
+    ties = [("settings", "budget", [480, 480, 100, 480, 480, 480, 480])] + task(a1, 60) + \
+        task(a2, 60) + task(a3, 60) + task(b0, 30) + task(b1, 90)
+    fixed(ties, panel=True)
+    fixed(ties, panel=True, ops=log_ops(("put_on_day", a3, "2026-12-10", 0)))
+    fixed(ties, panel=True, unavailable=True)
+    fixed(ties, view="todo", panel=True)                  # the panel is closed by the refresh
+    fixed(ties, view="settings", panel=True)
+    fixed(ties, panel=True, task_open=a1)
+    # 7.5 in every view: len on a card, in the task view too; moved at the top of a day and of
+    # the To-do list; deleted at the bottom of every view, Settings included.
+    base = [("settings", "budget", [480] * 7)] + task(a1, 30) + task(a2, 30, d=None) + task(a3, 45)
+    ops = log_ops(("set_length", a1, 60), ("put_on_todo", a3), ("put_on_day", a2, day, 1),
+                  ("delete", b0), ("set_length", a3, 0))
+    for view in ("day", "todo", "settings"):
+        fixed(base + task(b0, 20), view=view, ops=ops)
+        fixed(base + task(b0, 20), view=view, ops=ops, task_open=a1)
+        fixed(base + task(b0, 20), view=view, ops=ops, ui_day=_o_shift(day, 1))
+    fixed(base, view="day", ops=log_ops(("put_on_day", a1, _o_shift(day, 2), 0),
+                                        ("put_on_day", a3, _o_shift(day, 2), 0)))
+    flags = S4_SEEN["flags"]
+    for want in [("line", "free", "plain", False), ("line", "exact", "plain", False), ("line", "over", "amber", False),
+                 ("line", "over", "amber", True), ("offer", True, 1, "plain"),
+                 ("offer", False, 2, "amber"), ("offer", False, 1, "amber"),
+                 ("offer", False, 2, "plain"), ("offer", False, 2, "amber"), "moved day", "moved todo", "len undo",
+                 "len undo in the task view", ("deleted", "day"), ("deleted", "todo"),
+                 ("deleted", "settings")]:
+        assert want in flags, ("screen4 corpus lacks", want)
+
+
+# ---- api_ui4 (WO-4.09): the controls of M4 and the panel in the refresh ---------------------
+
+M4_IDS = ["t%016x" % n for n in (1, 2, 3, 4, 5, 6)]
+
+
+class _Api4Seq(_UiSeq):
+    """A sequence of controls, read passes and screens on the reference's App of M4 scope."""
+
+    APP = _M4App
+
+    def view_text(self):
+        return "%s,%s,%d" % (self.ui.view, self.ui.day, 1 if self.ui.panel else 0)
+
+    def press(self, name, args, tokens, now, force):
+        """`tokens` are given by the callers for the look of the call only: the row's are made
+        from `args` (an Undo stamp "l:c:d")."""
+        self.begin(now, force)
+        self.app.press(name, *args)
+        self.rows.append(("press", name, ",".join(_a4_tok(a) for a in args) or "-", str(now),
+                          hx(force), *self.outputs(), self.view_text()))
+
+    def screen(self, now):
+        self.begin(now)
+        shown = _project4(self.app.screen())
+        _s4_note(shown)
+        self.rows.append(("screen", str(now), *self.outputs(), _canon(shown)))
+        for line in ((shown["day"] or {}).get("moved"), (shown["todo"] or {}).get("moved"),
+                     shown["deleted"]):
+            if line:
+                self.stamps.append((line["task"], line["stamp"]))
+        for card in _cards_of(shown):
+            if card["len_undo"]:
+                self.stamps.append((card["task"], card["len_undo_stamp"]))
+
+    def time(self, now):
+        self.begin(now)
+        self.app.refresh()
+        self.rows.append(("time", str(now), *self.outputs()))
+
+
+def _cards_of(shown):
+    cards = []
+    for part in (shown["day"] or {}).get("parts", []):
+        cards += part["cards"]
+    for group in (shown["todo"] or {}).get("groups", []):
+        cards += group["cards"]
+    if shown["task"]:
+        cards.append(shown["task"]["card"])
+    return cards
+
+
+def _a4_tok(x):
+    return ("%d:%d:%s" % tuple(x)) if isinstance(x, (tuple, list)) else _a_tok(x)
+
+
+def _a4_press_args(rng, q, name):
+    """Arguments of one of the M4 presses, chosen from the state: what is offered, what Undo is
+    on offer, and now and then what is not."""
+    app, ui = q.app, q.app.ui
+    offered = [o["task"] for o in app.panel_offers()]
+    slots = app._slots()
+    ids = M4_IDS + [W3_MISSING_TASK]
+    if name == "move_to_next_day":
+        task = rng.choice(offered) if offered and rng.random() < 0.85 else rng.choice(ids)
+        return [task]
+    if name == "undo":
+        keys = sorted(slots)
+        if keys and rng.random() < 0.8:
+            task, field = rng.choice(keys)
+            r = rng.random()
+            if r < 0.7:
+                stamp = tuple(slots[task, field][2])
+            elif r < 0.85 and q.stamps:
+                stamp = tuple(rng.choice(q.stamps)[1])      # an older screen's stamp
+            else:
+                stamp = rng.choice(A_STAMPS)
+            return [task, field, stamp]
+        return [rng.choice(ids), rng.choice(views.UNDO_FIELDS), rng.choice(A_STAMPS)]
+    if name == "put_on_day":
+        return [rng.choice(ids), rng.choice([ui.day, ui.day, _o_shift(app.today(), 1),
+                                              _o_shift(app.today(), 2), app.today()]),
+                rng.choice(A_PARTS)]
+    if name in ("open_task", "close_task", "put_on_todo", "tick", "untick", "delete_task"):
+        pool = app.view_tasks() + ids if app.view_tasks() else ids
+        run = app.own_run()
+        if name in ("tick", "delete_task") and run is not None:
+            # 3.4, 3.5: ticking or deleting the task of this install's run ends the timer (6.2):
+            # that rule is M5's.
+            pool = [t for t in pool if t != run["task"]] or [W3_MISSING_TASK]
+        return [rng.choice(pool)]
+    if name == "set_start":
+        return [rng.choice(ids), rng.choice(A_STARTS)]
+    if name == "show_view":
+        return [rng.choice(views.VIEWS)]
+    return []
+
+
+A4_PRESSES = (["open_panel"] * 10 + ["close_panel"] * 2 + ["move_to_next_day"] * 16 +
+              ["undo"] * 12 + ["show_view"] * 3 + ["show_previous_day", "show_next_day",
+                                                   "show_today"] * 2 + ["put_on_day"] * 6 +
+              ["put_on_todo"] * 3 + ["open_task"] * 3 + ["close_task"] * 2 + ["tick"] * 2 +
+              ["untick"] * 2 + ["delete_task"] * 2 + ["set_start"] * 2)
+
+
+def _a4_new(rows, number, rng, now, today, own_run=False, over=0.8, day=None):
+    ids = list(M4_IDS)
+    writes = _m4_state_writes(rng, today, ids, run_own=False, over=over)
+    lines = _m4_lines(writes)
+    own_pre = None
+    if own_run:
+        own_pre = ref_line.write_line(1, 0, W3_INSTALL, [("r" + W3_INSTALL, "run",
+                                      {"task": rng.choice(ids), "start": 7})])
+    q = _Api4Seq(rows, number, lines, own_pre, "day", day or today, None)
+    q.stamps = []
+    return q
+
+
+def _a4_one(rows, number, rng):
+    now0 = W3_NOW
+    today = _o_shift(items.to_day(datetime.date(2027, 1, 15)), rng.choice([-1, 0, 0, 0, 0, 1]))
+    day = rng.choice([today, today, today, _o_shift(today, 1), _o_shift(today, -1)])
+    q = _a4_new(rows, number, rng, now0, today, own_run=(rng.random() < 0.25) and False, day=day)
+    app, ui = q.app, q.ui
+    clock_ms = now0
+    for _ in range(rng.randrange(10, 30)):
+        kind = rng.choices(["press", "chg", "ent", "pass", "deliver", "time", "screen", "date",
+                            "fault"], [58, 9, 5, 4, 5, 2, 12, 3, 2])[0]
+        now = clock_ms
+        if kind == "date":
+            clock_ms += rng.choice([1, 1, 2, -1]) * 86_400_000
+            q.time(clock_ms)
+        elif kind == "press":
+            name = rng.choice(A4_PRESSES)
+            offers = app.panel_offers()
+            r = rng.random()
+            if offers and not ui.panel and r < 0.45:
+                name = "open_panel"
+            elif ui.panel and r < 0.6:
+                name = "move_to_next_day"
+            elif app._slots() and r < 0.3:
+                name = "undo"
+            args = _a4_press_args(rng, q, name)
+            q.press(name, args, [_a4_tok(a) for a in args], now, rng.randbytes(8))
+        elif kind in ("chg", "ent"):
+            if ui.task is None:
+                continue
+            field = ("length", None)
+            if kind == "ent":
+                q.ent(field, now, rng.randbytes(8))
+            else:
+                q.chg(field, rng.choice(["15", "30", "60", "480", "0", "1440", "7"]), None, now,
+                      rng.randbytes(8))
+        elif kind == "pass":
+            q.pass_(now)
+        elif kind == "deliver":
+            q.k += 1
+            edits = [lambda: (rng.choice(M4_IDS), "len", rng.choice([0, 15, 600])),
+                     lambda: (rng.choice(M4_IDS), "place",
+                              {"day": _o_shift(app.today(), rng.randrange(-1, 3)), "part": 1,
+                               "start": None, "at": 9}),
+                     lambda: ("settings", "budget", [rng.choice([0, 480, 1440]) for _ in range(7)]),
+                     lambda: (rng.choice(M4_IDS), "done", 9),
+                     lambda: (rng.choice(M4_IDS), "deleted", True)]
+            q.deliver(ref_line.write_line(clock_ms + 10 * q.k, 0, W3_OTHER,
+                                          [rng.choice(edits)()]))
+        elif kind == "time":
+            q.time(now)
+        elif kind == "screen":
+            q.screen(now)
+        else:
+            q.fault(rng.choice(["unavail", "ferr", "cachefail", "failappend", "failflush"]),
+                    rng.choice([0, 0, 1, 2]))
+    q.screen(clock_ms)
+    q.end()
+
+
+def _a4_scripts(rows, number):
+    """Scripted sequences for what the random ones may not reach (TEST-11: last), each checked
+    on the reference as it is made."""
+    today = "2027-01-15"                                  # a Friday: W3_NOW
+    tomorrow = _o_shift(today, 1)
+    a1, a2, a3, b1 = M4_IDS[:4]
+    fri = items.to_date(today).weekday()
+    over = ([("settings", "budget", [480, 480, 480, 480, 100 if fri == 4 else 480, 480, 480]),
+             (a1, "title", "One"), (a1, "len", 60), (a2, "title", "Two"), (a2, "len", 60),
+             (a3, "title", "Three"), (a3, "len", 30), (b1, "title", "Next"), (b1, "len", 30)] +
+            [(t, "place", {"day": today, "part": p, "start": None, "at": 1})
+             for t, p in ((a1, 0), (a2, 1), (a3, 2), (b1, 0))])
+    lines = _m4_lines(over)
+
+    def seq(view="day", day=today):
+        nonlocal number
+        number += 1
+        q = _Api4Seq(rows, number, lines, None, view, day, None)
+        q.stamps = []
+        return q
+
+    t0 = W3_NOW
+    # 5.3, 5.6: Move to the end of the last offer closes the panel; the panel is recomputed.
+    q = seq()
+    q.screen(t0)
+    q.press("open_panel", [], [], t0, b"\x01" * 8)
+    assert q.ui.panel
+    q.screen(t0)
+    first = q.app.panel_offers()[0]["task"]
+    q.press("move_to_next_day", [first], [first], t0 + 1, b"\x02" * 8)
+    q.screen(t0 + 1)
+    while q.ui.panel:
+        offered = q.app.panel_offers()[0]["task"]
+        q.press("move_to_next_day", [offered], [offered], t0 + 2, b"\x03" * 8)
+        q.screen(t0 + 2)
+    q.press("move_to_next_day", [first], [first], t0 + 3, b"\x04" * 8)   # no panel: nothing
+    q.screen(t0 + 3)
+    q.end()
+    # Undo of each field on offer, with the stamp shown; again (the slot is empty); stale stamp.
+    q = seq()
+    q.press("open_task", [a1], [a1], t0, b"\x01" * 8)
+    q.chg(("length", None), "45", None, t0 + 1, b"\x02" * 8)
+    q.ent(("length", None), t0 + 1, b"\x02" * 8)
+    q.screen(t0 + 2)
+    stamp1 = tuple(q.app._slots()[a1, "len"][2])
+    q.press("undo", [a1, "len", (1, 2, "0123456789abcdef")], [_a4_tok((1, 2, "0123456789abcdef"))],
+            t0 + 3, b"\x03" * 8)                                     # stale: nothing
+    assert q.app._slots()[a1, "len"][2] == stamp1
+    q.chg(("length", None), "50", None, t0 + 4, b"\x04" * 8)
+    q.ent(("length", None), t0 + 4, b"\x04" * 8)
+    q.press("undo", [a1, "len", stamp1], [_a4_tok(stamp1)], t0 + 5, b"\x05" * 8)   # an old stamp
+    q.screen(t0 + 5)
+    newer = tuple(q.app._slots()[a1, "len"][2])
+    q.press("undo", [a1, "len", newer], [_a4_tok(newer)], t0 + 6, b"\x06" * 8)
+    assert (a1, "len") not in q.app._slots()
+    q.press("undo", [a1, "len", newer], [_a4_tok(newer)], t0 + 7, b"\x07" * 8)     # emptied
+    q.screen(t0 + 7)
+    q.end()
+    # place: undo from the day's top line; the line is not shown in another view or another day.
+    q = seq()
+    q.press("put_on_day", [a2, tomorrow, 1], [a2, tomorrow, "1"], t0, b"\x01" * 8)
+    stamp = tuple(q.app._slots()[a2, "place"][2])
+    q.press("show_view", ["todo"], ["todo"], t0 + 1, b"\x02" * 8)
+    q.press("undo", [a2, "place", stamp], [_a4_tok(stamp)], t0 + 2, b"\x03" * 8)   # not shown here
+    assert (a2, "place") in q.app._slots()
+    q.press("show_view", ["settings"], ["settings"], t0 + 3, b"\x04" * 8)
+    q.press("undo", [a2, "place", stamp], [_a4_tok(stamp)], t0 + 4, b"\x05" * 8)
+    q.press("show_view", ["day"], ["day"], t0 + 5, b"\x06" * 8)
+    q.press("show_next_day", [], [], t0 + 6, b"\x07" * 8)
+    q.press("undo", [a2, "place", stamp], [_a4_tok(stamp)], t0 + 7, b"\x08" * 8)   # another day
+    q.press("show_today", [], [], t0 + 8, b"\x09" * 8)
+    q.screen(t0 + 8)
+    q.press("undo", [a2, "place", stamp], [_a4_tok(stamp)], t0 + 9, b"\x0a" * 8)   # on offer
+    assert (a2, "place") not in q.app._slots()
+    q.screen(t0 + 9)
+    q.end()
+    # deleted: its line at the bottom of every view; undone from Settings.
+    q = seq("settings")
+    q.press("show_view", ["day"], ["day"], t0, b"\x01" * 8)
+    q.press("delete_task", [a3], [a3], t0 + 1, b"\x02" * 8)          # not in a task view: nothing
+    q.press("open_task", [a3], [a3], t0 + 2, b"\x03" * 8)
+    q.press("delete_task", [a3], [a3], t0 + 3, b"\x04" * 8)
+    stamp = tuple(q.app._slots()[a3, "deleted"][2])
+    q.press("show_view", ["settings"], ["settings"], t0 + 4, b"\x05" * 8)
+    q.screen(t0 + 4)
+    q.press("undo", [a3, "deleted", stamp], [_a4_tok(stamp)], t0 + 5, b"\x07" * 8)
+    assert (a3, "deleted") not in q.app._slots()
+    q.screen(t0 + 5)
+    q.end()
+    # 0.1: the Folder unavailable mode: open_panel works (not an editing control); Move and Undo
+    # do not.
+    q = seq()
+    q.fault("unavail")
+    q.pass_(t0)
+    q.press("open_panel", [], [], t0 + 1, b"\x01" * 8)
+    assert q.ui.panel
+    first = q.app.panel_offers()[0]["task"]
+    q.press("move_to_next_day", [first], [first], t0 + 2, b"\x02" * 8)
+    assert q.ui.panel and q.app.value(first, "place")["day"] == today
+    q.screen(t0 + 3)
+    q.fault("unavail")
+    q.pass_(t0 + 4)
+    q.press("move_to_next_day", [first], [first], t0 + 5, b"\x03" * 8)
+    q.screen(t0 + 6)
+    q.end()
+    # open_panel on a day without offers does nothing; with the task view open it closes it.
+    q = seq("day", tomorrow)
+    q.press("open_panel", [], [], t0, b"\x01" * 8)
+    assert not q.ui.panel
+    q.press("show_today", [], [], t0 + 1, b"\x02" * 8)
+    q.press("open_task", [a1], [a1], t0 + 2, b"\x03" * 8)
+    q.press("open_panel", [], [], t0 + 3, b"\x04" * 8)
+    assert q.ui.panel and q.ui.task is None
+    q.press("open_panel", [], [], t0 + 4, b"\x05" * 8)               # open already
+    q.screen(t0 + 4)
+    q.end()
+    # 5.3: an edit of another install read in a pass ends the last offers: the panel closes in
+    # the refresh of the pass (and of the next control).
+    for how in ("len", "budget", "place", "done", "deleted"):
+        q = seq()
+        q.press("open_panel", [], [], t0, b"\x01" * 8)
+        assert q.ui.panel
+        fix = {"budget": [("settings", "budget", [1440] * 7)],
+               "len": [(t, "len", 0) for t in (a1, a2, a3, b1)],
+               "place": [(t, "place", {"day": tomorrow, "part": 0, "start": None, "at": 9})
+                         for t in (a1, a2, a3, b1)],
+               "done": [(t, "done", 9) for t in (a1, a2, a3, b1)],
+               "deleted": [(t, "deleted", True) for t in (a1, a2, a3, b1)]}[how]
+        q.k += 1
+        q.deliver(ref_line.write_line(t0 + 100 * q.k, 0, W3_OTHER, fix))
+        q.pass_(t0 + 2)
+        assert not q.ui.panel, how
+        q.screen(t0 + 3)
+        q.end()
+    # 9.1: after midnight the day is in the past: the panel closes, the slots are gone, nothing
+    # is written, the view stays.
+    for view_day in (today, tomorrow):
+        q = seq("day", view_day)
+        q.press("put_on_day", [a1, tomorrow, 1], [a1, tomorrow, "1"], t0, b"\x01" * 8)
+        q.press("open_panel", [], [], t0 + 1, b"\x02" * 8)
+        opened = q.ui.panel
+        q.screen(t0 + 2)
+        q.time(t0 + 86_400_000)
+        assert not q.ui.panel or view_day == tomorrow
+        q.screen(t0 + 86_400_000)
+        q.press("open_panel", [], [], t0 + 86_400_001, b"\x03" * 8)
+        q.screen(t0 + 86_400_002)
+        q.end()
+    # The panel and Move across midnight: the pressed Move names a day now in the past.
+    q = seq()
+    q.press("open_panel", [], [], t0, b"\x01" * 8)
+    first = q.app.panel_offers()[0]["task"]
+    q.press("move_to_next_day", [first], [first], t0 + 86_400_000, b"\x02" * 8)
+    assert not q.ui.panel
+    q.screen(t0 + 86_400_001)
+    q.end()
+    # A task of this install's run is not offered; the offers go on with the others.
+    number += 1
+    q = _Api4Seq(rows, number, lines, ref_line.write_line(1, 0, W3_INSTALL, [
+        ("r" + W3_INSTALL, "run", {"task": a1, "start": 7})]), "day", today, None)
+    q.stamps = []
+    q.press("open_panel", [], [], t0, b"\x01" * 8)
+    assert a1 not in [o["task"] for o in q.app.panel_offers()]
+    q.press("move_to_next_day", [a1], [a1], t0 + 1, b"\x02" * 8)
+    assert q.app.value(a1, "place")["day"] == today
+    q.screen(t0 + 2)
+    q.end()
+    return number
+
+
+@generator("api_ui4")
+def gen_api_ui4(rows):
+    S4_SEEN["flags"] = set()
+    for number in range(150):
+        _a4_one(rows, number, random.Random(4000 + number))
+    _a4_scripts(rows, 1000)
+
+
+# ---- ui4 (WO-4.09): the refresh closes the panel (5.3, 9.1) ------------------------------------
+
+@generator("ui4")
+def gen_ui4(rows):
+    """panel LINES NOW0 VIEW DAY NOW BEFORE AFTER: an App started at NOW0 over the logs of
+    another writer, put in VIEW and DAY with the panel open (BEFORE 1) or not, the clock moved to
+    NOW, and the panel after the refresh of any entry point."""
+    for number in range(400):
+        rng = random.Random(8000 + number)
+        today = _o_shift("2027-01-15", rng.choice([-1, 0, 0, 1]))
+        writes = _m4_state_writes(rng, today, list(M4_IDS), run_own=False)
+        lines = _m4_lines(writes)
+        view = rng.choice(["day"] * 4 + ["todo", "settings"])
+        day = rng.choice([today, today, _o_shift(today, 1), _o_shift(today, -1)])
+        now = W3_NOW + rng.choice([0, 0, 1000, 86_400_000, 2 * 86_400_000, -86_400_000])
+        panel = rng.random() < 0.8
+        q = _Api4Seq([], number, lines, None, view, day, None)
+        q.app.ui.panel = panel
+        q.clock.jump_to(now)
+        q.app.refresh()
+        rows.append(("panel", ";".join(ln.hex() for ln in lines) or "-", str(W3_NOW), view, day,
+                     str(now), "1" if panel else "0", "1" if q.app.ui.panel else "0"))
+
+
+# ---- test_entries4 (WO-4.08): wp_test_day, wp_test_offers, wp_test_undo_offered, wp_test_user_action
+
+def _e4_args_json(args):
+    import json as pyjson
+    return pyjson.dumps(list(args), ensure_ascii=True, separators=(",", ":"))
+
+
+class _E4Seq(_Api4Seq):
+    def act(self, name, args, now, force):
+        import json as pyjson
+        self.begin(now, force)
+        result = getattr(self.app, name)(*args)
+        self.rows.append(("act", name, hx(_e4_args_json(args).encode()), str(now), hx(force),
+                          *self.outputs()[:2], hx(pyjson.dumps(result).encode())))
+        return result
+
+    def day(self, day, now):
+        self.begin(now)
+        line, amber = self.app.day_line(day)
+        self.rows.append(("day", day, str(now), str(self.app.free(day)), hx(line.encode()),
+                          "1" if amber else "0"))
+
+    def offers(self, day, now):
+        self.begin(now)
+        self.rows.append(("offers", day, str(now),
+                          ";".join("%s:%d" % (o["task"], o["blue"]) for o in self.app.offers(day))
+                          or "-"))
+
+    def offered(self, task, field, now):
+        self.begin(now)
+        self.rows.append(("undo_offered", task, field, str(now),
+                          "1" if self.app.undo_offered(task, field) else "0"))
+
+
+E4_TEXTS = ["a", "Walk", "x y", "  padded  ", "é", "\u0000", "a\u0000b", "", "   ", "Q\"uo\\te",
+            "line\nbreak", "y" * 200]
+
+
+def _e4_one(rows, number, rng):
+    today = "2027-01-15"
+    ids = list(M4_IDS)
+    lines = _m4_lines(_m4_state_writes(rng, today, ids, run_own=False))
+    q = _E4Seq(rows, number, lines, None, "day", today, None)
+    q.stamps = []
+    app = q.app
+    now = W3_NOW
+    tasks, steps = list(ids), []
+    for _ in range(rng.randrange(12, 40)):
+        r = rng.random()
+        if r < 0.22:
+            day = rng.choice([today, _o_shift(today, 1), _o_shift(today, -1), "9999-12-31",
+                              "1970-01-01"])
+            rng.choice([lambda: q.day(day, now), lambda: q.offers(day, now)])()
+            continue
+        if r < 0.3:
+            q.offered(rng.choice(tasks), rng.choice(UNDO_FIELDS), now)
+            continue
+        if r < 0.34:
+            now += rng.choice([1, 60_000, 86_400_000, 86_400_000 * 2])
+            q.day(today, now)
+            continue
+        name = rng.choice(["create_task"] * 4 + ["set_title", "set_icon", "set_priority",
+                          "set_length", "set_length", "tick", "untick", "delete", "put_on_todo",
+                          "put_on_day", "put_on_day", "set_start", "change_budget",
+                          "create_step", "rename_step", "tick_step", "untick_step",
+                          "delete_step", "move_step", "move", "move", "undo", "undo"])
+        t = rng.choice(tasks)
+        d = rng.choice([today, _o_shift(today, 1), _o_shift(today, 2), _o_shift(today, -1)])
+        if name == "create_task":
+            day = rng.choice([None, d])
+            args = [rng.choice(E4_TEXTS), day, None if day is None else rng.randrange(0, 4)]
+        elif name == "set_title":
+            args = [t, rng.choice(E4_TEXTS)]
+        elif name == "set_icon":
+            args = [t, rng.choice(items.ICONS)]
+        elif name == "set_priority":
+            args = [t, rng.choice([0, 1, 2, 3])]
+        elif name == "set_length":
+            args = [t, rng.choice([0, 15, 30, 60, 120, 1440, 2000, -5, 2 ** 53 - 1, -2 ** 53 + 1])]
+        elif name in ("tick", "untick", "delete", "put_on_todo"):
+            args = [t]
+        elif name == "put_on_day":
+            args = [t, d, rng.randrange(0, 4)]
+        elif name == "set_start":
+            args = [t, rng.choice([None, 0, 600, 719, 720, 1439])]
+        elif name == "change_budget":
+            args = [rng.randrange(0, 7), rng.choice([0, 30, 100, 480, 1440, 5000, -3])]
+        elif name == "create_step":
+            args = [t, rng.choice(E4_TEXTS)]
+        elif name in ("rename_step", "tick_step", "untick_step", "delete_step", "move_step"):
+            if not steps:
+                continue
+            s = rng.choice(steps)
+            args = {"rename_step": [s, rng.choice(E4_TEXTS)], "tick_step": [s],
+                    "untick_step": [s], "delete_step": [s],
+                    "move_step": [s, rng.choice([None] + steps)]}[name]
+        elif name == "move":
+            offered = [o["task"] for o in app.offers(d)]
+            args = [rng.choice(offered) if offered and rng.random() < 0.8 else t, d]
+        else:
+            keys = sorted(app._slots())
+            if keys and rng.random() < 0.8:
+                args = list(rng.choice(keys))
+            else:
+                args = [t, rng.choice(UNDO_FIELDS)]
+        force = bytes([rng.randrange(256) for _ in range(8)])
+        if name == "create_task" and rng.random() < 0.15 and tasks:
+            force = bytes.fromhex(rng.choice(tasks)[1:])        # one id twice
+        result = q.act(name, args, now, force)
+        if name == "create_task" and result is not None:
+            tasks.append(result)
+            assert result == "t" + force.hex()
+        if name == "create_step" and result is not None:
+            steps.append(result)
+    q.day(today, now)
+    q.offers(today, now)
+    q.end()
+
+
+@generator("entries4")
+def gen_entries4(rows):
+    for number in range(120):
+        _e4_one(rows, number, random.Random(9000 + number))
 
 
 def main(argv):

@@ -134,7 +134,8 @@ static void publish(state *st)
             }
         }
     }
-    wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_copy(s, st->seq));
+    const char *watch = st->t->watch_folder != NULL ? st->t->watch_folder(st->t->ctx) : NULL;
+    wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_copy_watch(s, st->seq, watch));
 }
 
 static void read_date(state *st, int out[3])

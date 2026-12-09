@@ -26,6 +26,16 @@
    changed, the core stays usable, no leak under ASan) and across a scripted session (the survivor
    shows what a new core reading its folder shows); wp_change_folder and wp_change_folder_tapped
    outside Settings do nothing more than the frame; wp_screen_now is not a user action.
+   WO-4.09 (WP_HAS_M4_CONTROLS, set by CMake once ui.c or api_ui.c has the panel and the rules of Move
+   and Undo; WP_HAS_M4_SCREEN for the screens of the rows): api_ui4.tsv, from the reference App under
+   the M4 scope (offers, undo, the panel on; no timer, note or question; the M4 projection of
+   screen_json.h), is replayed after api_ui.tsv with the same rows, except that a press row ends
+   with "view,day,P" (P the panel open or not), a screen row is compared with screen_json_m4 and the
+   panel and the undo lines may be shown.  It has the controls open_panel, move_to_next_day and undo
+   with stamps they name (shown, stale, of a line of another view or day), the panel closing after
+   the last Move, after an edit of another install read in a pass and after midnight, the Folder
+   unavailable mode, a run of this install in its own log.  Then every allocation failing in turn on
+   open_panel, move_to_next_day and the three Undo on a state where they act.
    api_ui_test VECTOR_DIR [CACHE_DIR] */
 #include <inttypes.h>
 #include <sqlite3.h>
@@ -42,6 +52,12 @@
 #include "waypoint.h"
 #include "waypoint_test.h"
 
+#ifdef WP_HAS_M4_SCREEN
+#define SJ_HAS_M4_SCREEN 1
+#else
+#define SJ_HAS_M4_SCREEN 0
+#endif
+
 #define ROOT "/private/logs"
 #define NEW "/new/folder"
 #define INSTALL "00000000000000aa"
@@ -57,6 +73,8 @@ const char *__asan_default_options(void)
 
 static const char *cache_dir;
 static long cache_serial;
+/* The rows of api_ui4.tsv are being replayed (WO-4.09). */
+static bool m4_file;
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
                                   "create_task", "create_todo", "create_step", "minutes_spent"};
@@ -531,11 +549,17 @@ static void check_ui_state(const vec_file *v, seq *q, const char *want)
 {
     char day[11], got[64];
     wp_day_format(q->core->ui.day, day);
-    snprintf(got, sizeof got, "%s,%s", view_name(q->core->ui.view), day);
-    vec_check(strcmp(got, want) == 0, v, "10.2", "%s: the view and day are %s, want %s",
+    if (m4_file)
+        snprintf(got, sizeof got, "%s,%s,%d", view_name(q->core->ui.view), day,
+                 (int)q->core->ui.panel);
+    else
+        snprintf(got, sizeof got, "%s,%s", view_name(q->core->ui.view), day);
+    vec_check(strcmp(got, want) == 0, v, "10.2", "%s: the view, day and panel are %s, want %s",
               vec_str(v, 0), got, want);
-    vec_check(!q->core->ui.panel && !q->core->ui.note_open, v, "10.2",
-              "%s: the panel or a note is open (M3 shows none)", vec_str(v, 0));
+    /* No note in M4 (8.5 is M6); and in M3 no panel either. */
+    vec_check((m4_file || !q->core->ui.panel) && !q->core->ui.note_open, v, "10.2",
+              "%s: the panel or a note is open (%s shows none)", vec_str(v, 0),
+              m4_file ? "M4" : "M3");
 }
 
 /* The bad and good arguments of the vector file, for the direct checks. */
@@ -643,13 +667,24 @@ static void run_seq(vec_file *v, long *events)
             if (!s) {
                 vec_check(false, v, "10.2", "wp_screen_now gave NULL");
             } else {
+#ifdef WP_HAS_M4_SCREEN
+                const char *unset = m4_file ? screen_unset_mode(s, 2) : screen_unset(s);
+#else
                 const char *unset = screen_unset(s);
+#endif
                 vec_check(unset == NULL, v, "10.2", "the screen leaves %s set", unset);
                 wp_buf got;
                 wp_buf_init(&got);
-                screen_json(&got, s);
-                vec_check(strcmp((const char *)got.data, vec_str(v, 8)) == 0, v, "10.2",
-                          "the screen is\n  %s\nwant\n  %s", (const char *)got.data, vec_str(v, 8));
+#ifdef WP_HAS_M4_SCREEN
+                if (m4_file)
+                    screen_json_m4(&got, s);
+                else
+#endif
+                    screen_json(&got, s);
+                if (!m4_file || SJ_HAS_M4_SCREEN)
+                    vec_check(strcmp((const char *)got.data, vec_str(v, 8)) == 0, v, "10.2",
+                              "the screen is\n  %s\nwant\n  %s", (const char *)got.data,
+                              vec_str(v, 8));
                 wp_buf_free(&got);
             }
             event_check(v, &q, WP_OK, 2);
@@ -1816,16 +1851,205 @@ static void test_empty_id(void)
 
 /* ---- main --------------------------------------------------------------------------------- */
 
-int main(int argc, char **argv)
+#ifdef WP_HAS_M4_CONTROLS
+/* ---- WO-4.09: every allocation failing in turn on the controls of M4 ---------------------------- */
+
+#define DAY4 "2027-01-15" /* the day of the fake clock: a Friday */
+#define TOMORROW4 "2027-01-16"
+#define A4 "t00000000000000a1"
+#define B4 "t00000000000000a2"
+#define C4 "t00000000000000a3"
+#define D4 "t00000000000000b1"
+
+/* A core on the other writer's log: A (60), B (60) and C (30 minutes) on today, Friday, whose budget
+   is 100 (free -110: over, and all three are offered), D (30) on Saturday; the view, day and task
+   view given.  Today is the day of the clock, 2027-01-15. */
+static void api_start4(seq *q, const char *view_day_task)
 {
-    cache_dir = argc > 2 ? argv[2] : argv[1];
+    memset(q, 0, sizeof *q);
+    char path[4096];
+    snprintf(path, sizeof path, "%s/api_ui_test-m%ld.sqlite", cache_dir, cache_serial++);
+    wp_fake_init(&q->dev, path, 1);
+    q->dev.now_ms = 1800000000000;
+    wp_fake_put(&q->dev, WP_KEY_INSTALL_ID, (const uint8_t *)INSTALL, 16);
+    wp_fake_folder *d = wp_fake_mkdir(&q->dev, ROOT);
+    uint8_t buf[8192];
+    size_t len = 0;
+    char w[2048];
+    snprintf(w, sizeof w,
+             "[\"settings\",\"budget\",[480,480,480,480,100,480,480]],"
+             "[\"" A4 "\",\"title\",\"Alpha\"],[\"" A4 "\",\"len\",60],"
+             "[\"" A4 "\",\"place\",{\"day\":\"" DAY4 "\",\"part\":0,\"start\":null,\"at\":5}],"
+             "[\"" B4 "\",\"title\",\"Beta\"],[\"" B4 "\",\"len\",60],"
+             "[\"" B4 "\",\"place\",{\"day\":\"" DAY4 "\",\"part\":1,\"start\":null,\"at\":5}],"
+             "[\"" C4 "\",\"title\",\"Gamma\"],[\"" C4 "\",\"len\",30],"
+             "[\"" C4 "\",\"place\",{\"day\":\"" DAY4 "\",\"part\":2,\"start\":null,\"at\":5}],"
+             "[\"" D4 "\",\"title\",\"Delta\"],[\"" D4 "\",\"len\",30],"
+             "[\"" D4 "\",\"place\",{\"day\":\"" TOMORROW4 "\",\"part\":0,\"start\":null,\"at\":5}]");
+    len += make_line(buf + len, sizeof buf - len, 10, w);
+    wp_fake_deliver(d, OTHER_LOG, buf, len);
+    seq_start(q);
+    put_ui(q->core, view_day_task);
+}
+
+static wp_status undo_slot(wp_core *core, const char *task, wp_undo_field field)
+{
+    wp_id id = id_of(task);
+    const wp_undo_slot *slot = wp_undo_find(&core->undo, &id, field);
+    vec_check(slot != NULL, NULL, "7.1", "setup: no undo slot for %s", task);
+    if (!slot)
+        return WP_OK;
+    return wp_undo(core, id, field, slot->stamp);
+}
+
+CALL(m_open_panel, wp_open_panel(core))
+CALL(m_move, wp_move_to_next_day(core, id_of(A4)))
+CALL(m_undo_place, undo_slot(core, A4, WP_UNDO_PLACE))
+CALL(m_undo_len, undo_slot(core, A4, WP_UNDO_LENGTH))
+CALL(m_undo_deleted, undo_slot(core, A4, WP_UNDO_DELETED))
+
+static void setup_panel(seq *q)
+{
+    vec_check(wp_open_panel(q->core) == WP_OK && q->core->ui.panel, NULL, "5.3",
+              "setup: the panel did not open");
+}
+
+static void setup_moved(seq *q)
+{
+    vec_check(wp_put_on_day(q->core, id_of(A4), day_of(TOMORROW4), 1) == WP_OK, NULL, "3.6",
+              "setup: put on tomorrow");
+}
+
+static void setup_length(seq *q)
+{
+    wp_field f = {WP_FIELD_LENGTH, {{0}}, 0};
+    vec_check(wp_open_task(q->core, id_of(A4)) == WP_OK &&
+                  wp_field_changed(q->core, f, "45", NULL) == WP_OK &&
+                  wp_field_enter(q->core, f) == WP_OK,
+              NULL, "3.3", "setup: the length");
+}
+
+static void setup_deleted(seq *q)
+{
+    vec_check(wp_open_task(q->core, id_of(A4)) == WP_OK &&
+                  wp_delete_task(q->core, id_of(A4)) == WP_OK,
+              NULL, "3.5", "setup: delete");
+}
+
+typedef struct case4 {
+    const char *name;
+    const char *ui;
+    wp_status (*call)(wp_core *);
+    void (*setup)(seq *);
+    typed_in typed;
+    int change; /* 1: the call writes a line; 2: it changes the view state (the panel) */
+} case4;
+
+static wp_status run_case4(seq *q, const case4 *c)
+{
+    force_id(q, 0x42);
+    return c->call(q->core);
+}
+
+static void sweep_case4(const case4 *c)
+{
+    static seq q;
+    outcome start, clean;
+    api_start4(&q, c->ui);
+    if (c->setup)
+        c->setup(&q);
+    type_in(q.core, c->typed);
+    size_t len0 = own_len(&q);
+    outcome_take(&q, len0, &start);
+    wp_status st = run_case4(&q, c);
+    vec_check(st == WP_OK, NULL, "0.1", "%s: the clean run gave status %d", c->name, (int)st);
+    outcome_take(&q, len0, &clean);
+    vec_check(c->change != 1 || strcmp(clean.tail, "-") != 0, NULL, "7.3",
+              "%s: the clean run wrote nothing", c->name);
+    vec_check(c->change != 2 || strcmp(clean.ui, start.ui) != 0, NULL, "5.3",
+              "%s: the clean run changed no view state (%s)", c->name, clean.ui);
+    seq_end(&q);
+
+    bool done = false;
+    for (long k = 0; k < 3000 && !done; k++) {
+        api_start4(&q, c->ui);
+        if (c->setup)
+            c->setup(&q);
+        type_in(q.core, c->typed);
+        wp_buf_fail_after(k);
+        st = run_case4(&q, c);
+        wp_buf_fail_after(-1);
+        outcome got;
+        outcome_take(&q, len0, &got);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                  "%s: allocation %ld failing: status %d", c->name, k, (int)st);
+        if (st == WP_OK) {
+            vec_check(strcmp(got.tail, clean.tail) == 0 && strcmp(got.ui, clean.ui) == 0 &&
+                          strcmp(got.dirty, clean.dirty) == 0,
+                      NULL, "0.1",
+                      "%s: allocation %ld failing but the call went well: own log %s ui %s dirty %s",
+                      c->name, k, got.tail, got.ui, got.dirty);
+            done = true;
+        } else {
+            vec_check(strcmp(got.tail, "-") == 0 || strcmp(got.tail, clean.tail) == 0, NULL, "0.1",
+                      "%s: allocation %ld failing: the own log gained %s, want nothing or %s",
+                      c->name, k, got.tail, clean.tail);
+            vec_check(strcmp(got.ui, start.ui) == 0 || strcmp(got.ui, clean.ui) == 0, NULL, "10.2",
+                      "%s: allocation %ld failing: the view state is %s, was %s, would be %s",
+                      c->name, k, got.ui, start.ui, clean.ui);
+            vec_check(strcmp(got.dirty, start.dirty) == 0 || strcmp(got.dirty, clean.dirty) == 0,
+                      NULL, "0.7", "%s: allocation %ld failing: the dirty fields are %s", c->name,
+                      k, got.dirty);
+            wp_test_fail_cache(q.core, 0, 0);
+            wp_status r = wp_folder_changed(q.core);
+            vec_check(r == WP_OK, NULL, "1.12", "%s: the read pass after allocation %ld: %d",
+                      c->name, k, (int)r);
+            const wp_screen *sc = wp_screen_now(q.core);
+#ifdef WP_HAS_M4_SCREEN
+            vec_check(sc != NULL && screen_unset_mode(sc, 2) == NULL, NULL, "10.2",
+                      "%s: no screen after allocation %ld failed", c->name, k);
+#else
+            vec_check(sc != NULL, NULL, "10.2", "%s: no screen after allocation %ld failed",
+                      c->name, k);
+#endif
+        }
+        outcome_free(&got);
+        seq_end(&q);
+    }
+    vec_check(done, NULL, "0.1", "%s still fails with 3000 allocations allowed", c->name);
+    outcome_free(&start);
+    outcome_free(&clean);
+}
+
+static void test_m4_out_of_memory(void)
+{
+    const char *day = "day," DAY4 ",-", *day_a = "day," DAY4 "," A4;
+    const case4 cases[] = {
+        {"wp_open_panel", day, m_open_panel, NULL, TYPE_NONE, 2},
+        {"wp_open_panel with the task view open", day_a, m_open_panel, NULL, TYPE_TITLE, 2},
+        {"wp_open_panel with a dirty budget", day, m_open_panel, NULL, TYPE_BUDGET, 2},
+        {"wp_move_to_next_day", day, m_move, setup_panel, TYPE_NONE, 1},
+        {"wp_move_to_next_day with a dirty budget", day, m_move, setup_panel, TYPE_BUDGET, 1},
+        {"wp_undo of the move", day, m_undo_place, setup_moved, TYPE_NONE, 1},
+        {"wp_undo of the length", day, m_undo_len, setup_length, TYPE_NONE, 1},
+        {"wp_undo of the delete", day, m_undo_deleted, setup_deleted, TYPE_NONE, 1},
+        {"wp_undo of the length, the task view open", day_a, m_undo_len, setup_length,
+         TYPE_NONE, 1},
+    };
+    for (size_t i = 0; i < COUNT(cases); i++)
+        sweep_case4(&cases[i]);
+}
+#endif
+
+static long replay(const char *path, long *events)
+{
     vec_file v;
-    vec_open(&v, vec_path(argc, argv, "api_ui.tsv"));
-    long events = 0, seqs = 0;
+    vec_open(&v, path);
+    long seqs = 0;
     while (vec_next(&v)) {
         const char *op = vec_str(&v, 0);
         if (strcmp(op, "seq") == 0) {
-            run_seq(&v, &events);
+            run_seq(&v, events);
             seqs++;
         } else if (strncmp(op, "bad", 3) == 0 || strncmp(op, "good", 4) == 0) {
             take_arg(&v);
@@ -1833,14 +2057,33 @@ int main(int argc, char **argv)
             vec_die("%s:%ld: unknown row %s", v.path, v.number, op);
         }
     }
+    return seqs;
+}
+
+int main(int argc, char **argv)
+{
+    cache_dir = argc > 2 ? argv[2] : argv[1];
+    long events = 0;
+    long seqs = replay(vec_path(argc, argv, "api_ui.tsv"), &events);
     vec_check(seqs > 1200 && events > 7000 && args.icon_count > 0 && args.day_count > 0 &&
                   args.start_count > 0,
               NULL, "0.1", "%ld sequences, %ld events", seqs, events);
+#ifdef WP_HAS_M4_CONTROLS
+    m4_file = true;
+    long events4 = 0;
+    long seqs4 = replay(vec_path(argc, argv, "api_ui4.tsv"), &events4);
+    m4_file = false;
+    vec_check(seqs4 > 150 && events4 > 1500, NULL, "5.6", "%ld M4 sequences, %ld events", seqs4,
+              events4);
+#endif
     test_invalid_arguments();
     test_after_exit();
     test_change_folder_view();
     test_screen_not_an_action();
     test_out_of_memory();
+#ifdef WP_HAS_M4_CONTROLS
+    test_m4_out_of_memory();
+#endif
     test_cache_read_fails_twice();
     test_empty_id();
     test_screen_out_of_memory();

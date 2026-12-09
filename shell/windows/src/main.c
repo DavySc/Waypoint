@@ -8,6 +8,11 @@
  *   waypoint.exe --smoke DIR    the smoke test: clicks through the views
  *                               by a fixed script, writes a PNG of each
  *                               to DIR, exits 0 (README.md)
+ *   waypoint.exe --install      Start Menu and Startup shortcuts (install.c)
+ *   waypoint.exe --uninstall
+ *
+ * For tests only: --data DIR runs the app with its app-private storage in
+ * DIR\Waypoint; --install-root DIR installs into DIR (tests/test_desktop.c).
  */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -30,6 +35,7 @@
 
 #include "bridge.h"
 #include "core_thread.h"
+#include "desk.h"
 #include "host_win.h"
 #include "render.h"
 #include "resource.h"
@@ -39,7 +45,9 @@
 #define WM_APP_SCREEN (WM_APP + 1)
 #define EDIT_ID 100
 #define SMOKE_TIMER 1
-#define CLASS_NAME L"WaypointWindow"
+#define WATCH_TIMER 2
+#define WATCH_QUIET_MS 250 /* a burst of folder changes becomes one read pass */
+#define CLASS_NAME WPW_WINDOW_CLASS
 
 /* GetDpiForWindow: Windows 10 1607 and later, so looked up at run time. */
 typedef UINT(WINAPI *dpi_for_window)(HWND);
@@ -76,6 +84,14 @@ typedef struct app {
     uint64_t smoke_wait;
     unsigned smoke_seeded; /* bit n: step n typed its sample data */
     int exit_code;
+    /* The desktop around the window (desk.h). */
+    const wchar_t *data_root; /* --smoke DIR or --data DIR; NULL: %LOCALAPPDATA% */
+    bool shown;               /* shown at the first screen that is not an exit */
+    int show_cmd;
+    wpw_watch watch;
+    unsigned watch_passes; /* WPW_ACT_FOLDER_CHANGED posted by the watch */
+    wchar_t placement_path[MAX_PATH + 32];
+    bool maximized;
 } app;
 
 static app g;
@@ -513,9 +529,17 @@ static void take_screen(void)
     }
     wpw_snapshot_free(g.snap);
     g.snap = s;
+    wpw_watch_arm(&g.watch, s->watch_folder);
     relayout();
     place_edit();
     InvalidateRect(g.hwnd, NULL, FALSE);
+    /* Shown only now: a second process that the core sends away (1.13)
+       never showed anything.  --smoke draws without showing. */
+    if (!g.shown && g.smoke_dir == NULL) {
+        g.shown = true;
+        ShowWindow(g.hwnd, g.show_cmd);
+        UpdateWindow(g.hwnd);
+    }
 }
 
 /* ---- The smoke test ------------------------------------------------------ */
@@ -731,6 +755,22 @@ static void resized(void)
     place_edit();
 }
 
+/* The smallest window: in pixels at the window's DPI. */
+static void min_track(POINT *p)
+{
+    p->x = px(560);
+    p->y = px(420);
+}
+
+/* Only once the window was shown: --smoke and an exit before the first
+   screen keep the saved place. */
+static void save_placement(void)
+{
+    if (g.shown && g.placement_path[0] != L'\0') {
+        wpw_placement_save(g.hwnd, g.placement_path);
+    }
+}
+
 static void wake_ui(void *ctx)
 {
     /* Core thread: only a message to the UI's loop (ARCH-3 item 4). */
@@ -764,6 +804,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == SIZE_MINIMIZED) {
             return 0; /* a client area of 0 x 0: nothing to lay out */
         }
+        /* Maximize and restore send no WM_EXITSIZEMOVE; a drag sends many
+           WM_SIZE, so only a change of the maximized state saves. */
+        if ((wp == SIZE_MAXIMIZED) != g.maximized) {
+            g.maximized = wp == SIZE_MAXIMIZED;
+            save_placement();
+        }
         resized();
         /* Draw now, not when the queue empties: during a live resize the
            frame and the content then move together.  The whole window,
@@ -781,10 +827,19 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)lp;
-        mm->ptMinTrackSize.x = px(560);
-        mm->ptMinTrackSize.y = px(420);
+        min_track(&mm->ptMinTrackSize);
         return 0;
     }
+    case WM_EXITSIZEMOVE:
+        save_placement();
+        return 0;
+    case WM_ENDSESSION:
+        if (wp) {
+            save_placement(); /* sign-out: no WM_CLOSE comes */
+        }
+        return 0;
+    case WPW_MSG_TEST_PASSES:
+        return (LRESULT)g.watch_passes;
     case WM_LBUTTONDOWN:
         click((float)GET_X_LPARAM(lp) * 96.0f / g.dpi, (float)GET_Y_LPARAM(lp) * 96.0f / g.dpi);
         return 0;
@@ -841,6 +896,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_TIMER:
+        if (wp == WATCH_TIMER) {
+            KillTimer(hwnd, WATCH_TIMER);
+            g.watch_passes++;
+            post_kind(WPW_ACT_FOLDER_CHANGED); /* 1.8: a file in the folder changed */
+            return 0;
+        }
         if (wp == SMOKE_TIMER) {
             say(L"smoke: timed out at step %d\n", g.smoke_step);
             g.exit_code = 2;
@@ -848,6 +909,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_CLOSE:
+        save_placement();
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
@@ -873,10 +935,25 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     (void)prev;
     (void)cmd;
+    SetCurrentProcessExplicitAppUserModelID(WPW_AUMID);
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv != NULL && argc >= 2 &&
+        (wcscmp(argv[1], L"--install") == 0 || wcscmp(argv[1], L"--uninstall") == 0)) {
+        const wchar_t *root = argc >= 4 && wcscmp(argv[2], L"--install-root") == 0 ? argv[3] : NULL;
+        CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        int code = wcscmp(argv[1], L"--install") == 0 ? wpw_install(root) : wpw_uninstall(root);
+        CoUninitialize();
+        LocalFree(argv);
+        return code;
+    }
+    wpw_install_cleanup();
+    if (argv != NULL && argc >= 3 && wcscmp(argv[1], L"--data") == 0) {
+        g.data_root = argv[2];
+    }
     if (argv != NULL && argc >= 3 && wcscmp(argv[1], L"--smoke") == 0) {
         g.smoke_dir = argv[2];
+        g.data_root = argv[2];
         wchar_t log[MAX_PATH];
         swprintf(log, MAX_PATH, L"%ls\\smoke.log", g.smoke_dir);
         smoke_log = _wfopen(log, L"w");
@@ -886,6 +963,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
             freopen("CONOUT$", "w", stdout);
             freopen("CONOUT$", "w", stderr);
         }
+    }
+    /* One process per install (1.13): a second launch brings the first
+       one's window forward and ends here, before it shows anything. */
+    wchar_t private_dir[MAX_PATH];
+    uint64_t key = 0;
+    HANDLE instance_mutex = NULL;
+    if (wpw_private_dir(g.data_root, private_dir, MAX_PATH)) {
+        key = wpw_instance_key(private_dir);
+        if (!wpw_instance_first(key, &instance_mutex)) {
+            LocalFree(argv);
+            return 0;
+        }
+        swprintf(g.placement_path, sizeof g.placement_path / sizeof g.placement_path[0],
+                 L"%ls\\window", private_dir);
     }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 
@@ -937,6 +1028,21 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         g.dpi = (float)dpi_for(g.hwnd);
         SetWindowPos(g.hwnd, NULL, 0, 0, px(1280), px(900), SWP_NOMOVE | SWP_NOZORDER);
     }
+    wpw_instance_mark(g.hwnd, key);
+    /* The place of the last run (1.2), on the still hidden window. */
+    g.show_cmd = show;
+    if (g.smoke_dir == NULL) {
+        POINT min;
+        min_track(&min);
+        int saved = SW_SHOWNORMAL;
+        if (wpw_placement_load(g.hwnd, g.placement_path, min.x, min.y, &saved)) {
+            g.show_cmd =
+                show == SW_SHOWMINIMIZED || show == SW_SHOWMINNOACTIVE || show == SW_MINIMIZE
+                    ? show
+                    : saved;
+            g.maximized = saved == SW_SHOWMAXIMIZED;
+        }
+    }
     g.edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, g.hwnd,
                              (HMENU)(INT_PTR)EDIT_ID, inst, NULL);
     g.edit_proc = (WNDPROC)SetWindowLongPtrW(g.edit, GWLP_WNDPROC, (LONG_PTR)edit_proc);
@@ -947,12 +1053,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 
     /* The core thread (CONV-12). */
     g.bridge = wpw_bridge_new(wake_ui, g.hwnd);
-    g.host = g.bridge != NULL ? wpw_host_win_init(&g.core.host, g.smoke_dir) : NULL;
+    g.host = g.bridge != NULL ? wpw_host_win_init(&g.core.host, g.data_root) : NULL;
     if (g.host == NULL) {
         return fail(L"Cannot open local data");
     }
     g.core.bridge = g.bridge;
     g.core.ms_to_next_date = wpw_host_win_ms_to_next_date;
+    g.core.watch_folder = wpw_host_win_watch_folder;
     g.core.ctx = g.host;
     g.core_running = wpw_core_thread_start(&g.core);
     if (!g.core_running) {
@@ -964,15 +1071,32 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         say(L"smoke: started, %u fonts bundled (%ls), dpi %d\n", (unsigned)count, families,
             (int)g.dpi);
         SetTimer(g.hwnd, SMOKE_TIMER, 60000, NULL);
-    } else {
-        ShowWindow(g.hwnd, show);
-        UpdateWindow(g.hwnd);
     }
+    /* Not shown yet: the first screen shows the window (take_screen). */
 
-    MSG msg;
-    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+    /* The event loop, which also waits for changes in the folder (1.8,
+       WIN-5: one handle).  A change (re)starts a short timer, so a burst
+       (a sync tool's temp file, then its rename) is one read pass. */
+    for (bool running = true; running;) {
+        HANDLE h = g.watch.handle;
+        DWORD n = h != NULL ? 1 : 0;
+        DWORD r = MsgWaitForMultipleObjectsEx(n, &h, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (n == 1 && r == WAIT_OBJECT_0) {
+            wpw_watch_next(&g.watch);
+            if (IsWindow(g.hwnd)) {
+                SetTimer(g.hwnd, WATCH_TIMER, WATCH_QUIET_MS, NULL);
+            }
+            continue;
+        }
+        MSG msg;
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) {
+                running = false;
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
     }
 
     /* The window is gone: the core closes (7.4, 0.7) on its thread. */
@@ -996,6 +1120,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     if (smoke_log != NULL) {
         say(L"smoke: exit %d\n", g.exit_code);
         fclose(smoke_log);
+    }
+    wpw_watch_free(&g.watch);
+    if (instance_mutex != NULL) {
+        CloseHandle(instance_mutex);
     }
     LocalFree(argv);
     CoUninitialize();

@@ -8,12 +8,30 @@
 #include "entries.h"
 #include "labels.h"
 #include "lists.h"
+#include "offers.h"
+#include "ownrun.h"
+#include "undoline.h"
 
 typedef struct sctx {
     const wp_screen_in *in;
     wp_arena *arena;
     wp_buf scratch;
+    bool running; /* this install's run (2.4) ... */
+    const uint8_t *run_task;
+    size_t run_len;
 } sctx;
+
+static wp_undo_offer undo_offer(const wp_undoline *u)
+{
+    wp_undo_offer o = {0};
+    if (u->shown) {
+        o.text = u->text;
+        o.task = u->task;
+        o.field = u->field;
+        o.stamp = u->stamp;
+    }
+    return o;
+}
 
 /* A NUL-terminated copy of `len` bytes in the arena. */
 static wp_err copy_text(sctx *c, const void *bytes, size_t len, const char **out)
@@ -89,6 +107,11 @@ static wp_err card_make(sctx *c, size_t index, wp_card *card)
             return e;
         card->text_count++;
     }
+    wp_undoline u;
+    e = wp_undoline_length(c->in->undo, c->in->store->cache, c->in->items, index, c->arena, &u);
+    if (e != WP_ERR_OK)
+        return e;
+    card->length_undo = undo_offer(&u);
     return WP_ERR_OK;
 }
 
@@ -107,6 +130,42 @@ static wp_err cards_make(sctx *c, const size_t *index, size_t count, const wp_ca
     return WP_ERR_OK;
 }
 
+static wp_err panel_make(sctx *c, const wp_offers_offer *list, size_t count, wp_screen *out)
+{
+    const wp_task_rec *tasks = c->in->items->tasks;
+    wp_offer *offers = wp_arena_alloc(c->arena, count * sizeof *offers);
+    if (!offers)
+        return WP_ERR_NO_MEMORY;
+    for (size_t i = 0; i < count; i++) {
+        const wp_task_rec *t = &tasks[list[i].task];
+        wp_offer *o = &offers[i];
+        memset(o, 0, sizeof *o);
+        o->task = t->id;
+        o->primary = list[i].blue;
+        wp_err e = copy_text(c, t->title, t->title_len, &o->title);
+        if (e != WP_ERR_OK)
+            return e;
+        wp_buf_clear(&c->scratch);
+        e = wp_fmt_minutes(&c->scratch, t->len);
+        if (e == WP_ERR_OK)
+            e = scratch_text(c, &o->length);
+        if (e != WP_ERR_OK)
+            return e;
+        o->lines[0].text = list[i].first;
+        o->lines[0].colour = list[i].first_amber ? WP_COLOUR_AMBER : WP_COLOUR_PLAIN;
+        o->line_count = 1;
+        if (list[i].second) {
+            o->lines[1].text = list[i].second;
+            o->lines[1].colour = WP_COLOUR_AMBER;
+            o->line_count = 2;
+        }
+    }
+    out->panel_open = true;
+    out->offers = offers;
+    out->offer_count = count;
+    return WP_ERR_OK;
+}
+
 static wp_err day_make(sctx *c, wp_screen *out)
 {
     const wp_ui *ui = c->in->ui;
@@ -118,9 +177,35 @@ static wp_err day_make(sctx *c, wp_screen *out)
         e = scratch_text(c, &out->date);
     if (e != WP_ERR_OK)
         return e;
-    out->day_line.text = "";
-    out->day_line.colour = WP_COLOUR_PLAIN;
-    out->day_line.tappable = false;
+    const wp_items *items = c->in->items;
+    wp_buf_clear(&c->scratch);
+    bool amber = false;
+    e = wp_fit_day_line(&c->scratch,
+                        wp_offers_free(items->tasks, items->task_count, items->budget, ui->day),
+                        &amber);
+    if (e == WP_ERR_OK)
+        e = scratch_text(c, &out->day_line.text);
+    if (e != WP_ERR_OK)
+        return e;
+    out->day_line.colour = amber ? WP_COLOUR_AMBER : WP_COLOUR_PLAIN;
+    const wp_offers_offer *list = NULL;
+    size_t count = 0;
+    e = wp_offers_list(items->tasks, items->task_count, items->budget, ui->day, c->in->today,
+                       c->running ? c->run_task : NULL, c->run_len, c->arena, &list, &count);
+    if (e != WP_ERR_OK)
+        return e;
+    out->day_line.tappable = count > 0;
+    if (ui->panel) {
+        WP_ASSERT(count > 0);
+        e = panel_make(c, list, count, out);
+        if (e != WP_ERR_OK)
+            return e;
+    }
+    wp_undoline moved;
+    e = wp_undoline_moved(c->in->undo, c->in->store->cache, items, true, ui->day, c->arena, &moved);
+    if (e != WP_ERR_OK)
+        return e;
+    out->move_undo = undo_offer(&moved);
     wp_lists_part parts[WP_PART_COUNT];
     e = wp_lists_day(c->in->items->tasks, c->in->items->task_count, ui->day, c->arena, parts);
     for (int p = 0; e == WP_ERR_OK && p < WP_PART_COUNT; p++) {
@@ -160,6 +245,13 @@ static wp_err todo_make(sctx *c, wp_screen *out)
     }
     out->groups = list;
     out->group_count = n;
+    wp_undoline moved;
+    wp_date none = {0};
+    e = wp_undoline_moved(c->in->undo, c->in->store->cache, c->in->items, false, none, c->arena,
+                          &moved);
+    if (e != WP_ERR_OK)
+        return e;
+    out->move_undo = undo_offer(&moved);
     wp_field create = {WP_FIELD_CREATE_TODO, {{0}}, 0};
     return input_make(c, create, &out->create_todo);
 }
@@ -253,14 +345,19 @@ static wp_err task_view_make(sctx *c, wp_screen *out)
 
 wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
 {
-    sctx c = {in, arena, {0}};
+    sctx c = {in, arena, {0}, false, NULL, 0};
     wp_buf_init(&c.scratch);
     memset(out, 0, sizeof *out);
     out->view = in->ui->view;
     out->banner = in->store->unavailable ? WP_LABEL_UNAVAILABLE : NULL;
     out->can_edit = !in->store->unavailable;
     out->next_change = INT64_MAX;
-    wp_err e = WP_ERR_OK;
+    int64_t run_start = 0;
+    wp_err e = wp_ownrun_get(in->store, arena, &c.running, &c.run_task, &c.run_len, &run_start);
+    if (e != WP_ERR_OK) {
+        wp_buf_free(&c.scratch);
+        return e;
+    }
     if (in->ui->view == WP_VIEW_DAY)
         e = day_make(&c, out);
     else if (in->ui->view == WP_VIEW_TODO)
@@ -269,6 +366,12 @@ wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
         e = settings_make(&c, out);
     if (e == WP_ERR_OK && in->ui->task_open)
         e = task_view_make(&c, out);
+    if (e == WP_ERR_OK) {
+        wp_undoline deleted;
+        e = wp_undoline_deleted(in->undo, in->store->cache, in->items, arena, &deleted);
+        if (e == WP_ERR_OK)
+            out->delete_undo = undo_offer(&deleted);
+    }
     wp_buf_free(&c.scratch);
     return e;
 }

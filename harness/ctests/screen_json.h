@@ -14,6 +14,13 @@
  *     are zero as waypoint.h says (the projection must not hide a stray value);
  *   - "next_change" is null for INT64_MAX;
  *   - "task" is null when the task view is closed, "start" null for task_start -1.
+ *   M4 (WO-4.07, docs/PLAN.md H13c; screen_json_m4 and screen_unset_mode 2): the M4 projection keeps
+ *   what M3's left out of M4's: day.line, day.moved, todo.moved, deleted, panel, and in every card
+ *   len_undo and len_undo_stamp; the timer, note and question parts stay out and must be zero.
+ *   undo line {"stamp":[l,c,"d"],"task","text"}, text {"colour","tappable","text"}, panel offer
+ *   {"length","lines":[text],"primary","task","title"}; a card gains "len_undo":S|null and
+ *   "len_undo_stamp":[l,c,"d"]|null; day gains "line":text and "moved":undo line|null; todo gains
+ *   "moved"; the top level gains "deleted":undo line|null and "panel":[offer]|null.
  *   {"banner":S|null,"can_edit":B,"day":null|{"date","day","parts":[{"cards","create",
  *   "heading"}],"weekday"},"next_change":N|null,"settings":null|{"budgets":[input],
  *   "clock_warning","damaged","folder","folder_error"},"task":null|{"card","create_step",
@@ -81,11 +88,62 @@ static inline void sj_input(wp_buf *b, const wp_input *in)
     sj_put(b, "}");
 }
 
+/* 1 while screen_json_m4 writes: the cards carry the undo line of their length. */
+static int sj_m4;
+
+static inline void sj_stamp(wp_buf *b, const wp_stamp *s)
+{
+    sj_put(b, "[");
+    sj_int(b, (long long)s->l);
+    sj_put(b, ",");
+    sj_int(b, (long long)s->c);
+    sj_put(b, ",");
+    sj_string(b, s->d);
+    sj_put(b, "]");
+}
+
+/* null when there is no offer. */
+static inline void sj_undo_line(wp_buf *b, const wp_undo_offer *u)
+{
+    if (!u->text) {
+        sj_put(b, "null");
+        return;
+    }
+    sj_put(b, "{\"stamp\":");
+    sj_stamp(b, &u->stamp);
+    sj_put(b, ",\"task\":");
+    sj_string(b, u->task.text);
+    sj_put(b, ",\"text\":");
+    sj_string(b, u->text);
+    sj_put(b, "}");
+}
+
+static inline void sj_text(wp_buf *b, const wp_text *t)
+{
+    static const char *colour[] = {"plain", "amber", "grey"};
+    sj_put(b, "{\"colour\":");
+    sj_string(b, (unsigned)t->colour < 3 ? colour[t->colour] : "?");
+    sj_put(b, ",\"tappable\":");
+    sj_bool(b, t->tappable);
+    sj_put(b, ",\"text\":");
+    sj_string(b, t->text);
+    sj_put(b, "}");
+}
+
 static inline void sj_card(wp_buf *b, const wp_card *c)
 {
     static const char *colour[] = {"plain", "amber", "grey"};
     sj_put(b, "{\"icon\":");
     sj_string(b, c->icon);
+    if (sj_m4) {
+        sj_put(b, ",\"len_undo\":");
+        sj_string(b, c->length_undo.text);
+        sj_put(b, ",\"len_undo_stamp\":");
+        if (c->length_undo.text)
+            sj_stamp(b, &c->length_undo.stamp);
+        else
+            sj_put(b, "null");
+    }
     sj_put(b, ",\"priority\":");
     sj_string(b, c->priority);
     sj_put(b, ",\"task\":");
@@ -135,6 +193,12 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         sj_string(out, s->date);
         sj_put(out, ",\"day\":");
         sj_string(out, s->day.text);
+        if (sj_m4) {
+            sj_put(out, ",\"line\":");
+            sj_text(out, &s->day_line);
+            sj_put(out, ",\"moved\":");
+            sj_undo_line(out, &s->move_undo);
+        }
         sj_put(out, ",\"parts\":[");
         for (int p = 0; p < WP_PART_COUNT; p++) {
             if (p)
@@ -153,11 +217,44 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
     } else {
         sj_put(out, "null");
     }
+    if (sj_m4) {
+        sj_put(out, ",\"deleted\":");
+        sj_undo_line(out, &s->delete_undo);
+    }
     sj_put(out, ",\"next_change\":");
     if (s->next_change == INT64_MAX)
         sj_put(out, "null");
     else
         sj_int(out, (long long)s->next_change);
+    if (sj_m4) {
+        sj_put(out, ",\"panel\":");
+        if (!s->panel_open) {
+            sj_put(out, "null");
+        } else {
+            sj_put(out, "[");
+            for (size_t i = 0; i < s->offer_count; i++) {
+                const wp_offer *o = &s->offers[i];
+                if (i)
+                    sj_put(out, ",");
+                sj_put(out, "{\"length\":");
+                sj_string(out, o->length);
+                sj_put(out, ",\"lines\":[");
+                for (size_t k = 0; k < o->line_count && k < 2; k++) {
+                    if (k)
+                        sj_put(out, ",");
+                    sj_text(out, &o->lines[k]);
+                }
+                sj_put(out, "],\"primary\":");
+                sj_bool(out, o->primary);
+                sj_put(out, ",\"task\":");
+                sj_string(out, o->task.text);
+                sj_put(out, ",\"title\":");
+                sj_string(out, o->title);
+                sj_put(out, "}");
+            }
+            sj_put(out, "]");
+        }
+    }
     sj_put(out, ",\"settings\":");
     if (s->view == WP_VIEW_SETTINGS) {
         sj_put(out, "{\"budgets\":[");
@@ -225,7 +322,12 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
             sj_string(out, s->groups[g].heading);
             sj_put(out, "}");
         }
-        sj_put(out, "]}");
+        sj_put(out, "]");
+        if (sj_m4) {
+            sj_put(out, ",\"moved\":");
+            sj_undo_line(out, &s->move_undo);
+        }
+        sj_put(out, "}");
     } else {
         sj_put(out, "null");
     }
@@ -234,6 +336,14 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
     sj_put(out, "}");
     if (wp_buf_terminate(out) != WP_ERR_OK)
         vec_die("out of memory in screen_json");
+}
+
+/* The M4 projection (see the top): the same, with the M4 parts. */
+static inline void screen_json_m4(wp_buf *out, const wp_screen *s)
+{
+    sj_m4 = 1;
+    screen_json(out, s);
+    sj_m4 = 0;
 }
 
 /* ---- What the projection leaves out must still be zero ----------------------------------- */
@@ -257,36 +367,60 @@ static inline bool sj_zero_undo(const wp_undo_offer *u)
            u->stamp.l == 0 && u->stamp.c == 0 && sj_zero_bytes(u->stamp.d, sizeof u->stamp.d);
 }
 
-static inline bool sj_card_later_zero(const wp_card *c)
+/* mode 0: the cards' timer parts and length undo are zero (M3); 1: the M4 parts are not looked at
+   (the M3 rows on a core that has M4); 2: the M4 parts are shown and the card's undo is looked at
+   only as a whole (text, task, field and stamp set together or all zero). */
+static inline bool sj_card_later_zero(const wp_card *c, int mode)
 {
-    return c->timer == WP_TIMER_NONE && c->timer_display == NULL && sj_zero_undo(&c->length_undo);
+    if (c->timer != WP_TIMER_NONE || c->timer_display != NULL)
+        return false;
+    if (mode == 0)
+        return sj_zero_undo(&c->length_undo);
+    if (mode == 2 && c->length_undo.text == NULL)
+        return sj_zero_undo(&c->length_undo);
+    return true;
 }
 
-/* NULL when every member that must be zero is, else a name of the first that is not. */
-static inline const char *screen_unset(const wp_screen *s)
+/* NULL when every member that must be zero is, else a name of the first that is not.  `mode` as
+   above: 0 the M3 projection (nothing of M4 is shown), 1 the M3 projection on a core that shows
+   the M4 parts (they are not looked at, except that the panel is closed), 2 the M4 projection
+   (what M5 and M6 own is zero; the panel is open only in the Day view with an offer; an undo line
+   outside its view is zero). */
+static inline const char *screen_unset_mode(const wp_screen *s, int mode)
 {
     bool day = s->view == WP_VIEW_DAY, todo = s->view == WP_VIEW_TODO,
          settings = s->view == WP_VIEW_SETTINGS;
     if (!day && !todo && !settings)
         return "view out of range";
-    if (!sj_zero_undo(&s->move_undo))
-        return "move_undo";
-    if (!sj_zero_undo(&s->delete_undo))
-        return "delete_undo";
-    if (s->panel_open || s->offers != NULL || s->offer_count != 0)
+    if (mode == 0 && (!sj_zero_undo(&s->move_undo) || !sj_zero_undo(&s->delete_undo)))
+        return "move_undo or delete_undo";
+    if (mode == 2) {
+        if (settings && !sj_zero_undo(&s->move_undo))
+            return "move_undo in Settings";
+        if (s->move_undo.text == NULL && !sj_zero_undo(&s->move_undo))
+            return "move_undo without a text";
+        if (s->delete_undo.text == NULL && !sj_zero_undo(&s->delete_undo))
+            return "delete_undo without a text";
+        if (s->panel_open ? (!day || s->offers == NULL || s->offer_count == 0)
+                          : (s->offers != NULL || s->offer_count != 0))
+            return "panel";
+    } else if (s->panel_open || s->offers != NULL || s->offer_count != 0) {
         return "panel";
+    }
     if (s->note_use || s->note_keep ||
         !sj_zero_bytes(s->note_task.text, sizeof s->note_task.text) || s->note_minutes != 0)
         return "note";
     if (s->question != NULL || !sj_zero_input(&s->minutes_spent))
         return "question";
     if (day) {
-        if (s->day_line.text == NULL || s->day_line.text[0] != '\0' ||
-            s->day_line.colour != WP_COLOUR_PLAIN || s->day_line.tappable)
+        if (mode == 0 && (s->day_line.text == NULL || s->day_line.text[0] != '\0' ||
+                          s->day_line.colour != WP_COLOUR_PLAIN || s->day_line.tappable))
             return "day_line in the Day view (must be \"\", plain, not tappable)";
+        if (mode != 0 && (s->day_line.text == NULL || s->day_line.text[0] == '\0'))
+            return "day_line in the Day view (must not be empty)";
         for (int p = 0; p < WP_PART_COUNT; p++)
             for (size_t i = 0; i < s->parts[p].card_count; i++)
-                if (!sj_card_later_zero(&s->parts[p].cards[i]))
+                if (!sj_card_later_zero(&s->parts[p].cards[i], mode))
                     return "a card's timer or undo";
     } else {
         if (!sj_zero_bytes(s->day.text, sizeof s->day.text) || s->weekday || s->date ||
@@ -300,7 +434,7 @@ static inline const char *screen_unset(const wp_screen *s)
     if (todo) {
         for (size_t g = 0; g < s->group_count; g++)
             for (size_t i = 0; i < s->groups[g].card_count; i++)
-                if (!sj_card_later_zero(&s->groups[g].cards[i]))
+                if (!sj_card_later_zero(&s->groups[g].cards[i], mode))
                     return "a card's timer or undo";
     } else if (s->groups || s->group_count || !sj_zero_input(&s->create_todo)) {
         return "the To-do members outside the To-do view";
@@ -313,7 +447,7 @@ static inline const char *screen_unset(const wp_screen *s)
             return "the Settings lines outside Settings";
     }
     if (s->task) {
-        if (!sj_card_later_zero(s->task))
+        if (!sj_card_later_zero(s->task, mode))
             return "the task card's timer or undo";
     } else if (!sj_zero_input(&s->task_title) || !sj_zero_input(&s->task_length) ||
                !sj_zero_input(&s->create_step) || s->task_has_start_control || s->task_start != 0 ||
@@ -321,6 +455,18 @@ static inline const char *screen_unset(const wp_screen *s)
         return "the task view members while it is closed";
     }
     return NULL;
+}
+
+/* The M3 projection: a core that shows the M4 parts is held to what M3 showed only where the two
+   agree (mode 1). */
+#ifdef WP_HAS_M4_SCREEN
+#define SJ_M3_MODE 1
+#else
+#define SJ_M3_MODE 0
+#endif
+static inline const char *screen_unset(const wp_screen *s)
+{
+    return screen_unset_mode(s, SJ_M3_MODE);
 }
 
 #endif

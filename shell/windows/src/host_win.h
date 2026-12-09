@@ -23,5 +23,8 @@ void wpw_host_win_free(wpw_host_win *h);
 
 /* Milliseconds until the local date changes (the core thread's timer). */
 int64_t wpw_host_win_ms_to_next_date(void *ctx);
+/* The folder the core last listed, or NULL (the core thread's
+   watch_folder: SPEC 1.8, the UI thread watches it). */
+const char *wpw_host_win_watch_folder(void *ctx);
 
 #endif

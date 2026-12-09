@@ -17,6 +17,18 @@
    is read again), and, on every third row, every allocation failing in turn.  Then the direct
    checks: a cache that cannot be read (1.9, 1.11: WP_ERR_CACHE, in Settings only), and a task
    view of a task that is not visible (a programmer error: WP_ASSERT, where fork exists).
+   WO-4.07 (WP_HAS_M4_SCREEN, set by CMake once screen.c shows the M4 parts): the rows above are
+   built with an empty set of undo slots and a "today" and compared as before (the M3 projection,
+   the M4 members held to what they can be there), and rows
+     screen4 LINES UI DIRTY UNAVAILABLE FOLDER_ERROR N NOW FOLDER TODAY SLOTS JSON
+   (screen.tsv, from reference/screen.py with offers, undo and the panel on, the M4 projection of
+   docs/PLAN.md H13c in screen_json.h screen_json_m4) are built the same way: UI is
+   "view,day,task,panel" (the state after the refresh), TODAY the local date wp_screen_in.today
+   carries, SLOTS the undo slots "task,field,beforehex,afterhex,l,c,d,creating" joined by ';'
+   (wp_undo_note, as the edit helper calls it).  They cover 5.2-5.5 and 7.5; the slots are freed
+   before the screen is read again (it points into the arena only).  Then the direct checks gain: a
+   panel open with no offer (WP_ASSERT, D-M4-9), and the Day view needing the cache for this
+   install's run (1.9: WP_ERR_CACHE propagates).
    screen_test VECTOR_DIR [CACHE_DIR] */
 #define _POSIX_C_SOURCE 200809L
 #include <inttypes.h>
@@ -32,6 +44,7 @@
 #include "screen.h"
 #include "screen_json.h"
 #include "store.h"
+#include "undo.h"
 #include "vec.h"
 
 #ifndef _WIN32
@@ -127,6 +140,7 @@ static void state_cache(state *s, const char *lines, const vec_file *v)
         vec_die("cannot make the cache at %s", s->path);
     s->store.cache = s->cache;
     s->store.cache_serial = 1;
+    memcpy(s->store.install_id, ID, sizeof ID); /* this install's run is read (D-M4-2) */
     wp_buf_init(&s->store.folder);
     if (wp_arena_new(&s->store.arena) != WP_ERR_OK)
         vec_die("out of memory");
@@ -160,7 +174,11 @@ static void set_ui(wp_ui *ui, const char *text)
     if (!task)
         vec_die("bad ui %s", text);
     *task++ = '\0';
+    char *panel = strchr(task, ','); /* the optional fourth field of a screen4 row: "0" or "1" */
+    if (panel)
+        *panel++ = '\0';
     memset(ui, 0, sizeof *ui);
+    ui->panel = panel && strcmp(panel, "1") == 0;
     ui->view = strcmp(view, "day") == 0    ? WP_VIEW_DAY
                : strcmp(view, "todo") == 0 ? WP_VIEW_TODO
                                            : WP_VIEW_SETTINGS;
@@ -271,27 +289,95 @@ static void garbage(wp_screen *out)
     memset(out, 0xA5, sizeof *out); /* the function must write every member */
 }
 
-static void check_same(const vec_file *v, const char *what, const wp_screen *scr, const char *want)
+static void check_same(const vec_file *v, const char *what, const wp_screen *scr, const char *want,
+                       bool m4)
 {
-    const char *unset = screen_unset(scr);
+    const char *unset = m4 ? screen_unset_mode(scr, 2) : screen_unset(scr);
     vec_check(unset == NULL, v, "10.2", "%s: a member that must be zero is not: %s", what,
               unset ? unset : "");
     wp_buf got;
     wp_buf_init(&got);
-    screen_json(&got, scr);
+    if (m4)
+        screen_json_m4(&got, scr);
+    else
+        screen_json(&got, scr);
     vec_check(strcmp((const char *)got.data, want) == 0, v, "10.7",
               "%s: the screen is not the reference's\n  got  %s\n  want %s", what,
               (const char *)got.data, want);
     wp_buf_free(&got);
 }
 
+#ifdef WP_HAS_M4_SCREEN
+static wp_date date_of(const vec_file *v, const char *text)
+{
+    wp_date d;
+    if (!wp_day_parse((const uint8_t *)text, strlen(text), &d))
+        vec_die("%s:%ld: bad day %s", v->path, v->number, text);
+    return d;
+}
+
+static wp_undo_field field_of(const char *name)
+{
+    return strcmp(name, "place") == 0 ? WP_UNDO_PLACE
+           : strcmp(name, "len") == 0 ? WP_UNDO_LENGTH
+                                      : WP_UNDO_DELETED;
+}
+
+/* The slots of a screen4 row, as the edit helper makes them (7.1). */
+static void slots_load(const vec_file *v, wp_undo_slots *undo, const char *text)
+{
+    if (strcmp(text, "-") == 0)
+        return;
+    char *copy = dup_text(text);
+    for (char *p = copy; p;) {
+        char *next = strchr(p, ';');
+        if (next)
+            *next++ = '\0';
+        char *f[8];
+        size_t n = 0;
+        for (char *q = p; q && n < 8;) {
+            f[n++] = q;
+            char *comma = strchr(q, ',');
+            if (comma)
+                *comma++ = '\0';
+            q = comma;
+        }
+        if (n != 8 || strlen(f[0]) != 17 || strlen(f[6]) != 16)
+            vec_die("%s:%ld: bad slot %s", v->path, v->number, p);
+        wp_id task;
+        memset(&task, 0, sizeof task);
+        memcpy(task.text, f[0], 17);
+        size_t bl, al;
+        uint8_t *before = unhex(f[2], &bl), *after = unhex(f[3], &al);
+        wp_stamp stamp;
+        memset(&stamp, 0, sizeof stamp);
+        stamp.l = strtoll(f[4], NULL, 10);
+        stamp.c = strtoll(f[5], NULL, 10);
+        memcpy(stamp.d, f[6], 16);
+        wp_arena *scratch;
+        if (wp_arena_new(&scratch) != WP_ERR_OK)
+            vec_die("out of memory");
+        vec_check(wp_undo_note(undo, &task, field_of(f[1]), before, bl, after, al, &stamp,
+                               f[7][0] == '1', scratch) == WP_ERR_OK,
+                  v, "7.1", "wp_undo_note failed");
+        wp_arena_free(scratch);
+        free(before);
+        free(after);
+        p = next;
+    }
+    free(copy);
+}
+#endif
+
 static void row(const vec_file *v, long number)
 {
     static state s;
     wp_screen_in in;
     memset(&in, 0, sizeof in);
+    const bool m4 = strcmp(vec_str(v, 0), "screen4") == 0;
     /* The fields of the row: 0 "screen" 1 LINES 2 UI 3 DIRTY 4 UNAVAILABLE 5 FOLDER_ERROR 6 N 7 NOW
-       8 FOLDER 9 JSON. */
+       8 FOLDER, then 9 JSON; a screen4 row has 9 TODAY 10 SLOTS 11 JSON. */
+    const int json = m4 ? 11 : 9;
     state_cache(&s, vec_str(v, 1), v);
     set_damaged(&s, vec_int(v, 6));
     set_ui(&s.ui, vec_str(v, 2));
@@ -316,7 +402,19 @@ static void row(const vec_file *v, long number)
     in.items = &s.items;
     in.now = wp_hlc_now(reading);
     in.clock_in_range = reading >= 0 && reading < ((long long)1 << 53);
-    const char *want = vec_str(v, 9);
+#ifdef WP_HAS_M4_SCREEN
+    /* The M3 rows: no slot, a local date (the day line is not part of their projection). */
+    wp_undo_slots undo;
+    wp_undo_init(&undo, m4 ? date_of(v, vec_str(v, 9)) : (wp_date){2027, 1, 15});
+    if (m4)
+        slots_load(v, &undo, vec_str(v, 10));
+    in.undo = &undo;
+    in.today = undo.day;
+#else
+    if (m4)
+        vec_die("%s:%ld: a screen4 row without the M4 screen", v->path, v->number);
+#endif
+    const char *want = vec_str(v, json);
 
     wp_arena *arena;
     if (wp_arena_new(&arena) != WP_ERR_OK)
@@ -326,13 +424,17 @@ static void row(const vec_file *v, long number)
     wp_err e = wp_screen_build(&in, arena, &out);
     vec_check(e == WP_ERR_OK, v, "10.2", "wp_screen_build gave error %d", (int)e);
     if (e == WP_ERR_OK) {
-        check_same(v, "build", &out, want);
-        /* The screen points into the arena only: free the snapshot and reset the store's scratch
-           arena, then read it again (ASan sees a pointer into either). */
+        check_same(v, "build", &out, want, m4);
+        /* The screen points into the arena only: free the snapshot and the slots and reset the
+           store's scratch arena, then read it again (ASan sees a pointer into any of them). */
         wp_items_free(&s.items);
         wp_items_init(&s.items);
         wp_arena_reset(s.store.arena);
-        check_same(v, "after the snapshot was freed", &out, want);
+#ifdef WP_HAS_M4_SCREEN
+        wp_undo_free(&undo);
+        wp_undo_init(&undo, in.today);
+#endif
+        check_same(v, "after the snapshot was freed", &out, want, m4);
     }
     wp_arena_free(arena);
 
@@ -341,6 +443,10 @@ static void row(const vec_file *v, long number)
         if (wp_items_get(&s.items, &s.store) != WP_ERR_OK)
             vec_die("%s:%ld: wp_items_get failed", v->path, v->number);
         in.items = &s.items;
+#ifdef WP_HAS_M4_SCREEN
+        if (m4)
+            slots_load(v, &undo, vec_str(v, 10));
+#endif
         if (wp_arena_new(&arena) != WP_ERR_OK)
             vec_die("out of memory");
         bool done = false;
@@ -353,7 +459,7 @@ static void row(const vec_file *v, long number)
             vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, v, "10.2",
                       "allocation %ld failing: error %d", k, (int)e);
             if (e == WP_ERR_OK) {
-                check_same(v, "sweep", &out, want);
+                check_same(v, "sweep", &out, want, m4);
                 done = true;
             } else if (e != WP_ERR_NO_MEMORY) {
                 done = true;
@@ -362,9 +468,16 @@ static void row(const vec_file *v, long number)
         vec_check(done, v, "10.2", "still fails with 5000 allocations allowed");
         wp_arena_free(arena);
     }
+#ifdef WP_HAS_M4_SCREEN
+    wp_undo_free(&undo);
+#endif
 }
 
 /* ---- Direct checks ------------------------------------------------------------------------------ */
+
+#ifdef WP_HAS_M4_SCREEN
+static wp_undo_slots direct_undo; /* none: the direct states have no slot */
+#endif
 
 static void direct_state(state *s, wp_screen_in *in, const char *lines_hex, const char *ui)
 {
@@ -389,6 +502,12 @@ static void direct_state(state *s, wp_screen_in *in, const char *lines_hex, cons
     in->items = &s->items;
     in->now = 1800000000000;
     in->clock_in_range = true;
+#ifdef WP_HAS_M4_SCREEN
+    wp_undo_free(&direct_undo);
+    wp_undo_init(&direct_undo, (wp_date){2026, 12, 8});
+    in->undo = &direct_undo;
+    in->today = direct_undo.day;
+#endif
 }
 
 /* 1.9, 1.11: N and (L, C) are read in Settings, and a cache that cannot be read is WP_ERR_CACHE;
@@ -422,10 +541,25 @@ static void test_cache_error(void)
                 vec_check(e == WP_ERR_CACHE, NULL, d == 0 ? "1.14" : "1.9",
                           "Settings with the %s table gone: error %d, want WP_ERR_CACHE", drop[d],
                           (int)e);
+#ifdef WP_HAS_M4_SCREEN
+            else if (view == 0 && d == 0)
+                /* 1.9, D-M4-2: this install's run is read from the entries (5.3 leaves out the
+                   task of the run), so the Day view cannot be built without them. */
+                vec_check(e == WP_ERR_CACHE, NULL, "1.9",
+                          "the Day view with the entries table gone: error %d, want WP_ERR_CACHE",
+                          (int)e);
+            else
+                /* The other views and the meta table: reading the run is not one of N or (L, C);
+                   an error of the cache is the only other answer (it propagates, WO-4.07 1). */
+                vec_check(e == WP_ERR_OK || e == WP_ERR_CACHE, NULL, "1.9",
+                          "the %s view with the %s table gone: error %d", view == 0 ? "Day" : "To-do",
+                          drop[d], (int)e);
+#else
             else
                 vec_check(e == WP_ERR_OK, NULL, "10.2",
                           "the %s view with the %s table gone: error %d (only Settings reads it)",
                           view == 0 ? "Day" : "To-do", drop[d], (int)e);
+#endif
             wp_arena_free(arena);
             state_close(&s);
         }
@@ -469,16 +603,29 @@ int main(int argc, char **argv)
     vec_file v;
     vec_open(&v, vec_path(argc, argv, "screen.tsv"));
     long rows = 0;
+    long m4_rows = 0;
     while (vec_next(&v)) {
-        if (strcmp(vec_str(&v, 0), "screen") != 0)
-            vec_die("%s:%ld: unknown row kind %s", v.path, v.number, vec_str(&v, 0));
+        const char *kind = vec_str(&v, 0);
+        if (strcmp(kind, "screen") != 0 && strcmp(kind, "screen4") != 0)
+            vec_die("%s:%ld: unknown row kind %s", v.path, v.number, kind);
+        if (strcmp(kind, "screen4") == 0) {
+            m4_rows++;
+#ifndef WP_HAS_M4_SCREEN
+            continue; /* the M3 core shows none of it */
+#endif
+        }
         row(&v, ++rows);
     }
     vec_check(rows > 400, NULL, "10.2", "%ld rows", rows);
+    vec_check(m4_rows > 400, NULL, "5.4", "%ld screen4 rows", m4_rows);
     test_cache_error();
 #ifndef _WIN32
     test_assert("day,2026-12-08,t00000000000000aa");
     test_assert("settings,2026-12-08,s0000000000000001");
+#ifdef WP_HAS_M4_SCREEN
+    /* D-M4-9: the panel open with no offer (the refresh closes it before). */
+    test_assert("day,2026-12-08,-,1");
+#endif
 #endif
     return vec_done("screen");
 }

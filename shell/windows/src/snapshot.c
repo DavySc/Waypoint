@@ -167,9 +167,16 @@ static void walk(cursor *c, wp_screen *s)
 
 wpw_snapshot *wpw_snapshot_copy(const wp_screen *screen, uint64_t seq)
 {
+    return wpw_snapshot_copy_watch(screen, seq, NULL);
+}
+
+wpw_snapshot *wpw_snapshot_copy_watch(const wp_screen *screen, uint64_t seq,
+                                      const char *watch_folder)
+{
     cursor m = {NULL, 0, 0};
     wp_screen measure = *screen;
     walk(&m, &measure);
+    (void)text(&m, watch_folder);
 
     size_t head = round_up(sizeof(wpw_snapshot));
     size_t arrays = m.arrays;
@@ -184,6 +191,7 @@ wpw_snapshot *wpw_snapshot_copy(const wp_screen *screen, uint64_t seq)
     snap->screen = *screen;
     cursor c = {block + head, 0, arrays};
     walk(&c, &snap->screen);
+    snap->watch_folder = text(&c, watch_folder);
     return snap;
 }
 
