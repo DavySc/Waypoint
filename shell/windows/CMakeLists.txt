@@ -58,13 +58,13 @@ endif()
 # project's flags on MSVC and MinGW; and the stub core: a test aid with
 # sample data that keeps nothing (stub/stub_core.c).  The checks of the
 # queues, the screen copy and the layout run on the stub, where the
-# screens are known; the app runs on WPW_CORE.  The default becomes
-# "core" once the core defines every function of waypoint.h (end of M3,
-# docs/PLAN.md D-M3-7); that line also turns on the pre-release zip.
+# screens are known; the app runs on WPW_CORE, the real core since the
+# end of M3 (docs/PLAN.md D-M3-7); that line also turns on the pre-release
+# zip (.github/workflows/windows-shell.yml).
 add_subdirectory(${WAYPOINT_ROOT}/core core)
 add_library(wpw_stub_core STATIC stub/stub_core.c)
 target_include_directories(wpw_stub_core PUBLIC ${WAYPOINT_ROOT}/core/include)
-set(WPW_CORE stub CACHE STRING "core (core/), or stub: the sample-data test aid")
+set(WPW_CORE core CACHE STRING "core (core/), or stub: the sample-data test aid")
 if(WPW_CORE STREQUAL "stub")
   set(WPW_CORE_LIB wpw_stub_core)
 else()
@@ -105,21 +105,36 @@ if(WIN32)
   enable_language(RC)
   set(CMAKE_CXX_STANDARD 17)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
-  add_executable(waypoint WIN32 src/main.c src/host_win.c src/render.cpp res/waypoint.rc)
-  target_include_directories(waypoint PRIVATE src res)
-  target_compile_definitions(waypoint PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
-  target_link_libraries(waypoint PRIVATE wpw_portable ${WPW_CORE_LIB} d2d1 dwrite windowscodecs ole32 uuid
-                        user32 gdi32 shell32 advapi32 bcrypt dwmapi)
-  if(MSVC)
-    # One C++ file, the Direct2D and DirectWrite glue (README.md): no
-    # exceptions or RTTI are used.
-    target_compile_options(waypoint PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/EHs-c- /GR->)
-    # res/waypoint.rc carries the manifest.
-    target_link_options(waypoint PRIVATE /MANIFEST:NO)
-  else()
-    target_compile_options(waypoint PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
-    target_link_options(waypoint PRIVATE -static -municode)
+  # waypoint.exe runs on WPW_CORE.  waypoint_stub.exe (only when that is the
+  # real core) runs on the stub's sample data: a test aid whose smoke test
+  # reaches the parts the core does not show yet (panel, undo lines); it is
+  # never published.
+  set(WPW_APPS waypoint)
+  if(NOT WPW_CORE STREQUAL "stub")
+    list(APPEND WPW_APPS waypoint_stub)
   endif()
+  foreach(app ${WPW_APPS})
+    add_executable(${app} WIN32 src/main.c src/host_win.c src/render.cpp res/waypoint.rc)
+    target_include_directories(${app} PRIVATE src res)
+    target_compile_definitions(${app} PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+    if(app STREQUAL "waypoint")
+      set(lib ${WPW_CORE_LIB})
+    else()
+      set(lib wpw_stub_core)
+    endif()
+    target_link_libraries(${app} PRIVATE wpw_portable ${lib} d2d1 dwrite windowscodecs ole32 uuid
+                          user32 gdi32 shell32 advapi32 bcrypt dwmapi)
+    if(MSVC)
+      # One C++ file, the Direct2D and DirectWrite glue (README.md): no
+      # exceptions or RTTI are used.
+      target_compile_options(${app} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/EHs-c- /GR->)
+      # res/waypoint.rc carries the manifest.
+      target_link_options(${app} PRIVATE /MANIFEST:NO)
+    else()
+      target_compile_options(${app} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
+      target_link_options(${app} PRIVATE -static -municode)
+    endif()
+  endforeach()
   # The app's resources (fonts) sit next to the .rc file.
   set_source_files_properties(res/waypoint.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Figtree.ttf;${CMAKE_CURRENT_SOURCE_DIR}/fonts/Fraunces.ttf;${CMAKE_CURRENT_SOURCE_DIR}/res/waypoint.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/waypoint.manifest")
