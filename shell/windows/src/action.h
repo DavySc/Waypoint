@@ -1,0 +1,78 @@
+/*
+ * One user action or host event, as the UI thread hands it to the core
+ * thread (STYLE.md CONV-12).  An action names what the user used as the
+ * screen showed it (spec/STACK.md), so it carries ids and stamps, never
+ * pointers into a screen.
+ *
+ * `text` and `text2` are heap strings that the action owns: the UI thread
+ * allocates them, the queue moves the action, and the core thread frees
+ * them with wpw_action_free after the call.  Nothing else in an action
+ * points anywhere.
+ */
+#ifndef WPW_ACTION_H
+#define WPW_ACTION_H
+
+#include "waypoint.h"
+
+typedef enum wpw_action_kind {
+    WPW_ACT_FIELD_CHANGED = 0, /* field, text = content, text2 = before or NULL */
+    WPW_ACT_FIELD_ENTER,       /* field */
+    WPW_ACT_SHOW_VIEW,         /* n = wp_view */
+    WPW_ACT_PREVIOUS_DAY,
+    WPW_ACT_NEXT_DAY,
+    WPW_ACT_TODAY,
+    WPW_ACT_OPEN_TASK,  /* id */
+    WPW_ACT_CLOSE_TASK, /* id */
+    WPW_ACT_OPEN_PANEL,
+    WPW_ACT_CLOSE_PANEL,
+    WPW_ACT_OPEN_NOTE,    /* id, flag = in task view */
+    WPW_ACT_CLOSE_NOTE,   /* id */
+    WPW_ACT_SET_ICON,     /* id, text = icon name */
+    WPW_ACT_SET_PRIORITY, /* id, n = prio */
+    WPW_ACT_TICK,         /* id */
+    WPW_ACT_UNTICK,       /* id */
+    WPW_ACT_DELETE_TASK,  /* id */
+    WPW_ACT_PUT_ON_TODO,  /* id */
+    WPW_ACT_PUT_ON_DAY,   /* id, day, n = part */
+    WPW_ACT_SET_START,    /* id, n = time of day */
+    WPW_ACT_CLEAR_START,  /* id */
+    WPW_ACT_TICK_STEP,    /* id = step */
+    WPW_ACT_UNTICK_STEP,  /* id = step */
+    WPW_ACT_DELETE_STEP,  /* id = step */
+    WPW_ACT_MOVE_STEP,    /* id = step, id2 = before, flag = has before */
+    WPW_ACT_CHANGE_FOLDER_TAPPED,
+    WPW_ACT_CHANGE_FOLDER,    /* text = folder */
+    WPW_ACT_MOVE_TO_NEXT_DAY, /* id */
+    WPW_ACT_START_TIMER,      /* id */
+    WPW_ACT_STOP_TIMER,       /* id */
+    WPW_ACT_STILL_WORKING,
+    WPW_ACT_STOP_NOW,
+    WPW_ACT_SAVE_MINUTES_SPENT,
+    WPW_ACT_UNDO,        /* id, undo_field, stamp */
+    WPW_ACT_USE_USUAL,   /* id, n = minutes */
+    WPW_ACT_KEEP_LENGTH, /* id */
+    /* Host events, not user actions. */
+    WPW_ACT_FOLDER_CHANGED, /* a file in the folder changed (1.8) */
+    WPW_ACT_TIME_PASSED,    /* the date, zone or clock changed */
+    WPW_ACT_QUIT,           /* the window closes: the core thread closes the core and ends */
+    WPW_ACT_COUNT
+} wpw_action_kind;
+
+typedef struct wpw_action {
+    wpw_action_kind kind;
+    wp_field field;
+    wp_id id;
+    wp_id id2;
+    wp_day day;
+    int n;
+    bool flag;
+    wp_undo_field undo_field;
+    wp_stamp stamp;
+    char *text;
+    char *text2;
+} wpw_action;
+
+/* Frees the texts the action owns; accepts NULL. */
+void wpw_action_free(wpw_action *action);
+
+#endif

@@ -1,0 +1,108 @@
+# The Windows shell (docs/PLAN.md M8; spec/STACK.md: Win32, Direct2D,
+# DirectWrite).  Its own project, so that it builds without the core's
+# harness:  cmake -S shell/windows -B build/shell
+#
+# On Windows (MSVC, or MinGW cross-built) it makes waypoint.exe.  Everywhere
+# it makes the checks of the parts that have no Windows in them: the queues
+# (under ThreadSanitizer with -DWPW_TSAN=ON), the screen copy, the layout
+# and the icon paths.
+cmake_minimum_required(VERSION 3.20)
+cmake_policy(SET CMP0091 NEW)
+project(waypoint_windows C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+# One C runtime for every target, linked in statically: the zip is one exe.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+set(WAYPOINT_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+
+option(WPW_SANITIZE "AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(WPW_TSAN "ThreadSanitizer (STYLE.md ARCH-3 item 6)" OFF)
+if(WPW_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+if(WPW_TSAN)
+  add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=thread)
+endif()
+
+if(MINGW)
+  add_compile_definitions(__USE_MINGW_ANSI_STDIO=1)
+  # gcc bug 95130, as in the root CMakeLists.txt.
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fno-builtin-printf>
+                      $<$<COMPILE_LANGUAGE:C,CXX>:-fno-builtin-fprintf>
+                      $<$<COMPILE_LANGUAGE:C,CXX>:-fno-builtin-snprintf>
+                      $<$<COMPILE_LANGUAGE:C,CXX>:-fno-builtin-vsnprintf>)
+endif()
+
+# C and C++ only: the resource compiler takes none of these.
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/W4> $<$<COMPILE_LANGUAGE:C,CXX>:/WX>
+                      $<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+else()
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-Wall> $<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>
+                      $<$<COMPILE_LANGUAGE:C,CXX>:-Wpedantic> $<$<COMPILE_LANGUAGE:C,CXX>:-Werror>)
+endif()
+
+# Which core the shell runs on.  "stub" until the core implements the
+# public API (docs/PLAN.md: the shells start against a stub core).
+set(WPW_CORE stub CACHE STRING "stub, or core: the real core of core/")
+if(WPW_CORE STREQUAL "core")
+  add_subdirectory(${WAYPOINT_ROOT}/third_party/utf8proc utf8proc)
+  add_subdirectory(${WAYPOINT_ROOT}/core core)
+  set(WPW_CORE_LIB waypoint_core)
+else()
+  add_library(wpw_stub_core STATIC stub/stub_core.c)
+  target_include_directories(wpw_stub_core PUBLIC ${WAYPOINT_ROOT}/core/include)
+  set(WPW_CORE_LIB wpw_stub_core)
+endif()
+
+# The parts with no Windows in them.
+add_library(wpw_portable STATIC
+  src/bridge.c src/snapshot.c src/plat_thread.c src/core_thread.c src/ui.c src/icons.c src/wtf8.c)
+target_include_directories(wpw_portable PUBLIC src ${WAYPOINT_ROOT}/core/include)
+target_link_libraries(wpw_portable PUBLIC ${WPW_CORE_LIB})
+if(NOT WIN32)
+  find_package(Threads REQUIRED)
+  target_link_libraries(wpw_portable PUBLIC Threads::Threads)
+endif()
+
+enable_testing()
+foreach(t snapshot bridge core_thread ui icons wtf8)
+  add_executable(test_${t} tests/test_${t}.c)
+  target_link_libraries(test_${t} PRIVATE wpw_portable)
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
+if(NOT MSVC)
+  target_link_libraries(test_ui PRIVATE m)
+endif()
+
+if(WIN32)
+  enable_language(CXX)
+  enable_language(RC)
+  set(CMAKE_CXX_STANDARD 17)
+  set(CMAKE_CXX_STANDARD_REQUIRED ON)
+  add_executable(waypoint WIN32 src/main.c src/host_win.c src/render.cpp res/waypoint.rc)
+  target_include_directories(waypoint PRIVATE src res)
+  target_compile_definitions(waypoint PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+  target_link_libraries(waypoint PRIVATE wpw_portable d2d1 dwrite windowscodecs ole32 uuid
+                        user32 gdi32 shell32 advapi32 bcrypt dwmapi)
+  if(MSVC)
+    # One C++ file, the Direct2D and DirectWrite glue (README.md): no
+    # exceptions or RTTI are used.
+    target_compile_options(waypoint PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/EHs-c- /GR->)
+    # res/waypoint.rc carries the manifest.
+    target_link_options(waypoint PRIVATE /MANIFEST:NO)
+  else()
+    target_compile_options(waypoint PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
+    target_link_options(waypoint PRIVATE -static -municode)
+  endif()
+  # The app's resources (fonts) sit next to the .rc file.
+  set_source_files_properties(res/waypoint.rc PROPERTIES OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Figtree.ttf;${CMAKE_CURRENT_SOURCE_DIR}/fonts/Fraunces.ttf;${CMAKE_CURRENT_SOURCE_DIR}/res/waypoint.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/waypoint.manifest")
+endif()

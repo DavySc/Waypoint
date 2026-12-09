@@ -1,0 +1,106 @@
+# Waypoint for Windows (the shell)
+
+Win32, drawn with Direct2D and DirectWrite (`spec/STACK.md`). The shell
+draws the `wp_screen` the core returns and passes user actions in; no rule
+of `spec/SPEC.md` lives here. docs/PLAN.md: M8, and "Early Windows build
+after M4".
+
+```
+cmake -S shell/windows -B build/shell          # Linux: the checks only
+ctest --test-dir build/shell
+cmake -S shell/windows -B build/win -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/mingw-w64.cmake \
+      -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++   # waypoint.exe, cross-built
+cmake -S shell/windows -B build/msvc && cmake --build build/msvc --config Release   # on Windows
+waypoint.exe --smoke DIR   # clicks through every view, writes DIR\01-day.png ... 06-day-dark.png
+```
+
+CI: `.github/workflows/windows-shell.yml`. Once the app runs on the real
+core (`WPW_CORE` defaults to `core`), every merge to main that can change
+it publishes the MinGW build as a dated pre-release zip
+(`README-release.txt` goes in it), after the smoke test passed under Wine
+and on real Windows (MSVC). Builds on the stub are not published: Davy
+does not want sample-data previews (2026-12-08); the stub is for
+development and the smoke tests.
+
+## Which core
+
+`WPW_CORE=stub` (the default) links `stub/stub_core.c`: every function of
+`core/include/waypoint.h` over a few sample tasks in memory, so the views
+can be drawn and clicked before the core implements its API. It is not the
+rule book and saves nothing. `WPW_CORE=core` links the real core once it
+implements the API; switching the default to `core` is also what turns
+on the pre-release (after M3 freezes the header). Expect header churn until
+then; the stub follows the header.
+
+## Files
+
+| File | Thread | What |
+|---|---|---|
+| `src/main.c` | UI | Window, event loop, the text field, clicks, the smoke test |
+| `src/ui.c` | UI | Layout: screen + size → display list and hit areas. No Windows; tested on Linux |
+| `src/render.cpp` | UI | Direct2D/DirectWrite drawing of the display list; PNG for the smoke test |
+| `src/icons.c` | UI | Icon paths (SVG subset) and their parser |
+| `src/core_thread.c` | core | Opens the core, applies actions, runs the timed calls, puts screens |
+| `src/host_win.c` | core | The four interfaces of `waypoint.h` on Win32 |
+| `src/bridge.c` | both | The two queues: the only shared, locked code |
+| `src/snapshot.c` | both | Copies a screen into one block the UI thread owns |
+| `src/plat_thread.c` | both | Lock, condition, thread: Win32, or pthreads for the Linux checks |
+| `src/wtf8.c` | both | UTF-16 → WTF-8 (CONV-11) |
+| `src/tokens.h` | UI | Colours, type, sizes from `design/canvas/Desktop.dc.html` |
+
+## The core thread: the ARCH-3 contract (CONV-12)
+
+The core runs on one thread of its own; the UI thread posts actions to it
+and draws the last screen it sent back. STYLE.md ARCH-3's six items:
+
+1. *Alive only while needed.* Not held (CONV-12): the core thread lives as
+   long as the app. It ends when the window closes (`WPW_ACT_QUIT`), after
+   closing the core.
+2. *No memory both sides can write.* An action's texts are allocated by
+   the UI thread and freed by the core thread after the queue moved them;
+   a screen is copied into one block (`snapshot.c`) that the UI thread then
+   owns. Nothing is shared.
+3. *Queues are the only locked code.* `bridge.c`; `plat_thread.c` is its lock.
+4. *The other thread wakes the main loop through the event loop.* The core
+   thread's only call into the UI is `PostMessage(WM_APP_SCREEN)`.
+5. *A build check that they do not call each other, both ways.*
+   `tools/thread_check.py` over the MinGW objects, with a plant per
+   direction (`tools/thread_check_plants.sh`).
+6. *A TLA+ model of the queues, and tests under ThreadSanitizer.*
+   `model/ShellQueues.tla` (in order, exactly once; never an older screen
+   after a newer one; a screen in the slot always has a wake coming; the
+   UI settles on its last action), with two planted bugs it must catch
+   (`model/check.sh`). `tests/test_bridge.c` and `tests/test_core_thread.c`
+   run under TSan in CI; a planted race (no lock in `post`) is caught.
+
+## Decisions taken here
+
+- **One C++ file.** The SDK declares Direct2D and DirectWrite for C++ only,
+  so `render.cpp` is the glue, compiled without exceptions or RTTI; all
+  layout is in C (`ui.c`), and so is everything else.
+- **Fields are native edit controls.** A click on a field puts a Win32
+  `EDIT` over it: typing, IME, clipboard and the field's own undo come
+  from Windows, and each change is reported as input (0.7). The rest is
+  drawn.
+- **Bundled fonts from the exe.** Figtree and Fraunces are resources,
+  loaded with DirectWrite's in-memory loader (Windows 10 1803 or later);
+  without it the shell falls back to Segoe UI and Georgia.
+- **One day.** The rule book's Day view shows one day (10.2), so the
+  canvas's "3 days" and "Agenda" boards and the To-do sidebar are not
+  drawn: To-do is a view of its own, as 10.2 says (the rule book wins over
+  a picture, `design/README.md`). The task view and the panel open on the
+  right, as on the canvas's "Day" board.
+- **Hidden for the early build** (PLAN): the timer controls and the large
+  timer display, and the question of 6.5. The note of 8.5 and its two
+  controls are drawn when the screen has them.
+- **Folder changes** reach the core by the 30-second read pass for now; a
+  `FindFirstChangeNotification` wait in the UI loop comes with the real
+  core.
+- **Theme** follows Windows' app setting (light or dark).
+
+## Not done yet
+
+Dragging cards (3.6 by drag; the task view's controls do the same) and
+moving steps (3.8); a custom title bar like the canvas's; the large timer
+display and Start/Stop (with M5); design tokens generated from one file
+(STACK.md); keyboard navigation between controls.

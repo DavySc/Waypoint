@@ -1,0 +1,32 @@
+// Resources of waypoint.exe: the icon (assets/icon, made into waypoint.ico
+// by tools/make_icon.js), the two bundled fonts (spec/STACK.md: Figtree and
+// Fraunces ship with the app; fonts/*-OFL.txt), and the manifest.
+#include <windows.h>
+#include "resource.h"
+
+IDI_WAYPOINT ICON "waypoint.ico"
+IDR_FONT_FIGTREE RCDATA "../fonts/Figtree.ttf"
+IDR_FONT_FRAUNCES RCDATA "../fonts/Fraunces.ttf"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "waypoint.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0, 8, 0, 0
+PRODUCTVERSION 0, 8, 0, 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080904b0"
+    BEGIN
+      VALUE "FileDescription", "Waypoint"
+      VALUE "ProductName", "Waypoint"
+      VALUE "FileVersion", "0.8"
+      VALUE "ProductVersion", "0.8"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x809, 1200
+  END
+END

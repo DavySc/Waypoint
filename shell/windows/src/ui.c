@@ -1,0 +1,1112 @@
+#include "ui.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Names of controls the screen does not name.  Every other text drawn
+   comes from the core (spec/STACK.md: "All text comes from the core"). */
+static const char *const S_TODAY = "Today";
+static const char *const S_VIEWS[3] = {"Day", "To-do", "Settings"};
+static const char *const S_ADD_TASK = "Add a task";
+static const char *const S_ADD_TODO = "Add it to your list";
+static const char *const S_ADD_STEP = "Add a step";
+static const char *const S_BUDGETS = "Minutes per day";
+static const char *const S_WEEKDAYS[7] = {"Monday", "Tuesday",  "Wednesday", "Thursday",
+                                          "Friday", "Saturday", "Sunday"};
+static const char *const S_FOLDER = "Folder";
+static const char *const S_CHANGE = "Change";
+static const char *const S_LENGTH = "Length in minutes";
+static const char *const S_PRIORITY = "Priority";
+static const char *const S_PRIOS[4] = {"No priority", "Low", "Medium", "High"};
+static const char *const S_ICON = "Icon";
+static const char *const S_START = "Start time";
+static const char *const S_CLEAR = "Clear";
+static const char *const S_PUT = "Put it on";
+static const char *const S_TODO = "To-do";
+static const char *const S_PARTS[WP_PART_COUNT] = {"Anytime", "Morning", "Afternoon", "Evening"};
+static const char *const S_STEPS = "Steps";
+static const char *const S_DELETE = "Delete task";
+static const char *const S_DONE = "Done";
+static const char *const S_MOVE = "Move";
+/* spec 10.6, in its order. */
+static const char *const ICONS[12] = {"task", "code",  "cards", "ask",  "run",    "home",
+                                      "mail", "phone", "shop",  "book", "health", "people"};
+
+/* ---- Building blocks ---------------------------------------------------- */
+
+typedef struct ctx {
+    wpw_layout *l;
+    const wp_screen *s;
+    const wpw_ui_state *st;
+    const wpw_measure *m;
+    wpw_rect clip; /* hits are cut to it */
+    bool in_pane;
+} ctx;
+
+static bool grow(void **p, size_t *cap, size_t count, size_t size)
+{
+    if (count < *cap) {
+        return true;
+    }
+    size_t n = *cap ? *cap * 2 : 64;
+    void *q = realloc(*p, n * size);
+    if (q == NULL) {
+        return false;
+    }
+    *p = q;
+    *cap = n;
+    return true;
+}
+
+static wpw_op *op(ctx *c, wpw_op_kind kind, wpw_rect r, wpw_colour colour)
+{
+    wpw_layout *l = c->l;
+    if (!grow((void **)&l->ops, &l->op_cap, l->op_count, sizeof *l->ops)) {
+        l->failed = true;
+        return NULL;
+    }
+    wpw_op *o = &l->ops[l->op_count++];
+    memset(o, 0, sizeof *o);
+    o->kind = kind;
+    o->r = r;
+    o->colour = colour;
+    return o;
+}
+
+static size_t fill(ctx *c, wpw_rect r, wpw_colour colour, float radius)
+{
+    wpw_op *o = op(c, WPW_OP_FILL, r, colour);
+    if (o != NULL) {
+        o->radius = radius;
+    }
+    return c->l->op_count - 1;
+}
+
+static void stroke(ctx *c, wpw_rect r, wpw_colour colour, float radius, float width, bool dashed)
+{
+    wpw_op *o = op(c, WPW_OP_STROKE, r, colour);
+    if (o != NULL) {
+        o->radius = radius;
+        o->width = width;
+        o->dashed = dashed;
+    }
+}
+
+static void text(ctx *c, wpw_rect r, const char *s, wpw_font font, wpw_colour colour,
+                 unsigned flags)
+{
+    if (s == NULL || s[0] == '\0') {
+        return;
+    }
+    wpw_op *o = op(c, WPW_OP_TEXT, r, colour);
+    if (o != NULL) {
+        o->text = s;
+        o->font = font;
+        o->flags = flags;
+    }
+}
+
+static void icon(ctx *c, wpw_rect r, const char *name, wpw_colour colour)
+{
+    wpw_op *o = op(c, WPW_OP_ICON, r, colour);
+    if (o != NULL) {
+        o->text = name;
+        o->width = 2.0f;
+    }
+}
+
+static void line(ctx *c, float x, float y, float w, float h, wpw_colour colour)
+{
+    wpw_op *o = op(c, WPW_OP_LINE, (wpw_rect){x, y, w, h}, colour);
+    if (o != NULL) {
+        o->width = 1.0f;
+    }
+}
+
+static void clip(ctx *c, wpw_rect r)
+{
+    op(c, WPW_OP_CLIP, r, WPW_C_BG);
+    c->clip = r;
+}
+
+static void unclip(ctx *c, float w, float h)
+{
+    op(c, WPW_OP_UNCLIP, (wpw_rect){0, 0, 0, 0}, WPW_C_BG);
+    c->clip = (wpw_rect){0, 0, w, h};
+}
+
+static bool cut(wpw_rect *r, wpw_rect by)
+{
+    float x0 = r->x > by.x ? r->x : by.x;
+    float y0 = r->y > by.y ? r->y : by.y;
+    float x1 = r->x + r->w < by.x + by.w ? r->x + r->w : by.x + by.w;
+    float y1 = r->y + r->h < by.y + by.h ? r->y + r->h : by.y + by.h;
+    if (x1 <= x0 || y1 <= y0) {
+        return false;
+    }
+    *r = (wpw_rect){x0, y0, x1 - x0, y1 - y0};
+    return true;
+}
+
+/* A hit area, cut to the clip; NULL when none of it shows. */
+static wpw_hit *hit(ctx *c, wpw_hit_kind kind, wpw_rect r)
+{
+    if (!cut(&r, c->clip)) {
+        return NULL;
+    }
+    wpw_layout *l = c->l;
+    if (!grow((void **)&l->hits, &l->hit_cap, l->hit_count, sizeof *l->hits)) {
+        l->failed = true;
+        return NULL;
+    }
+    wpw_hit *h = &l->hits[l->hit_count++];
+    memset(h, 0, sizeof *h);
+    h->kind = kind;
+    h->r = r;
+    h->pane = c->in_pane;
+    return h;
+}
+
+static wpw_hit *act(ctx *c, wpw_rect r, wpw_action_kind kind)
+{
+    wpw_hit *h = hit(c, WPW_HIT_ACTION, r);
+    if (h != NULL) {
+        h->action.kind = kind;
+    }
+    return h;
+}
+
+static void act_id(ctx *c, wpw_rect r, wpw_action_kind kind, wp_id id)
+{
+    wpw_hit *h = act(c, r, kind);
+    if (h != NULL) {
+        h->action.id = id;
+    }
+}
+
+static const char *keep(ctx *c, char *s)
+{
+    wpw_layout *l = c->l;
+    if (s == NULL || !grow((void **)&l->texts, &l->text_cap, l->text_count, sizeof *l->texts)) {
+        free(s);
+        l->failed = true;
+        return "";
+    }
+    l->texts[l->text_count++] = s;
+    return s;
+}
+
+static const char *copy_text(ctx *c, const char *s, size_t n)
+{
+    char *t = malloc(n + 1);
+    if (t != NULL) {
+        memcpy(t, s, n);
+        t[n] = '\0';
+    }
+    return keep(c, t);
+}
+
+static float height(ctx *c, wpw_font f, const char *s, float w)
+{
+    if (s == NULL || s[0] == '\0') {
+        return WPW_FONTS[f].line;
+    }
+    float h = c->m->height(c->m->ctx, f, s, w);
+    return h < WPW_FONTS[f].line ? WPW_FONTS[f].line : h;
+}
+
+static float width(ctx *c, wpw_font f, const char *s)
+{
+    return s == NULL ? 0.0f : c->m->width(c->m->ctx, f, s);
+}
+
+static bool same_id(wp_id a, wp_id b)
+{
+    return strcmp(a.text, b.text) == 0;
+}
+
+/* ---- Controls ----------------------------------------------------------- */
+
+/* A round button with an icon. */
+static void round_button(ctx *c, float x, float y, const char *name, wpw_action_kind kind)
+{
+    wpw_rect r = {x, y, WPW_BUTTON, WPW_BUTTON};
+    fill(c, r, WPW_C_CARD, WPW_BUTTON / 2.0f);
+    stroke(c, r, WPW_C_EDGE, WPW_BUTTON / 2.0f, 1.0f, false);
+    icon(c, (wpw_rect){x + 11, y + 11, 18, 18}, name, WPW_C_TEXT);
+    act(c, r, kind);
+}
+
+/* A pill with a label; returns its width.  `on`: filled with the accent. */
+static float pill(ctx *c, float x, float y, float h, const char *label, bool on, bool primary)
+{
+    float w = width(c, WPW_F_BODY_BOLD, label) + 32.0f;
+    wpw_rect r = {x, y, w, h};
+    if (primary) {
+        fill(c, r, WPW_C_ACCENT, h / 2);
+        text(c, r, label, WPW_F_BODY_BOLD, WPW_C_ONACC, WPW_TEXT_CENTER);
+    } else {
+        fill(c, r, on ? WPW_C_RAISED : WPW_C_CARD, h / 2);
+        stroke(c, r, on ? WPW_C_ACCENT : WPW_C_EDGE, h / 2, on ? 1.5f : 1.0f, false);
+        text(c, r, label, WPW_F_BODY_BOLD, on ? WPW_C_ACCENT : WPW_C_TEXT, WPW_TEXT_CENTER);
+    }
+    return w;
+}
+
+/* A field of the core, as drawn when it is not being typed in. */
+static void field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char *placeholder,
+                  wpw_font font, bool dashed, bool number)
+{
+    float radius = dashed ? r.h / 2 : 10.0f;
+    if (!dashed) {
+        fill(c, r, WPW_C_CARD, radius);
+    }
+    stroke(c, r, dashed ? WPW_C_LINE : WPW_C_EDGE, radius, dashed ? 1.5f : 1.0f, dashed);
+    wpw_rect t = {r.x + 14, r.y, r.w - 28, r.h};
+    if (dashed) {
+        t.x += 4;
+        t.w -= 30;
+        icon(c, (wpw_rect){r.x + r.w - 30, r.y + (r.h - 18) / 2, 18, 18}, "plus", WPW_C_MUTED);
+    }
+    if (in.content != NULL && in.content[0] != '\0') {
+        text(c, t, in.content, font, in.enabled ? WPW_C_TEXT : WPW_C_MUTED, 0);
+    } else if (placeholder != NULL) {
+        text(c, t, placeholder, font, WPW_C_MUTED, 0);
+    }
+    wpw_hit *h = hit(c, WPW_HIT_FIELD, r);
+    if (h != NULL) {
+        h->field = f;
+        h->content = in.content != NULL ? in.content : "";
+        h->enabled = in.enabled && c->s->can_edit;
+        h->number = number;
+        h->font = font;
+    }
+}
+
+/* The tick control (3.4): a ring, filled when ticked. */
+static void tick(ctx *c, float x, float y, bool ticked, wp_id task, bool step)
+{
+    wpw_rect ring = {x + 9, y + 9, WPW_TICK, WPW_TICK};
+    if (ticked) {
+        fill(c, ring, WPW_C_MUTED, WPW_TICK / 2.0f);
+    } else {
+        stroke(c, ring, WPW_C_TEXT, WPW_TICK / 2.0f, 2.0f, false);
+    }
+    wpw_action_kind kind = step ? (ticked ? WPW_ACT_UNTICK_STEP : WPW_ACT_TICK_STEP)
+                                : (ticked ? WPW_ACT_UNTICK : WPW_ACT_TICK);
+    if (c->s->can_edit) {
+        wpw_hit *h = act(c, (wpw_rect){x, y, 36, 36}, kind);
+        if (h != NULL) {
+            h->action.id = task;
+        }
+    }
+}
+
+/* Family of an icon, for its tint (Desktop.dc.html: code 1, run 2,
+   cards 3, the rest 4). */
+static int family(const char *name)
+{
+    if (name == NULL) {
+        return 4;
+    }
+    if (strcmp(name, "code") == 0 || strcmp(name, "mail") == 0 || strcmp(name, "book") == 0) {
+        return 1;
+    }
+    if (strcmp(name, "run") == 0 || strcmp(name, "health") == 0) {
+        return 2;
+    }
+    if (strcmp(name, "cards") == 0 || strcmp(name, "people") == 0) {
+        return 3;
+    }
+    return 4;
+}
+
+static void icon_dot(ctx *c, float x, float y, const char *name, bool ticked)
+{
+    int f = family(name);
+    wpw_colour bg = (wpw_colour)(WPW_C_T1B + 2 * (f - 1));
+    wpw_colour fg = (wpw_colour)(WPW_C_T1F + 2 * (f - 1));
+    fill(c, (wpw_rect){x, y, WPW_ICON_DOT, WPW_ICON_DOT}, bg, WPW_ICON_DOT / 2.0f);
+    icon(c, (wpw_rect){x + 7, y + 7, 16, 16}, ticked ? "check" : name, fg);
+}
+
+static wpw_colour text_colour(wp_colour colour)
+{
+    return colour == WP_COLOUR_AMBER  ? WPW_C_WARN
+           : colour == WP_COLOUR_GREY ? WPW_C_LINE
+                                      : WPW_C_MUTED;
+}
+
+/* The texts of a card in one line, joined by the separator (10.7).  A
+   tappable note opens it (8.5). */
+static void texts_line(ctx *c, float x, float y, float w, const wp_card *k, bool in_task_view)
+{
+    float at = x;
+    bool first = true;
+    if (k->priority != NULL) {
+        float pw = width(c, WPW_F_SMALL, k->priority);
+        text(c, (wpw_rect){at, y, w, 18}, k->priority, WPW_F_SMALL, WPW_C_TEXT, 0);
+        at += pw;
+        first = false;
+    }
+    for (size_t i = 0; i < k->text_count && i < 4 && at < x + w; i++) {
+        const wp_text *t = &k->texts[i];
+        if (t->text == NULL) {
+            continue;
+        }
+        if (!first) {
+            float sw = width(c, WPW_F_SMALL, WP_TEXT_SEPARATOR);
+            text(c, (wpw_rect){at, y, x + w - at, 18}, WP_TEXT_SEPARATOR, WPW_F_SMALL, WPW_C_MUTED,
+                 0);
+            at += sw;
+        }
+        first = false;
+        float tw = width(c, WPW_F_SMALL, t->text);
+        float room = x + w - at;
+        wpw_rect r = {at, y, tw < room ? tw : room, 18};
+        text(c, r, t->text, WPW_F_SMALL, text_colour(t->colour),
+             t->tappable ? WPW_TEXT_UNDERLINE : 0);
+        if (t->tappable) {
+            wpw_hit *h = act(c, r, WPW_ACT_OPEN_NOTE);
+            if (h != NULL) {
+                h->action.id = k->task;
+                h->action.flag = in_task_view;
+            }
+        }
+        at += tw;
+    }
+}
+
+/* A line "... · Undo" whose last word is the control (7.5). */
+static float undo_line(ctx *c, float x, float y, float w, const wp_undo_offer *u, wpw_colour colour)
+{
+    if (u->text == NULL) {
+        return 0;
+    }
+    const char *sep = NULL;
+    for (const char *p = strstr(u->text, WP_TEXT_SEPARATOR); p != NULL;
+         p = strstr(p + 1, WP_TEXT_SEPARATOR)) {
+        sep = p;
+    }
+    const char *head = u->text;
+    const char *control = NULL;
+    if (sep != NULL) {
+        head = copy_text(c, u->text, (size_t)(sep - u->text) + strlen(WP_TEXT_SEPARATOR));
+        control = sep + strlen(WP_TEXT_SEPARATOR);
+    }
+    float hw = width(c, WPW_F_TINY, head);
+    if (hw > w - 40) {
+        hw = w - 40;
+    }
+    text(c, (wpw_rect){x, y, hw, 24}, head, WPW_F_TINY, colour, 0);
+    if (control != NULL) {
+        float cw = width(c, WPW_F_TINY, control) + 4;
+        text(c, (wpw_rect){x + hw, y, cw, 24}, control, WPW_F_TINY, WPW_C_TEXT, WPW_TEXT_UNDERLINE);
+    }
+    if (c->s->can_edit) {
+        wpw_hit *h = act(c, (wpw_rect){x, y, w, 24}, WPW_ACT_UNDO);
+        if (h != NULL) {
+            h->action.id = u->task;
+            h->action.undo_field = u->field;
+            h->action.stamp = u->stamp;
+        }
+    }
+    return 24;
+}
+
+/* A card (10.7) at (x, y), `w` wide; returns its height.  The whole card
+   opens the task view; the tick and the tappable note are controls of
+   their own, so their hits come after (on top). */
+static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open)
+{
+    float tw = w - 10 - WPW_ICON_DOT - 10 - 40;
+    float th = height(c, WPW_F_BODY_BOLD, k->title, tw);
+    bool sub = k->priority != NULL || k->text_count > 0;
+    float h = 8 + th + (sub ? 18 : 0) + 8;
+    if (h < 50) {
+        h = 50;
+    }
+    if (open) {
+        fill(c, (wpw_rect){x, y, w, h}, WPW_C_RAISED, 0);
+    }
+    act_id(c, (wpw_rect){x, y, w, h}, WPW_ACT_OPEN_TASK, k->task);
+    icon_dot(c, x + 10, y + (h - WPW_ICON_DOT) / 2, k->icon, k->ticked);
+    float tx = x + 10 + WPW_ICON_DOT + 10;
+    float ty = y + (h - th - (sub ? 18 : 0)) / 2;
+    text(c, (wpw_rect){tx, ty, tw, th}, k->title, WPW_F_BODY_BOLD,
+         k->ticked ? WPW_C_MUTED : WPW_C_TEXT, WPW_TEXT_WRAP | (k->ticked ? WPW_TEXT_STRIKE : 0));
+    if (sub) {
+        texts_line(c, tx, ty + th, tw, k, false);
+    }
+    tick(c, x + w - 40, y + (h - 36) / 2, k->ticked, k->task, false);
+    if (k->length_undo.text != NULL) {
+        h += undo_line(c, tx, y + h - 6, tw, &k->length_undo, WPW_C_MUTED);
+    }
+    return h;
+}
+
+static bool is_open(ctx *c, const wp_card *k)
+{
+    return c->s->task != NULL && same_id(c->s->task->task, k->task);
+}
+
+/* ---- Views -------------------------------------------------------------- */
+
+static float day_view(ctx *c, float x, float y, float w)
+{
+    const wp_screen *s = c->s;
+    const wp_text *dl = &s->day_line;
+    if (dl->text != NULL) {
+        float dw = width(c, WPW_F_SMALL, dl->text) + 2;
+        wpw_rect r = {x + 4, y, dw, 24};
+        text(c, r, dl->text, WPW_F_SMALL, text_colour(dl->colour),
+             dl->tappable ? WPW_TEXT_UNDERLINE : 0);
+        if (dl->tappable) {
+            act(c, (wpw_rect){x, y - 6, dw + 8, 36}, WPW_ACT_OPEN_PANEL);
+        }
+        y += 30;
+    }
+    if (s->move_undo.text != NULL) {
+        y += undo_line(c, x + 4, y, w - 8, &s->move_undo, WPW_C_MUTED) + 6;
+    }
+    static const wpw_colour bands[WP_PART_COUNT] = {WPW_C_PA, WPW_C_PM, WPW_C_PF, WPW_C_PE};
+    static const char *const marks[WP_PART_COUNT] = {"clock", "sunrise", "sun", "moon"};
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        const wp_part *part = &s->parts[p];
+        float top = y;
+        size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
+        fill(c, (wpw_rect){x, y, w, WPW_PART_HEAD_H}, bands[p], WPW_RADIUS);
+        fill(c, (wpw_rect){x, y + WPW_PART_HEAD_H / 2.0f, w, WPW_PART_HEAD_H / 2.0f}, bands[p], 0);
+        icon(c, (wpw_rect){x + 12, y + 7, 16, 16}, marks[p], WPW_C_TEXT);
+        text(c, (wpw_rect){x + 36, y + 5, w - 48, 20}, part->heading, WPW_F_CAPS, WPW_C_TEXT,
+             WPW_TEXT_UPPER);
+        y += WPW_PART_HEAD_H;
+        for (size_t i = 0; i < part->card_count; i++) {
+            line(c, x, y, w, 0, WPW_C_EDGE);
+            y += card(c, x, y, w, &part->cards[i], is_open(c, &part->cards[i]));
+        }
+        line(c, x, y, w, 0, WPW_C_EDGE);
+        wp_field f = {WP_FIELD_CREATE_TASK, {{0}}, p};
+        field(c, (wpw_rect){x + 8, y + 6, w - 16, 36}, f, part->create, S_ADD_TASK, WPW_F_BODY,
+              false, false);
+        y += 48;
+        if (!c->l->failed) {
+            c->l->ops[bg].r.h = y - top;
+        }
+        stroke(c, (wpw_rect){x, top, w, y - top}, WPW_C_EDGE, WPW_RADIUS, 1.0f, false);
+        y += WPW_GAP;
+    }
+    return y;
+}
+
+static wpw_colour group_colour(const char *heading)
+{
+    if (heading == NULL) {
+        return WPW_C_PA;
+    }
+    if (strcmp(heading, "High") == 0) {
+        return WPW_C_PM;
+    }
+    if (strcmp(heading, "Medium") == 0) {
+        return WPW_C_PE;
+    }
+    if (strcmp(heading, "Low") == 0) {
+        return WPW_C_PF;
+    }
+    return WPW_C_PA;
+}
+
+static float todo_view(ctx *c, float x, float y, float w)
+{
+    const wp_screen *s = c->s;
+    wp_field f = {WP_FIELD_CREATE_TODO, {{0}}, 0};
+    field(c, (wpw_rect){x, y, w, 44}, f, s->create_todo, S_ADD_TODO, WPW_F_BODY, true, false);
+    y += 44 + 14;
+    if (s->move_undo.text != NULL) {
+        y += undo_line(c, x + 4, y, w - 8, &s->move_undo, WPW_C_MUTED) + 6;
+    }
+    for (size_t g = 0; g < s->group_count; g++) {
+        const wp_group *grp = &s->groups[g];
+        float hw = width(c, WPW_F_CAPS, grp->heading) + 24;
+        fill(c, (wpw_rect){x, y, hw, 24}, group_colour(grp->heading), 12);
+        text(c, (wpw_rect){x + 12, y + 2, hw - 12, 20}, grp->heading, WPW_F_CAPS, WPW_C_TEXT,
+             WPW_TEXT_UPPER);
+        y += 24 + 6;
+        for (size_t i = 0; i < grp->card_count; i++) {
+            size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
+            float h = card(c, x, y, w, &grp->cards[i], is_open(c, &grp->cards[i]));
+            if (!c->l->failed) {
+                c->l->ops[bg].r.h = h;
+            }
+            stroke(c, (wpw_rect){x, y, w, h}, WPW_C_EDGE, WPW_RADIUS, 1.0f, false);
+            y += h + 6;
+        }
+        y += 12;
+    }
+    return y;
+}
+
+static float settings_view(ctx *c, float x, float y, float w)
+{
+    const wp_screen *s = c->s;
+    text(c, (wpw_rect){x, y, w, 28}, S_BUDGETS, WPW_F_HEADING, WPW_C_TEXT, 0);
+    y += 38;
+    for (int d = 0; d < 7; d++) {
+        text(c, (wpw_rect){x, y + 10, w - 130, 20}, S_WEEKDAYS[d], WPW_F_BODY, WPW_C_TEXT, 0);
+        wp_field f = {WP_FIELD_BUDGET, {{0}}, d};
+        field(c, (wpw_rect){x + w - 120, y, 120, WPW_FIELD_H}, f, s->budgets[d], NULL, WPW_F_BODY,
+              false, true);
+        y += WPW_FIELD_H + 8;
+    }
+    y += 16;
+    text(c, (wpw_rect){x, y, w, 28}, S_FOLDER, WPW_F_HEADING, WPW_C_TEXT, 0);
+    y += 38;
+    if (s->folder != NULL) {
+        float fh = height(c, WPW_F_BODY, s->folder, w);
+        text(c, (wpw_rect){x, y, w, fh}, s->folder, WPW_F_BODY, WPW_C_TEXT, WPW_TEXT_WRAP);
+        y += fh + 10;
+    }
+    float bw = pill(c, x, y, WPW_BUTTON, S_CHANGE, false, false);
+    if (s->can_edit) {
+        hit(c, WPW_HIT_PICK_FOLDER, (wpw_rect){x, y, bw, WPW_BUTTON});
+    }
+    y += WPW_BUTTON + 16;
+    const char *lines[3] = {s->folder_error, s->damaged_lines, s->clock_warning};
+    for (int i = 0; i < 3; i++) {
+        if (lines[i] != NULL) {
+            float lh = height(c, WPW_F_BODY, lines[i], w);
+            text(c, (wpw_rect){x, y, w, lh}, lines[i], WPW_F_BODY,
+                 i == 0 ? WPW_C_WARN : WPW_C_MUTED, WPW_TEXT_WRAP);
+            y += lh + 8;
+        }
+    }
+    return y;
+}
+
+/* ---- The right-hand pane: task view (10.7) or panel (5.3) -------------- */
+
+static float label(ctx *c, float x, float y, float w, const char *s)
+{
+    text(c, (wpw_rect){x, y, w, 18}, s, WPW_F_SMALL, WPW_C_MUTED, 0);
+    return 22;
+}
+
+static void close_button(ctx *c, float x, float y, wpw_action_kind kind, const wp_id *id)
+{
+    wpw_rect r = {x, y, 36, 36};
+    icon(c, (wpw_rect){x + 9, y + 9, 18, 18}, "x", WPW_C_MUTED);
+    wpw_hit *h = act(c, r, kind);
+    if (h != NULL && id != NULL) {
+        h->action.id = *id;
+    }
+}
+
+static float task_pane(ctx *c, float x, float y, float w)
+{
+    const wp_screen *s = c->s;
+    const wp_card *k = s->task;
+    bool edit = s->can_edit;
+    close_button(c, x + w - 36, y - 6, WPW_ACT_CLOSE_TASK, &k->task);
+
+    wp_field title = {WP_FIELD_TITLE, k->task, 0};
+    field(c, (wpw_rect){x, y, w - 44, 44}, title, s->task_title, NULL, WPW_F_HEADING, false, false);
+    y += 52;
+    texts_line(c, x, y, w, k, true);
+    y += 26;
+
+    /* Done (3.4): the card's tick control, with its name. */
+    tick(c, x - 9, y - 4, k->ticked, k->task, false);
+    text(c, (wpw_rect){x + 30, y + 4, w - 30, 20}, S_DONE, WPW_F_BODY, WPW_C_TEXT, 0);
+    y += 40;
+
+    y += label(c, x, y, w, S_LENGTH);
+    wp_field len = {WP_FIELD_LENGTH, k->task, 0};
+    field(c, (wpw_rect){x, y, 120, WPW_FIELD_H}, len, s->task_length, NULL, WPW_F_BODY, false,
+          true);
+    y += WPW_FIELD_H + 4;
+    if (k->length_undo.text != NULL) {
+        y += undo_line(c, x, y, w, &k->length_undo, WPW_C_MUTED);
+    }
+    y += 12;
+
+    y += label(c, x, y, w, S_PRIORITY);
+    float px = x;
+    for (int p = 0; p < 4; p++) {
+        const char *name = S_PRIOS[p];
+        bool on = k->priority != NULL ? strcmp(k->priority, name) == 0 : p == 0;
+        float pw = width(c, WPW_F_SMALL, name) + 24;
+        if (px + pw > x + w) {
+            px = x;
+            y += 40;
+        }
+        wpw_rect r = {px, y, pw, 32};
+        fill(c, r, on ? WPW_C_RAISED : WPW_C_CARD, 16);
+        stroke(c, r, on ? WPW_C_ACCENT : WPW_C_EDGE, 16, on ? 1.5f : 1.0f, false);
+        text(c, r, name, WPW_F_SMALL, on ? WPW_C_ACCENT : WPW_C_TEXT, WPW_TEXT_CENTER);
+        if (edit) {
+            wpw_hit *h = act(c, r, WPW_ACT_SET_PRIORITY);
+            if (h != NULL) {
+                h->action.id = k->task;
+                h->action.n = p;
+            }
+        }
+        px += pw + 6;
+    }
+    y += 44;
+
+    y += label(c, x, y, w, S_ICON);
+    for (int i = 0; i < 12; i++) {
+        float ix = x + (float)(i % 6) * 44;
+        float iy = y + (float)(i / 6) * 44;
+        bool on = k->icon != NULL && strcmp(k->icon, ICONS[i]) == 0;
+        wpw_rect r = {ix, iy, 38, 38};
+        fill(c, r, on ? WPW_C_RAISED : WPW_C_CARD, 19);
+        stroke(c, r, on ? WPW_C_ACCENT : WPW_C_EDGE, 19, on ? 1.5f : 1.0f, false);
+        icon(c, (wpw_rect){ix + 10, iy + 10, 18, 18}, ICONS[i], on ? WPW_C_ACCENT : WPW_C_TEXT);
+        if (edit) {
+            wpw_hit *h = act(c, r, WPW_ACT_SET_ICON);
+            if (h != NULL) {
+                h->action.id = k->task;
+                h->arg = ICONS[i];
+            }
+        }
+    }
+    y += 2 * 44 + 8;
+
+    if (s->task_has_start_control) {
+        y += label(c, x, y, w, S_START);
+        const char *now = "";
+        if (s->task_start >= 0) {
+            char buf[8];
+            snprintf(buf, sizeof buf, "%02d:%02d", s->task_start / 60 % 100, s->task_start % 60);
+            now = copy_text(c, buf, strlen(buf));
+        }
+        wpw_rect r = {x, y, 90, WPW_FIELD_H};
+        fill(c, r, WPW_C_CARD, 10);
+        stroke(c, r, WPW_C_EDGE, 10, 1.0f, false);
+        text(c, (wpw_rect){x + 14, y, 70, WPW_FIELD_H}, now, WPW_F_BODY, WPW_C_TEXT, 0);
+        wpw_hit *h = edit ? hit(c, WPW_HIT_START, r) : NULL;
+        if (h != NULL) {
+            h->action.id = k->task;
+            h->content = now;
+            h->enabled = true;
+            h->font = WPW_F_BODY;
+        }
+        if (s->task_start >= 0) {
+            float cw = pill(c, x + 100, y, WPW_FIELD_H, S_CLEAR, false, false);
+            if (edit) {
+                act_id(c, (wpw_rect){x + 100, y, cw, WPW_FIELD_H}, WPW_ACT_CLEAR_START, k->task);
+            }
+        }
+        y += WPW_FIELD_H + 16;
+    }
+
+    /* 3.6: "To-do", and a chosen day and part. */
+    y += label(c, x, y, w, S_PUT);
+    float tw = pill(c, x, y, 36, S_TODO, false, false);
+    if (edit) {
+        act_id(c, (wpw_rect){x, y, tw, 36}, WPW_ACT_PUT_ON_TODO, k->task);
+    }
+    wp_day target;
+    if (wpw_day_add(c->st->last_day, c->st->target_delta, &target)) {
+        float dx = x + tw + 12;
+        wpw_rect prev = {dx, y, 36, 36};
+        icon(c, (wpw_rect){dx + 9, y + 9, 18, 18}, "left", WPW_C_TEXT);
+        wpw_hit *h = hit(c, WPW_HIT_TARGET_DAY, prev);
+        if (h != NULL) {
+            h->delta = -1;
+        }
+        const char *day = copy_text(c, target.text, strlen(target.text));
+        float dw = width(c, WPW_F_BODY_BOLD, day) + 8;
+        text(c, (wpw_rect){dx + 36, y, dw, 36}, day, WPW_F_BODY_BOLD, WPW_C_TEXT, WPW_TEXT_CENTER);
+        wpw_rect next = {dx + 36 + dw, y, 36, 36};
+        icon(c, (wpw_rect){next.x + 9, y + 9, 18, 18}, "right", WPW_C_TEXT);
+        h = hit(c, WPW_HIT_TARGET_DAY, next);
+        if (h != NULL) {
+            h->delta = 1;
+        }
+        y += 42;
+        float bx = x;
+        for (int p = 0; p < WP_PART_COUNT; p++) {
+            float bw = width(c, WPW_F_SMALL, S_PARTS[p]) + 24;
+            if (bx + bw > x + w) {
+                bx = x;
+                y += 38;
+            }
+            wpw_rect r = {bx, y, bw, 32};
+            fill(c, r, WPW_C_CARD, 16);
+            stroke(c, r, WPW_C_EDGE, 16, 1.0f, false);
+            text(c, r, S_PARTS[p], WPW_F_SMALL, WPW_C_TEXT, WPW_TEXT_CENTER);
+            if (edit) {
+                wpw_hit *ph = act(c, r, WPW_ACT_PUT_ON_DAY);
+                if (ph != NULL) {
+                    ph->action.id = k->task;
+                    ph->action.day = target;
+                    ph->action.n = p;
+                }
+            }
+            bx += bw + 6;
+        }
+        y += 32;
+    }
+    y += 20;
+
+    y += label(c, x, y, w, S_STEPS);
+    for (size_t i = 0; i < s->step_count; i++) {
+        const wp_step *st = &s->steps[i];
+        tick(c, x - 9, y + 2, st->ticked, st->step, true);
+        wp_field f = {WP_FIELD_STEP_TITLE, st->step, 0};
+        field(c, (wpw_rect){x + 30, y, w - 30 - 40, WPW_FIELD_H}, f, st->title, NULL, WPW_F_BODY,
+              false, false);
+        if (edit) {
+            close_button(c, x + w - 36, y + 2, WPW_ACT_DELETE_STEP, &st->step);
+        }
+        y += WPW_FIELD_H + 6;
+    }
+    wp_field add = {WP_FIELD_CREATE_STEP, k->task, 0};
+    field(c, (wpw_rect){x, y, w, 40}, add, s->create_step, S_ADD_STEP, WPW_F_BODY, true, false);
+    y += 40 + 24;
+
+    if (edit) {
+        float dw = width(c, WPW_F_BODY_BOLD, S_DELETE) + 32;
+        wpw_rect r = {x, y, dw, WPW_BUTTON};
+        stroke(c, r, WPW_C_WARN, WPW_BUTTON / 2.0f, 1.0f, false);
+        text(c, r, S_DELETE, WPW_F_BODY_BOLD, WPW_C_WARN, WPW_TEXT_CENTER);
+        act_id(c, r, WPW_ACT_DELETE_TASK, k->task);
+        y += WPW_BUTTON;
+    }
+    return y + 24;
+}
+
+static float panel_pane(ctx *c, float x, float y, float w)
+{
+    const wp_screen *s = c->s;
+    close_button(c, x + w - 36, y - 6, WPW_ACT_CLOSE_PANEL, NULL);
+    if (s->day_line.text != NULL) {
+        text(c, (wpw_rect){x, y, w - 44, 28}, s->day_line.text, WPW_F_HEADING,
+             text_colour(s->day_line.colour), 0);
+    }
+    y += 44;
+    for (size_t i = 0; i < s->offer_count; i++) {
+        const wp_offer *o = &s->offers[i];
+        float top = y;
+        size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
+        float tw = w - 28;
+        float th = height(c, WPW_F_BODY_BOLD, o->title, tw);
+        text(c, (wpw_rect){x + 14, y + 12, tw, th}, o->title, WPW_F_BODY_BOLD, WPW_C_TEXT,
+             WPW_TEXT_WRAP);
+        y += 12 + th;
+        text(c, (wpw_rect){x + 14, y, tw, 18}, o->length, WPW_F_SMALL, WPW_C_MUTED, 0);
+        y += 22;
+        for (size_t l = 0; l < o->line_count && l < 2; l++) {
+            text(c, (wpw_rect){x + 14, y, tw, 18}, o->lines[l].text, WPW_F_SMALL,
+                 text_colour(o->lines[l].colour), 0);
+            y += 20;
+        }
+        y += 6;
+        float bw = pill(c, x + 14, y, 36, S_MOVE, false, o->primary);
+        if (s->can_edit) {
+            act_id(c, (wpw_rect){x + 14, y, bw, 36}, WPW_ACT_MOVE_TO_NEXT_DAY, o->task);
+        }
+        y += 36 + 12;
+        if (!c->l->failed) {
+            c->l->ops[bg].r.h = y - top;
+        }
+        stroke(c, (wpw_rect){x, top, w, y - top}, o->primary ? WPW_C_ACCENT : WPW_C_EDGE,
+               WPW_RADIUS, 1.0f, false);
+        y += 10;
+    }
+    return y;
+}
+
+/* 8.5: the opened note, above the column. */
+static float note_box(ctx *c, float x, float y, float w)
+{
+    const wp_screen *s = c->s;
+    if (s->note_use == NULL) {
+        return y;
+    }
+    size_t bg = fill(c, (wpw_rect){x, y, w, 60}, WPW_C_CARD, WPW_RADIUS);
+    (void)bg;
+    stroke(c, (wpw_rect){x, y, w, 60}, WPW_C_WARN, WPW_RADIUS, 1.0f, false);
+    float bx = x + 12;
+    float uw = pill(c, bx, y + 12, 36, s->note_use, false, true);
+    if (s->can_edit) {
+        wpw_hit *h = act(c, (wpw_rect){bx, y + 12, uw, 36}, WPW_ACT_USE_USUAL);
+        if (h != NULL) {
+            h->action.id = s->note_task;
+            h->action.n = s->note_minutes;
+        }
+    }
+    bx += uw + 8;
+    if (s->note_keep != NULL) {
+        float kw = pill(c, bx, y + 12, 36, s->note_keep, false, false);
+        if (s->can_edit) {
+            act_id(c, (wpw_rect){bx, y + 12, kw, 36}, WPW_ACT_KEEP_LENGTH, s->note_task);
+        }
+    }
+    close_button(c, x + w - 44, y + 12, WPW_ACT_CLOSE_NOTE, &s->note_task);
+    return y + 72;
+}
+
+/* ---- The window --------------------------------------------------------- */
+
+static void top_bar(ctx *c, float w)
+{
+    const wp_screen *s = c->s;
+    line(c, 0, WPW_TOPBAR_H, w, 0, WPW_C_EDGE);
+    float x = WPW_PAD;
+    float by = (WPW_TOPBAR_H - WPW_BUTTON) / 2.0f;
+    if (s->view == WP_VIEW_DAY) {
+        round_button(c, x, by, "left", WPW_ACT_PREVIOUS_DAY);
+        x += WPW_BUTTON + 8;
+        round_button(c, x, by, "right", WPW_ACT_NEXT_DAY);
+        x += WPW_BUTTON + 16;
+        float dw = width(c, WPW_F_TITLE, s->date);
+        float avail = w - x - 380;
+        if (dw > avail) {
+            dw = avail > 80 ? avail : 80;
+        }
+        text(c, (wpw_rect){x, 6, dw + 4, 18}, s->weekday, WPW_F_CAPS, WPW_C_MUTED, WPW_TEXT_UPPER);
+        text(c, (wpw_rect){x, 24, dw + 4, 40}, s->date, WPW_F_TITLE, WPW_C_TEXT, 0);
+        x += dw + 18;
+        float tw = pill(c, x, by, WPW_BUTTON, S_TODAY, false, false);
+        act(c, (wpw_rect){x, by, tw, WPW_BUTTON}, WPW_ACT_TODAY);
+    } else {
+        const char *title = S_VIEWS[s->view == WP_VIEW_TODO ? 1 : 2];
+        text(c, (wpw_rect){x, 18, 300, 40}, title, WPW_F_TITLE, WPW_C_TEXT, 0);
+    }
+
+    /* View switch (10.2), right-aligned. */
+    float ws[3];
+    float total = 8;
+    for (int v = 0; v < 3; v++) {
+        ws[v] = width(c, WPW_F_BODY_BOLD, S_VIEWS[v]) + 32;
+        total += ws[v] + 4;
+    }
+    float sx = w - WPW_PAD - total;
+    if (sx < x) {
+        sx = x;
+    }
+    fill(c, (wpw_rect){sx, by - 2, total, WPW_BUTTON + 4}, WPW_C_WELL, (WPW_BUTTON + 4) / 2.0f);
+    sx += 4;
+    for (int v = 0; v < 3; v++) {
+        bool on = (int)s->view == v;
+        wpw_rect r = {sx, by + 2, ws[v], WPW_BUTTON - 4};
+        if (on) {
+            fill(c, r, WPW_C_CARD, r.h / 2);
+        }
+        text(c, r, S_VIEWS[v], on ? WPW_F_BODY_BOLD : WPW_F_BODY, on ? WPW_C_TEXT : WPW_C_MUTED,
+             WPW_TEXT_CENTER);
+        wpw_hit *h = act(c, r, WPW_ACT_SHOW_VIEW);
+        if (h != NULL) {
+            h->action.n = v;
+        }
+        sx += ws[v] + 4;
+    }
+}
+
+static void toast(ctx *c, float w, float h, const wp_undo_offer *u)
+{
+    float tw = width(c, WPW_F_TINY, u->text) + 40;
+    if (tw > w - 40) {
+        tw = w - 40;
+    }
+    float x = (w - tw) / 2;
+    float y = h - 64;
+    fill(c, (wpw_rect){x, y, tw, 40}, WPW_C_TEXT, 20);
+    undo_line(c, x + 18, y + 8, tw - 36, u, WPW_C_BG);
+}
+
+void wpw_layout_init(wpw_layout *l)
+{
+    memset(l, 0, sizeof *l);
+}
+
+static void clear(wpw_layout *l)
+{
+    for (size_t i = 0; i < l->text_count; i++) {
+        free(l->texts[i]);
+    }
+    l->text_count = 0;
+    l->op_count = 0;
+    l->hit_count = 0;
+    l->failed = false;
+}
+
+void wpw_layout_free(wpw_layout *l)
+{
+    if (l == NULL) {
+        return;
+    }
+    clear(l);
+    free(l->ops);
+    free(l->hits);
+    free(l->texts);
+    memset(l, 0, sizeof *l);
+}
+
+void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st, float w, float h,
+                      const wpw_measure *m)
+{
+    clear(l);
+    ctx c = {l, s, st, m, {0, 0, w, h}, false};
+    fill(&c, (wpw_rect){0, 0, w, h}, WPW_C_BG, 0);
+    l->pane = (wpw_rect){0, 0, 0, 0};
+    if (s == NULL) {
+        return;
+    }
+    bool pane = s->task != NULL || (s->panel_open && s->offer_count > 0);
+    float pane_w = pane ? (w > 2 * WPW_PANE_W ? (float)WPW_PANE_W : w * 0.5f) : 0.0f;
+    float main_w = w - pane_w;
+    float top = WPW_TOPBAR_H;
+
+    top_bar(&c, w);
+    if (s->banner != NULL) {
+        fill(&c, (wpw_rect){0, top, w, 30}, WPW_C_WARN, 0);
+        text(&c, (wpw_rect){WPW_PAD, top, w - 2 * WPW_PAD, 30}, s->banner, WPW_F_BODY_BOLD,
+             WPW_C_ONACC, 0);
+        top += 30;
+    }
+
+    /* Main column, scrolled. */
+    wpw_rect area = {0, top, main_w, h - top};
+    l->view_height = area.h;
+    clip(&c, area);
+    float cw = main_w - 2 * WPW_PAD;
+    if (cw > WPW_DAY_MAX_W) {
+        cw = WPW_DAY_MAX_W;
+    }
+    float cx = (main_w - cw) / 2;
+    float y0 = top + 16 - st->scroll;
+    float y = note_box(&c, cx, y0, cw);
+    if (s->view == WP_VIEW_DAY) {
+        y = day_view(&c, cx, y, cw);
+    } else if (s->view == WP_VIEW_TODO) {
+        y = todo_view(&c, cx, y, cw);
+    } else {
+        y = settings_view(&c, cx, y, cw);
+    }
+    l->content_height = y - y0 + 80; /* room for the Undo line at the bottom */
+    unclip(&c, w, h);
+
+    if (pane) {
+        l->pane = (wpw_rect){main_w, WPW_TOPBAR_H, pane_w, h - WPW_TOPBAR_H};
+        fill(&c, l->pane, WPW_C_BG, 0);
+        line(&c, main_w, WPW_TOPBAR_H, 0, h - WPW_TOPBAR_H, WPW_C_EDGE);
+        clip(&c, l->pane);
+        c.in_pane = true;
+        float py0 = WPW_TOPBAR_H + 22 - st->pane_scroll;
+        float px = main_w + 24;
+        float pw = pane_w - 48;
+        float py = s->task != NULL ? task_pane(&c, px, py0, pw) : panel_pane(&c, px, py0, pw);
+        l->pane_height = py - py0 + 22;
+        c.in_pane = false;
+        unclip(&c, w, h);
+    }
+
+    if (s->delete_undo.text != NULL) {
+        toast(&c, main_w, h, &s->delete_undo);
+    }
+}
+
+const wpw_hit *wpw_layout_hit(const wpw_layout *l, float x, float y)
+{
+    for (size_t i = l->hit_count; i > 0; i--) {
+        const wpw_hit *h = &l->hits[i - 1];
+        if (x >= h->r.x && x < h->r.x + h->r.w && y >= h->r.y && y < h->r.y + h->r.h) {
+            return h;
+        }
+    }
+    return NULL;
+}
+
+/* ---- Days and times ------------------------------------------------------ */
+
+static long days_from_civil(int y, int m, int d)
+{
+    y -= m <= 2;
+    long era = (y >= 0 ? y : y - 399) / 400;
+    long yoe = y - era * 400;
+    long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+static void civil_from_days(long z, int *y, int *m, int *d)
+{
+    z += 719468;
+    long era = (z >= 0 ? z : z - 146096) / 146097;
+    long doe = z - era * 146097;
+    long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    long mp = (5 * doy + 2) / 153;
+    *d = (int)(doy - (153 * mp + 2) / 5 + 1);
+    *m = (int)(mp < 10 ? mp + 3 : mp - 9);
+    *y = (int)(yoe + era * 400 + (*m <= 2));
+}
+
+static int digits(const char *s, int n)
+{
+    int v = 0;
+    for (int i = 0; i < n; i++) {
+        if (!isdigit((unsigned char)s[i])) {
+            return -1;
+        }
+        v = v * 10 + (s[i] - '0');
+    }
+    return v;
+}
+
+bool wpw_day_add(wp_day day, int delta, wp_day *out)
+{
+    const char *t = day.text;
+    if (strlen(t) != 10 || t[4] != '-' || t[7] != '-') {
+        return false;
+    }
+    int y = digits(t, 4), m = digits(t + 5, 2), d = digits(t + 8, 2);
+    if (y < 1970 || m < 1 || m > 12 || d < 1 || d > 31) {
+        return false;
+    }
+    long z = days_from_civil(y, m, d) + delta;
+    long lo = days_from_civil(1970, 1, 1), hi = days_from_civil(9999, 12, 31);
+    z = z < lo ? lo : z > hi ? hi : z;
+    civil_from_days(z, &y, &m, &d);
+    snprintf(out->text, sizeof out->text, "%04d-%02d-%02d", y, m, d);
+    return true;
+}
+
+bool wpw_parse_time(const char *text, int *minutes)
+{
+    if (text == NULL) {
+        return false;
+    }
+    while (*text == ' ') {
+        text++;
+    }
+    const char *colon = strchr(text, ':');
+    if (colon == NULL) {
+        return false;
+    }
+    int hl = (int)(colon - text);
+    if (hl < 1 || hl > 2) {
+        return false;
+    }
+    /* Two minute digits, tested before anything past them is read (MEM-3). */
+    if (colon[1] == '\0' || colon[2] == '\0') {
+        return false;
+    }
+    int h = digits(text, hl);
+    int m = digits(colon + 1, 2);
+    const char *end = colon + 3;
+    while (*end == ' ') {
+        end++;
+    }
+    if (h < 0 || h > 23 || m < 0 || m > 59 || *end != '\0') {
+        return false;
+    }
+    *minutes = h * 60 + m;
+    return true;
+}
