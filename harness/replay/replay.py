@@ -12,9 +12,37 @@ An adapter maps the model to an implementation.  It has:
 
 Every step of the graph is taken exactly once, from an implementation
 that reached its starting state along some path from the initial state.
+
+Split i/n (`split`, or WAYPOINT_REPLAY_SPLIT=i/n for a CI runner): every
+part still takes each step that first reaches a state (it needs those
+implementations to go on), and of the other steps only those whose
+`step_part` is i.  So n parts together take every step of the graph, and
+each takes about states + steps/n of them instead of all steps.  The part
+of a step depends only on the model states and the action, not on the
+state ids or order of one TLC export, so separate runs agree.
 """
 
+import os
+import zlib
+
 from harness.tlc.tla_value import parse_value
+
+
+def parse_split(text):
+    """'2/6' -> (2, 6); None or '' -> None."""
+    if not text:
+        return None
+    i, n = (int(x) for x in text.split("/"))
+    if not 0 <= i < n:
+        raise ValueError("split %s: need 0 <= i < n" % text)
+    return i, n
+
+
+def step_part(before, label, after, n):
+    """The part (0 <= part < n) that takes this step when it does not first
+    reach its target state."""
+    key = "%r\x00%s\x00%r" % (before, label, after)
+    return zlib.crc32(key.encode("utf-8")) % n
 
 
 def parse_action(label):
@@ -25,8 +53,16 @@ def parse_action(label):
     return name, parse_value("<<" + rest[:-1] + ">>")
 
 
-def replay(graph, adapter):
-    """Returns the number of steps replayed."""
+FROM_ENVIRONMENT = "WAYPOINT_REPLAY_SPLIT"
+
+
+def replay(graph, adapter, split=FROM_ENVIRONMENT):
+    """Returns the number of steps of the graph: replayed, or for a split,
+    taken by some part (each part checks that it took all of its own).
+    split: (i, n), None for the whole graph, or by default what
+    WAYPOINT_REPLAY_SPLIT says (unset: the whole graph)."""
+    if split == FROM_ENVIRONMENT:
+        split = parse_split(os.environ.get("WAYPOINT_REPLAY_SPLIT"))
     states = graph["states"]
     outgoing = {}
     for source, label, target in graph["edges"]:
@@ -44,10 +80,15 @@ def replay(graph, adapter):
         reached.add(state_id)
         queue.append(state_id)
     steps = 0
+    skipped = 0
     while queue:
         source = queue.pop()
         origin = waiting.pop(source)
         for label, target in outgoing.get(source, []):
+            if (split is not None and target in reached and
+                    step_part(states[source], label, states[target], split[1]) != split[0]):
+                skipped += 1
+                continue
             impl = adapter.clone(origin)
             name, args = parse_action(label)
             try:
@@ -62,7 +103,7 @@ def replay(graph, adapter):
                 reached.add(target)
                 waiting[target] = impl
                 queue.append(target)
-    if len(reached) != len(states) or steps != len(graph["edges"]):
-        raise AssertionError("replayed %d of %d states and %d of %d steps"
-                             % (len(reached), len(states), steps, len(graph["edges"])))
-    return steps
+    if len(reached) != len(states) or steps + skipped != len(graph["edges"]):
+        raise AssertionError("replayed %d of %d states and %d (+%d left to other parts) of %d steps"
+                             % (len(reached), len(states), steps, skipped, len(graph["edges"])))
+    return steps + skipped

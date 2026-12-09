@@ -13,7 +13,7 @@ from harness.reference.install import Install
 from harness.reference.merge import fold, next_stamp
 from harness.reference.line import Invalid, parse_line, write_line
 from harness.replay.move import MoveAdapter
-from harness.replay.replay import parse_action, replay
+from harness.replay.replay import parse_action, parse_split, replay
 from harness.replay.store import StoreAdapter
 from harness.replay.undo import UndoAdapter
 from harness.tlc.export import export
@@ -40,6 +40,48 @@ def graphs():
 def test_parse_action():
     assert parse_action("Place(t1,0,FALSE)") == ("Place", ["t1", 0, False])
     assert parse_action("Next") == ("Next", [])
+
+
+class Recorder:
+    """An adapter whose implementation is its model state; it records each
+    step it is asked to take."""
+
+    def __init__(self):
+        self.taken = []
+
+    def start(self, state):
+        return state
+
+    def clone(self, impl):
+        return impl
+
+    def step(self, impl, name, args, before, after):
+        self.taken.append((before, name, after))
+
+    def check(self, impl, state):
+        pass
+
+
+def test_split_parts_take_every_step_once_between_them():
+    # A graph with many steps into states reached before: 40 states, each
+    # with steps to five others.
+    states = {str(k): {"x": k} for k in range(40)}
+    edges = [(str(k), "Go(%d)" % d, str((k * 7 + d) % 40)) for k in range(40) for d in range(5)]
+    graph = {"states": states, "edges": edges, "initial": ["0"]}
+    every = Recorder()
+    assert replay(graph, every, split=None) == len(edges)
+    assert len(every.taken) == len(edges)
+    n = 4
+    union = []
+    for i in range(n):
+        part = Recorder()
+        assert replay(graph, part, split=(i, n)) == len(edges)
+        assert len(part.taken) < len(edges)
+        union.extend(part.taken)
+    assert sorted(set(map(repr, union))) == sorted(set(map(repr, every.taken)))
+    assert parse_split("2/6") == (2, 6) and parse_split("") is None
+    with pytest.raises(ValueError):
+        parse_split("6/6")
 
 
 # ---- WaypointMove ----------------------------------------------------------
