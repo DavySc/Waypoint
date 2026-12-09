@@ -13,14 +13,18 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
      "banner": "Folder unavailable" | None,                         1.10
      "can_edit": bool,              False: every control that makes an
                                     edit is disabled (1.10)
-     "day": None, or in the Day view                                10.2
+     "day": None, or in the Day view its first day                  10.2
         {"day": "2026-12-07", "weekday": "Monday",
          "date": "7 December 2026",
-         "line": text,              5.2; tappable opens the panel (5.3)
+         "line": text,              5.2; tappable opens its panel (5.3)
          "moved": undo line | None, 7.5, the top of the day
          "parts": [{"heading": "Anytime", "cards": [card, ...],
                     "create": field}, ... four of them]},
-     "todo": None, or in the To-do view                             4.1
+     "next_days": None, or in the Day view the days after the first,
+                    each as "day": [] with one day shown, two with
+                    three (fewer only before 9999-12-31)            10.2
+     "todo": None, or in the To-do view and beside the days in the
+             Day view                                               4.1
         {"moved": undo line | None,
          "groups": [{"heading": "High", "cards": [card, ...]}, ...],
          "create": field},
@@ -37,6 +41,7 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
          "has_start_control": bool,                                 3.7
          "steps": [{"step": id, "title": field, "ticked": bool}, ...],
          "create_step": field},
+     "panel_day": None, or the day of the open panel                5.3
      "panel": None, or the offers of the open panel                 5.3-5.5
         [{"task": id, "title": str, "length": str,
           "lines": [text, ...], "primary": bool}, ...],
@@ -154,20 +159,24 @@ class Screen:
 
     # ---- the parts of the screen -------------------------------------------
 
-    def _day_view(self):
-        day = self.ui.day
+    def _day_view(self, place=0):
+        """The day in `place` (0 the first) of the days shown (10.2)."""
+        day = self.shown_days()[place]
         line, amber = self.day_line(day)
         parts = self.day_parts(day)
         return {"day": day, "weekday": items.weekday(day), "date": date_text(day),
                 "line": text(line, AMBER if amber else PLAIN, bool(self.offers(day))),
-                "moved": self._undo_line(self.shown_moved_line(), "place"),
+                "moved": self._undo_line(self.shown_moved_lines()[place]
+                                         if self.ui.view == "day" else self.moved_line(day),
+                                         "place"),
                 "parts": [{"heading": PART_HEADINGS[p],
                            "cards": [self.shown_card(t) for t in parts[p]],
-                           "create": self.field(create_task(p))}
+                           "create": self.field(create_task(4 * place + p))}
                           for p in range(4)]}
 
     def _todo_view(self):
-        return {"moved": self._undo_line(self.shown_moved_line(), "place"),
+        lines = self.shown_moved_lines()
+        return {"moved": self._undo_line(lines[-1] if lines else None, "place"),
                 "groups": [{"heading": heading,
                             "cards": [self.shown_card(t) for t in group]}
                            for heading, group in self.todo_list()],
@@ -268,12 +277,15 @@ class Screen:
         return {"view": ui.view,
                 "banner": self.banner(),
                 "can_edit": not self.unavailable,
-                "day": self._day_view() if ui.view == "day" else None,
-                "todo": self._todo_view() if ui.view == "todo" else None,
+                "day": self._day_view(0) if ui.view == "day" else None,
+                "next_days": [self._day_view(i) for i in range(1, len(self.shown_days()))]
+                if ui.view == "day" else None,
+                "todo": self._todo_view() if ui.view in ("day", "todo") else None,
                 "settings": self._settings() if ui.view == "settings" else None,
                 "deleted": self._undo_line(self.deleted_line(), "deleted"),
                 "task": self._task_view() if ui.task is not None else None,
-                "panel": self._panel() if ui.panel else None,
+                "panel_day": ui.panel,
+                "panel": self._panel() if ui.panel is not None else None,
                 "note": self._note() if ui.note is not None else None,
                 "question": {"text": QUESTION,
                              "minutes_spent": self.field(MINUTES_SPENT)}

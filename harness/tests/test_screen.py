@@ -346,9 +346,12 @@ def test_the_whole_screen(new=Install):
                 {"heading": "Morning", "cards": [report_card], "create": field("")},
                 {"heading": "Afternoon", "cards": [big_card], "create": field("")},
                 {"heading": "Evening", "cards": [], "create": field("Buy milk")}]},
-        "todo": None, "settings": None,
+        "next_days": [],
+        # 10.2: the To-do list beside the day (the To-do view's own test
+        # checks what it holds).
+        "todo": a._todo_view(), "settings": None,
         "deleted": undo_line(a, gone, "Deleted Old idea · Undo"),
-        "task": None, "panel": None, "note": None, "question": None,
+        "task": None, "panel_day": None, "panel": None, "note": None, "question": None,
         # 6.5: the question comes at T = 60 minutes of the running timer.
         "next_change": run + 60 * M}
     if not isinstance(a, App):
@@ -363,7 +366,7 @@ def test_the_whole_screen(new=Install):
     later(a, a.press, "open_panel")
     panel = [{"task": big, "title": "Clear the attic", "length": "6 h 40",
               "lines": [text("Monday then has 6 h free")], "primary": True}]
-    assert a.screen() == dict(expected, panel=panel)
+    assert a.screen() == dict(expected, panel=panel, panel_day=MONDAY)
     later(a, a.set_length, big, 500)
     later(a, a.put_on_day, moved, TUESDAY, 1)
     big_card["texts"][0] = text("8 h 20")
@@ -379,7 +382,7 @@ def test_the_whole_screen(new=Install):
               "lines": [text("Monday is still 50 min over", AMBER)], "primary": False}]
     later(a, a.set_start, report, None)
     report_card["texts"] = report_card["texts"][1:]
-    assert a.screen() == dict(expected, panel=panel)
+    assert a.screen() == dict(expected, panel=panel, panel_day=MONDAY)
 
     # The task view with a note opened in it, and a dirty field.
     later(a, a.press, "open_task", report)
@@ -407,13 +410,14 @@ def test_the_whole_screen(new=Install):
                  "priority": None, "texts": [text("took 20 min")], "timer": None,
                  "timer_display": None, "len_undo": None, "len_undo_stamp": None}
                 for n in (100, 101, 102)]}]}
-    assert a.screen() == dict(expected, day=None, view="todo", todo=todo, question=question)
+    assert a.screen() == dict(expected, day=None, next_days=None, view="todo", todo=todo,
+                              question=question)
     later(a, a.press, "show_view", "settings")
     settings = {"budgets": [field("480")] * 7,
                 "folder": "/private/logs" if isinstance(a, App) else None,
                 "folder_error": None, "damaged": None, "clock_warning": None}
-    assert a.screen() == dict(expected, day=None, view="settings", settings=settings,
-                              question=question)
+    assert a.screen() == dict(expected, day=None, next_days=None, todo=None, view="settings",
+                              settings=settings, question=question)
     assert a.value(report, "title") == "Write the report"   # committed on the way
 
 

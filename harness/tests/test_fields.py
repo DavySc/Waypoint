@@ -520,14 +520,15 @@ def test_create_task_inputs(new=Install):
     # covers: 0.7, 3.2, 10.2
     a = install(new)
     assert [p["create"] for p in a.screen()["day"]["parts"]] == [field("")] * 4
-    # One input per part of the Day view and one in the To-do view; each
+    # One input per part of the Day view and one for the To-do list, in
+    # the Day view beside the day (10.2) and in the To-do view; each
     # keeps its content while another day or view is shown.
     for p in range(4):
         a.field_changed(create_task(p), "part %d" % p)
-    a.field_changed(create_task("todo"), "not shown: nothing")
-    later(a, a.press, "show_view", "todo")
-    assert a.screen()["todo"]["create"] == field("")
+    a.field_changed(create_task(4), "not shown: nothing")      # one day shown
     a.field_changed(create_task("todo"), "for the list")
+    later(a, a.press, "show_view", "todo")
+    assert a.screen()["todo"]["create"] == field("for the list")
     a.field_changed(create_task(1), "not shown: nothing")
     later(a, a.press, "show_view", "settings")
     later(a, a.press, "show_view", "day")
@@ -551,7 +552,7 @@ def test_create_task_inputs(new=Install):
     later(a, a.field_enter, create_task(0))
     assert last(a)[2] == (tid(6), "place", {"day": TUESDAY, "part": 0, "start": None,
                                             "at": a.now()})
-    # One created in the To-do view gets no `place`.
+    # One created in the To-do list's input gets no `place`.
     later(a, a.press, "show_view", "todo")
     assert a.screen()["todo"]["create"] == field("for the list")
     a.rng.force((7).to_bytes(8, "big"))
@@ -565,6 +566,38 @@ def test_create_task_inputs(new=Install):
     assert a.screen()["todo"]["create"] == field("   ")
     later(a, a.field_enter, create_task("todo"))
     assert count(a) == 3 and a.screen()["todo"]["create"] == field("")
+
+
+def test_create_task_inputs_of_three_days(new=Install):
+    # covers: 0.7, 3.2, 10.2
+    a = install(new)
+    assert a.screen()["next_days"] == []
+    a.field_changed(create_task(6), "not shown: nothing")
+    later(a, a.press, "set_day_count", 3)
+    shown = a.screen()
+    assert [d["day"] for d in [shown["day"]] + shown["next_days"]] == [MONDAY, TUESDAY, WEDNESDAY]
+    assert [p["create"] for d in shown["next_days"] for p in d["parts"]] == [field("")] * 8
+    # Each place keeps its input; Enter creates on the day shown there.
+    a.field_changed(create_task(6), "second day, afternoon")
+    a.field_changed(create_task(11), "third day, evening")
+    later(a, a.press, "show_next_day")
+    assert a.screen()["next_days"][0]["parts"][2]["create"] == field("second day, afternoon")
+    a.clock.advance(1)
+    a.rng.force((5).to_bytes(8, "big"))
+    a.field_enter(create_task(6))
+    assert last(a) == [(tid(5), "created", a.now()), (tid(5), "title", "second day, afternoon"),
+                       (tid(5), "place", {"day": WEDNESDAY, "part": 2, "start": None,
+                                          "at": a.now()})]
+    # Back to one day: the other places are not shown and keep their content.
+    later(a, a.press, "set_day_count", 1)
+    before = count(a)
+    later(a, a.field_enter, create_task(11))
+    assert count(a) == before and a.ui.dirty == {create_task(11): "third day, evening"}
+    later(a, a.press, "set_day_count", 3)
+    a.rng.force((6).to_bytes(8, "big"))
+    later(a, a.field_enter, create_task(11))
+    assert last(a)[2] == (tid(6), "place", {"day": "2026-12-10", "part": 3, "start": None,
+                                            "at": a.now()})
 
 
 # ---- discarded ----------------------------------------------------------------
@@ -829,6 +862,7 @@ TESTS = [test_number_field, test_text_field, test_what_is_input, test_dirty,
          test_commit_before_any_other_action,
          test_a_commit_that_stops_keeps_the_field_and_cancels_the_action,
          test_the_action_needs_its_control_after_the_commit, test_create_task_inputs,
+         test_create_task_inputs_of_three_days,
          test_fields_of_the_task_view_are_discarded,
          test_a_step_title_is_discarded_with_its_step, test_minutes_spent_field,
          test_minutes_spent_is_discarded_with_the_question]
@@ -1152,6 +1186,18 @@ class CreateOnTheDayOfTyping(Install):
 class CreateOnToday(Install):
     def create_task(self, text, day=None, part=None):
         return super().create_task(text, None if day is None else self.today(), part)
+
+
+class CreateOnTheFirstDayShown(Install):
+    def create_task(self, text, day=None, part=None):
+        return super().create_task(text, None if day is None else self.ui.day, part)
+
+
+class ThreeDaysShareTheInputsOfOneDay(Install):
+    def field_shown(self, field):
+        if field[0] == "create_task" and field[1] != "todo":
+            return self.ui.view == "day" and items.is_int(field[1], 0, 4)
+        return super().field_shown(field)
 
 
 class CreateInAnytime(Install):
@@ -1648,6 +1694,9 @@ PLANTED = [
     (CreateOnTheDayOfTyping, test_create_task_inputs),
     (CreateOnToday, test_create_task_inputs),
     (CreateInAnytime, test_create_task_inputs),
+    (CreateOnTheFirstDayShown, test_create_task_inputs_of_three_days),
+    (ThreeDaysShareTheInputsOfOneDay, test_create_task_inputs_of_three_days),
+    (CreateInAnytime, test_create_task_inputs_of_three_days),
     (TodoInputPutsTheTaskOnTheDay, test_create_task_inputs),
     (CreateInputsEmptiedWithTheView, test_create_task_inputs),
     (CreateInputsEmptiedWithTheDay, test_create_task_inputs),
