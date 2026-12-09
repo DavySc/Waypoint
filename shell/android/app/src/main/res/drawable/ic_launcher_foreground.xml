@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- assets/icon/waypoint.svg as a vector (its dotted line drawn as dots,
+     which vector drawables cannot dash), scaled into the adaptive icon's
+     safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="100" android:viewportHeight="100">
+    <group android:scaleX="0.78" android:scaleY="0.78" android:pivotX="50" android:pivotY="50">
+        <path android:fillColor="#F6F4EF" android:pathData="M21.00,74.00a3,3 0 1,0 6,0a3,3 0 1,0 -6,0z"/>
+        <path android:fillColor="#F6F4EF" android:pathData="M23.52,62.29a3,3 0 1,0 6,0a3,3 0 1,0 -6,0z"/>
+        <path android:fillColor="#F6F4EF" android:pathData="M32.88,55.03a3,3 0 1,0 6,0a3,3 0 1,0 -6,0z"/>
+        <path android:fillColor="#F6F4EF" android:pathData="M43.81,49.96a3,3 0 1,0 6,0a3,3 0 1,0 -6,0z"/>
+        <path android:fillColor="#F6F4EF" android:pathData="M50.20,39.81a3,3 0 1,0 6,0a3,3 0 1,0 -6,0z"/>
+        <path android:fillColor="#F6F4EF" android:pathData="M57.61,30.34a3,3 0 1,0 6,0a3,3 0 1,0 -6,0z"/>
+        <path android:fillColor="#F6F4EF" android:pathData="M68.82,26.21a3,3 0 1,0 6,0a3,3 0 1,0 -6,0z"/>
+        <path android:fillColor="#F6F4EF" android:pathData="M17.00,74.00a7,7 0 1,0 14,0a7,7 0 1,0 -14,0z"/>
+        <path android:fillColor="#F6F4EF" android:pathData="M43.00,48.00a7,7 0 1,0 14,0a7,7 0 1,0 -14,0z"/>
+        <path android:fillColor="#F2A33A" android:pathData="M65.00,26.00a11,11 0 1,0 22,0a11,11 0 1,0 -22,0z"/>
+        <path android:fillColor="#17181C" android:pathData="M72.00,26.00a4,4 0 1,0 8,0a4,4 0 1,0 -8,0z"/>
+    </group>
+</vector>

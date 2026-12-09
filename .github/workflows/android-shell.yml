@@ -1,0 +1,119 @@
+name: android-shell
+
+# The Android shell (shell/android, docs/PLAN.md M9).  Its own workflow, as
+# the Windows shell's, so the harness's stays as it is (docs/CI.md):
+#   - native: the shell's native checks under ASan/UBSan (gcc, clang) and
+#     ThreadSanitizer, and the format
+#   - app: the Gradle build with the NDK, the Kotlin unit tests, and the
+#     smoke test on an API 34 emulator (PNG of every view as an artifact)
+#   - android-green: one status for this workflow; merge when it and the
+#     harness's all-green both passed
+on:
+  push:
+    branches: [main]
+    paths:
+      - "shell/android/**"
+      - "shell/windows/src/**"
+      - "shell/windows/stub/**"
+      - "shell/windows/fonts/**"
+      - "core/**"
+      - "third_party/**"
+      - ".github/workflows/android-shell.yml"
+  pull_request:
+    paths:
+      - "shell/android/**"
+      - "shell/windows/src/**"
+      - "shell/windows/stub/**"
+      - "shell/windows/fonts/**"
+      - "core/include/**"
+      - ".github/workflows/android-shell.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: android-shell-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Format (STYLE.md CONV-3)
+        run: |
+          files=$(git ls-files 'shell/android/*.c' 'shell/android/*.h')
+          clang-format --dry-run -Werror $files
+      - name: Checks under ASan and UBSan, gcc and clang (TEST-1, TEST-4)
+        run: |
+          for cc in gcc clang; do
+            cmake -S shell/android -B build/$cc -DCMAKE_C_COMPILER=$cc -DWPA_SANITIZE=ON
+            cmake --build build/$cc -j 4
+            ctest --test-dir build/$cc --output-on-failure
+          done
+      - name: Checks under ThreadSanitizer (ARCH-3 item 6)
+        run: |
+          sudo sysctl vm.mmap_rnd_bits=28
+          cmake -S shell/android -B build/tsan -DCMAKE_C_COMPILER=gcc -DWPA_TSAN=ON
+          cmake --build build/tsan -j 4
+          for i in 1 2 3; do ctest --test-dir build/tsan --output-on-failure -R native; done
+
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: shell/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build (NDK r27c) and the Kotlin unit tests
+        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unit-test-report
+          path: shell/android/app/build/reports/tests/
+          if-no-files-found: ignore
+      - name: Enable KVM for the emulator
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Smoke test on the emulator (API 34)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          working-directory: shell/android
+          script: ./tools/smoke.sh ../../smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-android
+          path: smoke/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          # Development only: it runs on the stub core's sample data.
+          name: waypoint-android-debug
+          path: shell/android/app/build/outputs/apk/debug/app-debug.apk
+
+  android-green:
+    if: always()
+    needs: [native, app]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          python3 -c 'import json,os; n=json.loads(os.environ["RESULTS"]); bad={k:v["result"] for k,v in n.items() if v["result"]!="success"}; raise SystemExit(f"not green: {bad}" if bad else 0)'
