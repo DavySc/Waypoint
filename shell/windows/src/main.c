@@ -794,7 +794,7 @@ static void load_prefs(void)
 {
     g.st.sidebar = pref(L"Sidebar", 1) != 0;
     DWORD v = pref(L"DaysView", WPW_DAYS_ONE);
-    g.st.days_view = v < WPW_DAYS_COUNT ? (int)v : WPW_DAYS_ONE;
+    g.st.days_view = v < (DWORD)WPW_DAYS_COUNT ? (int)v : WPW_DAYS_ONE;
 }
 
 static void toggle_sidebar(void)

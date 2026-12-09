@@ -1224,7 +1224,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
         return;
     }
     bool day = s->view == WP_VIEW_DAY;
-    float top = WPW_TOPBAR_H + (s->banner != NULL ? 30 : 0);
+    float top = (float)WPW_TOPBAR_H + (s->banner != NULL ? 30.0f : 0.0f);
     wpw_fit_want want = {
         .w = w,
         .h = h,
