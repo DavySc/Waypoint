@@ -128,7 +128,9 @@ jobs:
 
   windows-wine:
     # docs/PLAN.md section 3, level 1: MinGW cross-build, checks under Wine.
-    runs-on: ubuntu-latest
+    # Pinned: the packages of .github/actions/mingw-wine are Ubuntu 24.04's;
+    # ubuntu-latest started landing on a 26.04 image without them.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

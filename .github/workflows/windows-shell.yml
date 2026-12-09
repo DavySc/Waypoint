@@ -72,7 +72,9 @@ jobs:
           TLA_JAR=$PWD/tla2tools.jar shell/windows/model/check.sh
 
   mingw:
-    runs-on: ubuntu-latest
+    # Pinned: the packages of .github/actions/mingw-wine are Ubuntu 24.04's;
+    # ubuntu-latest started landing on a 26.04 image without them.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
