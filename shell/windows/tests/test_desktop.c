@@ -105,9 +105,14 @@ static HWND wait_shown(const PROCESS_INFORMATION *pi, DWORD ms)
             return h;
         }
         if (WaitForSingleObject(pi->hProcess, 50) == WAIT_OBJECT_0) {
+            DWORD code = 0;
+            GetExitCodeProcess(pi->hProcess, &code);
+            fprintf(stderr, "the app ended before it showed its window: exit %lu\n",
+                    (unsigned long)code);
             return NULL;
         }
     }
+    fprintf(stderr, "the app showed no window within %lu ms\n", (unsigned long)ms);
     return NULL;
 }
 
@@ -373,8 +378,12 @@ static bool link_ok(const wchar_t *lnk, const wchar_t *target)
     if (SUCCEEDED(IShellLinkW_QueryInterface(sl, &IID_IPersistFile, (void **)&pf))) {
         if (SUCCEEDED(IPersistFile_Load(pf, lnk, STGM_READ))) {
             wchar_t got[CAP];
+            got[0] = 0;
             to = SUCCEEDED(IShellLinkW_GetPath(sl, got, CAP, NULL, 0)) &&
                  CompareStringOrdinal(got, -1, target, -1, TRUE) == CSTR_EQUAL;
+            if (!to) {
+                fwprintf(stderr, L"link points at %ls, not %ls\n", got, target);
+            }
             if (SUCCEEDED(IShellLinkW_QueryInterface(sl, &IID_IPropertyStore, (void **)&ps))) {
                 PROPVARIANT pv;
                 PropVariantInit(&pv);
@@ -387,6 +396,10 @@ static bool link_ok(const wchar_t *lnk, const wchar_t *target)
         IPersistFile_Release(pf);
     }
     IShellLinkW_Release(sl);
+    if (!to || !id) {
+        fwprintf(stderr, L"link %ls: target %ls, id %ls\n", lnk, to ? L"ok" : L"wrong",
+                 id ? L"ok" : L"wrong");
+    }
     return to && id;
 }
 
@@ -509,9 +522,13 @@ int wmain(int argc, wchar_t **argv)
         fprintf(stderr, "usage: test_desktop PATH\\waypoint.exe\n");
         return 2;
     }
-    wchar_t t[CAP];
+    /* The long form: a runner's TEMP is an 8.3 path, and shortcuts store
+       the long one. */
+    wchar_t t[CAP], l[CAP];
     GetTempPathW(CAP, t);
-    swprintf(tmp, CAP, L"%lswpw-desktop-%lu", t, (unsigned long)GetCurrentProcessId());
+    DWORD n = GetLongPathNameW(t, l, CAP);
+    swprintf(tmp, CAP, L"%lswpw-desktop-%lu", n > 0 && n < CAP ? l : t,
+             (unsigned long)GetCurrentProcessId());
     CreateDirectoryW(tmp, NULL);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 
@@ -519,6 +536,7 @@ int wmain(int argc, wchar_t **argv)
     const wchar_t *names[] = {L"watch", L"instance", L"other", L"flash", L"place", L"install"};
     for (int i = 0; i < 6; i++) {
         path(d[i], tmp, names[i]);
+        CreateDirectoryW(d[i], NULL); /* --data DIR must exist, as --smoke DIR */
     }
     test_watch(d[0]);
     test_instance(d[1], d[2]);
