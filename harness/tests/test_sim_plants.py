@@ -11,7 +11,7 @@ import pytest
 from harness.reference.storage import App
 from harness.sim.adapter import ReferenceHost
 from harness.sim.run import KINDS, SimFailure, run
-from harness.tests.sim_plants import PLANTS
+from harness.tests.sim_plants import PLANTS, CardShowsNoStart
 
 BUDGET = 40         # seeds per plant; each seed is tried in every kind listed
 
@@ -96,3 +96,62 @@ def test_the_store_plants_are_the_plants_of_section_1():
     # covers: S1
     assert len(STORE_PLANTS) >= 20
     assert all(any(p[0].__name__ == name for p in PLANTS) for name in NOT_IN_STORE_RUNS)
+
+
+# ---- the M4 runs (docs/PLAN.md H15b) ---------------------------------------------
+
+M4_KINDS = ("m4", "m4-rough", "m4-shared")
+# Plants of sections 1, 3, 5 and 7 that a run without the timer cannot
+# meet, and why.
+NOT_IN_M4_RUNS = {
+    "TickEndsTheTimerInASecondEdit": "a timer and a tick; m4 runs have no timer",
+    "OffersTheTimedTask": "the task of this install's run; m4 runs have no timer",
+}
+# A power cut right after the repair of 1.8 is rare in runs whose edits
+# are the user actions: more seeds for that plant.
+M4_BUDGET = {"RepairWithoutFlush": 60}
+M4_PLANTS = [p for p in PLANTS
+             if all(n.startswith(("S", "1.", "3.10", "M", "U", "7.")) for n in p[2])
+             and p[0].__name__ not in NOT_IN_M4_RUNS] + [
+    (CardShowsNoStart, ("equal",), {"M1"})]
+
+
+def find_on(host, kinds, budget=BUDGET):
+    runs = 0
+    for seed in range(budget):
+        for kind in kinds:
+            runs += 1
+            try:
+                run(host, KINDS[kind], seed)
+            except SimFailure as failure:
+                return failure, runs
+    return None, runs
+
+
+@pytest.mark.parametrize("plant, kinds, names", M4_PLANTS,
+                         ids=[p[0].__name__ for p in M4_PLANTS])
+def test_the_m4_runs_catch(plant, kinds, names):
+    # covers: S1, S2, S3, S5, M1, M1b, M1c, M2, M4, U1, U2, U3, U4, 1.7, 1.10, 1.12
+    # covers: 1.13, 3.10, 7.3
+    # The runs a core with M4 and no timer can take find every plant of
+    # sections 1, 3, 5 and 7, through the core's Install
+    # (harness/sim/core.py, on the reference: core_standin.py) as through
+    # the reference's own.
+    from harness.tests.core_standin import StandInHost
+    failure, runs = find_on(ReferenceHost(plant), M4_KINDS,
+                            M4_BUDGET.get(plant.__name__, BUDGET))
+    assert failure is not None, "%s survived %d m4 runs" % (plant.__name__, runs)
+    assert failure.guarantee in names, str(failure)
+    run(ReferenceHost(), failure.kind, failure.seed)
+    through_core, _ = find_on(StandInHost(plant), [failure.kind.name], failure.seed + 1)
+    assert through_core is not None and through_core.guarantee in names, \
+        "%s: the core's Install does not see what the reference's does" % plant.__name__
+
+
+def test_the_m4_plants_are_the_plants_of_sections_1_3_5_and_7():
+    # covers: S1
+    assert len(M4_PLANTS) >= 35
+    assert all(any(p[0].__name__ == name for p in PLANTS) for name in NOT_IN_M4_RUNS)
+    caught_by = set().union(*(names for _, _, names in M4_PLANTS))
+    for name in ("M1", "M1b", "M1c", "M2", "M4", "U1", "U2", "U3", "U4", "7.3"):
+        assert name in caught_by, name

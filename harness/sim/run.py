@@ -40,10 +40,15 @@ class Kind:
              guarantees of section 1 (S1-S5 and the rules of 1.x, 3.10)
              are asserted, so an implementation that has only the store
              (M2) can be run
+    m4       the milestone M4 runs (docs/PLAN.md H15b): the user actions
+             of sections 3, 5.6 and 7.3 and local date changes (time
+             zones), no timer: S1-S5, M1-M4, U1-U4 and the rules of
+             sections 1, 3, 5, 7 and 9.1 are asserted, nothing of section
+             6, so that a core without the timer (M4) can be run
     """
 
     def __init__(self, name, skew=False, jumps=False, shared=False, rough=False,
-                 faults=1.0, store=False):
+                 faults=1.0, store=False, m4=False):
         self.name = name
         self.skew = skew or jumps
         self.jumps = jumps
@@ -51,6 +56,9 @@ class Kind:
         self.rough = rough
         self.faults = faults
         self.store = store
+        self.m4 = m4
+        self.timers = not (store or m4)     # section 6 is in the run
+        self.zones = jumps or m4            # the time zone changes
         self.equal = not self.skew
 
     def __repr__(self):
@@ -68,6 +76,9 @@ KINDS = {kind.name: kind for kind in (
     Kind("store", skew=True, store=True),
     Kind("store-rough", skew=True, rough=True, store=True),
     Kind("store-shared", skew=True, shared=True, store=True),
+    Kind("m4", skew=True, m4=True),
+    Kind("m4-rough", skew=True, rough=True, m4=True),
+    Kind("m4-shared", skew=True, shared=True, m4=True),
 )}
 
 
@@ -183,7 +194,7 @@ def main(argv=None):
     parser.add_argument("--trace", action="store_true", help="print the trace of a passing run")
     parser.add_argument("--core", metavar="LIB",
                         help="run the C core's shared library (H12) instead of the reference; "
-                             "during M2 only the store kinds")
+                             "the store kinds from M2, the m4 kinds from M4")
     args = parser.parse_args(argv)
     if args.core:
         from harness.sim.core import CoreHost
