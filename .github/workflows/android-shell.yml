@@ -5,7 +5,8 @@ name: android-shell
 #   - native: the shell's native checks under ASan/UBSan (gcc, clang) and
 #     ThreadSanitizer, and the format
 #   - app: the Gradle build with the NDK, the Kotlin unit tests, and the
-#     smoke test on an API 34 emulator (PNG of every view as an artifact)
+#     smoke test on an API 34 emulator, on the real core and on the stub
+#     (which reaches what the core does not show yet); PNGs as an artifact
 #   - android-green: one status for this workflow; merge when it and the
 #     harness's all-green both passed
 on:
@@ -70,7 +71,11 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build (NDK r27c) and the Kotlin unit tests
+      - name: Build on the stub (the sample-data test aid), kept aside
+        run: |
+          ./gradlew --no-daemon -Pwaypoint.core=stub assembleDebug assembleDebugAndroidTest
+          mkdir -p ../../stub-apk && cp -r app/build/outputs/apk/. ../../stub-apk/
+      - name: Build on the real core (NDK r27c) and the Kotlin unit tests
         run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest
       - uses: actions/upload-artifact@v4
         if: always()
@@ -93,7 +98,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           working-directory: shell/android
-          script: ./tools/smoke.sh ../../smoke
+          script: ./tools/smoke.sh ../../smoke/core && ./tools/smoke.sh ../../smoke/stub ../../stub-apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -102,7 +107,7 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          # Development only: it runs on the stub core's sample data.
+          # The debug build on the real core; no release builds yet.
           name: waypoint-android-debug
           path: shell/android/app/build/outputs/apk/debug/app-debug.apk
 
