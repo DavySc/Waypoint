@@ -234,7 +234,6 @@ static wp_fields_slot *slot_of(wp_fields *f, wp_field field)
         return &f->minutes_spent;
     }
     vec_die("bad field kind");
-    return NULL;
 }
 
 /* Load "kind:item:index:hex;..." into `f`, which is fresh, straight into its slots. */
@@ -352,7 +351,6 @@ static wp_field_kind kind_of_name(const char *name, const vec_file *v)
         if (strcmp(name, kind_name[k]) == 0)
             return (wp_field_kind)k;
     vec_die("%s:%ld: bad kind %s", v->path, v->number, name);
-    return WP_FIELD_TITLE;
 }
 
 #define SWEEP_MAX 600
