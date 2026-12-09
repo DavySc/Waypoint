@@ -19,8 +19,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VEC_MAX_FIELDS 16
+#define VEC_MAX_FIELDS 24
+#ifndef VEC_MAX_REPORTS
 #define VEC_MAX_REPORTS 8
+#endif
 
 typedef struct vec_file {
     FILE *f;

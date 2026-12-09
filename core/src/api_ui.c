@@ -474,7 +474,9 @@ const wp_screen *wp_screen_now(wp_core *core)
                              .fields = &core->fields,
                              .items = &core->items,
                              .now = now,
-                             .clock_in_range = reading == now};
+                             .clock_in_range = reading == now,
+                             .undo = &core->undo,
+                             .today = core->today};
     wp_arena_reset(core->shown);
     e = wp_screen_build(&in, core->shown, &core->screen);
     if (e == WP_ERR_CACHE) {

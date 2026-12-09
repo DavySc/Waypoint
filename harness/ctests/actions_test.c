@@ -11,21 +11,35 @@
    the action added to the own log; DRAWS the calls of random.bytes it made; MODE "Folder
    unavailable" afterwards (1.10); TASKS, STEPS and BUDGET what a fresh read of the cache holds after
    the action, in the form of items.tsv (WO-3.05).
+   WO-4.05 adds two columns: PRE the operations that come first on the same device ("-" for none; joined
+   by '|': "act/NAME/ARGS/FORCE" one action as in this row, "deliver/HEX" another install's log gets
+   that line, "pass" a read pass), run before FAULT is set; and SLOTS the undo slots the reference
+   holds after the action ("task,field,before,after,l,c,d" joined by ';', before and after as hex of
+   their JSON text, "-" for none).  Two more actions: move (ARGS "task,day": 5.6) and undo (ARGS
+   "task,place|len|deleted": 7.3).  All of that needs the slots of WO-4.05 (WP_HAS_UNDO_SLOTS, set by
+   CMake once actions.h shows them); until then the rows that have PRE, move or undo are skipped and the
+   SLOTS column is not read.
    Then every allocation failing in turn on one row in four (the action either did nothing, or made
    its edit and the own log holds the same line), and the direct checks: a cache read error during
    wp_items_get (1.9), and one action for each rule that must not touch what it need not.
    actions_test VECTOR_DIR [CACHE_DIR] */
-// covers: 1.12, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9
+// covers: 1.12, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 5.6, 7.1, 7.3
 #include <inttypes.h>
 #include <sqlite3.h>
 
 #include "scenario.h"
+#include "sqfail.h"
 
 #include "app_model.h"
 #include "actions.h"
 #include "crc32.h"
 #include "hlc.h"
+#include "json.h"
+#include "json_equal.h"
 #include "values.h"
+#ifdef WP_HAS_UNDO_SLOTS
+#include "undo.h"
+#endif
 
 #define OWN_LOG "00000000000000aa.log"
 #define OTHER_LOG "00000000000000bb.log"
@@ -33,6 +47,7 @@
 
 static const char *cache_dir;
 static long cache_serial;
+
 
 static uint8_t *unhex(const char *s, size_t *len)
 {
@@ -73,7 +88,9 @@ typedef struct run {
     bool open;
     uint8_t *force;
     size_t force_len;
-    char *behind_hex;
+#ifdef WP_HAS_UNDO_SLOTS
+    wp_undo_slots undo;
+#endif
 } run;
 
 static const char *outcome_word(wp_edits_outcome o)
@@ -164,6 +181,17 @@ static void deliver_lines(wp_fake_folder *d, const char *name, const char *prefi
     free(data);
 }
 
+#ifdef WP_HAS_UNDO_SLOTS
+/* The local date of the device's clock (0.1), as the core reads it. */
+static wp_date local_today(const run *r)
+{
+    int y, m, d;
+    const wp_clock *c = &r->a.store.host.clock;
+    c->local_date(c->ctx, &y, &m, &d);
+    return wp_day_today(y, m, d);
+}
+#endif
+
 /* The device of a row with the store started on it (1.8): other logs, the own log, the fault that
    holds from the start. */
 static void run_start(run *r, const vec_file *v)
@@ -195,10 +223,30 @@ static void run_start(run *r, const vec_file *v)
         vec_die("out of memory");
     wp_items_init(&r->items);
     r->open = true;
-    /* The fault that comes after the start. */
+#ifdef WP_HAS_UNDO_SLOTS
+    wp_undo_init(&r->undo, local_today(r));
+#endif
+}
+
+/* The fault that comes after the start and the operations that come first, and the random bytes
+   of the action. */
+static void run_arm(run *r, const vec_file *v)
+{
+    wp_fake_folder *d = wp_fake_folder_find(&r->dev, ROOT);
+    const char *fault = vec_str(v, 5);
     if (strncmp(fault, "behind:", 7) == 0) {
-        r->behind_hex = dup_text(fault + 7);
-        deliver_lines(d, OWN_LOG, vec_str(v, 3), r->behind_hex);
+        const wp_fake_file *f = wp_fake_file_find(d, OWN_LOG);
+        size_t n, have = f && f->exists ? f->len : 0;
+        uint8_t *line = unhex(fault + 7, &n);
+        uint8_t *all = malloc(have + n + 1);
+        if (!all)
+            vec_die("out of memory");
+        if (have)
+            memcpy(all, f->data, have);
+        memcpy(all + have, line, n);
+        wp_fake_deliver(d, OWN_LOG, all, have + n);
+        free(all);
+        free(line);
     } else if (strcmp(fault, "fail_append") == 0) {
         d->fail_append = 1;
     } else if (strcmp(fault, "fail_flush") == 0) {
@@ -216,12 +264,14 @@ static void run_end(run *r)
         return;
     wp_items_free(&r->items);
     wp_arena_free(r->arena);
+#ifdef WP_HAS_UNDO_SLOTS
+    wp_undo_free(&r->undo);
+#endif
     wp_store_close(&r->a.store);
     memset(&r->a.store, 0, sizeof r->a.store);
     wp_fake_cache_delete(&r->dev);
     wp_fake_free(&r->dev);
     free(r->force);
-    free(r->behind_hex);
     r->open = false;
 }
 
@@ -267,12 +317,29 @@ static void args_split(args *a, const char *text)
     }
 }
 
-static wp_err call_action(run *r, const vec_file *v, wp_act_result *res)
+/* What an action works with (wp_act of actions.h; the slots and today from WO-4.05 on). */
+static wp_act mk_act(run *r)
 {
-    wp_act a = {&r->a.store, &r->items, r->arena, wp_hlc_now(r->dev.now_ms)};
-    const char *name = vec_str(v, 1);
+    wp_act a;
+    memset(&a, 0, sizeof a);
+    a.store = &r->a.store;
+    a.items = &r->items;
+    a.arena = r->arena;
+    a.now = wp_hlc_now(r->dev.now_ms);
+#ifdef WP_HAS_UNDO_SLOTS
+    a.undo = &r->undo;
+    a.today = local_today(r);
+#endif
+    return a;
+}
+
+/* One action of a row, or of one of its first operations: NAME and ARGS as the columns hold them. */
+static wp_err call_action(run *r, const vec_file *v, const char *name, const char *argtext,
+                          wp_act_result *res)
+{
+    wp_act a = mk_act(r);
     args g;
-    args_split(&g, vec_str(v, 7));
+    args_split(&g, argtext);
     wp_err e = WP_ERR_OK;
 #define NEED(k)                                                                                    \
     if (g.n != (k))                                                                                \
@@ -328,6 +395,21 @@ static wp_err call_action(run *r, const vec_file *v, wp_act_result *res)
     } else if (strcmp(name, "change_budget") == 0) {
         NEED(2);
         e = wp_actions_change_budget(&a, atoi(g.part[0]), strtoll(g.part[1], NULL, 10), res);
+#ifdef WP_HAS_UNDO_SLOTS
+    } else if (strcmp(name, "move") == 0) {
+        NEED(2);
+        wp_id id = id_of(g.part[0]);
+        e = wp_actions_move_to_next_day(&a, &id, date_of(g.part[1]), res);
+    } else if (strcmp(name, "undo") == 0) {
+        NEED(2);
+        wp_id id = id_of(g.part[0]);
+        wp_undo_field field = strcmp(g.part[1], "place") == 0 ? WP_UNDO_PLACE
+                              : strcmp(g.part[1], "len") == 0 ? WP_UNDO_LENGTH
+                                                              : WP_UNDO_DELETED;
+        if (field == WP_UNDO_DELETED && strcmp(g.part[1], "deleted") != 0)
+            vec_die("%s:%ld: bad undo field %s", v->path, v->number, g.part[1]);
+        e = wp_actions_undo(&a, &id, field, res);
+#endif
     } else {
         NEED(1);
         wp_id id = id_of(g.part[0]);
@@ -505,65 +587,436 @@ static void check_result(const vec_file *v, const char *what, const run *r,
     }
 }
 
-static void run_row(const vec_file *v, long number)
+#ifdef WP_HAS_UNDO_SLOTS
+/* ---- The undo slots (7.1) against the reference's ------------------------------------------- */
+
+#define MAX_WANT 64
+
+typedef struct want_slot {
+    char task[18];
+    wp_undo_field field;
+    uint8_t *before, *after;
+    size_t before_len, after_len;
+    wp_stamp stamp;
+} want_slot;
+
+typedef struct want {
+    want_slot s[MAX_WANT];
+    size_t n;
+} want;
+
+static wp_undo_field field_of(const char *name)
+{
+    if (strcmp(name, "place") == 0)
+        return WP_UNDO_PLACE;
+    if (strcmp(name, "len") == 0)
+        return WP_UNDO_LENGTH;
+    if (strcmp(name, "deleted") == 0)
+        return WP_UNDO_DELETED;
+    vec_die("bad undo field %s", name);
+}
+
+/* The SLOTS column. */
+static void want_parse(const vec_file *v, const char *text, want *w)
+{
+    w->n = 0;
+    if (strcmp(text, "-") == 0)
+        return;
+    char *copy = dup_text(text);
+    for (char *p = copy; p;) {
+        char *next = strchr(p, ';');
+        if (next)
+            *next++ = '\0';
+        char *f[7];
+        size_t k = 0;
+        for (char *q = p; q && k < 7;) {
+            f[k++] = q;
+            char *c = strchr(q, ',');
+            if (c)
+                *c++ = '\0';
+            q = c;
+        }
+        if (k != 7 || w->n == MAX_WANT || strlen(f[0]) != 17 || strlen(f[6]) != 16)
+            vec_die("%s:%ld: bad slots column", v->path, v->number);
+        want_slot *s = &w->s[w->n++];
+        memset(s, 0, sizeof *s);
+        memcpy(s->task, f[0], 18);
+        s->field = field_of(f[1]);
+        s->before = unhex(f[2], &s->before_len);
+        s->after = unhex(f[3], &s->after_len);
+        s->stamp.l = strtoll(f[4], NULL, 10);
+        s->stamp.c = strtoll(f[5], NULL, 10);
+        memcpy(s->stamp.d, f[6], 16);
+        p = next;
+    }
+    free(copy);
+}
+
+static void want_free(want *w)
+{
+    for (size_t i = 0; i < w->n; i++) {
+        free(w->s[i].before);
+        free(w->s[i].after);
+    }
+    w->n = 0;
+}
+
+static const want_slot *want_find(const want *w, const wp_id *task, wp_undo_field field)
+{
+    for (size_t i = 0; i < w->n; i++)
+        if (strcmp(w->s[i].task, task->text) == 0 && w->s[i].field == field)
+            return &w->s[i];
+    return NULL;
+}
+
+/* Two JSON texts that are equal by 0.6 (the slot keeps the cache's text, the reference writes its
+   own). */
+static bool json_same(const uint8_t *a, size_t alen, const uint8_t *b, size_t blen)
+{
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_json_doc da, db;
+    bool va = false, vb = false, eq = false;
+    wp_err e = wp_json_parse(a, alen, arena, &va, &da);
+    if (e == WP_ERR_OK)
+        e = wp_json_parse(b, blen, arena, &vb, &db);
+    if (e == WP_ERR_OK && va && vb)
+        e = wp_json_equal(&da, 0, &db, 0, &eq);
+    wp_arena_free(arena);
+    if (e != WP_ERR_OK)
+        vec_die("out of memory comparing slots");
+    return va && vb && eq;
+}
+
+static bool slot_matches(const wp_undo_slot *s, const want_slot *w)
+{
+    return strcmp(s->task.text, w->task) == 0 && s->field == w->field && s->stamp.l == w->stamp.l &&
+           s->stamp.c == w->stamp.c && memcmp(s->stamp.d, w->stamp.d, 16) == 0 &&
+           s->before_len <= s->value.len &&
+           json_same(s->value.data, s->before_len, w->before, w->before_len) &&
+           json_same(s->value.data + s->before_len, s->value.len - s->before_len, w->after,
+                     w->after_len);
+}
+
+static bool slot_same_bytes(const wp_undo_slot *a, const wp_undo_slot *b)
+{
+    return a->before_len == b->before_len && a->value.len == b->value.len &&
+           a->stamp.l == b->stamp.l && a->stamp.c == b->stamp.c &&
+           memcmp(a->stamp.d, b->stamp.d, 16) == 0 &&
+           (a->value.len == 0 || memcmp(a->value.data, b->value.data, a->value.len) == 0);
+}
+
+/* 7.1: the slots after the action are the reference's: the same pairs, the same values and stamps. */
+static void check_slots(const vec_file *v, const char *what, const run *r)
+{
+    want w;
+    want_parse(v, vec_str(v, 17), &w);
+    const wp_undo_slots *u = &r->undo;
+    vec_check(u->count == w.n, v, "7.1", "%s: %s left %zu slots, want %zu", what, vec_str(v, 1),
+              u->count, w.n);
+    for (size_t i = 0; i < w.n; i++) {
+        wp_id task = id_of(w.s[i].task);
+        const wp_undo_slot *s = wp_undo_find(u, &task, w.s[i].field);
+        vec_check(s != NULL && slot_matches(s, &w.s[i]), v, "7.1",
+                  "%s: %s: the slot of %s %s %s", what, vec_str(v, 1), w.s[i].task,
+                  wp_undo_field_name(w.s[i].field), s ? "differs from the reference's" : "is empty");
+    }
+    want_free(&w);
+}
+
+/* After an action that ran out of memory and did make its edit: every pair that the action changed
+   in the reference is empty or as the reference has it (the slot of a write that failed to be noted
+   is emptied, D-M4-5, never the old one), every other pair as it was before.  `strict`: memory ran
+   out in SQLite, so in step 6 (which counts as WRITTEN for the slots) or after it, never in a note:
+   every pair the reference has is set. */
+static void check_slots_stands(const vec_file *v, long k, const run *r, const wp_undo_slots *pre,
+                               bool strict)
+{
+    want w;
+    want_parse(v, vec_str(v, 17), &w);
+    const wp_undo_slots *u = &r->undo;
+    size_t total = w.n + pre->count + u->count;
+    for (size_t i = 0; i < total; i++) {
+        wp_id task;
+        wp_undo_field field;
+        if (i < w.n) {
+            task = id_of(w.s[i].task);
+            field = w.s[i].field;
+        } else {
+            const wp_undo_slot *x = (const wp_undo_slot *)(i < w.n + pre->count ? pre->slots.data
+                                                                                : u->slots.data);
+            x += i < w.n + pre->count ? i - w.n : i - w.n - pre->count;
+            task = x->task;
+            field = x->field;
+        }
+        const want_slot *want_s = want_find(&w, &task, field);
+        const wp_undo_slot *was = wp_undo_find(pre, &task, field);
+        const wp_undo_slot *now = wp_undo_find(u, &task, field);
+        bool unchanged = (want_s == NULL && was == NULL) ||
+                         (want_s != NULL && was != NULL && slot_matches(was, want_s));
+        bool ok;
+        if (unchanged)
+            ok = (now == NULL && was == NULL) || (now && was && slot_same_bytes(now, was));
+        else if (strict)
+            ok = (want_s == NULL && now == NULL) || (want_s != NULL && now && slot_matches(now, want_s));
+        else
+            ok = now == NULL || (want_s != NULL && slot_matches(now, want_s));
+        vec_check(ok, v, "7.1",
+                  "allocation %ld failing after the edit: the slot of %s %s is %s (%s)", k,
+                  task.text, wp_undo_field_name(field),
+                  now ? "set" : "empty", unchanged ? "it was not to change" : "it was to change");
+    }
+    want_free(&w);
+}
+
+/* The slots before the sweep's action; free with wp_undo_free. */
+static void slots_copy(const run *r, wp_undo_slots *to)
+{
+    wp_undo_init(to, r->undo.day);
+    if (wp_undo_copy(&r->undo, to) != WP_ERR_OK)
+        vec_die("out of memory");
+}
+
+/* The same pairs and bytes as before: the action did not get to the edit. */
+static void check_slots_kept(const vec_file *v, long k, const run *r, const wp_undo_slots *pre)
+{
+    const wp_undo_slots *u = &r->undo;
+    bool same = u->count == pre->count;
+    const wp_undo_slot *a = (const wp_undo_slot *)u->slots.data;
+    const wp_undo_slot *b = (const wp_undo_slot *)pre->slots.data;
+    for (size_t i = 0; same && i < u->count; i++)
+        same = strcmp(a[i].task.text, b[i].task.text) == 0 && a[i].field == b[i].field &&
+               slot_same_bytes(&a[i], &b[i]);
+    vec_check(same, v, "7.1", "allocation %ld failing, no edit: the slots changed", k);
+}
+#endif
+
+/* ---- The operations that come first (column 16) -------------------------------------------- */
+
+static void run_pre(run *r, const vec_file *v)
+{
+    const char *pre = vec_str(v, 16);
+    if (strcmp(pre, "-") == 0)
+        return;
+    char *copy = dup_text(pre);
+    for (char *p = copy; p;) {
+        char *next = strchr(p, '|');
+        if (next)
+            *next++ = '\0';
+        if (strncmp(p, "act/", 4) == 0) {
+            char *name = p + 4, *argtext = strchr(name, '/');
+            if (!argtext)
+                vec_die("%s:%ld: bad operation %s", v->path, v->number, p);
+            *argtext++ = '\0';
+            char *force = strchr(argtext, '/');
+            if (!force)
+                vec_die("%s:%ld: bad operation %s", v->path, v->number, p);
+            *force++ = '\0';
+            if (strcmp(force, "-") != 0) {
+                size_t n;
+                uint8_t *bytes = unhex(force, &n);
+                wp_fake_force(&r->dev, bytes, n);
+                free(bytes);
+            }
+            wp_arena_reset(r->arena);
+            wp_act_result res = {false, NOT_SET};
+            wp_err e = call_action(r, v, name, argtext, &res);
+            app_rearm(&r->a);
+            if (e != WP_ERR_OK || r->a.store.exit != WP_OK)
+                vec_die("%s:%ld: the first operation %s gave error %d", v->path, v->number, name,
+                        (int)e);
+        } else if (strncmp(p, "deliver/", 8) == 0) {
+            wp_fake_folder *d = wp_fake_folder_find(&r->dev, ROOT);
+            const wp_fake_file *f = wp_fake_file_find(d, OTHER_LOG);
+            size_t have = f && f->exists ? f->len : 0, n;
+            uint8_t *line = unhex(p + 8, &n);
+            uint8_t *all = malloc(have + n + 1);
+            if (!all)
+                vec_die("out of memory");
+            if (have)
+                memcpy(all, f->data, have);
+            memcpy(all + have, line, n);
+            wp_fake_deliver(d, OTHER_LOG, all, have + n);
+            free(all);
+            free(line);
+        } else if (strcmp(p, "pass") == 0) {
+            wp_err e = wp_store_folder_changed(&r->a.store);
+            if (e == WP_ERR_OK)
+                e = wp_store_after_action(&r->a.store);
+            app_rearm(&r->a);
+            if (e != WP_ERR_OK || r->a.store.exit != WP_OK)
+                vec_die("%s:%ld: the read pass gave error %d", v->path, v->number, (int)e);
+        } else {
+            vec_die("%s:%ld: unknown first operation %s", v->path, v->number, p);
+        }
+        p = next;
+    }
+    free(copy);
+}
+
+#ifndef WP_HAS_UNDO_SLOTS
+/* Rows that need the slots of WO-4.05 (until then nothing of them is run). */
+static bool row_needs_slots(const vec_file *v)
+{
+    const char *name = vec_str(v, 1);
+    return strcmp(vec_str(v, 16), "-") != 0 || strcmp(name, "move") == 0 ||
+           strcmp(name, "undo") == 0;
+}
+#endif
+
+static void arm_fault(bool in_sqlite, long k)
+{
+    if (in_sqlite)
+        sq_fail_after(k);
+    else
+        wp_buf_fail_after(k);
+}
+
+/* A fresh device with the row's first operations done and its fault set. */
+static void sweep_start(run *r, const vec_file *v, bool in_sqlite, size_t *before
+#ifdef WP_HAS_UNDO_SLOTS
+                        ,
+                        wp_undo_slots *pre_slots
+#endif
+)
+{
+    run_start(r, v);
+    run_pre(r, v);
+    run_arm(r, v);
+    *before = own_len(r);
+#ifdef WP_HAS_UNDO_SLOTS
+    slots_copy(r, pre_slots);
+#endif
+    if (in_sqlite) {
+        /* The snapshot is read before the count starts: what runs out of memory is what comes
+           after it, ending with step 6. */
+        wp_err e = wp_items_get(&r->items, &r->a.store);
+        if (e != WP_ERR_OK)
+            vec_die("%s:%ld: the snapshot of the sweep: %d", v->path, v->number, (int)e);
+    }
+}
+
+/* Every allocation failing in turn on fresh devices: the action either did nothing before the edit,
+   or made it, never half.  `in_sqlite`: SQLite's allocations in turn, not the core's. */
+static void sweep_row(const vec_file *v, bool in_sqlite)
 {
     static run r;
-    run_start(&r, v);
-    if (r.force)
-        wp_fake_force(&r.dev, r.force, r.force_len);
-    size_t before = own_len(&r);
-    unsigned long draws = r.dev.calls[WP_FAKE_CALL_BYTES];
-    wp_act_result res = {false, NOT_SET};
-    wp_err e = call_action(&r, v, &res);
-    app_rearm(&r.a);
-    vec_check(e == WP_ERR_OK, v, "1.12", "%s gave error %d", vec_str(v, 1), (int)e);
-    if (e == WP_ERR_OK) {
-        check_result(v, "run", &r, &res, before, draws, true);
-        check_state(v, "run", &r);
-    }
-    run_end(&r);
-
-    /* Every allocation failing in turn, on a fresh device, one row in four, and only for a row
-       that makes no fault: the action either did nothing before the edit, or made it. */
-    if (number % 4 != 0 || strcmp(vec_str(v, 5), "-") != 0 || e != WP_ERR_OK)
-        return;
-    run_start(&r, v);
-    before = own_len(&r);
-    bool done = false;
+    size_t before;
+    unsigned long draws = 0;
+#ifdef WP_HAS_UNDO_SLOTS
+    wp_undo_slots pre_slots;
+    sweep_start(&r, v, in_sqlite, &before, &pre_slots);
+#else
+    sweep_start(&r, v, in_sqlite, &before);
+#endif
+    bool done = false, grown_any = false;
     for (long k = 0; k < 600 && !done; k++) {
         if (r.force && r.dev.forced_count == 0)
             wp_fake_force(&r.dev, r.force, r.force_len);
         wp_arena_reset(r.arena);
-        res = (wp_act_result){false, NOT_SET};
-        wp_buf_fail_after(k);
-        e = call_action(&r, v, &res);
-        wp_buf_fail_after(-1);
+        wp_act_result res = {false, NOT_SET};
+        arm_fault(in_sqlite, k);
+        wp_err e = call_action(&r, v, vec_str(v, 1), vec_str(v, 7), &res);
+        arm_fault(in_sqlite, -1);
         vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, v, "1.12",
-                  "allocation %ld failing: error %d", k, (int)e);
+                  "%s allocation %ld failing: error %d", in_sqlite ? "SQLite" : "core", k, (int)e);
+        bool grown = own_len(&r) != before;
         if (e == WP_ERR_OK) {
             check_result(v, "sweep", &r, &res, before, draws, false);
             check_state(v, "sweep", &r);
+#ifdef WP_HAS_UNDO_SLOTS
+            check_slots(v, "sweep", &r);
+#endif
             done = true;
-        } else if (own_len(&r) == before) {
+        } else if (!grown) {
             vec_check(!res.edited || res.outcome == NOT_SET, v, "1.12",
                       "allocation %ld failing: an edit was reported that was not made", k);
+#ifdef WP_HAS_UNDO_SLOTS
+            check_slots_kept(v, k, &r, &pre_slots);
+#endif
         } else {
-            /* The edit stands (waypoint.h, WP_NO_MEMORY): the one line. */
+            /* The edit stands (waypoint.h, WP_NO_MEMORY): the one line.  D-M3-5: the result says
+               it was edited, WRITTEN, wherever memory ran out after the line reached the log,
+               step 6 included (the line is then not applied: the next read pass does). */
             char *tail = own_tail_hex(&r, before);
             vec_check(strcmp(tail, vec_str(v, 10)) == 0, v, "1.12",
                       "allocation %ld failing: the own log holds %s, want %s", k, tail,
                       vec_str(v, 10));
             free(tail);
-            if (res.outcome != NOT_SET)
-                vec_check(res.edited && res.outcome == WP_EDITS_WRITTEN, v, "1.12",
-                          "allocation %ld failing after the edit: result %d %d", k,
-                          (int)res.edited, (int)res.outcome);
-            done = true;
+            vec_check(res.edited && res.outcome == WP_EDITS_WRITTEN, v, "1.12",
+                      "%s allocation %ld failing after the edit: result %d %d, want edited, written",
+                      in_sqlite ? "SQLite" : "core", k, (int)res.edited, (int)res.outcome);
+            grown_any = true;
+#ifdef WP_HAS_UNDO_SLOTS
+            check_slots_stands(v, k, &r, &pre_slots, in_sqlite);
+#endif
+        }
+        if (!done && (grown || in_sqlite)) {
+            /* The device has the edit, or SQLite was left in the middle of something: the next
+               allocation is tried on a fresh one. */
+            run_end(&r);
+#ifdef WP_HAS_UNDO_SLOTS
+            wp_undo_free(&pre_slots);
+            sweep_start(&r, v, in_sqlite, &before, &pre_slots);
+#else
+            if (!in_sqlite) {
+                done = true; /* as before WO-4.05: one failure after the edit is enough */
+                break;
+            }
+            sweep_start(&r, v, in_sqlite, &before);
+#endif
         }
     }
-    vec_check(done, v, "1.12", "%s still fails with 600 allocations allowed", vec_str(v, 1));
-    wp_buf_fail_after(-1);
+    vec_check(done || (!in_sqlite && grown_any), v, "1.12",
+              "%s still fails with 600 allocations allowed", vec_str(v, 1));
+    arm_fault(in_sqlite, -1);
+#ifdef WP_HAS_UNDO_SLOTS
+    wp_undo_free(&pre_slots);
+#endif
     run_end(&r);
+}
+
+static void run_row(const vec_file *v, long number)
+{
+    static run r;
+#ifndef WP_HAS_UNDO_SLOTS
+    if (row_needs_slots(v))
+        return;
+#endif
+    run_start(&r, v);
+    run_pre(&r, v);
+    run_arm(&r, v);
+    if (r.force)
+        wp_fake_force(&r.dev, r.force, r.force_len);
+    size_t before = own_len(&r);
+    unsigned long draws = r.dev.calls[WP_FAKE_CALL_BYTES];
+    wp_act_result res = {false, NOT_SET};
+    wp_arena_reset(r.arena);
+    wp_err e = call_action(&r, v, vec_str(v, 1), vec_str(v, 7), &res);
+    app_rearm(&r.a);
+    vec_check(e == WP_ERR_OK, v, "1.12", "%s gave error %d", vec_str(v, 1), (int)e);
+    if (e == WP_ERR_OK) {
+        check_result(v, "run", &r, &res, before, draws, true);
+        check_state(v, "run", &r);
+#ifdef WP_HAS_UNDO_SLOTS
+        check_slots(v, "run", &r);
+#endif
+    }
+    run_end(&r);
+
+    /* Every allocation failing in turn, one row in four (one in two of the rows with operations
+       first), and only for a row that makes no fault; and SQLite's allocations in turn, where the
+       slots are (one row in five). */
+    if (strcmp(vec_str(v, 5), "-") != 0 || e != WP_ERR_OK)
+        return;
+    bool pre = strcmp(vec_str(v, 16), "-") != 0;
+    if (number % (pre ? 2 : 4) == 0)
+        sweep_row(v, false);
+#ifdef WP_HAS_UNDO_SLOTS
+    if (number % 5 == 0)
+        sweep_row(v, true);
+#endif
 }
 
 /* ---- Direct checks ---------------------------------------------------------------------------- */
@@ -620,6 +1073,9 @@ static void direct_start(run *r, const char *now)
         vec_die("out of memory");
     wp_items_init(&r->items);
     r->open = true;
+#ifdef WP_HAS_UNDO_SLOTS
+    wp_undo_init(&r->undo, local_today(r));
+#endif
 }
 
 /* 1.9: wp_items_get returns WP_ERR_CACHE (the entries are gone from the open cache): the action
@@ -637,7 +1093,7 @@ static void test_read_error(void)
             SQLITE_OK)
             vec_die("cannot drop the entries: %s", msg ? msg : "?");
         size_t before = own_len(&r);
-        wp_act a = {&r.a.store, &r.items, r.arena, wp_hlc_now(r.dev.now_ms)};
+        wp_act a = mk_act(&r);
         wp_id t = id_of(T1), s = id_of(S1);
         wp_act_result res = {true, WP_EDITS_WRITTEN};
         wp_err e;
@@ -686,7 +1142,7 @@ static void test_unknown_items(void)
 {
     static run r;
     direct_start(&r, "1800000000000");
-    wp_act a = {&r.a.store, &r.items, r.arena, wp_hlc_now(r.dev.now_ms)};
+    wp_act a = mk_act(&r);
     wp_id missing = id_of("t00000000000dead0");
     wp_act_result res = {false, NOT_SET};
     size_t before = own_len(&r);
@@ -704,6 +1160,7 @@ static void test_unknown_items(void)
 
 int main(int argc, char **argv)
 {
+    sq_install();
     cache_dir = argc > 2 ? argv[2] : argv[1];
     vec_file v;
     vec_open(&v, vec_path(argc, argv, "actions.tsv"));

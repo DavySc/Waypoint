@@ -35,21 +35,21 @@ typedef struct wp_undo_slot {
     size_t before_len;   /* value.data[0 .. before_len) is `before` */
 } wp_undo_slot;
 
-typedef struct wp_undo {
+typedef struct wp_undo_slots {
     wp_buf slots;        /* an array of wp_undo_slot, sorted by (task text, field) */
     size_t count;
     wp_date day;         /* the local date the slots belong to (7.4) */
-} wp_undo;
+} wp_undo_slots;
 
-void wp_undo_init(wp_undo *undo, wp_date today); /* no slots, allocates nothing */
-void wp_undo_free(wp_undo *undo);                /* frees every slot's value */
+void wp_undo_init(wp_undo_slots *undo, wp_date today); /* no slots, allocates nothing */
+void wp_undo_free(wp_undo_slots *undo);                /* frees every slot's value */
 /* An independent copy (wp_test_clone).  WP_ERR_NO_MEMORY: *to is empty
    (initialised) and owns nothing. */
-wp_err wp_undo_copy(const wp_undo *from, wp_undo *to);
+wp_err wp_undo_copy(const wp_undo_slots *from, wp_undo_slots *to);
 
 /* 7.4, 9.1: when `today` is not undo->day, empty every slot; then
    undo->day = today.  Cannot fail. */
-void wp_undo_expire(wp_undo *undo, wp_date today);
+void wp_undo_expire(wp_undo_slots *undo, wp_date today);
 
 /* "place", "len", "deleted": the field's name in the log. */
 const char *wp_undo_field_name(wp_undo_field field);
@@ -62,22 +62,22 @@ const char *wp_undo_field_name(wp_undo_field field);
    (replacing any earlier one).  `scratch` holds the parse of the two
    places.  WP_ERR_NO_MEMORY: the slot is emptied (emptying cannot fail)
    and the error returned (docs/PLAN.md D-M4-5). */
-wp_err wp_undo_note(wp_undo *undo, const wp_id *task, wp_undo_field field, const uint8_t *before,
+wp_err wp_undo_note(wp_undo_slots *undo, const wp_id *task, wp_undo_field field, const uint8_t *before,
                     size_t before_len, const uint8_t *after, size_t after_len,
                     const wp_stamp *stamp, bool creating, wp_arena *scratch);
 
 /* The slot of (task, field), or NULL when it is empty.  Valid until the
    next call that changes `undo`.  Binary search. */
-const wp_undo_slot *wp_undo_find(const wp_undo *undo, const wp_id *task, wp_undo_field field);
+const wp_undo_slot *wp_undo_find(const wp_undo_slots *undo, const wp_id *task, wp_undo_field field);
 
 /* 7.3: empty the slot; nothing when it is empty. */
-void wp_undo_remove(wp_undo *undo, const wp_id *task, wp_undo_field field);
+void wp_undo_remove(wp_undo_slots *undo, const wp_id *task, wp_undo_field field);
 
 /* 7.2: the slot is not empty, the stamp of the cache entry of (task,
    field) equals the slot's stamp (l, c and d), and the raw cache value
    equals (0.6) the slot's `after`.  `arena` holds the entry and the two
    parses.  WP_ERR_CACHE, WP_ERR_NO_MEMORY: *offered untouched. */
-wp_err wp_undo_offered(const wp_undo *undo, wp_cache *cache, const wp_id *task,
+wp_err wp_undo_offered(const wp_undo_slots *undo, wp_cache *cache, const wp_id *task,
                        wp_undo_field field, wp_arena *arena, bool *offered);
 ```
 
