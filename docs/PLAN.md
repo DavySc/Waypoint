@@ -848,3 +848,33 @@ Opus milestone review, 2026-12-09 (must-fix items done before the freeze).
   (PERF-2) and allow patching in place.
 - Shells copy `wp_screen` themselves to draw on another thread (Windows:
   snapshot.c); no core copy function is added.
+
+## Design views (after M4)
+
+Davy, 2026-12-09: the apps follow the design. On Windows the design shows
+the To-do list beside the day, and three days (the "3 days" and "Agenda"
+boards of `design/`), not only one day with the To-do list in a tab of
+its own. The Windows shell thread proposed the API; the architect
+refined it against the design and SPEC. SPEC changes: 0.1 (a day total
+only of the same day), 0.7 (a create input per part of each place for a
+day), 3.2 (a day shown), 5.3 (the panel of a day D), 10.1 (a start shows
+one day), 10.2 (one or three days, the To-do list beside them, the
+control for the number of days, the panel of a day). This changes the
+frozen `waypoint.h`; the shells are told (below).
+
+| # | Decision |
+|---|---|
+| D-V-1 | **Days shown.** `wp_set_day_count(core, n)`, `n` 1 or 3 (else `WP_INVALID_ARGUMENT`), is a control of the Day view (0.1: in another view it does nothing but the commit of 0.7). The core keeps the number in memory only (`wp_ui.day_count`), as it keeps the day; every start shows 1 (10.1). The shell stores the user's choice and calls `wp_set_day_count` right after `wp_open`; it is a user action like a view change. A change closes the task view, the panel and a note, as going to another day does; the number already set does nothing. "3 days" and "Agenda" differ only in the shell's layout. |
+| D-V-2 | **The screen.** `wp_screen.day`, `weekday`, `date`, `day_line` and `parts` moved into `wp_shown_day days[WP_DAYS_MAX]` (`WP_DAYS_MAX` 3) with `size_t day_count`; each day also has its own `move_undo` (7.5: "the top of the day"). `days[0]` is the Day view's day; the others follow it up to 9999-12-31, so `day_count` is less than the number set only at the end of the calendar. Previous and next move the first day by one, Today makes today the first day. `wp_screen.move_undo` is now the To-do list's only (7.5), and `groups`, `group_count`, `create_todo` and `move_undo` are set in the Day view too: the To-do list is always beside the days (the phone shows it in its own view; `WP_VIEW_TODO` stays). Reference `screen()`: `day` is still the first day, the new `next_days` holds the others, `todo` is set in the Day view too. |
+| D-V-3 | **The panel of a day.** `wp_open_panel(core, wp_day day)` names the day whose total was tapped (0.1: the same control only on the same day; an invalid day is `WP_INVALID_ARGUMENT`); it acts only while `day` is a day shown with an offer. The day total of another day opens that day's panel and closes the open one. `wp_screen.panel_day` names the open panel's day; Move moves to the day after it. The refresh closes the panel when its day has no offer or is no longer shown. |
+| D-V-4 | **Create inputs.** `WP_FIELD_CREATE_TASK` keeps the layout of `wp_field`: `index` is `day * WP_PART_COUNT + part` (0..11), `day` the place of the day among the days shown. Day 0 keeps the indexes 0..3 it had, so a one-day shell needs no change there. Each of the twelve inputs belongs to its place (0.7) and keeps its content while it is not shown; Enter acts only while its place shows a day (with one day shown, 4..11 are not shown). A separate member was not added: it would change the size of a struct every shell passes by value, for no gain. |
+
+What a shell changes: `s->parts[p]` becomes `s->days[i].parts[p]` (and
+likewise `day`, `weekday`, `date`, `day_line`) for `i < s->day_count`;
+the day's moved line is `s->days[i].move_undo`; `s->move_undo` is the
+To-do list's in both views; draw the To-do list from `groups` in the Day
+view too; `wp_open_panel(core)` becomes `wp_open_panel(core, s->days[i].day)`;
+a create input of day `i` is `index = i * WP_PART_COUNT + p`; call
+`wp_set_day_count` after `wp_open` with the stored choice and on the
+Day/3 days/Agenda switch (Agenda passes 3). The stub core of
+`shell/windows/stub` follows the same members.

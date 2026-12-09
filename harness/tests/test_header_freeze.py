@@ -160,10 +160,24 @@ def _work_order_comments():
     return out
 
 
+# Later changes of the architect to a comment of WO-3.01, (old words, new words) of
+# _plain_words: the design views (docs/PLAN.md, "Design views (after M4)", D-V-1, D-V-4).
+AMENDED = {
+    "D": [(" a part outside 0..3, a `wp_day` ",
+           " a part outside 0..3, a number of days other than 1 and 3 (wp_set_day_count),"
+           " a `wp_day` "),
+          (" a part outside 0..3 (WP_FIELD_CREATE_TASK), ",
+           " an `index` outside 0..11 (WP_FIELD_CREATE_TASK), ")],
+}
+
+
 @pytest.mark.parametrize("which", list("ABCDEF"))
 def test_the_comment_of_waypoint_h_is_the_one_the_work_order_gives(which):
-    # Requirement 1 of WO-3.01: word for word.
+    # Requirement 1 of WO-3.01: word for word, with the amendments above.
     wanted = _plain_words(_work_order_comments()[which])
+    for old, new in AMENDED.get(which, []):
+        assert old in wanted, "amendment of (%s) no longer applies: %r" % (which, old)
+        wanted = wanted.replace(old, new)
     with open(HEADER, encoding="utf-8") as f:
         have = _plain_words(f.read())
     assert wanted in have, "comment (%s) of WO-3.01 is not in core/include/waypoint.h" % which
