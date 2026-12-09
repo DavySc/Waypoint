@@ -35,7 +35,7 @@ typedef struct vec_file {
 static long vec_failures = 0;
 static long vec_checks = 0;
 
-static inline void vec_die(const char *fmt, ...)
+_Noreturn static inline void vec_die(const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);

@@ -1,5 +1,6 @@
 /* Checks of WO-2.05 (core/src/cache.h): the SQLite cache file, its
-   positions and N, transactions and injected faults, copy and peek.  No
+   positions and N, transactions and injected faults, copy and peek; and of
+   WO-3.02: wp_cache_commits, the count of transactions that committed.  No
    vectors; the cache files are made in the directory of argv[1]. */
 // covers: 1.7, 1.9, S5
 #include <sqlite3.h>
@@ -581,6 +582,117 @@ static void test_faults(void)
     wipe("faults.db");
 }
 
+#ifdef WP_HAS_CHANGE_TOKEN
+/* ---- the count of commits (WO-3.02) ----------------------------------------------- */
+
+/* wp_cache_commits is 1 after wp_cache_create, 0 after open and copy, +1 for each
+   transaction that committed (begin and commit that returned WP_ERR_OK, the one inside
+   wp_cache_forget_positions) and +0 for a begin refused by an injected fault, a commit that
+   failed, a rollback, a read, a set that was not committed.  Never goes down. */
+static void test_commits(void)
+{
+    wp_cache_faults none = {0, 0};
+    const char *p = path_of("commits.db");
+    wipe("commits.db");
+    wp_cache *c = must_create(p, ID_A, &none);
+    vec_check(wp_cache_commits(c) == 1, NULL, "1.7", "after create: %llu commits, want 1",
+              (unsigned long long)wp_cache_commits(c));
+
+    /* +1 per begin/commit, also one that changed nothing */
+    vec_check(set_one(c, "aaaaaaaaaaaaaaaa.log", 10, 10), NULL, "1.7", "set");
+    vec_check(wp_cache_commits(c) == 2, NULL, "1.7", "after one commit: %llu, want 2",
+              (unsigned long long)wp_cache_commits(c));
+    vec_check(wp_cache_begin(c) == WP_ERR_OK && wp_cache_commit(c) == WP_ERR_OK &&
+                  wp_cache_commits(c) == 3,
+              NULL, "1.7", "an empty transaction did not count once: %llu",
+              (unsigned long long)wp_cache_commits(c));
+
+    /* +0 inside a transaction, before its commit (count after COMMIT returns OK) */
+    vec_check(wp_cache_begin(c) == WP_ERR_OK, NULL, "1.7", "begin");
+    vec_check(wp_cache_set_position(c, "aaaaaaaaaaaaaaaa.log", 20, 20) == WP_ERR_OK &&
+                  wp_cache_set_damaged(c, 3) == WP_ERR_OK && wp_cache_commits(c) == 3,
+              NULL, "1.7", "begin or a set counted: %llu", (unsigned long long)wp_cache_commits(c));
+    /* +0 for a rollback */
+    wp_cache_rollback(c);
+    vec_check(wp_cache_commits(c) == 3, NULL, "1.7", "a rollback counted: %llu",
+              (unsigned long long)wp_cache_commits(c));
+    /* +0 for reads */
+    vec_check(position_is(c, "aaaaaaaaaaaaaaaa.log", true, 10, 10) && damaged_of(c) == 0 &&
+                  !is_empty(c) && wp_cache_commits(c) == 3,
+              NULL, "1.7", "a read counted: %llu", (unsigned long long)wp_cache_commits(c));
+
+    /* +0 for a commit that failed (a foreign key checked at COMMIT) */
+    sqlite3 *db = wp_cache_db(c);
+    run(db, "PRAGMA foreign_keys = ON");
+    run(db, "CREATE TABLE fkp(id INTEGER PRIMARY KEY)");
+    run(db, "CREATE TABLE fkc(p INTEGER REFERENCES fkp(id) DEFERRABLE INITIALLY DEFERRED)");
+    vec_check(wp_cache_begin(c) == WP_ERR_OK, NULL, "1.7", "begin");
+    run(db, "INSERT INTO fkc VALUES(5)");
+    wp_err e = wp_cache_commit(c);
+    vec_check(e == WP_ERR_CACHE, NULL, "1.7", "commit gave error %d", (int)e);
+    vec_check(wp_cache_commits(c) == 3, NULL, "1.7", "a failed commit counted: %llu",
+              (unsigned long long)wp_cache_commits(c));
+    vec_check(set_one(c, "bbbbbbbbbbbbbbbb.log", 2, 2) && wp_cache_commits(c) == 4, NULL, "1.7",
+              "the count after a failed commit and a good one: %llu",
+              (unsigned long long)wp_cache_commits(c));
+
+    /* +1 for wp_cache_forget_positions */
+    vec_check(wp_cache_forget_positions(c) == WP_ERR_OK && wp_cache_commits(c) == 5, NULL, "1.7",
+              "forget_positions: %llu commits, want 5", (unsigned long long)wp_cache_commits(c));
+    wp_cache_close(c);
+
+    /* open and copy start at 0; the count is of this cache, not of the file */
+    c = must_open(p, ID_A, &none);
+    vec_check(wp_cache_commits(c) == 0, NULL, "1.7", "after open: %llu commits, want 0",
+              (unsigned long long)wp_cache_commits(c));
+    vec_check(set_one(c, "cccccccccccccccc.log", 1, 1) && wp_cache_commits(c) == 1, NULL, "1.7",
+              "after open and one commit: %llu", (unsigned long long)wp_cache_commits(c));
+    wp_cache *copy = NULL;
+    e = wp_cache_copy(c, MEMORY, &none, &copy);
+    vec_check(e == WP_ERR_OK && copy, NULL, "1.7", "copy gave error %d", (int)e);
+    vec_check(wp_cache_commits(copy) == 0 && wp_cache_commits(c) == 1, NULL, "1.7",
+              "copy: %llu commits (want 0), original %llu (want 1)",
+              (unsigned long long)wp_cache_commits(copy), (unsigned long long)wp_cache_commits(c));
+    vec_check(set_one(copy, "dddddddddddddddd.log", 1, 1) && wp_cache_commits(copy) == 1 &&
+                  wp_cache_commits(c) == 1,
+              NULL, "1.7", "the copy and the original share a count");
+    wp_cache_close(copy);
+    wp_cache_close(c);
+
+    /* +0 for a begin refused by an injected fault, and for forget_positions refused */
+    wp_cache_faults f = {1, 2}; /* the 2nd and 3rd transactions fail */
+    c = must_open(p, ID_A, &f);
+    vec_check(set_one(c, "aaaaaaaaaaaaaaaa.log", 30, 30) && wp_cache_commits(c) == 1, NULL, "1.7",
+              "the good transaction: %llu", (unsigned long long)wp_cache_commits(c));
+    e = wp_cache_begin(c);
+    vec_check(e == WP_ERR_CACHE && wp_cache_commits(c) == 1, NULL, "1.7",
+              "a refused begin (error %d) counted: %llu", (int)e,
+              (unsigned long long)wp_cache_commits(c));
+    e = wp_cache_forget_positions(c);
+    vec_check(e == WP_ERR_CACHE && wp_cache_commits(c) == 1, NULL, "1.7",
+              "a refused forget_positions (error %d) counted: %llu", (int)e,
+              (unsigned long long)wp_cache_commits(c));
+    vec_check(set_one(c, "aaaaaaaaaaaaaaaa.log", 40, 40) && wp_cache_commits(c) == 2, NULL, "1.7",
+              "the transaction after the faults: %llu", (unsigned long long)wp_cache_commits(c));
+    wp_cache_close(c);
+
+    /* a remade cache starts again at 1: what tells it from the old one is the store's serial */
+    wipe("commits.db"); /* "the caller deleted the old one" */
+    c = must_create(p, ID_A, &none);
+    vec_check(wp_cache_commits(c) == 1, NULL, "1.9", "a remade cache: %llu commits, want 1",
+              (unsigned long long)wp_cache_commits(c));
+    wp_cache_close(c);
+
+    /* a create that fails counts nothing and leaves nothing to ask */
+    wipe("commits.db");
+    wp_cache_faults refused = {0, 1};
+    wp_cache *sentinel = (wp_cache *)&refused, *got = sentinel;
+    e = wp_cache_create(p, ID_A, &refused, &got);
+    vec_check(e == WP_ERR_CACHE && got == sentinel, NULL, "1.7", "a refused create: %d", (int)e);
+    wipe("commits.db");
+}
+#endif
+
 /* ---- copy and peek ----------------------------------------------------------- */
 
 typedef struct seen {
@@ -772,5 +884,8 @@ int main(int argc, char **argv)
     test_faults();
     test_copy();
     test_peek();
+#ifdef WP_HAS_CHANGE_TOKEN
+    test_commits();
+#endif
     return vec_done("cache");
 }

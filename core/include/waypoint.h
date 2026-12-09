@@ -1,26 +1,39 @@
 /*
- * Waypoint core API.  DRAFT for review: nothing implements it yet.
+ * Waypoint core API.  Frozen at the end of M3 (docs/PLAN.md, "M3
+ * decomposition"): from then on only the architect changes it, and the
+ * shell threads are told.
  *
  * The core holds every rule of spec/SPEC.md.  The app shell gives it the
  * four interfaces below, passes user actions in, and draws the screen the
  * core returns.  No rule of SPEC.md is implemented in a shell.
  * Rule numbers in comments refer to spec/SPEC.md.
  *
- * Conventions.  docs/STYLE.md leaves these open (see its "Gaps"); the
- * choices here are proposals until confirmed:
+ * Conventions (docs/STYLE.md CONV-1 to CONV-12):
  *   - C11.  Names: functions and types wp_lower_case, constants WP_UPPER.
  *   - A function that can fail returns wp_status; results come back
  *     through out-parameters.  An action that the rule book says "does
  *     nothing" returns WP_OK.
- *   - Text is UTF-8, NUL-terminated.  Text a shell passes in is copied.
- *     Text the core returns belongs to the core and stays valid until the
- *     next call on the same wp_core.
  *   - Times are int64_t milliseconds since 1970 UTC (0.1).  Minutes and
  *     times of day are int (0.2).  A day is "YYYY-MM-DD" (0.1).
  *   - One thread: every call on a wp_core comes from the same thread, and
  *     calls do not nest (STYLE.md ARCH-3).  The interfaces are called
  *     back on that thread, inside the call that needs them.  Folder and
  *     cache calls may block it (the Waypoint exception under ARCH-4).
+ *
+ * Memory: who owns what.
+ *   - In.  Everything a shell passes (wp_host and its strings, a field's
+ *     content, a folder path, an icon name, ids and days) is read during
+ *     the call and copied if the core keeps it; the shell may change or
+ *     free it as soon as the call returns.  Text is UTF-8 and
+ *     NUL-terminated (wp_field_changed also accepts the forms it lists).
+ *   - Out.  The screen of wp_screen_now and everything it points to
+ *     belong to the core and stay valid until the next call on the same
+ *     wp_core (any call, wp_screen_now included) or wp_close.  A shell
+ *     that draws on another thread draws its own copy.  The text of
+ *     wp_exit_message is static and stays valid for ever.
+ *   - Callbacks.  The texts and buffers the core passes to an interface
+ *     (`folder`, `name`, `key`, `out`, `data`) are valid during that
+ *     callback only.
  */
 #ifndef WAYPOINT_H
 #define WAYPOINT_H
@@ -39,23 +52,41 @@ typedef enum wp_status {
     WP_OK = 0,
     /* The shell must end the process: at once and without showing
        anything when wp_exit_message() is NULL, otherwise after showing
-       that text.  After a WP_EXIT_* or WP_RESTART status the only call
-       allowed on the core is wp_close(). */
+       that text.  After a WP_EXIT_* or WP_RESTART status the core does
+       nothing more: every later call returns that same status, a call
+       that returns no status does nothing, and wp_screen_now returns
+       NULL, until wp_close(), which the shell still calls. */
     WP_EXIT_ALREADY_RUNNING, /* 1.13: another process holds the lock;
                                    nothing is shown */
     WP_EXIT_NO_LOCAL_DATA,   /* 1.9: "Cannot open local data" */
     /* 3.10 step 3: close this core and open a new one. */
     WP_RESTART,
-    /* Out of memory.  Nothing was changed, except that an edit whose line
-       had reached the own log is applied by the next read (1.12). */
+    /* Out of memory.  The call stopped where memory ran out; the core
+       stays usable and the shell may go on calling it.  What the call
+       had finished stays done: an edit that was written stays written,
+       and a field it committed is no longer dirty (0.7); an edit whose
+       line reached the own log but was not applied is applied by the
+       next read pass (1.12).  What it had not begun is not done.  What
+       is shown (view, day, open task view, panel, note, the content of
+       the fields) is never left half changed. */
     WP_NO_MEMORY,
     /* An argument that no control or field can give (STYLE.md MEM-4):
-       an enum value outside its enum, a `prio` outside 0..3, an icon that
-       is not a name of 10.6, a part outside 0..3, a `wp_day` that is not a
-       day of 1970-01-01..9999-12-31, a `start` outside 0..1439, a NULL
-       text where text is asked for.  Nothing was done, not even the
-       commit of 0.7.  (A task, step or stamp the screen does not show is
-       not invalid: see "Every call below".) */
+       an enum value outside its enum, a `prio` outside 0..3, an icon
+       that is not a name of 10.6, a part outside 0..3, a `wp_day` that
+       is not a day of 1970-01-01..9999-12-31, a `start` outside
+       0..1439, a NULL text where text is asked for; a `wp_id` with no
+       NUL in its array, or that is not an id of the kind asked for (`t`
+       and 16 lowercase hex digits for a task, `s` and 16 for a step,
+       `before` of wp_move_step included); a `wp_stamp` whose `d` is not
+       16 lowercase hex digits and a NUL; in a wp_field, a weekday
+       outside 0..6 (WP_FIELD_BUDGET), a part outside 0..3
+       (WP_FIELD_CREATE_TASK), an `item` that is not a step id
+       (WP_FIELD_STEP_TITLE), or neither all zero nor a task id
+       (WP_FIELD_TITLE, WP_FIELD_LENGTH, WP_FIELD_CREATE_STEP).  A
+       field's `item` and `index` are not looked at where its kind uses
+       none.  Nothing was done, not even the commit of 0.7.  (A task,
+       step or stamp the screen does not show is not invalid: see "Every
+       call below".) */
     WP_INVALID_ARGUMENT
 } wp_status;
 
@@ -285,7 +316,10 @@ wp_status wp_show_previous_day(wp_core *core);
 wp_status wp_show_next_day(wp_core *core);
 wp_status wp_show_today(wp_core *core);
 wp_status wp_open_task(wp_core *core, wp_id task); /* 10.7: a tap on its card */
-/* 0.1: closes the task view only while it is the one of `task`. */
+/* 0.1: closes the task view only while it is the one of `task`.  An
+   empty id (text[0] == '\0') as `task` is a close control pressed when
+   none was shown: only the commit of 0.7 is made (also wp_close_note,
+   wp_stop_timer). */
 wp_status wp_close_task(wp_core *core, wp_id task);
 wp_status wp_open_panel(wp_core *core); /* 5.3: a tap on the day line */
 wp_status wp_close_panel(wp_core *core);
@@ -293,7 +327,8 @@ wp_status wp_close_panel(wp_core *core);
    false on the card in the view, true in the open task view (10.2: only
    then the task view stays open). */
 wp_status wp_open_note(wp_core *core, wp_id task, bool in_task_view);
-/* 0.1: closes the opened note only while it is the one of `task`. */
+/* 0.1: closes the opened note only while it is the one of `task`
+   (an empty id, text[0] == '\0': as wp_close_task). */
 wp_status wp_close_note(wp_core *core, wp_id task);
 
 /* ---- User actions --------------------------------------------------------- */
@@ -357,7 +392,9 @@ wp_status wp_keep_length(wp_core *core, wp_id task);
 
 /* ---- What is shown (section 10) ------------------------------------------- */
 
-/* The shell draws exactly this.  It asks again after every call above,
+/* The shell draws exactly this.  Members that belong to a view that is not shown, or to a task view,
+   panel, note or question that is not open, are zero: NULL pointers,
+   counts 0, false, all-zero ids.  It asks again after every call above,
    at least once a second while `timer_display` is on screen (10.4), and
    after each wp_time_passed (below). */
 
@@ -507,8 +544,14 @@ typedef struct wp_screen {
     int64_t next_change;
 } wp_screen;
 
-/* Everything shown, now (the clock is read at this moment, 0.1).  NULL
-   only when memory ran out. */
+/* Everything shown, now (the clock is read at this moment, 0.1), after
+   what happens by itself has been applied (as wp_time_passed does).  The
+   screen and every pointer in it stay valid until the next call on this
+   core (see "Memory" at the top).  NULL when memory ran out (the screen
+   of an earlier call is not valid either: a shell keeps its own copy),
+   and after an exit status.  So NULL means "no screen now (out of
+   memory, a cache that cannot be read, or after an exit status): keep
+   drawing your last copy and ask again after the next call". */
 const wp_screen *wp_screen_now(wp_core *core);
 
 /* Time has passed (6.5, 9.1, 7.4, 1.14).  The shell calls this when its

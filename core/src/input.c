@@ -27,6 +27,12 @@ wp_err wp_input_clean(wp_buf *out, const uint8_t *in, size_t len)
         uint8_t enc[4];
         size_t k;
 
+        if (n == 0 && len - i >= 2 && in[i] == 0xC0u && in[i + 1] == 0x80u) {
+            /* waypoint.h wp_field_changed: C0 80 is U+0000 (modified UTF-8). */
+            n = 2;
+            cp = 0;
+        }
+
         if (n == 0) {
             /* CONV-11: a byte that starts no valid sequence is dropped. */
             i++;

@@ -95,6 +95,9 @@ DIE_AT = (1, 9, 10, 40, 80, -1, -1, -1, -1, -2, -30, 10_000)
 FAULTS = ("die before the append", "die during the append", "die after the flush",
           "append fails", "short write", "flush fails", "cache transaction fails")
 REST = "0000000000000000.sync-rest.log"     # see World._deliver_all
+# The user actions of section 6 (the timer), left out of runs without it.
+TIMER_OPS = ("timer_start", "tick_timed", "delete_timed", "start_timed", "timer_stop",
+             "still", "stop_now", "save")
 
 # Store-only runs (run kind "store", docs/PLAN.md H15): raw edits of these
 # items and fields, with values allowed and not allowed (1.6), so that the
@@ -768,37 +771,45 @@ class World:
                                   for _ in range(rng.choice((1, 1, 1, 2, 3)))))
         r = rng.random
         pick = rng.randrange(1000)
-        table = (
-            (8, lambda: ("create", rng.randrange(7),
-                         None if r() < 0.3 else (rng.randrange(4), rng.randrange(4)))),
-            (1, lambda: ("title", pick, rng.randrange(7))),
-            (1, lambda: ("icon", pick, rng.randrange(12))),
-            (1, lambda: ("prio", pick, rng.randrange(4))),
-            (10, lambda: ("length", pick, rng.randrange(9))),
-            (4, lambda: ("tick", pick)),
-            (2, lambda: ("untick", pick)),
-            (2, lambda: ("delete", pick)),
-            (2, lambda: ("todo", pick)),
-            (8, lambda: ("day", pick, rng.choice((0, 1, 1, 2, 2, 3)), rng.randrange(4))),
-            (2, lambda: ("start_time", pick, rng.choice((None, 0, 540, 719, 720, 1300)))),
-            (7, lambda: ("budget", rng.randrange(4), rng.randrange(7))),
-            (2, lambda: ("step_create", pick, rng.randrange(7))),
-            (1, lambda: ("step_rename", pick, rng.randrange(7))),
-            (1, lambda: ("step_tick", pick)),
-            (1, lambda: ("step_untick", pick)),
-            (1, lambda: ("step_delete", pick)),
-            (1, lambda: ("step_move", pick, rng.randrange(4))),
-            (7, lambda: ("move", pick, rng.randrange(4), r() < 0.8)),
-            (8, lambda: ("timer_start", pick)),
-            (3, lambda: ("tick_timed", pick)),
-            (1, lambda: ("delete_timed", pick)),
-            (3, lambda: ("start_timed", pick)),
-            (3, lambda: ("timer_stop",)),
-            (2, lambda: ("still",)),
-            (1, lambda: ("stop_now",)),
-            (3, lambda: ("save", rng.choice((0, 1, 2, 3, 4, 4, "over", "none")))),
-            (7, lambda: ("undo", pick, rng.randrange(3), rng.choice((0, 1, 1, 1, 2, 2)))),
+        rows = (
+            (8, "create", lambda: ("create", rng.randrange(7),
+                                   None if r() < 0.3
+                                   else (rng.randrange(4), rng.randrange(4)))),
+            (1, "title", lambda: ("title", pick, rng.randrange(7))),
+            (1, "icon", lambda: ("icon", pick, rng.randrange(12))),
+            (1, "prio", lambda: ("prio", pick, rng.randrange(4))),
+            (10, "length", lambda: ("length", pick, rng.randrange(9))),
+            (4, "tick", lambda: ("tick", pick)),
+            (2, "untick", lambda: ("untick", pick)),
+            (2, "delete", lambda: ("delete", pick)),
+            (2, "todo", lambda: ("todo", pick)),
+            (8, "day", lambda: ("day", pick, rng.choice((0, 1, 1, 2, 2, 3)),
+                                rng.randrange(4))),
+            (2, "start_time", lambda: ("start_time", pick,
+                                       rng.choice((None, 0, 540, 719, 720, 1300)))),
+            (7, "budget", lambda: ("budget", rng.randrange(4), rng.randrange(7))),
+            (2, "step_create", lambda: ("step_create", pick, rng.randrange(7))),
+            (1, "step_rename", lambda: ("step_rename", pick, rng.randrange(7))),
+            (1, "step_tick", lambda: ("step_tick", pick)),
+            (1, "step_untick", lambda: ("step_untick", pick)),
+            (1, "step_delete", lambda: ("step_delete", pick)),
+            (1, "step_move", lambda: ("step_move", pick, rng.randrange(4))),
+            (7, "move", lambda: ("move", pick, rng.randrange(4), r() < 0.8)),
+            (8, "timer_start", lambda: ("timer_start", pick)),
+            (3, "tick_timed", lambda: ("tick_timed", pick)),
+            (1, "delete_timed", lambda: ("delete_timed", pick)),
+            (3, "start_timed", lambda: ("start_timed", pick)),
+            (3, "timer_stop", lambda: ("timer_stop",)),
+            (2, "still", lambda: ("still",)),
+            (1, "stop_now", lambda: ("stop_now",)),
+            (3, "save", lambda: ("save", rng.choice((0, 1, 2, 3, 4, 4, "over", "none")))),
+            (7, "undo", lambda: ("undo", pick, rng.randrange(3),
+                                 rng.choice((0, 1, 1, 1, 2, 2)))),
         )
+        # The runs without the timer (run kinds store and m4) leave its
+        # actions out; the other kinds draw from the whole table.
+        table = [(weight, make) for weight, name, make in rows
+                 if self.kind.timers or name not in TIMER_OPS]
         return _weighted(rng, table)()
 
     def next_op(self, rng):
@@ -842,7 +853,7 @@ class World:
                 return ("user", n, ("timer_start", pick))
             if 0.5 < x < 0.58 and self.checks.offered_keys(d, stale=True):
                 return ("user", n, ("undo", pick, 0, 2))
-            if x > 0.8 and self.checks.question(d):
+            if kind.timers and x > 0.8 and self.checks.question(d):
                 return ("user", n, rng.choice((
                     ("still",), ("stop_now",), ("save", rng.randrange(5)), ("save", "over"))))
         table = [
@@ -873,6 +884,8 @@ class World:
         ]
         if kind.jumps:
             table.append((5, lambda: ("jump", n, rng.choice(JUMPS))))
+        if kind.zones:
+            # A local date change without a clock jump (9.1, 7.4).
             table.append((1.5, lambda: ("zone", n, rng.choice(ZONES))))
         if kind.rough:
             table += [

@@ -95,8 +95,11 @@ static wp_err folderchange_copy(wp_store *store, const char *path, int64_t now,
         e = folderchange_name(logs[i], now, there, there_count, &added, different, &out);
         if (e != WP_ERR_OK)
             break;
-        if (!wp_files_append(f, path, (const char *)out.data, store->bytes.data,
-                             store->bytes.len)) {
+        /* Step 2 flushes every copy, an empty one too (wp_files_append
+           does not flush when it only creates). */
+        const char *to = (const char *)out.data;
+        if (!wp_files_append(f, path, to, store->bytes.data, store->bytes.len) ||
+            (store->bytes.len == 0 && !f->flush(f->ctx, path, to))) {
             *failed = true;
         } else if (different) {
             e = wp_buf_append(&added, out.data, out.len + 1);
@@ -120,6 +123,7 @@ static wp_err folderchange_store(wp_store *store, const char *path)
     if (e == WP_ERR_CACHE) {
         wp_cache_close(store->cache);
         store->cache = NULL;
+        store->cache_serial++;
         if (!p->delete_cache(p->ctx)) {
             store->exit = WP_EXIT_NO_LOCAL_DATA; /* 1.9 */
             return WP_ERR_OK;

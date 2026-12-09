@@ -1,2 +1,5 @@
 # Byte-exact test data: never convert line endings (Windows runners use core.autocrlf).
 harness/golden/** -text
+
+# WO-3.01 (D-M3-12): the token copy of waypoint.h is byte-exact data.
+harness/build_checks/waypoint_h.frozen -text

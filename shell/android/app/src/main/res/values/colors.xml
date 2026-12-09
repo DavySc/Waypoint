@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- assets/icon/waypoint.svg and the canvas `bg` (light, then values-night). -->
+    <color name="icon_background">#17181C</color>
+    <color name="window">#F3F3F1</color>
+</resources>

@@ -1,7 +1,31 @@
 # C checks of the core modules (docs/PLAN.md H4).  harness/ctests/<m>_test.c
 # is built and run once core/src/<m>.c exists, so the test author can
 # write a check before the builder writes the module.
-find_package(Python3 3.13 REQUIRED COMPONENTS Interpreter)
+find_package(Python3 3.13...<3.14 REQUIRED COMPONENTS Interpreter) # Unicode 15.1, as the core (gen.py checks)
+
+# WO-3.02 (docs/PLAN.md, M3 wave 1): the cases of the store's change token in
+# cache_test.c, store_test.c and folderchange_test.c need wp_cache_commits and
+# wp_store_token_now.  They are compiled as soon as cache.h or store.h shows any
+# trace of the token (so a half-done work order fails, it is not skipped), and
+# not before, so that the other work orders of wave 1 build.  Remove this block
+# and the #ifdef WP_HAS_CHANGE_TOKEN lines when WO-3.02 has merged.
+foreach(header cache.h store.h)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+               ${PROJECT_SOURCE_DIR}/core/src/${header})
+  file(READ ${PROJECT_SOURCE_DIR}/core/src/${header} wp_header_text)
+  if(wp_header_text MATCHES "wp_cache_commits|wp_store_token|cache_serial")
+    add_compile_definitions(WP_HAS_CHANGE_TOKEN=1)
+  endif()
+endforeach()
+
+# WO-3.12: wp_change_folder and wp_change_folder_tapped do nothing outside Settings, so
+# api_store_test.c and test_entries_test.c go to Settings (wp_show_view) first, once api_ui.c
+# exists; before that wp_show_view is not there to call.  CONFIGURE_DEPENDS: the file appearing
+# runs cmake again.
+file(GLOB wp_api_ui CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/core/src/api_ui.c)
+if(wp_api_ui)
+  add_compile_definitions(WP_HAS_API_UI=1)
+endif()
 
 set(WP_VECTORS ${CMAKE_BINARY_DIR}/vectors)
 add_test(NAME vectors
@@ -21,8 +45,20 @@ foreach(src ${WP_CTESTS})
   set(needs ${module})
   if(module STREQUAL "golden")
     set(needs test_entries)
+  elseif(module STREQUAL "lists")
+    set(needs lists labels)
+  elseif(module STREQUAL "ui")
+    set(needs ui api_fields)
   endif()
-  if(EXISTS ${PROJECT_SOURCE_DIR}/core/src/${needs}.c)
+  # lists_test.c (WO-3.06) also checks labels.h: it waits for both modules.
+  # ui_test.c (WO-3.11) also checks api_fields.c (wp_field_changed, wp_field_enter).
+  set(present TRUE)
+  foreach(need ${needs})
+    if(NOT EXISTS ${PROJECT_SOURCE_DIR}/core/src/${need}.c)
+      set(present FALSE)
+    endif()
+  endforeach()
+  if(present)
     add_executable(${name} ${src})
     # wp_fakes: the C fakes and, with scenario.h, the storage scenarios (H11).
     target_link_libraries(${name} PRIVATE waypoint_core wp_fakes)

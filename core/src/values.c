@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "day.h"
+#include "err.h"
 #include "id.h"
 #include "stamp.h"
 #include "unicode.h"
@@ -45,6 +46,8 @@ typedef struct field_spec {
 
 static const char *const icon_names[] = {"task", "code",  "cards", "ask",  "run",    "home",
                                          "mail", "phone", "shop",  "book", "health", "people"};
+_Static_assert(sizeof(icon_names) / sizeof(icon_names[0]) == WP_ICON_COUNT,
+               "one icon name per WP_ICON_COUNT");
 
 static const member_spec place_members[] = {
     {"day", VT_DAY}, {"part", VT_PART}, {"start", VT_TIME_OF_DAY_OR_NULL}, {"at", VT_TIME}};
@@ -164,15 +167,6 @@ static bool title_allowed(const uint8_t *s, size_t len)
     return chars >= 1 && !wp_unicode_is_white_space(first) && !wp_unicode_is_white_space(last);
 }
 
-static bool icon_allowed(const uint8_t *s, size_t len)
-{
-    for (size_t i = 0; i < sizeof(icon_names) / sizeof(icon_names[0]); i++) {
-        if (name_is(icon_names[i], s, len))
-            return true;
-    }
-    return false;
-}
-
 static bool value_ok(value_type type, const wp_json_doc *doc, size_t node);
 
 /* An object with exactly the members of `spec`, each allowed.  The
@@ -260,7 +254,7 @@ static bool value_ok(value_type type, const wp_json_doc *doc, size_t node)
         return s != NULL && title_allowed(s, len);
     case VT_ICON:
         s = string_bytes(doc, node, &len);
-        return s != NULL && icon_allowed(s, len);
+        return s != NULL && wp_values_icon_index(s, len) >= 0;
     case VT_DAY:
         s = string_bytes(doc, node, &len);
         if (s == NULL)
@@ -306,4 +300,28 @@ bool wp_values_allowed(wp_kind kind, const uint8_t *field, size_t field_len, con
 {
     const field_spec *f = find_field(kind, field, field_len);
     return f != NULL && value_ok(f->type, doc, node);
+}
+
+const char *wp_values_icon_name(int index)
+{
+    WP_ASSERT(index >= 0 && index < WP_ICON_COUNT);
+    return icon_names[index];
+}
+
+int wp_values_icon_index(const uint8_t *name, size_t len)
+{
+    for (int i = 0; i < WP_ICON_COUNT; i++) {
+        if (name_is(icon_names[i], name, len))
+            return i;
+    }
+    return -1;
+}
+
+bool wp_values_int(const wp_json_doc *doc, size_t node, int64_t *v)
+{
+    uint64_t u;
+    if (!number_value(doc, node, (uint64_t)WP_INT_LIMIT, &u))
+        return false;
+    *v = (int64_t)u;
+    return true;
 }

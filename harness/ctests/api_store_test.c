@@ -117,6 +117,11 @@ static wp_core *start(wp_fake *dev, bool file)
     wp_status s = wp_open(wp_fake_host(dev), &core);
     if (s != WP_OK || !core)
         vec_die("wp_open gave status %d on a fresh device", (int)s);
+#ifdef WP_HAS_API_UI
+    /* WO-3.12: the control of "Change" is in Settings (0.1, 10.2). */
+    if (wp_show_view(core, WP_VIEW_SETTINGS) != WP_OK)
+        vec_die("wp_show_view(Settings) failed on a fresh device");
+#endif
     return core;
 }
 
