@@ -8,7 +8,7 @@
  * rule book: texts and orders are close to SPEC.md but not checked
  * against it, nothing is written to the folder, and nothing survives a
  * restart.  The real core replaces this file when it implements the API
- * (shell/windows/CMakeLists.txt, WAYPOINT_SHELL_CORE).
+ * (shell/windows/CMakeLists.txt, WPW_CORE); it stays as a test aid.
  */
 #include "waypoint.h"
 
@@ -517,7 +517,12 @@ wp_status wp_open(const wp_host *host, wp_core **core)
         c->budget[i] = i < 5 ? 330 : 240;
         snprintf(c->budget_text[i], TEXT_CAP, "%d", c->budget[i]);
     }
-    seed(c);
+    /* WPW_STUB_EMPTY: start with nothing, as the real core does on a new
+       folder (the smoke test then types its own tasks). */
+    const char *empty = getenv("WPW_STUB_EMPTY");
+    if (empty == NULL || empty[0] == '\0') {
+        seed(c);
+    }
     *core = c;
     return WP_OK;
 }

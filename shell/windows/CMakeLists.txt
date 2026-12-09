@@ -39,6 +39,11 @@ if(MINGW)
                       $<$<COMPILE_LANGUAGE:C,CXX>:-fno-builtin-vsnprintf>)
 endif()
 
+# The real core's third-party code is built before the warning flags are
+# set, as in the root CMakeLists.txt (it is not ours to change).
+add_subdirectory(${WAYPOINT_ROOT}/third_party/utf8proc utf8proc)
+add_subdirectory(${WAYPOINT_ROOT}/third_party/sqlite sqlite)
+
 # C and C++ only: the resource compiler takes none of these.
 if(MSVC)
   add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/W4> $<$<COMPILE_LANGUAGE:C,CXX>:/WX>
@@ -49,24 +54,28 @@ else()
                       $<$<COMPILE_LANGUAGE:C,CXX>:-Wpedantic> $<$<COMPILE_LANGUAGE:C,CXX>:-Werror>)
 endif()
 
-# Which core the shell runs on.  "stub" until the core implements the
-# public API (docs/PLAN.md: the shells start against a stub core).
-set(WPW_CORE stub CACHE STRING "stub, or core: the real core of core/")
-if(WPW_CORE STREQUAL "core")
-  add_subdirectory(${WAYPOINT_ROOT}/third_party/utf8proc utf8proc)
-  add_subdirectory(${WAYPOINT_ROOT}/core core)
-  set(WPW_CORE_LIB waypoint_core)
-else()
-  add_library(wpw_stub_core STATIC stub/stub_core.c)
-  target_include_directories(wpw_stub_core PUBLIC ${WAYPOINT_ROOT}/core/include)
+# The real core (core/), always built, so that it is compiled with this
+# project's flags on MSVC and MinGW; and the stub core: a test aid with
+# sample data that keeps nothing (stub/stub_core.c).  The checks of the
+# queues, the screen copy and the layout run on the stub, where the
+# screens are known; the app runs on WPW_CORE.  The default becomes
+# "core" once the core defines every function of waypoint.h (end of M3,
+# docs/PLAN.md D-M3-7); that line also turns on the pre-release zip.
+add_subdirectory(${WAYPOINT_ROOT}/core core)
+add_library(wpw_stub_core STATIC stub/stub_core.c)
+target_include_directories(wpw_stub_core PUBLIC ${WAYPOINT_ROOT}/core/include)
+set(WPW_CORE stub CACHE STRING "core (core/), or stub: the sample-data test aid")
+if(WPW_CORE STREQUAL "stub")
   set(WPW_CORE_LIB wpw_stub_core)
+else()
+  set(WPW_CORE_LIB waypoint_core)
 endif()
 
-# The parts with no Windows in them.
+# The parts with no Windows in them.  They call the core but link none:
+# each program picks one.
 add_library(wpw_portable STATIC
   src/bridge.c src/snapshot.c src/plat_thread.c src/core_thread.c src/ui.c src/icons.c src/wtf8.c)
 target_include_directories(wpw_portable PUBLIC src ${WAYPOINT_ROOT}/core/include)
-target_link_libraries(wpw_portable PUBLIC ${WPW_CORE_LIB})
 if(NOT WIN32)
   find_package(Threads REQUIRED)
   target_link_libraries(wpw_portable PUBLIC Threads::Threads)
@@ -75,7 +84,7 @@ endif()
 enable_testing()
 foreach(t snapshot bridge core_thread ui icons wtf8)
   add_executable(test_${t} tests/test_${t}.c)
-  target_link_libraries(test_${t} PRIVATE wpw_portable)
+  target_link_libraries(test_${t} PRIVATE wpw_portable wpw_stub_core)
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 if(NOT MSVC)
@@ -90,7 +99,7 @@ if(WIN32)
   add_executable(waypoint WIN32 src/main.c src/host_win.c src/render.cpp res/waypoint.rc)
   target_include_directories(waypoint PRIVATE src res)
   target_compile_definitions(waypoint PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
-  target_link_libraries(waypoint PRIVATE wpw_portable d2d1 dwrite windowscodecs ole32 uuid
+  target_link_libraries(waypoint PRIVATE wpw_portable ${WPW_CORE_LIB} d2d1 dwrite windowscodecs ole32 uuid
                         user32 gdi32 shell32 advapi32 bcrypt dwmapi)
   if(MSVC)
     # One C++ file, the Direct2D and DirectWrite glue (README.md): no

@@ -373,19 +373,28 @@ static bool private_take_lock(void *ctx)
     return h->lock != INVALID_HANDLE_VALUE;
 }
 
-static bool private_delete_cache(void *ctx)
+static bool delete_file(const wpw_host_win *h, const char *name)
 {
-    const wpw_host_win *h = ctx;
     wchar_t p[MAX_PATH + 32];
-    if (!key_path(h, "cache.sqlite3", p, sizeof p / sizeof p[0])) {
+    if (!key_path(h, name, p, sizeof p / sizeof p[0])) {
         return false;
     }
     return DeleteFileW(p) || GetLastError() == ERROR_FILE_NOT_FOUND;
 }
 
+/* The cache and SQLite's files beside it (waypoint.h). */
+static bool private_delete_cache(void *ctx)
+{
+    const wpw_host_win *h = ctx;
+    bool side = delete_file(h, "cache.sqlite3-wal");
+    side = delete_file(h, "cache.sqlite3-shm") && side;
+    side = delete_file(h, "cache.sqlite3-journal") && side;
+    return delete_file(h, "cache.sqlite3") && side;
+}
+
 /* ---- Setup ------------------------------------------------------------- */
 
-wpw_host_win *wpw_host_win_init(wp_host *host)
+wpw_host_win *wpw_host_win_init(wp_host *host, const wchar_t *root)
 {
     wpw_host_win *h = calloc(1, sizeof *h);
     if (h == NULL) {
@@ -393,13 +402,15 @@ wpw_host_win *wpw_host_win_init(wp_host *host)
     }
     h->lock = INVALID_HANDLE_VALUE;
     PWSTR base = NULL;
-    if (FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_CREATE, NULL, &base))) {
+    if (root == NULL &&
+        FAILED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_CREATE, NULL, &base))) {
         free(h);
         return NULL;
     }
-    bool ok = wcslen(base) + 32 < MAX_PATH;
+    const wchar_t *top = root != NULL ? root : base;
+    bool ok = wcslen(top) + 32 < MAX_PATH;
     if (ok) {
-        wcscpy(h->dir, base);
+        wcscpy(h->dir, top);
         wcscat(h->dir, L"\\Waypoint");
     }
     CoTaskMemFree(base);

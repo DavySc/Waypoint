@@ -73,6 +73,7 @@ typedef struct app {
     const wchar_t *smoke_dir;
     int smoke_step;
     uint64_t smoke_wait;
+    unsigned smoke_seeded; /* bit n: step n typed its sample data */
     int exit_code;
 } app;
 
@@ -515,9 +516,70 @@ static void take_screen(void)
 
 /* One step: the PNG of the screen now, then the next action.  The steps
    go through every view, the task view and the panel of the stub core. */
+/* --smoke on a folder with nothing in it (the real core starts on an empty
+   one): the steps type what they show, through the fields a user types in,
+   so the run also checks that input reaches the core and comes back. */
+static void smoke_type(wp_field_kind kind, int index, const char *text)
+{
+    wpw_action a;
+    memset(&a, 0, sizeof a);
+    a.kind = WPW_ACT_FIELD_CHANGED;
+    a.field.kind = kind;
+    a.field.index = index;
+    a.text = _strdup(text);
+    if (a.text == NULL) {
+        return;
+    }
+    post(&a);
+    memset(&a, 0, sizeof a);
+    a.kind = WPW_ACT_FIELD_ENTER;
+    a.field.kind = kind;
+    a.field.index = index;
+    post(&a);
+}
+
+static size_t day_cards(const wp_screen *s)
+{
+    size_t n = 0;
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        n += s->parts[p].card_count;
+    }
+    return n;
+}
+
+/* True when the step typed something and waits for the screen after it. */
+static bool smoke_seed(const wp_screen *s)
+{
+    unsigned bit = 1u << g.smoke_step;
+    if (g.smoke_seeded & bit) {
+        return false;
+    }
+    g.smoke_seeded |= bit;
+    if (g.smoke_step == 0 && s->view == WP_VIEW_DAY && day_cards(s) == 0) {
+        smoke_type(WP_FIELD_CREATE_TASK, WP_PART_MORNING, "Write the weekly plan");
+        smoke_type(WP_FIELD_CREATE_TASK, WP_PART_MORNING, "Answer the letters");
+        smoke_type(WP_FIELD_CREATE_TASK, WP_PART_AFTERNOON, "Call the bank");
+        smoke_type(WP_FIELD_CREATE_TASK, WP_PART_EVENING, "Read");
+    } else if (g.smoke_step == 1 && s->task != NULL && s->step_count == 0) {
+        smoke_type(WP_FIELD_LENGTH, 0, "45");
+        smoke_type(WP_FIELD_CREATE_STEP, 0, "Look at last week");
+        smoke_type(WP_FIELD_CREATE_STEP, 0, "List what is due");
+    } else if (g.smoke_step == 3 && s->view == WP_VIEW_TODO && s->group_count == 0) {
+        smoke_type(WP_FIELD_CREATE_TODO, 0, "Renew the passport");
+        smoke_type(WP_FIELD_CREATE_TODO, 0, "Book the dentist");
+    } else {
+        return false;
+    }
+    g.smoke_wait = g.last_sent;
+    return true;
+}
+
 static void smoke(void)
 {
     if (g.snap == NULL || g.snap->seq < g.smoke_wait) {
+        return;
+    }
+    if (smoke_seed(&g.snap->screen)) {
         return;
     }
     static const wchar_t *const names[] = {L"day",  L"task",     L"panel",
@@ -833,7 +895,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 
     /* The core thread (CONV-12). */
     g.bridge = wpw_bridge_new(wake_ui, g.hwnd);
-    g.host = g.bridge != NULL ? wpw_host_win_init(&g.core.host) : NULL;
+    g.host = g.bridge != NULL ? wpw_host_win_init(&g.core.host, g.smoke_dir) : NULL;
     if (g.host == NULL) {
         return fail(L"Cannot open local data");
     }

@@ -14,8 +14,10 @@
 
 typedef struct wpw_host_win wpw_host_win;
 
-/* Fills `*host`.  NULL when %LOCALAPPDATA%\Waypoint cannot be made. */
-wpw_host_win *wpw_host_win_init(wp_host *host);
+/* Fills `*host`.  `root` is where the Waypoint folder goes: NULL for
+   %LOCALAPPDATA% (--smoke passes its own folder, so a smoke run never
+   touches the user's data).  NULL when ROOT\Waypoint cannot be made. */
+wpw_host_win *wpw_host_win_init(wp_host *host, const wchar_t *root);
 /* After the core thread ended: releases the lock file. */
 void wpw_host_win_free(wpw_host_win *h);
 
