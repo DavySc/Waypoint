@@ -143,6 +143,18 @@ def _m3_app(new_app):
 
         def question(self):
             return False
+
+        # D-M3-10: no timer rule in M3.  No M3 press starts a timer, but a
+        # line from another device (remote, golden) can hold this install's
+        # `run` record; the reference must not end it (3.4, 3.5, 6.2).
+        def _timer_rule(self, task, now):
+            return []
+
+        def end_after_read_pass(self, now):
+            return None
+
+        def own_run(self):              # no timer: no question time in next_change
+            return None
     WithoutLaterFeatures.__name__ = new_app.__name__
     return WithoutLaterFeatures
 
