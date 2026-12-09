@@ -12,6 +12,8 @@ cmake -S shell/windows -B build/win -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/mingw-w64.
       -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++   # waypoint.exe, cross-built
 cmake -S shell/windows -B build/msvc && cmake --build build/msvc --config Release   # on Windows
 waypoint.exe --smoke DIR   # clicks through every view, writes DIR\01-day.png ... 06-day-dark.png
+waypoint.exe --install     # Start Menu + Startup shortcuts; run again from a newer zip to update
+waypoint.exe --uninstall   # removes those; never the data
 ```
 
 CI: `.github/workflows/windows-shell.yml`. Once the app runs on the real
@@ -57,6 +59,12 @@ fields a user types in, so the run also checks that input reaches the core.
 | `src/snapshot.c` | both | Copies a screen into one block the UI thread owns |
 | `src/plat_thread.c` | both | Lock, condition, thread: Win32, or pthreads for the Linux checks |
 | `src/wtf8.c` | both | UTF-16 → WTF-8 (CONV-11) |
+| `src/desk.h` | UI | The desktop around the window (below) |
+| `src/watch.c` | UI | Waits for changes in the shared folder (1.8) |
+| `src/instance.c` | UI | A second launch brings the running window forward (1.13) |
+| `src/placement.c` | UI | The window's place and size between runs |
+| `src/install.c` | UI | `--install`, `--uninstall`, updates |
+| `tests/test_desktop.c` | — | The four above, on real Windows (MSVC CI job) |
 | `src/tokens.h` | UI | Colours, type, sizes from `design/canvas/Desktop.dc.html` |
 
 ## The core thread: the ARCH-3 contract (CONV-12)
@@ -106,9 +114,41 @@ and draws the last screen it sent back. STYLE.md ARCH-3's six items:
 - **Hidden for the early build** (PLAN): the timer controls and the large
   timer display, and the question of 6.5. The note of 8.5 and its two
   controls are drawn when the screen has them.
-- **Folder changes** reach the core by the 30-second read pass for now; a
-  `FindFirstChangeNotification` wait in the UI loop comes with the real
-  core.
+- **Folder changes** (1.8). The core thread puts the folder its host last
+  listed (every read pass lists the shared folder) into each screen as
+  `watch_folder`; the UI thread arms a `FindFirstChangeNotification` on it
+  and waits for it in its event loop (`MsgWaitForMultipleObjectsEx`, one
+  handle, WIN-5). A change starts a 250 ms timer that each further change
+  restarts, so a burst (a sync tool's temp file, then its rename) is one
+  `WPW_ACT_FOLDER_CHANGED`. The 30-second pass stays: it covers missed
+  notifications and network folders. The app's own appends trigger the
+  watch too: one cheap extra pass after an edit.
+- **Shown at the first screen.** The window stays hidden until the first
+  screen that is not an exit screen, so a second process that the core
+  sends away (1.13) never shows anything.
+- **One process per install** (1.13, Davy 2026-12-09: a second launch
+  brings the running window to the front). Before any window, a named
+  mutex `Local\Waypoint-<key>` (FNV-1a of the app-private directory,
+  case-folded) is taken; if it exists, the other process's window (found by
+  class and a window property carrying the key) is restored and brought
+  forward, and the process exits 0. The lock file stays the truth; the
+  mutex is only the fast path.
+- **Window place** (Davy 2026-12-09: a file in app-private storage, 1.2
+  amended). `Waypoint\window` holds `x y w h maximized` (the normal
+  rectangle, workspace coordinates), saved at the end of a move or resize,
+  on maximize and restore, at sign-out and on close, never by `--smoke`.
+  It is used only when a monitor still shows that rectangle; a size below
+  the window's minimum is raised to it; anything damaged gives the default.
+- **Install** (Davy 2026-12-09). `--install` copies the running exe to
+  `%LOCALAPPDATA%\Programs\Waypoint\Waypoint.exe` and makes Start Menu and
+  Startup shortcuts to it, both with the AppUserModelID `DavySc.Waypoint`
+  (the process sets the same id, so a pinned taskbar button keeps
+  working). From a newer zip it updates: the installed exe, even while it
+  runs, is renamed `Waypoint.old.exe` (deleted at the next start) and the
+  new one copied in. `--uninstall` removes the shortcuts and the exe and
+  never the app-private directory, which holds the data. Tests use the
+  hidden `--install-root DIR` and `--data DIR` so they touch nothing of the
+  user's.
 - **Theme** light by default; the sun or moon button swaps it and the
   choice is kept in `HKCU\Software\Waypoint` (`Dark`). The title bar and
   the window's edge take the app's background (Windows 11).

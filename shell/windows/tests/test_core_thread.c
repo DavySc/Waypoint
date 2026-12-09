@@ -68,6 +68,12 @@ static char *dup_str(const char *s)
     return t;
 }
 
+static const char *watched(void *ctx)
+{
+    (void)ctx;
+    return "C:\\Sync\\Waypoint";
+}
+
 static bool no_lock(void *ctx)
 {
     (void)ctx;
@@ -85,10 +91,13 @@ int main(void)
     t.host = fake_host();
     t.bridge = b;
     t.ms_to_next_date = far_away;
+    t.watch_folder = watched;
     CHECK(wpw_core_thread_start(&t));
 
     wpw_snapshot *s = screen_after(b, &w, 0);
     CHECK(s != NULL && s->status == WP_OK && s->screen.view == WP_VIEW_DAY);
+    /* Each screen carries the folder to watch (1.8), copied into its block. */
+    CHECK(s != NULL && s->watch_folder != NULL && strcmp(s->watch_folder, watched(NULL)) == 0);
     CHECK(s != NULL && strcmp(s->screen.date, "7 December 2026") == 0);
     wpw_snapshot_free(s);
 
