@@ -23,7 +23,9 @@ on:
   pull_request:
     paths:
       - "shell/windows/**"
-      - "core/include/**"
+      # The shell builds the real core with MSVC and MinGW flags.
+      - "core/**"
+      - "third_party/**"
       - "cmake/**"
       - ".github/workflows/windows-shell.yml"
   workflow_dispatch:
