@@ -5,6 +5,8 @@
 #include "api_values.h"
 #include "hlc.h"
 #include "numfield.h"
+#include "offers.h"
+#include "ownrun.h"
 
 wp_status wp_ui_status(const wp_core *core, wp_err e)
 {
@@ -64,6 +66,30 @@ wp_act wp_ui_act(wp_core *core)
                     .today = core->today};
 }
 
+static wp_err ui_cache_error(wp_core *core, wp_err e)
+{
+    if (e != WP_ERR_CACHE)
+        return e;
+    core->store.due = WP_DUE_REBUILD; /* 1.9 */
+    return wp_store_after_action(&core->store);
+}
+
+/* 5.3: the offers of ui.day in store->arena.  WP_ERR_CACHE: 1.9 is applied here. */
+static wp_err ui_offers(wp_core *core, const wp_offers_offer **list, size_t *count)
+{
+    wp_store *store = &core->store;
+    bool running;
+    const uint8_t *run_task = NULL;
+    size_t run_len = 0;
+    int64_t start;
+    wp_err e = wp_ownrun_get(store, store->arena, &running, &run_task, &run_len, &start);
+    if (e == WP_ERR_OK)
+        e = wp_offers_list(core->items.tasks, core->items.task_count, core->items.budget,
+                           core->ui.day, core->today, running ? run_task : NULL, run_len,
+                           store->arena, list, count);
+    return ui_cache_error(core, e);
+}
+
 wp_err wp_ui_refresh(wp_core *core, bool *ok)
 {
     wp_store *store = &core->store;
@@ -88,6 +114,20 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok)
         if (t == SIZE_MAX || !core->items.tasks[t].visible) {
             wp_views_close_task(ui);
             wp_fields_discard_task_view(&core->fields);
+        }
+    }
+    if (ui->panel) {
+        const wp_offers_offer *list = NULL;
+        size_t count = 0;
+        if (ui->view == WP_VIEW_DAY) {
+            e = ui_offers(core, &list, &count);
+            if (e != WP_ERR_OK || store->exit != WP_OK) {
+                *ok = false;
+                return e;
+            }
+        }
+        if (count == 0) {
+            wp_views_close_panel(ui);
         }
     }
     wp_fields_discard_gone(&core->fields, ui, &core->items, false);

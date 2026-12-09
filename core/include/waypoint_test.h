@@ -109,8 +109,12 @@ wp_status wp_test_undo_offered(wp_core *core, wp_id task, wp_undo_field field, b
    control had been used, without the navigation and fields the screen
    needs for it (the simulator acts on tasks it does not show).  `name`
    and `args_json` (a JSON array) are those of the methods of
-   harness/sim/adapter.py Install, e.g. "set_length", "[\"t...\", 30]". */
-wp_status wp_test_user_action(wp_core *core, const char *name, const char *args_json);
+   harness/sim/adapter.py Install, e.g. "set_length", "[\"t...\", 30]".
+   *result_json is the method's return value as JSON text: the new id for
+   create_task and create_step when one was made, else "null".  A name
+   whose milestone has not come yet returns WP_INVALID_ARGUMENT. */
+wp_status wp_test_user_action(wp_core *core, const char *name, const char *args_json,
+                              const char **result_json);
 
 /* The cache read from outside, also when no process runs: opens the
    cache file at `cache_path` read-only.  `*exists` is false when there
