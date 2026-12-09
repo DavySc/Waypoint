@@ -68,6 +68,7 @@ jobs:
 
   mingw:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Get MinGW-w64, Wine and a virtual display
@@ -91,16 +92,22 @@ jobs:
           WINEDEBUG: err+all,fixme-all
         run: |
           mkdir -p smoke
-          # The checks above left a wineserver (and its desktop process)
-          # running without a display; end it, so this run starts one on Xvfb.
-          wineserver -k || true
-          wineserver -w || true
-          # Build the Windows path in bash: winepath would start a new
-          # wineserver and desktop outside Xvfb, with no display driver.
+          # Everything runs inside one Xvfb session: any wine command started
+          # outside it (winepath, an earlier ctest) leaves a wineserver whose
+          # desktop has no display driver, and CreateWindow fails (1400).
+          # The Ubuntu package keeps wineserver off PATH.
+          server=$(command -v wineserver || ls /usr/lib/wine/wineserver* | head -n 1)
+          "$server" -k || true
+          "$server" -w || true
           dir="Z:$PWD/smoke"
           dir="${dir//\//\\}"
           status=0
-          xvfb-run -a wine build/mingw/waypoint.exe --smoke "$dir" || status=$?
+          timeout 600 xvfb-run -a bash -c '
+            # On a crash, winedbg prints a backtrace and exits; the default
+            # crash dialog would wait for a click until the job times out.
+            wine reg add "HKCU\\Software\\Wine\\WineDbg" /v ShowCrashDialog /t REG_DWORD /d 0 /f
+            wine build/mingw/waypoint.exe --smoke "$1"
+          ' smoke "$dir" || status=$?
           ls -la smoke
           cat smoke/smoke.log || true
           test "$status" -eq 0
@@ -119,6 +126,7 @@ jobs:
 
   msvc:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Build with MSVC (STYLE.md WIN-2)
