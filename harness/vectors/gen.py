@@ -1502,6 +1502,8 @@ class _BareViews(views.Views):
         elif op == "open_note":
             self.minutes = args[2]
             self._perform("open_note", (args[0], bool(args[1])))
+        elif op == "open_panel":
+            self._perform(op, args or (self.ui.day,))      # no day: the first day shown
         else:
             self._perform(op, args)
         return self.closed
@@ -1509,7 +1511,8 @@ class _BareViews(views.Views):
     def state(self):
         ui = self.ui
         return (str(VIEW_NUMBER[ui.view]), ui.day, ui.task or "-", "1" if ui.panel else "0",
-                ui.note[0] if ui.note else "-", str(ui.note[1]) if ui.note else "0")
+                ui.note[0] if ui.note else "-", str(ui.note[1]) if ui.note else "0",
+                ui.panel or "-", str(ui.days))
 
 
 VIEW_NUMBER = {"day": 0, "todo": 1, "settings": 2}
@@ -1534,6 +1537,10 @@ def view_op(rng):
 
 
 def view_args_text(op, args):
+    if op == "open_panel" and args:
+        return (args[0], "-", "-")
+    if op == "set_day_count":
+        return (str(args[0]), "-", "-")
     if op == "go":
         return (str(args[0]), args[1], "-")
     if op == "open_task":
@@ -1590,6 +1597,21 @@ def gen_views(rows):
     for day, ops in fixed:
         number += 1
         view_sequence(rows, number, day, ops)
+    # Design views (docs/PLAN.md D-V-1, D-V-3; TEST-11: after the phases above): the number of
+    # days shown and the panel of a day other than the first.
+    for _ in range(300):
+        number += 1
+        first = rng.choice(VIEW_DAYS)
+        ops = []
+        for _ in range(40):
+            r = rng.random()
+            if r < 0.15:
+                ops.append(("set_day_count", (rng.choice((1, 3)),)))
+            elif r < 0.35:
+                ops.append(("open_panel", (rng.choice(VIEW_DAYS + [first]),)))
+            else:
+                ops.append(view_op(rng))
+        view_sequence(rows, number, first, ops)
 
 
 # ---- storage (H11): the scenarios of harness/ctests/scenario.h ----------------
@@ -2971,13 +2993,16 @@ def _project(s):
     by _canon, H13b d)."""
     out = {"view": s["view"], "banner": s["banner"], "can_edit": s["can_edit"],
            "next_change": s["next_change"], "day": None, "todo": None, "settings": None,
-           "task": None}
+           "task": None, "next_days": None}
+
+    def day(d):
+        return {"day": d["day"], "weekday": d["weekday"], "date": d["date"],
+                "parts": [{"heading": p["heading"], "create": p["create"],
+                           "cards": [_s_card(c) for c in p["cards"]]}
+                          for p in d["parts"]]}
     if s["day"] is not None:
-        d = s["day"]
-        out["day"] = {"day": d["day"], "weekday": d["weekday"], "date": d["date"],
-                      "parts": [{"heading": p["heading"], "create": p["create"],
-                                 "cards": [_s_card(c) for c in p["cards"]]}
-                                for p in d["parts"]]}
+        out["day"] = day(s["day"])
+        out["next_days"] = [day(d) for d in s["next_days"]]
     if s["todo"] is not None:
         t = s["todo"]
         out["todo"] = {"create": t["create"],
@@ -4517,14 +4542,18 @@ def _project4(s):
     D-M4-10)."""
     out = {"view": s["view"], "banner": s["banner"], "can_edit": s["can_edit"],
            "next_change": s["next_change"], "day": None, "todo": None, "settings": None,
-           "task": None, "deleted": s["deleted"], "panel": s["panel"]}
+           "task": None, "deleted": s["deleted"], "panel": s["panel"],
+           "panel_day": s["panel_day"], "next_days": None}
+
+    def day(d):
+        return {"day": d["day"], "weekday": d["weekday"], "date": d["date"],
+                "line": d["line"], "moved": d["moved"],
+                "parts": [{"heading": p["heading"], "create": p["create"],
+                           "cards": [_s4_card(c) for c in p["cards"]]}
+                          for p in d["parts"]]}
     if s["day"] is not None:
-        d = s["day"]
-        out["day"] = {"day": d["day"], "weekday": d["weekday"], "date": d["date"],
-                      "line": d["line"], "moved": d["moved"],
-                      "parts": [{"heading": p["heading"], "create": p["create"],
-                                 "cards": [_s4_card(c) for c in p["cards"]]}
-                                for p in d["parts"]]}
+        out["day"] = day(s["day"])
+        out["next_days"] = [day(d) for d in s["next_days"]]
     if s["todo"] is not None:
         t = s["todo"]
         out["todo"] = {"create": t["create"], "moved": t["moved"],
@@ -4710,10 +4739,18 @@ def _s4_row(rows, inst, lines, unavailable, ferr, damaged, folder):
     shown = _project4(inst.screen())
     _s4_note(shown)
     rows.append(("screen4", ";".join(ln.hex() for ln in lines) or "-",
-                 "%s,%s,%s,%d" % (ui.view, ui.day, ui.task or "-", 1 if ui.panel else 0), "-",
+                 _s4_ui_text(ui), "-",
                  "1" if unavailable else "0", "1" if ferr else "0", str(damaged),
                  str(inst.clock.now_ms), hx(folder.encode("utf-8")), inst.today(),
                  _s4_slots_text(inst), _canon(shown)))
+
+
+def _s4_ui_text(ui):
+    """UI of a screen4 row: "view,day,task,panel[,days]", the panel "0", "1" (of the first day)
+    or its day; the number of days only when it is not 1 (screen_test.c set_ui)."""
+    panel = "0" if ui.panel is None else "1" if ui.panel == ui.day else ui.panel
+    text = "%s,%s,%s,%s" % (ui.view, ui.day, ui.task or "-", panel)
+    return text if ui.days == 1 else text + ",%d" % ui.days
 
 
 def _s4_pick_ui(rng, inst, tasks):
@@ -4727,7 +4764,7 @@ def _s4_pick_ui(rng, inst, tasks):
             base.append(place["day"])
     ui.day = rng.choice(base)
     ui.task = rng.choice(tasks) if tasks and rng.random() < 0.25 else None
-    ui.panel = ui.view == "day" and rng.random() < 0.6
+    ui.panel = ui.day if (ui.view == "day" and rng.random() < 0.6) else None
 
 
 def _s4_rows(rows):
@@ -4765,7 +4802,7 @@ def _s4_rows(rows):
         return w
 
     def fixed(writes, ui_day=day, view="day", panel=False, today=day, ops=None, task_open=None,
-              unavailable=False):
+              unavailable=False, days=1):
         inst = _M4Install(EFF_ID, _o_clock_for(today), FakeRandom(5))
         lines = []
         for ln in _m4_lines(writes):
@@ -4773,7 +4810,9 @@ def _s4_rows(rows):
             lines.append(ln)
         if ops:
             ops(inst, lines)
-        inst.ui.view, inst.ui.day, inst.ui.panel, inst.ui.task = view, ui_day, panel, task_open
+        inst.ui.view, inst.ui.day, inst.ui.task = view, ui_day, task_open
+        inst.ui.panel = (ui_day if panel is True else panel) or None
+        inst.ui.days = days
         _s4_row(rows, inst, lines, unavailable, False, 0, M4_FOLDERS[0])
         return inst
 
@@ -4828,6 +4867,17 @@ def _s4_rows(rows):
         fixed(base + task(b0, 20), view=view, ops=ops, ui_day=_o_shift(day, 1))
     fixed(base, view="day", ops=log_ops(("put_on_day", a1, _o_shift(day, 2), 0),
                                         ("put_on_day", a3, _o_shift(day, 2), 0)))
+    # Design views (docs/PLAN.md D-V-1 to D-V-4): three days, the To-do list beside them, the
+    # moved line of each day, the panel of a day other than the first; up to 9999-12-31.
+    for ui_day in (_o_shift(day, -1), day, "9999-12-30", "9999-12-31"):
+        fixed(base + task(b0, 20), ops=ops, ui_day=ui_day, today=min(day, ui_day), days=3)
+    fixed(ties, ui_day=_o_shift(day, -1), panel=day, days=3)
+    fixed(ties, ui_day=_o_shift(day, -2), panel=day, days=3)
+    fixed(ties, ui_day=_o_shift(day, -2), panel=day, days=3, task_open=a1)
+    fixed(ties, ui_day=_o_shift(day, -3), panel=day, days=3)   # not shown: the refresh closes it
+    fixed(base, view="day", ops=log_ops(("put_on_day", a1, _o_shift(day, 2), 0),
+                                        ("put_on_todo", a3)), days=3)
+    fixed(base, view="todo", days=3, ops=ops)
     flags = S4_SEEN["flags"]
     for want in [("line", "free", "plain", False), ("line", "exact", "plain", False), ("line", "over", "amber", False),
                  ("line", "over", "amber", True), ("offer", True, 1, "plain"),
@@ -4897,7 +4947,7 @@ def _a4_press_args(rng, q, name):
     """Arguments of one of the M4 presses, chosen from the state: what is offered, what Undo is
     on offer, and now and then what is not."""
     app, ui = q.app, q.app.ui
-    offered = [o["task"] for o in app.panel_offers()]
+    offered = [o["task"] for o in app.day_offers(app.ui.day)]
     slots = app._slots()
     ids = M4_IDS + [W3_MISSING_TASK]
     if name == "move_to_next_day":
@@ -4971,7 +5021,7 @@ def _a4_one(rows, number, rng):
             q.time(clock_ms)
         elif kind == "press":
             name = rng.choice(A4_PRESSES)
-            offers = app.panel_offers()
+            offers = app.day_offers(app.ui.day)
             r = rng.random()
             if offers and not ui.panel and r < 0.45:
                 name = "open_panel"
@@ -5042,11 +5092,11 @@ def _a4_scripts(rows, number):
     q.press("open_panel", [], [], t0, b"\x01" * 8)
     assert q.ui.panel
     q.screen(t0)
-    first = q.app.panel_offers()[0]["task"]
+    first = q.app.day_offers(q.app.ui.day)[0]["task"]
     q.press("move_to_next_day", [first], [first], t0 + 1, b"\x02" * 8)
     q.screen(t0 + 1)
     while q.ui.panel:
-        offered = q.app.panel_offers()[0]["task"]
+        offered = q.app.day_offers(q.app.ui.day)[0]["task"]
         q.press("move_to_next_day", [offered], [offered], t0 + 2, b"\x03" * 8)
         q.screen(t0 + 2)
     q.press("move_to_next_day", [first], [first], t0 + 3, b"\x04" * 8)   # no panel: nothing
@@ -5110,7 +5160,7 @@ def _a4_scripts(rows, number):
     q.pass_(t0)
     q.press("open_panel", [], [], t0 + 1, b"\x01" * 8)
     assert q.ui.panel
-    first = q.app.panel_offers()[0]["task"]
+    first = q.app.day_offers(q.app.ui.day)[0]["task"]
     q.press("move_to_next_day", [first], [first], t0 + 2, b"\x02" * 8)
     assert q.ui.panel and q.app.value(first, "place")["day"] == today
     q.screen(t0 + 3)
@@ -5165,7 +5215,7 @@ def _a4_scripts(rows, number):
     # The panel and Move across midnight: the pressed Move names a day now in the past.
     q = seq()
     q.press("open_panel", [], [], t0, b"\x01" * 8)
-    first = q.app.panel_offers()[0]["task"]
+    first = q.app.day_offers(q.app.ui.day)[0]["task"]
     q.press("move_to_next_day", [first], [first], t0 + 86_400_000, b"\x02" * 8)
     assert not q.ui.panel
     q.screen(t0 + 86_400_001)
@@ -5176,10 +5226,47 @@ def _a4_scripts(rows, number):
         ("r" + W3_INSTALL, "run", {"task": a1, "start": 7})]), "day", today, None)
     q.stamps = []
     q.press("open_panel", [], [], t0, b"\x01" * 8)
-    assert a1 not in [o["task"] for o in q.app.panel_offers()]
+    assert a1 not in [o["task"] for o in q.app.day_offers(q.app.ui.day)]
     q.press("move_to_next_day", [a1], [a1], t0 + 1, b"\x02" * 8)
     assert q.app.value(a1, "place")["day"] == today
     q.screen(t0 + 2)
+    q.end()
+    # Design views (docs/PLAN.md D-V-1 to D-V-4): three days from yesterday, today second.  Its
+    # day total opens its panel (0.1: the day named); Move goes to the day after it; the moved
+    # line is at the top of the day left; a create input of the second day creates on it; the
+    # number of days closes the panel and is a control of the Day view only.
+    yesterday = _o_shift(today, -1)
+    q = seq("day", yesterday)
+    q.press("open_panel", [today], [today], t0, b"\x01" * 8)       # one day shown: nothing
+    assert not q.ui.panel
+    q.press("set_day_count", [3], ["3"], t0 + 1, b"\x02" * 8)
+    q.screen(t0 + 1)
+    q.press("open_panel", [yesterday], [yesterday], t0 + 2, b"\x03" * 8)   # no offer: nothing
+    q.press("open_panel", [today], [today], t0 + 3, b"\x04" * 8)
+    assert q.ui.panel == today
+    q.screen(t0 + 3)
+    first = q.app.day_offers(today)[0]["task"]
+    q.press("move_to_next_day", [first], [first], t0 + 4, b"\x05" * 8)
+    assert q.app.value(first, "place")["day"] == tomorrow
+    q.screen(t0 + 4)
+    stamp = tuple(q.app._slots()[first, "place"][2])
+    q.chg(("create_task", 6), "Made on Friday", None, t0 + 5, b"\x06" * 8)
+    q.ent(("create_task", 6), t0 + 5, b"\x06" * 8)
+    q.chg(("create_task", "todo"), "On the list", None, t0 + 6, b"\x07" * 8)
+    q.ent(("create_task", "todo"), t0 + 6, b"\x07" * 8)
+    q.screen(t0 + 6)
+    q.press("undo", [first, "place", stamp], [_a4_tok(stamp)], t0 + 7, b"\x08" * 8)
+    assert q.app.value(first, "place")["day"] == today
+    q.press("open_panel", [today], [today], t0 + 8, b"\x09" * 8)
+    q.press("open_task", [a2], [a2], t0 + 9, b"\x0a" * 8)
+    q.press("set_day_count", [3], ["3"], t0 + 10, b"\x0b" * 8)     # the number set: nothing
+    assert q.ui.task == a2
+    q.press("set_day_count", [1], ["1"], t0 + 11, b"\x0c" * 8)
+    assert q.ui.task is None and q.ui.days == 1
+    q.press("show_view", ["todo"], ["todo"], t0 + 12, b"\x0d" * 8)
+    q.press("set_day_count", [3], ["3"], t0 + 13, b"\x0e" * 8)     # not in the To-do view
+    assert q.ui.days == 1
+    q.screen(t0 + 13)
     q.end()
     return number
 
@@ -5209,11 +5296,28 @@ def gen_ui4(rows):
         now = W3_NOW + rng.choice([0, 0, 1000, 86_400_000, 2 * 86_400_000, -86_400_000])
         panel = rng.random() < 0.8
         q = _Api4Seq([], number, lines, None, view, day, None)
-        q.app.ui.panel = panel
+        q.app.ui.panel = day if panel else None
         q.clock.jump_to(now)
         q.app.refresh()
         rows.append(("panel", ";".join(ln.hex() for ln in lines) or "-", str(W3_NOW), view, day,
                      str(now), "1" if panel else "0", "1" if q.app.ui.panel else "0"))
+    # Design views (D-V-1, D-V-3; TEST-11: after the rows above): three days shown, the panel of
+    # one of them or of a day no longer shown; BEFORE is "PANEL_DAY,3".
+    for number in range(400, 600):
+        rng = random.Random(8000 + number)
+        today = _o_shift("2027-01-15", rng.choice([-1, 0, 0, 1]))
+        writes = _m4_state_writes(rng, today, list(M4_IDS), run_own=False)
+        lines = _m4_lines(writes)
+        view = rng.choice(["day"] * 5 + ["todo"])
+        day = rng.choice([today, _o_shift(today, -1), _o_shift(today, -2), _o_shift(today, 1)])
+        now = W3_NOW + rng.choice([0, 0, 1000, 86_400_000, -86_400_000])
+        panel = _o_shift(day, rng.choice([0, 1, 2, 2, 3]))
+        q = _Api4Seq([], number, lines, None, view, day, None)
+        q.app.ui.days, q.app.ui.panel = 3, panel
+        q.clock.jump_to(now)
+        q.app.refresh()
+        rows.append(("panel", ";".join(ln.hex() for ln in lines) or "-", str(W3_NOW), view, day,
+                     str(now), panel + ",3", "1" if q.app.ui.panel else "0"))
 
 
 # ---- test_entries4 (WO-4.08): wp_test_day, wp_test_offers, wp_test_undo_offered, wp_test_user_action

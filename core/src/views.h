@@ -11,17 +11,26 @@
    Whether a control is shown, and what is inside a view, is not here. */
 typedef struct wp_ui {
     wp_view view;
-    wp_date day;      /* the day of the Day view; kept while another view is shown (10.2) */
-    bool task_open;   /* a task view is open ... */
-    wp_id task;       /* ... of this task; all zero when none */
-    bool panel;       /* the panel (5.3) is open */
-    bool note_open;   /* a note (8.5) is open ... */
-    wp_id note_task;  /* ... of this task; all zero when none */
-    int note_minutes; /* ... with this N of "Use N" (8.5); 0 when none */
+    wp_date day;       /* the first day of the Day view; kept while another view is shown (10.2) */
+    int day_count;     /* the number of days it shows, 1 or 3 (10.2); kept likewise */
+    bool task_open;    /* a task view is open ... */
+    wp_id task;        /* ... of this task; all zero when none */
+    bool panel;        /* the panel (5.3) is open ... */
+    wp_date panel_day; /* ... of this day; all zero when none */
+    bool note_open;    /* a note (8.5) is open ... */
+    wp_id note_task;   /* ... of this task; all zero when none */
+    int note_minutes;  /* ... with this N of "Use N" (8.5); 0 when none */
 } wp_ui;
 
-/* 10.1: the Day view on `today`, nothing open. */
+/* 10.1: the Day view on `today`, one day, nothing open. */
 void wp_views_init(wp_ui *ui, wp_date today);
+
+/* 10.2: the days the Day view shows, first ui->day, then the days after
+   it up to 9999-12-31, ui->day_count at most, into out[0..n); returns n
+   (1 to WP_DAYS_MAX).  Whatever the view. */
+size_t wp_views_days(const wp_ui *ui, wp_date out[WP_DAYS_MAX]);
+/* The place (0 the first) of `day` among the days shown, or -1. */
+int wp_views_day_place(const wp_ui *ui, wp_date day);
 
 /* Each function below is one change of 10.2.  It returns true when it
    closed a task view: the caller then discards that view's fields (0.7). */
@@ -34,6 +43,10 @@ bool wp_views_go(wp_ui *ui, wp_view view, wp_date day);
    1970-01-01 / 9999-12-31 the same day, so nothing happens. */
 bool wp_views_previous_day(wp_ui *ui);
 bool wp_views_next_day(wp_ui *ui);
+/* Show `count` days (1 or 3): nothing when it is the number set;
+   otherwise the task view, the panel and an opened note close (as
+   wp_views_go). */
+bool wp_views_set_day_count(wp_ui *ui, int count);
 /* The task view of `task`: nothing when it is the one open; otherwise
    any other task view closes, the panel and an opened note close, and
    this one opens. */
@@ -41,9 +54,9 @@ bool wp_views_open_task(wp_ui *ui, const wp_id *task);
 /* Close the task view; an opened note closes with it.  None open:
    nothing, false. */
 bool wp_views_close_task(wp_ui *ui);
-/* Open the panel: nothing when it is open; otherwise the task view and
-   an opened note close. */
-bool wp_views_open_panel(wp_ui *ui);
+/* Open the panel of `day`: nothing when it is the one open; otherwise
+   the task view, an opened note and the panel of another day close. */
+bool wp_views_open_panel(wp_ui *ui, wp_date day);
 void wp_views_close_panel(wp_ui *ui);
 /* Open the note of `task` with N `minutes`: nothing when the note of
    that task is open (its N stays); otherwise the panel and any other
