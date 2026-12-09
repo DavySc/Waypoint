@@ -92,7 +92,7 @@ class SmokeTest {
         // The panel (5.3) where the core offers it (the stub does; the core once M4 shows it).
         if (screen!!.dayLine.tappable) {
             tap("dayline")
-            until("the panel opens") { it.panelOpen }
+            until("the panel opens") { it.panelOpen && it.panelDay == it.day }
             shot("03-panel")
             tap("panel:close")
             until("the panel closes") { !it.panelOpen }

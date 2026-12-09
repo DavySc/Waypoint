@@ -23,7 +23,7 @@ typedef enum wpw_action_kind {
     WPW_ACT_TODAY,
     WPW_ACT_OPEN_TASK,  /* id */
     WPW_ACT_CLOSE_TASK, /* id */
-    WPW_ACT_OPEN_PANEL,
+    WPW_ACT_OPEN_PANEL, /* day */
     WPW_ACT_CLOSE_PANEL,
     WPW_ACT_OPEN_NOTE,    /* id, flag = in task view */
     WPW_ACT_CLOSE_NOTE,   /* id */
@@ -54,6 +54,7 @@ typedef enum wpw_action_kind {
     /* Host events, not user actions. */
     WPW_ACT_FOLDER_CHANGED, /* a file in the folder changed (1.8) */
     WPW_ACT_TIME_PASSED,    /* the date, zone or clock changed */
+    WPW_ACT_SET_DAY_COUNT,  /* n = 1 or 3 (the view switch) */
     WPW_ACT_QUIT,           /* the window closes: the core thread closes the core and ends */
     WPW_ACT_COUNT
 } wpw_action_kind;

@@ -60,6 +60,9 @@ object FieldKind {
 /** The four parts of a day (WP_PART_*). */
 const val PART_COUNT = 4
 
+/** The most days the Day view shows at once (WP_DAYS_MAX). */
+const val DAYS_MAX = 3
+
 /** wp_field: which field an input or Enter is for. */
 data class Field(val kind: Int, val item: String = "", val index: Int = 0)
 
@@ -89,6 +92,17 @@ data class Group(val heading: String, val cards: List<Card>)
 
 data class Part(val heading: String, val cards: List<Card>, val create: Input)
 
+/** wp_shown_day: a day of the Day view (10.2). */
+data class ShownDay(
+    val day: String,
+    val weekday: String?,
+    val date: String?,
+    val dayLine: WpText,
+    val parts: List<Part>,
+    /** 7.5, the top of the day. */
+    val moveUndo: UndoOffer,
+)
+
 data class Step(val step: String, val title: Input, val ticked: Boolean)
 
 data class Offer(
@@ -115,15 +129,12 @@ data class Screen(
     val view: Int,
     val banner: String?,
     val canEdit: Boolean,
-    // Day view
-    val day: String,
-    val weekday: String?,
-    val date: String?,
-    val dayLine: WpText,
-    val parts: List<Part>,
-    // To-do view
+    /** Day view: the days shown, first the view's day; empty in the other views. */
+    val days: List<ShownDay>,
+    // The To-do list: its view, and beside the days in the Day view
     val groups: List<Group>,
     val createTodo: Input,
+    /** 7.5, the top of the To-do list. */
     val moveUndo: UndoOffer,
     // Settings
     val budgets: List<Input>,
@@ -135,6 +146,8 @@ data class Screen(
     /** Null when closed. */
     val task: TaskView?,
     val panelOpen: Boolean,
+    /** The day whose offers the panel lists; "" when closed. */
+    val panelDay: String,
     val offers: List<Offer>,
     /** "Use N", or null when no note is open (8.5). */
     val noteUse: String?,
@@ -145,7 +158,17 @@ data class Screen(
     val question: String?,
     val minutesSpent: Input,
     val nextChange: Long,
-)
+) {
+    /* The phone shows one day (wp_set_day_count is never called, so the
+       core shows 1): these read the first. */
+    private val first: ShownDay? get() = days.firstOrNull()
+    val day: String get() = first?.day ?: ""
+    val weekday: String? get() = first?.weekday
+    val date: String? get() = first?.date
+    val dayLine: WpText get() = first?.dayLine ?: WpText("", Colour.PLAIN, false)
+    val parts: List<Part> get() = first?.parts ?: emptyList()
+    val dayMoveUndo: UndoOffer get() = first?.moveUndo ?: UndoOffer(null, "", 0, Stamp(0, 0, ""))
+}
 
 /**
  * One screen from the core thread.  `seq` is the number of the last
