@@ -1,4 +1,4 @@
-// covers: 1.1, 1.2, 1.8, 1.9, 1.10, 1.13, 10.1, S1
+// covers: 1.1, 1.2, 1.7, 1.8, 1.9, 1.10, 1.12, 1.13, 10.1, S1
 /* Checks of WO-2.11 (core/src/store.h): start-up, read passes with their
    last step, the rebuild of 1.9, "Folder unavailable" and its attempts, and
    what runs after an action, on the C fakes of H11.  The scenarios of
@@ -89,10 +89,52 @@ static void drv_stop(void *ctx)
     sapp_close(ctx);
 }
 
+#ifdef WP_HAS_CHANGE_TOKEN
+/* WO-3.02: with no fault armed and the same cache before and after, the transactions the
+   scenario counts as begun (and the reference recorded) are exactly the commits of the
+   cache: none of them failed or was rolled back. */
+typedef struct commit_mark {
+    bool armed;
+    uint64_t serial, commits, begun;
+} commit_mark;
+
+static commit_mark mark_commits(const app *a)
+{
+    commit_mark m = {false, 0, 0, 0};
+    if (!a->alive || !a->store.cache || a->failing0 != 0 || a->store.faults.failing != 0)
+        return m;
+    wp_store_token t = wp_store_token_now(&a->store);
+    m.armed = true;
+    m.serial = t.serial;
+    m.commits = t.commits;
+    m.begun = app_tx(a);
+    return m;
+}
+
+static void check_commits(const app *a, const commit_mark *m, const char *what)
+{
+    if (!m->armed || !a->store.cache || a->store.exit != WP_OK)
+        return;
+    wp_store_token t = wp_store_token_now(&a->store);
+    if (t.serial != m->serial) /* a remade cache counts again from its own start */
+        return;
+    vec_check(t.commits - m->commits == app_tx(a) - m->begun, NULL, "1.7",
+              "%s: %llu transactions begun, %llu committed", what,
+              (unsigned long long)(app_tx(a) - m->begun),
+              (unsigned long long)(t.commits - m->commits));
+}
+#endif
+
 static void drv_read_pass(void *ctx)
 {
     app *a = ctx;
+#ifdef WP_HAS_CHANGE_TOKEN
+    commit_mark m = mark_commits(a);
+#endif
     wp_err e = wp_store_folder_changed(&a->store);
+#ifdef WP_HAS_CHANGE_TOKEN
+    check_commits(a, &m, "a read pass");
+#endif
     note_and_rearm(a);
     vec_check(e == WP_ERR_OK, NULL, "1.8", "wp_store_folder_changed gave error %d", (int)e);
 }
@@ -100,7 +142,13 @@ static void drv_read_pass(void *ctx)
 static void drv_thirty(void *ctx)
 {
     app *a = ctx;
+#ifdef WP_HAS_CHANGE_TOKEN
+    commit_mark m = mark_commits(a);
+#endif
     wp_err e = wp_store_thirty_seconds(&a->store);
+#ifdef WP_HAS_CHANGE_TOKEN
+    check_commits(a, &m, "thirty seconds");
+#endif
     note_and_rearm(a);
     vec_check(e == WP_ERR_OK, NULL, "1.8", "wp_store_thirty_seconds gave error %d", (int)e);
 }
@@ -923,6 +971,111 @@ static void test_due(void)
     wp_fake_free(&dev);
 }
 
+#ifdef WP_HAS_CHANGE_TOKEN
+/* ---- the change token (WO-3.02) ------------------------------------------------------ */
+
+static void check_token(wp_store_token a, wp_store_token b, bool want_equal, const char *what)
+{
+    vec_check(wp_store_token_equal(a, b) == want_equal, NULL, "1.7",
+              "%s: tokens (%llu, %llu) and (%llu, %llu) are %s", what, (unsigned long long)a.serial,
+              (unsigned long long)a.commits, (unsigned long long)b.serial,
+              (unsigned long long)b.commits, want_equal ? "not equal" : "equal");
+}
+
+static void test_token(void)
+{
+    /* Equality compares both members, and equal is symmetric. */
+    wp_store_token x = {1, 2};
+    check_token(x, (wp_store_token){1, 2}, true, "same");
+    check_token(x, (wp_store_token){1, 3}, false, "commits differ");
+    check_token(x, (wp_store_token){2, 2}, false, "serial differs");
+    check_token((wp_store_token){2, 2}, x, false, "serial differs, reversed");
+
+    /* A store with no cache: (cache_serial, 0).  Zeroed memory has no serial yet. */
+    wp_store zero;
+    memset(&zero, 0, sizeof zero);
+    wp_store_token none = wp_store_token_now(&zero);
+    vec_check(none.serial == 0 && none.commits == 0, NULL, "1.7", "no cache: token (%llu, %llu)",
+              (unsigned long long)none.serial, (unsigned long long)none.commits);
+    zero.cache_serial = 7;
+    none = wp_store_token_now(&zero);
+    vec_check(none.serial == 7 && none.commits == 0, NULL, "1.7", "no cache: token (%llu, %llu)",
+              (unsigned long long)none.serial, (unsigned long long)none.commits);
+
+    wp_fake dev;
+    app a;
+    new_device(&dev, ":memory:");
+    wp_err e = sapp_open(&a, &dev, 0, 0, NULL, NULL);
+    vec_check(e == WP_ERR_OK && a.store.exit == WP_OK && a.store.cache, NULL, "1.7",
+              "setup: error %d, exit %d", (int)e, (int)a.store.exit);
+    wp_store_token start = wp_store_token_now(&a.store);
+    vec_check(start.serial >= 1 && start.commits >= 1, NULL, "1.7",
+              "after start-up: token (%llu, %llu): the cache was made and committed once at least",
+              (unsigned long long)start.serial, (unsigned long long)start.commits);
+
+    /* A read pass that found nothing new, 30 seconds, an action with nothing due: equal. */
+    wp_store_folder_changed(&a.store);
+    wp_store_token t = wp_store_token_now(&a.store);
+    check_token(t, wp_store_token_now(&a.store), true, "asked twice");
+    wp_store_folder_changed(&a.store);
+    check_token(t, wp_store_token_now(&a.store), true, "a read pass that found nothing new");
+    wp_store_thirty_seconds(&a.store);
+    check_token(t, wp_store_token_now(&a.store), true, "30 seconds with nothing new");
+    vec_check(wp_store_after_action(&a.store) == WP_ERR_OK, NULL, "1.12", "after_action");
+    check_token(t, wp_store_token_now(&a.store), true, "after an action with nothing due");
+
+    /* A read pass that applied a line: the commits move, the serial does not. */
+    deliver_other(&dev); /* a line, a damaged line, a line */
+    wp_store_folder_changed(&a.store);
+    wp_store_token applied = wp_store_token_now(&a.store);
+    check_token(t, applied, false, "a read pass that applied lines");
+    vec_check(applied.serial == t.serial && applied.commits > t.commits, NULL, "1.7",
+              "a read pass: token (%llu, %llu) after (%llu, %llu)", (unsigned long long)t.serial,
+              (unsigned long long)t.commits, (unsigned long long)applied.serial,
+              (unsigned long long)applied.commits);
+    wp_store_folder_changed(&a.store);
+    check_token(applied, wp_store_token_now(&a.store), true, "the next pass found nothing new");
+
+    /* A damaged line alone: its log's pos moves, that is a commit. */
+    wp_fake_deliver(root_of(&dev), "00000000000000cc.log", (const uint8_t *)"junk\n", 5);
+    wp_store_folder_changed(&a.store);
+    wp_store_token damaged = wp_store_token_now(&a.store);
+    vec_check(damaged.serial == applied.serial, NULL, "1.7", "a read pass changed the serial");
+    check_token(applied, damaged, false, "a read pass that counted a damaged line");
+    wp_store_folder_changed(&a.store);
+    check_token(damaged, wp_store_token_now(&a.store), true, "after the damaged line was counted");
+
+    /* A rebuild remakes the cache: the serial moves, whatever the commits are. */
+    a.store.due = WP_DUE_REBUILD;
+    e = wp_store_after_action(&a.store);
+    app_rearm(&a);
+    wp_store_token rebuilt = wp_store_token_now(&a.store);
+    vec_check(e == WP_ERR_OK && a.store.exit == WP_OK && a.store.cache, NULL, "1.9",
+              "rebuild: error %d exit %d", (int)e, (int)a.store.exit);
+    vec_check(rebuilt.serial > damaged.serial, NULL, "1.9", "rebuild: serial %llu after %llu",
+              (unsigned long long)rebuilt.serial, (unsigned long long)damaged.serial);
+    check_token(damaged, rebuilt, false, "after a rebuild");
+    /* A remade cache counts from its own start: the same commits as an older cache is possible,
+       so the serial alone tells them apart.  Whatever the count, a token with the old serial
+       and the new commits is not this cache's. */
+    check_token(rebuilt, (wp_store_token){damaged.serial, rebuilt.commits}, false,
+                "the old serial with the new commits");
+
+    /* Closing assigns the cache: the serial moves again, and no cache has no commits. */
+    uint64_t before_close = a.store.cache_serial;
+    wp_store_close(&a.store);
+    wp_store_token closed = wp_store_token_now(&a.store);
+    vec_check(a.store.cache_serial > before_close && closed.serial == a.store.cache_serial &&
+                  closed.commits == 0,
+              NULL, "1.7", "after close: serial %llu (was %llu), commits %llu",
+              (unsigned long long)a.store.cache_serial, (unsigned long long)before_close,
+              (unsigned long long)closed.commits);
+    memset(&a.store, 0, sizeof a.store);
+    a.alive = false;
+    wp_fake_free(&dev);
+}
+#endif
+
 /* ---- everything does nothing once the app has ended -------------------------------- */
 
 static void test_ended(void)
@@ -1040,6 +1193,9 @@ int main(int argc, char **argv)
     test_attempt_steps();
     test_due();
     test_ended();
+#ifdef WP_HAS_CHANGE_TOKEN
+    test_token();
+#endif
     test_out_of_memory();
     return vec_done("store");
 }

@@ -3,6 +3,21 @@
 # write a check before the builder writes the module.
 find_package(Python3 3.13 REQUIRED COMPONENTS Interpreter)
 
+# WO-3.02 (docs/PLAN.md, M3 wave 1): the cases of the store's change token in
+# cache_test.c, store_test.c and folderchange_test.c need wp_cache_commits and
+# wp_store_token_now.  They are compiled as soon as cache.h or store.h shows any
+# trace of the token (so a half-done work order fails, it is not skipped), and
+# not before, so that the other work orders of wave 1 build.  Remove this block
+# and the #ifdef WP_HAS_CHANGE_TOKEN lines when WO-3.02 has merged.
+foreach(header cache.h store.h)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+               ${PROJECT_SOURCE_DIR}/core/src/${header})
+  file(READ ${PROJECT_SOURCE_DIR}/core/src/${header} wp_header_text)
+  if(wp_header_text MATCHES "wp_cache_commits|wp_store_token|cache_serial")
+    add_compile_definitions(WP_HAS_CHANGE_TOKEN=1)
+  endif()
+endforeach()
+
 set(WP_VECTORS ${CMAKE_BINARY_DIR}/vectors)
 add_test(NAME vectors
          COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/harness/vectors/gen.py ${WP_VECTORS})

@@ -20,7 +20,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
 
-from harness.reference import fields, items  # noqa: E402
+from harness.reference import fields, items, views  # noqa: E402
 from harness.reference import line as ref_line  # noqa: E402
 from harness.reference import usually  # noqa: E402
 from harness.reference.line import Edit as RefEdit  # noqa: E402
@@ -681,11 +681,9 @@ def gen_stamp(rows):
 
 # ---- values (WO-1.16): 1.6, section 2 -------------------------------------------------
 
-@generator("values")
-def gen_values(rows):
-    rng = random.Random(116)
-    ids = {"t": "t0123456789abcdef", "s": "s0123456789abcdef", "g": "g0123456789abcdef",
-           "r": "r0123456789abcdef", "settings": "settings", None: "x"}
+def value_candidates(rng):
+    """The candidate JSON values of section 2 (gen_values; WO-3.03's record
+    vectors use the same list)."""
     cand = [b"null", b"true", b"false", b"0", b"-1", b"1", b"3", b"4", b"719", b"720", b"1439",
             b"1440", b"1441", b"9007199254740991", b"9007199254740992", b"1.0", b"-0", b'""', b'" "',
             b'"a"', b'" a"', b'"a\\u3000"', b'"task"', b'"code"', b'"people"', b'"Task"',
@@ -713,6 +711,15 @@ def gen_values(rows):
         by = rng.choice(["0123456789abcdef", "0123456789ABCDEF", "x"])
         cand.append(('{"task":"t1","by":"%s","start":%d,"end":%d}' % (by, st, en)).encode())
         cand.append(('{"task":%s,"start":%d}' % (rng.choice(['"t1"', "1", "null"]), st)).encode())
+    return cand
+
+
+@generator("values")
+def gen_values(rows):
+    rng = random.Random(116)
+    ids = {"t": "t0123456789abcdef", "s": "s0123456789abcdef", "g": "g0123456789abcdef",
+           "r": "r0123456789abcdef", "settings": "settings", None: "x"}
+    cand = value_candidates(rng)
     fields_ = {"t": list(items.FIELDS["t"]) + ["zz"], "s": list(items.FIELDS["s"]) + ["seg"],
                "g": ["seg", "run"], "r": ["run", "seg"], "settings": ["budget", "title"], None: ["title"]}
     for kind, item in ids.items():
@@ -1333,6 +1340,248 @@ def gen_effective(rows):
     # is dropped, for it equals the default.
     eff_rows(rows, EFF_ITEMS["t"], "title", None, [b'""', b'"x"'])
     eff_rows(rows, EFF_ITEMS["t"], "title", b'""', [b'""', b'"x"'])
+
+
+# ---- record (WO-3.03): 1.6, 2.1, 2.2, 2.5, 10.6 ---------------------------------------------
+
+# Candidates beyond gen_values': what a record decodes in a way that could go wrong.
+REC_EXTRA = [
+    b'"a\\u0000b"', b'"\\u0000"', b'"\xf0\x9f\x98\x80"', b'"\\ud83d\\ude00"', b'"\xc3\xa9"',
+    b'"\\u0063ode"', b'"\\u0050"', b'"x\\u0000"', b'"t0123456789abcdef"', b'""',
+    b'"' + b"\xc3\xa9" * 200 + b'"', b'"s0123456789abcdef"', b'"\\u00e9\\u0000\\u00e9"',
+    b'0', b'9007199254740991', b'1440', b'1', b'3', b'null', b'true', b'false',
+    b'{"day":"2028-02-29","part":3,"start":1439,"at":9007199254740991}',
+    b'{"day":"1970-01-01","part":0,"start":null,"at":0}',
+    b'{"day":"9999-12-31","part":1,"start":0,"at":0}',
+    b'{"day":"2026-12-0\\u0037","part":2,"start":720,"at":5}',
+    b'{"at":7,"start":1079,"part":2,"day":"2026-12-07"}',
+    b'{"at":7,"start":1080,"part":3,"day":"2026-12-07"}',
+    b'{"at":7,"start":719,"part":1,"day":"2026-12-07"}',
+    b'{"at":7,"start":null,"part":3,"day":"2026-12-07"}',
+    b'[0,0,0,0,0,0,0]', b'[1440,1440,1440,1440,1440,1440,1440]', b'[1,2,3,4,5,6,7]',
+    b'[480,0,480,1440,480,1,480]',
+]
+
+
+def record_candidates():
+    rng = random.Random(303)
+    cand = value_candidates(random.Random(116)) + REC_EXTRA
+    seen, out = set(), []
+    for c in cand:
+        if c not in seen:
+            seen.add(c)
+            out.append(c)
+    return out, rng
+
+
+def _rec_install(item, ops):
+    """An install with one write per op, each newer than the one before."""
+    import json as pyjson
+    from harness.reference.install import Install
+    inst = Install(EFF_ID, FakeClock(), None)
+    for i, (field, value) in enumerate(ops):
+        j = (b'{"l":%d,"c":1,"d":"0123456789abcdef","w":[[%s,%s,%s]]}'
+             % (i + 1, pyjson.dumps(item).encode(), pyjson.dumps(field).encode(), value))
+        if not inst.apply_line(framed_line(j)):
+            return None
+    return inst
+
+
+def _rec_text(v):
+    return hx(v.encode("utf-8"))
+
+
+def _rec_expected(kind, inst, item):
+    val = inst.value
+    if kind == "task":
+        place = val(item, "place")
+        place_text = "-" if place is None else "%s/%d/%d/%d" % (
+            place["day"], place["part"], -1 if place["start"] is None else place["start"],
+            place["at"])
+        done = val(item, "done")
+        return (_rec_text(val(item, "title")), str(val(item, "created")),
+                str(items.ICONS.index(val(item, "icon"))), str(val(item, "prio")), place_text,
+                str(val(item, "len")), "-" if done is None else str(done), str(val(item, "kept")),
+                "1" if val(item, "deleted") else "0")
+    if kind == "step":
+        return (_rec_text(val(item, "task")), _rec_text(val(item, "title")), str(val(item, "pos")),
+                "1" if val(item, "done") else "0", "1" if val(item, "deleted") else "0")
+    return (",".join(str(n) for n in val(item, "budget")),)
+
+
+@generator("record")
+def gen_record(rows):
+    cand, rng = record_candidates()
+    item_of = {"task": EFF_ITEMS["t"], "step": EFF_ITEMS["s"], "budget": "settings"}
+    kind_of = {"task": "t", "step": "s", "budget": "settings"}
+    names = {k: list(items.FIELDS[kind_of[k]]) for k in item_of}
+    unknown = {"task": ["seg", "run", "Title", "titl", "title\u0000", ""],
+               "step": ["seg", "Task", "pos "], "budget": ["title", "budgets", "Budget"]}
+
+    def row(kind, ops):
+        item = item_of[kind]
+        inst = _rec_install(item, ops)
+        assert inst is not None, (kind, ops)
+        text = ";".join(hx(f.encode("utf-8")) + ":" + hx(v) for f, v in ops) or "-"
+        rows.append(("record", kind, text) + _rec_expected(kind, inst, item))
+
+    def ok(kind, field, v):
+        try:
+            return items.allowed(item_of[kind], field, ref_parse(v))
+        except ref_line.Invalid:
+            return False
+
+    for kind in item_of:
+        row(kind, [])                                       # the defaults after init
+        for field in names[kind]:
+            allowed_values = [v for v in cand if ok(kind, field, v)]
+            assert allowed_values, (kind, field)
+            for v in allowed_values:
+                row(kind, [(field, v)])
+        for field in unknown[kind]:                         # a field the kind does not have
+            for v in (b'"x"', b'1', b'null', b'{"a":1}'):
+                row(kind, [(field, v)])
+        # Several fields set one after the other on one record; a field twice.
+        pools = {f: [v for v in cand if ok(kind, f, v)] for f in names[kind]}
+        for _ in range({"task": 700, "step": 500, "budget": 80}[kind]):
+            ops = []
+            for _ in range(rng.randrange(2, 9)):
+                if rng.random() < 0.12:
+                    ops.append((rng.choice(unknown[kind]), rng.choice(cand)))
+                else:
+                    f = rng.choice(names[kind])
+                    ops.append((f, rng.choice(pools[f])))
+            row(kind, ops)
+    # 10.6: the icon list in its order, and names that are not icons.
+    for i, name in enumerate(items.ICONS):
+        rows.append(("icon", hx(name.encode()), str(i)))
+    for bad in ("Task", "", "task ", " task", "tasks", "tas", "TASK", "task\u0000", "peopl",
+                "people\u0000", "é", "ta\u0000sk"):
+        rows.append(("icon", hx(bad.encode("utf-8")), "-1"))
+    # wp_values_int: an integer of 0.6 with 0 <= v < 2^53, from the reference's is_time.
+    for v in cand + [b'12', b'007'[1:], b'9007199254740990', b'-9007199254740991', b'0.5e1']:
+        try:
+            parsed = ref_parse(v)
+        except ref_line.Invalid:
+            continue
+        rows.append(("int", hx(v), str(parsed) if items.is_time(parsed) else "-"))
+
+
+# ---- views (WO-3.04): 10.1, 10.2 ----------------------------------------------------------
+
+class _BareViews(views.Views):
+    """The reference's views with refresh switched off: the private transitions
+    of 10.2 on a bare Ui, and whether a transition closed a task view."""
+
+    def __init__(self, day):
+        self.ui = views.Ui(day)
+        self.closed = False
+        self.minutes = 0
+
+    def usually(self, task):
+        return self.minutes
+
+    def _close_task(self):
+        if self.ui.task is not None:
+            self.closed = True
+        super()._close_task()
+
+    def transition(self, op, args):
+        """One transition of 10.2 by its name; True when it closed a task view."""
+        self.closed = False
+        if op == "go":
+            self._go(("day", "todo", "settings")[args[0]], args[1])
+        elif op == "open_note":
+            self.minutes = args[2]
+            self._perform("open_note", (args[0], bool(args[1])))
+        else:
+            self._perform(op, args)
+        return self.closed
+
+    def state(self):
+        ui = self.ui
+        return (str(VIEW_NUMBER[ui.view]), ui.day, ui.task or "-", "1" if ui.panel else "0",
+                ui.note[0] if ui.note else "-", str(ui.note[1]) if ui.note else "0")
+
+
+VIEW_NUMBER = {"day": 0, "todo": 1, "settings": 2}
+VIEW_TASKS = ["t0123456789abcdef", "t00000000000000a1", "tfedcba9876543210", "t1111111111111111"]
+VIEW_DAYS = ["1970-01-01", "1970-01-02", "2026-12-07", "2026-12-08", "2028-02-29", "9999-12-30",
+             "9999-12-31", "2026-12-06"]
+
+
+def view_op(rng):
+    """A random transition: (name, args)."""
+    pick = rng.choices(
+        ("go", "show_previous_day", "show_next_day", "open_task", "close_task", "open_panel",
+         "close_panel", "open_note", "close_note"), (12, 8, 8, 15, 6, 10, 5, 20, 6))[0]
+    if pick == "go":
+        return pick, (rng.randrange(3), rng.choice(VIEW_DAYS))
+    if pick == "open_task":
+        return pick, (rng.choice(VIEW_TASKS),)
+    if pick == "open_note":
+        return pick, (rng.choice(VIEW_TASKS[:2]), rng.randrange(2),
+                      rng.choice((5, 15, 30, 45, 90, 480, 1440)))
+    return pick, ()
+
+
+def view_args_text(op, args):
+    if op == "go":
+        return (str(args[0]), args[1], "-")
+    if op == "open_task":
+        return (args[0], "-", "-")
+    if op == "open_note":
+        return (args[0], str(args[1]), str(args[2]))
+    return ("-", "-", "-")
+
+
+def view_sequence(rows, number, day, ops):
+    bare = _BareViews(day)
+    rows.append(("init", str(number), day) + bare.state())
+    for op, args in ops:
+        flag = bare.transition(op, args)
+        rows.append(("step", str(number), op) + view_args_text(op, args)
+                    + ("1" if flag else "0",) + bare.state())
+
+
+@generator("views")
+def gen_views(rows):
+    rng = random.Random(304)
+    number = 0
+    for _ in range(2000):                   # 2,000 random sequences of 40 transitions
+        number += 1
+        view_sequence(rows, number, rng.choice(VIEW_DAYS), [view_op(rng) for _ in range(40)])
+    t0, t1 = VIEW_TASKS[:2]
+    fixed = [
+        # the edges: the first and the last day are not left by going further
+        ("1970-01-01", [("show_previous_day", ())] * 3 + [("show_next_day", ())]),
+        ("9999-12-31", [("show_next_day", ())] * 3 + [("show_previous_day", ())]),
+        ("1970-01-01", [("open_task", (t0,)), ("show_previous_day", ()), ("show_next_day", ())]),
+        ("9999-12-31", [("open_panel", ()), ("show_next_day", ()), ("show_previous_day", ())]),
+        # going where the user is closes nothing, not even the panel; another view, same day does
+        ("2026-12-07", [("open_panel", ()), ("go", (0, "2026-12-07")), ("go", (1, "2026-12-07")),
+                        ("go", (0, "2026-12-07"))]),
+        ("2026-12-07", [("open_task", (t0,)), ("go", (0, "2026-12-07")), ("go", (2, "2026-12-07")),
+                        ("go", (0, "2026-12-08")), ("go", (0, "2026-12-08"))]),
+        # the note: in the task view it keeps the task view, on a card it closes it
+        ("2026-12-07", [("open_task", (t0,)), ("open_note", (t0, 1, 30)), ("close_task", ())]),
+        ("2026-12-07", [("open_task", (t0,)), ("open_note", (t0, 0, 30)), ("close_note", ())]),
+        ("2026-12-07", [("open_task", (t0,)), ("open_note", (t1, 1, 15)),
+                        ("open_note", (t1, 1, 45)), ("open_note", (t0, 1, 45)),
+                        ("open_note", (t0, 0, 5))]),
+        # reopening the same note keeps its N
+        ("2026-12-07", [("open_note", (t0, 0, 30)), ("open_note", (t0, 0, 90)),
+                        ("open_note", (t0, 1, 15)), ("open_note", (t1, 0, 90)),
+                        ("open_note", (t0, 0, 90))]),
+        # the panel and the task view exclude each other and the note
+        ("2026-12-07", [("open_panel", ()), ("open_panel", ()), ("open_task", (t0,)),
+                        ("open_task", (t0,)), ("open_task", (t1,)), ("open_panel", ()),
+                        ("open_note", (t0, 0, 30)), ("close_panel", ()), ("close_note", ())]),
+        ("2026-12-07", [("close_task", ()), ("close_panel", ()), ("close_note", ())]),
+    ]
+    for day, ops in fixed:
+        number += 1
+        view_sequence(rows, number, day, ops)
 
 
 # ---- storage (H11): the scenarios of harness/ctests/scenario.h ----------------

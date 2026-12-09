@@ -283,10 +283,24 @@ static void test_copies(void)
     setup(&dev, &a, true);
     record_appends(&a, 0);
     calls before = calls_now(&dev);
+#ifdef WP_HAS_CHANGE_TOKEN
+    wp_store_token token_before = wp_store_token_now(&a.store);
+#endif
     wp_err e = run(&a, NEW, T + 9);
     vec_check(e == WP_ERR_OK && a.store.exit == WP_RESTART && !a.store.folder_error, NULL, "3.10",
               "the change: error %d, exit %d, folder_error %d", (int)e, (int)a.store.exit,
               (int)a.store.folder_error);
+#ifdef WP_HAS_CHANGE_TOKEN
+    /* The forget is one committed transaction on the same cache: the commits grow, the serial
+       does not (WO-3.02). */
+    wp_store_token token_after = wp_store_token_now(&a.store);
+    vec_check(token_after.serial == token_before.serial &&
+                  token_after.commits == token_before.commits + 1 &&
+                  !wp_store_token_equal(token_before, token_after),
+              NULL, "3.10", "the forget: token (%llu, %llu) after (%llu, %llu)",
+              (unsigned long long)token_before.serial, (unsigned long long)token_before.commits,
+              (unsigned long long)token_after.serial, (unsigned long long)token_after.commits);
+#endif
     /* In the order of the names (strcmp), not the order of 1.7 (the own log first), and the logs
        only; every log whole in one append, then a flush. */
     vec_check(g_rec.n == 3 && strcmp(g_rec.name[0], EARLY) == 0 &&
@@ -539,7 +553,15 @@ static void test_failures(void)
     setup(&dev, &a, true);
     app_set_faults(&a, 0, 1);
     dev.fail_delete_cache = true;
+#ifdef WP_HAS_CHANGE_TOKEN
+    uint64_t serial = a.store.cache_serial;
+#endif
     e = run(&a, NEW, T);
+#ifdef WP_HAS_CHANGE_TOKEN
+    vec_check(a.store.cache_serial > serial && wp_store_token_now(&a.store).commits == 0, NULL,
+              "3.10", "the cache was closed but cache_serial is %llu (was %llu)",
+              (unsigned long long)a.store.cache_serial, (unsigned long long)serial);
+#endif
     vec_check(e == WP_ERR_OK && a.store.exit == WP_EXIT_NO_LOCAL_DATA, NULL, "1.9",
               "forgetting and delete_cache failed: error %d, exit %d (want %d)", (int)e,
               (int)a.store.exit, (int)WP_EXIT_NO_LOCAL_DATA);
@@ -551,7 +573,16 @@ static void test_failures(void)
     setup(&dev, &a, true);
     app_set_faults(&a, 0, 1);
     calls before = calls_now(&dev);
+#ifdef WP_HAS_CHANGE_TOKEN
+    serial = a.store.cache_serial;
+#endif
     e = run(&a, NEW, T);
+#ifdef WP_HAS_CHANGE_TOKEN
+    vec_check(a.store.cache_serial > serial &&
+                  !wp_store_token_equal(wp_store_token_now(&a.store), (wp_store_token){serial, 0}),
+              NULL, "3.10", "the cache was closed but cache_serial is %llu (was %llu)",
+              (unsigned long long)a.store.cache_serial, (unsigned long long)serial);
+#endif
     vec_check(e == WP_ERR_OK && a.store.exit == WP_RESTART && !a.store.folder_error, NULL, "3.10",
               "forgetting failed: error %d, exit %d, folder_error %d", (int)e, (int)a.store.exit,
               (int)a.store.folder_error);
