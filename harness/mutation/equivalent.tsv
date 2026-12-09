@@ -1,0 +1,6 @@
+# Mutants that cannot change behaviour (HARNESS.md layer 5), reviewed and signed off by the Opus
+# milestone reviewer.  One per line, tab separated:
+#   file (core/src/x.c)   mutator (Mull's name)   the source line, trimmed   why it is equivalent
+# The gate report (tools/evidence/evidence.py) matches a surviving mutant on the first three, so
+# a line that moves keeps its entry.  tools/evidence/check_drift.py fails a PR that adds a line
+# here without a CHECK-CHANGE: reason in its description.

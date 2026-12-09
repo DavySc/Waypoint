@@ -4,9 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Which core the app links: "stub" until the core implements the public
-// API, then "core" (shell/android/CMakeLists.txt, WPA_CORE).
-val core = (project.findProperty("waypoint.core") as String?) ?: "stub"
+// Which core the app links: the real core (the default since the end of
+// M3), or "stub", the sample-data test aid (shell/android/CMakeLists.txt).
+val core = (project.findProperty("waypoint.core") as String?) ?: "core"
 
 android {
     namespace = "app.waypoint"

@@ -1,0 +1,7 @@
+# Branch outcomes and MC/DC conditions of core/src that no check reaches, each with its reason
+# (docs/PLAN.md H19; Davy, 2026-12-09: 100% branch and MC/DC with reviewed exceptions, signed off
+# by the Opus milestone reviewer).  One per line, tab separated, as the gate report lists them:
+#   file   function   kind (branch, mcdc)   what (as the report says it)   condition text   reason
+# A reason names why no test reaches it, for example "defensive: out of memory in ..." or
+# "unreachable: proved by ...".  Line numbers are not part of an entry: they move with edits.
+# Until H19 turns on the gate, the report only shows which items have an entry.
