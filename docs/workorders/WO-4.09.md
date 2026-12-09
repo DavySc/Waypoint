@@ -47,7 +47,8 @@ the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
-a "Use N" control (8.5) only with the same N; a control that closes a
+a "Use N" control (8.5) only with the same N; a day total (5.3) only
+of the same day; a control that closes a
 task view or a note only if it would close the same task's view or note); otherwise it is not carried
 out at all. The commit of 0.7
 before such an action is made first, when the action's turn comes, and
@@ -62,10 +63,10 @@ over. Weekday names are English: Monday … Sunday.
 null, `len > 0`, and it is not the task of this install's own run. The
 destination is the calendar day after D (no task is offered when D is
 9999-12-31, which has no day after it). The day total is tappable when at
-least one task is offered; tapping it opens the **panel**, the list of
-offers. Each offer shows the task's title and its length text (10.7),
-then the lines and the button of 5.4. The panel closes when no task is
-offered any more.
+least one task is offered; tapping it opens the **panel** of D, the list
+of D's offers. Each offer shows the task's title and its length text (10.7),
+then the lines and the button of 5.4. The panel closes when no task of
+its day is offered any more.
 
 5.6 The panel is recomputed after every edit and every read pass. A tap on
 Move acts only if the task is still offered at that moment; then it writes
