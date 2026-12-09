@@ -52,6 +52,7 @@ typedef struct app {
     WNDPROC edit_proc;
     HFONT edit_font;
     HBRUSH edit_brush;
+    HBRUSH bg_brush; /* the window class's: what a resize uncovers first */
     wpw_render *render;
     wpw_bridge *bridge;
     wpw_core_thread core;
@@ -692,6 +693,15 @@ static void apply_theme(void)
         DeleteObject(g.edit_brush);
     }
     g.edit_brush = CreateSolidBrush(theme_colour(WPW_C_CARD));
+    /* What Windows fills a newly uncovered strip with during a resize,
+       before the app has drawn it: the app's own background, so the edge
+       of a growing window never flashes white or black. */
+    HBRUSH old = g.bg_brush;
+    g.bg_brush = CreateSolidBrush(theme_colour(WPW_C_BG));
+    SetClassLongPtrW(g.hwnd, GCLP_HBRBACKGROUND, (LONG_PTR)g.bg_brush);
+    if (old != NULL) {
+        DeleteObject(old);
+    }
 }
 
 static void toggle_theme(void)
@@ -751,7 +761,14 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND:
         return 1;
     case WM_SIZE:
+        if (wp == SIZE_MINIMIZED) {
+            return 0; /* a client area of 0 x 0: nothing to lay out */
+        }
         resized();
+        /* Draw now, not when the queue empties: during a live resize the
+           frame and the content then move together.  The whole window,
+           because the layout moved, also when it shrank. */
+        RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
         return 0;
     case WM_DPICHANGED: {
         g.dpi = (float)HIWORD(wp);
@@ -908,8 +925,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         g.dpi = (float)GetDeviceCaps(screen, LOGPIXELSX);
         ReleaseDC(NULL, screen);
     }
-    g.hwnd = CreateWindowExW(0, CLASS_NAME, L"Waypoint", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                             CW_USEDEFAULT, px(1280), px(900), NULL, NULL, inst, NULL);
+    g.hwnd =
+        CreateWindowExW(0, CLASS_NAME, L"Waypoint", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                        CW_USEDEFAULT, CW_USEDEFAULT, px(1280), px(900), NULL, NULL, inst, NULL);
     if (g.hwnd == NULL) {
         return fail(L"Cannot create the window.");
     }
@@ -971,6 +989,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     }
     if (g.edit_brush != NULL) {
         DeleteObject(g.edit_brush);
+    }
+    if (g.bg_brush != NULL) {
+        DeleteObject(g.bg_brush);
     }
     if (smoke_log != NULL) {
         say(L"smoke: exit %d\n", g.exit_code);

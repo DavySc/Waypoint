@@ -9,6 +9,7 @@
 #include <dwrite_3.h>
 #include <wincodec.h>
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -20,7 +21,18 @@ template <class T> static void release(T *&p)
     }
 }
 
-enum { ICON_CACHE = 32 };
+enum { ICON_CACHE = 32, MEASURE_CACHE = 4096 };
+
+// A measured text, remembered: a live resize lays the window out again at
+// every step, and most texts measure the same at every width (CreateText-
+// Layout is the layout's whole cost).  Keyed by a 64-bit hash of the font,
+// the kind and the text, and the wrap width for a height; a slot is simply
+// overwritten when another text lands on it.
+struct measured {
+    uint64_t key; // 0: empty
+    float width;  // the wrap width of a height; -1 for a one-line width
+    float value;
+};
 
 struct wpw_render {
     ID2D1Factory *d2d;
@@ -37,6 +49,7 @@ struct wpw_render {
         ID2D1PathGeometry *geometry;
     } icons[ICON_CACHE];
     size_t icon_count;
+    measured measures[MEASURE_CACHE];
 };
 
 // ---- Text ------------------------------------------------------------------
@@ -125,22 +138,56 @@ static IDWriteTextLayout *make_layout(wpw_render *r, wpw_font f, const char *tex
     return layout;
 }
 
+static uint64_t measure_key(wpw_font f, const char *text, bool height)
+{
+    uint64_t k = 14695981039346656037ull; // FNV-1a
+    for (const unsigned char *p = (const unsigned char *)text; *p != 0; p++) {
+        k = (k ^ *p) * 1099511628211ull;
+    }
+    k = (k ^ (uint64_t)f) * 1099511628211ull;
+    k = (k ^ (height ? 1u : 2u)) * 1099511628211ull;
+    return k != 0 ? k : 1;
+}
+
+static measured *measure_slot(wpw_render *r, uint64_t key, float width, bool *hit)
+{
+    measured *m = &r->measures[(key ^ (key >> 32)) % MEASURE_CACHE];
+    *hit = m->key == key && m->width == width;
+    return m;
+}
+
 static float measure_height(void *ctx, wpw_font f, const char *text, float w)
 {
     wpw_render *r = (wpw_render *)ctx;
+    uint64_t key = measure_key(f, text, true);
+    bool hit = false;
+    measured *slot = measure_slot(r, key, w, &hit);
+    if (hit) {
+        return slot->value;
+    }
     IDWriteTextLayout *l = make_layout(r, f, text, w, 100000, WPW_TEXT_WRAP);
     if (l == NULL) {
         return WPW_FONTS[f].line;
     }
     DWRITE_TEXT_METRICS m;
-    float h = SUCCEEDED(l->GetMetrics(&m)) ? m.height : WPW_FONTS[f].line;
+    bool ok = SUCCEEDED(l->GetMetrics(&m));
     l->Release();
-    return h;
+    if (!ok) {
+        return WPW_FONTS[f].line;
+    }
+    *slot = {key, w, m.height};
+    return m.height;
 }
 
 static float measure_width(void *ctx, wpw_font f, const char *text)
 {
     wpw_render *r = (wpw_render *)ctx;
+    uint64_t key = measure_key(f, text, false);
+    bool hit = false;
+    measured *slot = measure_slot(r, key, -1, &hit);
+    if (hit) {
+        return slot->value;
+    }
     // Headings with letter spacing are drawn in capitals: measured so too.
     unsigned upper = WPW_FONTS[f].tracking > 0 ? WPW_TEXT_UPPER : 0;
     IDWriteTextLayout *l = make_layout(r, f, text, 100000, 100, upper);
@@ -150,9 +197,13 @@ static float measure_width(void *ctx, wpw_font f, const char *text)
     DWRITE_TRIMMING none = {DWRITE_TRIMMING_GRANULARITY_NONE, 0, 0};
     l->SetTrimming(&none, NULL); // the struct is required (Wine reads it)
     DWRITE_TEXT_METRICS m;
-    float w = SUCCEEDED(l->GetMetrics(&m)) ? m.widthIncludingTrailingWhitespace : 0;
+    bool ok = SUCCEEDED(l->GetMetrics(&m));
     l->Release();
-    return w;
+    if (!ok) {
+        return 0;
+    }
+    *slot = {key, -1, m.widthIncludingTrailingWhitespace};
+    return m.widthIncludingTrailingWhitespace;
 }
 
 extern "C" wpw_measure wpw_render_measure(wpw_render *r)
@@ -531,7 +582,11 @@ extern "C" bool wpw_render_window(wpw_render *r, HWND hwnd, const wpw_layout *l,
         release(r->target);
         D2D1_RENDER_TARGET_PROPERTIES p = D2D1::RenderTargetProperties();
         D2D1_HWND_RENDER_TARGET_PROPERTIES hp = D2D1::HwndRenderTargetProperties(
-            hwnd, D2D1::SizeU((UINT32)(rc.right - rc.left), (UINT32)(rc.bottom - rc.top)));
+            hwnd, D2D1::SizeU((UINT32)(rc.right - rc.left), (UINT32)(rc.bottom - rc.top)),
+            // Not waiting for the next vertical blank: a live resize draws
+            // at every step of the drag, and the window manager composes
+            // the frames anyway, so nothing tears.
+            D2D1_PRESENT_OPTIONS_IMMEDIATELY);
         if (FAILED(r->d2d->CreateHwndRenderTarget(p, hp, &r->target))) {
             return false;
         }

@@ -49,6 +49,7 @@ fields a user types in, so the run also checks that input reaches the core.
 |---|---|---|
 | `src/main.c` | UI | Window, event loop, the text field, clicks, the smoke test |
 | `src/ui.c` | UI | Layout: screen + size → display list and hit areas. No Windows; tested on Linux |
+| `src/fit.c` | UI | What fits at a window size: sidebar, pane, how many day columns, the minimum size. Tested on Linux |
 | `src/render.cpp` | UI | Direct2D/DirectWrite drawing of the display list; PNG for the smoke test |
 | `src/icons.c` | UI | Icon paths (SVG subset) and their parser |
 | `src/core_thread.c` | core | Opens the core, applies actions, runs the timed calls, puts screens |
@@ -119,3 +120,14 @@ Dragging cards (3.6 by drag; the task view's controls do the same) and
 moving steps (3.8); the large timer
 display and Start/Stop (with M5); design tokens generated from one file
 (STACK.md); keyboard navigation between controls.
+
+## Resizing
+
+The window draws inside `WM_SIZE` (`RedrawWindow` with `RDW_UPDATENOW`), so
+during a live resize the frame and the content move together; the class
+background brush is the theme's background, which is what Windows shows in
+a strip a resize uncovers before the app drew it; the render target presents
+without waiting for the vertical blank (the window manager composes anyway);
+text measurements are remembered (`render.cpp`, a 4096-slot table), since a
+layout at every step of a drag measures the same texts again. What shows at
+which width is `fit.h`'s four rules; the design draws only 1280 and 1600.

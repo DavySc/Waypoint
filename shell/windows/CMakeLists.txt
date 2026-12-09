@@ -74,7 +74,7 @@ endif()
 # The parts with no Windows in them.  They call the core but link none:
 # each program picks one.
 add_library(wpw_portable STATIC
-  src/bridge.c src/snapshot.c src/plat_thread.c src/core_thread.c src/ui.c src/icons.c src/wtf8.c)
+  src/bridge.c src/snapshot.c src/plat_thread.c src/core_thread.c src/ui.c src/fit.c src/icons.c src/wtf8.c)
 target_include_directories(wpw_portable PUBLIC src ${WAYPOINT_ROOT}/core/include)
 if(NOT WIN32)
   find_package(Threads REQUIRED)
@@ -82,7 +82,7 @@ if(NOT WIN32)
 endif()
 
 enable_testing()
-foreach(t snapshot bridge core_thread ui icons wtf8)
+foreach(t snapshot bridge core_thread ui fit icons wtf8)
   add_executable(test_${t} tests/test_${t}.c)
   target_link_libraries(test_${t} PRIVATE wpw_portable wpw_stub_core)
   add_test(NAME ${t} COMMAND test_${t})

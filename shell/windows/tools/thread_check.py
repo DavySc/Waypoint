@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 # Source file stem -> side.
-UI = {"main", "ui", "render", "icons"}
+UI = {"main", "ui", "fit", "render", "icons"}
 CORE = {"core_thread", "host_win", "stub_core"}
 SHARED = {"bridge", "snapshot", "plat_thread", "wtf8"}
 
