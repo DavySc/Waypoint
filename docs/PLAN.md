@@ -832,3 +832,19 @@ checks (offers, ownrun, undo vectors and ctests) come first.
 
 None. Sections 5, 7 and 9 and the reference answer every case the
 work orders needed; the decisions above are about the code only.
+
+## M3 review follow-ups for M4
+
+Opus milestone review, 2026-12-09 (must-fix items done before the freeze).
+
+- actions.c guesses that an edit was written from `due == WP_DUE_CATCH_UP`
+  after an error; D-M4-4 fills undo slots only for WRITTEN, so
+  `wp_edits_make` should report "line appended" itself (set the outcome
+  before step 6). Add the missing check of D-M3-5: out of memory at step 6
+  leaves the field clean and the result edited.
+- One decimal writer (ARCH-1): labels.c `put_decimal`, fmt.c and logname.c
+  each have one; `wp_labels_steps` belongs in fmt.c.
+- items.c reloads the whole snapshot after every commit; measure at M7
+  (PERF-2) and allow patching in place.
+- Shells copy `wp_screen` themselves to draw on another thread (Windows:
+  snapshot.c); no core copy function is added.
