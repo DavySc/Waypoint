@@ -18,6 +18,15 @@ foreach(header cache.h store.h)
   endif()
 endforeach()
 
+# WO-3.12: wp_change_folder and wp_change_folder_tapped do nothing outside Settings, so
+# api_store_test.c and test_entries_test.c go to Settings (wp_show_view) first, once api_ui.c
+# exists; before that wp_show_view is not there to call.  CONFIGURE_DEPENDS: the file appearing
+# runs cmake again.
+file(GLOB wp_api_ui CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/core/src/api_ui.c)
+if(wp_api_ui)
+  add_compile_definitions(WP_HAS_API_UI=1)
+endif()
+
 set(WP_VECTORS ${CMAKE_BINARY_DIR}/vectors)
 add_test(NAME vectors
          COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/harness/vectors/gen.py ${WP_VECTORS})

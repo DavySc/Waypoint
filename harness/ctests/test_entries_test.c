@@ -191,6 +191,10 @@ static void drv_change(void *ctx, const char *path, const char **result)
     app *a = ctx;
     if (!a->core)
         return;
+#ifdef WP_HAS_API_UI
+    /* WO-3.12: the control of "Change" is in Settings (0.1, 10.2). */
+    note(a, wp_show_view(a->core, WP_VIEW_SETTINGS));
+#endif
     wp_status s = wp_change_folder(a->core, path);
     note(a, s);
     if (s == WP_RESTART) {
@@ -374,6 +378,11 @@ static wp_core *start(wp_fake *dev)
     wp_status s = wp_open(wp_fake_host(dev), &core);
     if (s != WP_OK || !core)
         vec_die("wp_open gave status %d", (int)s);
+#ifdef WP_HAS_API_UI
+    /* WO-3.12: the control of "Change" is in Settings (0.1, 10.2). */
+    if (wp_show_view(core, WP_VIEW_SETTINGS) != WP_OK)
+        vec_die("wp_show_view(Settings) failed on a fresh device");
+#endif
     return core;
 }
 

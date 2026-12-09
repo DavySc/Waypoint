@@ -2549,18 +2549,9 @@ def _canon(v):
     raise TypeError(v)
 
 
-class _M3Install(Install):
-    """The reference under the scope of M3 (docs/PLAN.md H13b): the features of later milestones
-    switched off, and an install with the folder state of App (storage.py): the banner, the
-    damaged lines, the clock warning and the folder shown, as plain attributes."""
+class _M3Off:
+    """H13b (b): the features of later milestones switched off, for any reference install."""
 
-    def __init__(self, *a, **k):
-        super().__init__(*a, **k)
-        self.unavailable = False
-        self.damaged = 0
-        self.folder_path = "/private/logs"
-
-    # H13b (b)
     def note(self, task):
         return None
 
@@ -2581,6 +2572,18 @@ class _M3Install(Install):
 
     def question_shown(self):
         return False
+
+
+class _M3Install(_M3Off, Install):
+    """The reference under the scope of M3 (docs/PLAN.md H13b): the features of later milestones
+    switched off, and an install with the folder state of App (storage.py): the banner, the
+    damaged lines, the clock warning and the folder shown, as plain attributes."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.unavailable = False
+        self.damaged = 0
+        self.folder_path = "/private/logs"
 
     # App's own (storage.py)
     def banner(self):
@@ -2821,6 +2824,8 @@ def _u_content(rng, inst, p, shown):
 class _UiSeq:
     """One sequence of events on the reference's App over the Python fakes, written as rows."""
 
+    APP = App
+
     def __init__(self, rows, number, lines, own_pre, view, day, task):
         from harness.fakes.interfaces import FakeDisk, FakeFolder, FakePrivateStorage
         from harness.vectors import storage_scenarios as ss
@@ -2837,7 +2842,7 @@ class _UiSeq:
             self.folder.deliver(self.other, self.other_bytes)
         if own_pre:
             self.folder.deliver(self.own, own_pre)
-        self.app = App(self.clock, self.rnd, self.private, disk)
+        self.app = self.APP(self.clock, self.rnd, self.private, disk)
         assert self.app.exit is None
         self.ui = self.app.ui
         self.ui.view, self.ui.day, self.ui.task = view, day, task
@@ -3069,6 +3074,329 @@ def gen_ui(rows):
                         (1709164800000, 0), (1709164799999, 60)]:
         inst = Install(EFF_ID, FakeClock(now_ms=now, utc_offset_min=offset), None)
         rows.append(("open", str(now), str(offset), inst.ui.day))
+
+
+# ---- api_ui (WO-3.12): the controls, wp_time_passed and wp_screen_now (0.1, 3.2-3.9, 10.2, 10.7) --
+
+class _M3App(_M3Off, App):
+    """The reference App under the scope of M3 (docs/PLAN.md H13b): later features off.  No
+    "Undo" control is shown (the core of M3 makes no slot, 7.1: M4)."""
+
+    def _undo_control(self, task, field):
+        return None
+
+
+class _ApiSeq(_UiSeq):
+    """A sequence of controls, read passes and screens on the reference's App of M3 scope."""
+
+    APP = _M3App
+
+    def press(self, name, args, tokens, now, force):
+        self.begin(now, force)
+        self.app.press(name, *args)
+        self.rows.append(("press", name, ",".join(tokens) or "-", str(now), hx(force),
+                          *self.outputs(), "%s,%s" % (self.ui.view, self.ui.day)))
+
+    def screen(self, now):
+        self.begin(now)
+        shown = _project(self.app.screen())
+        self.rows.append(("screen", str(now), *self.outputs(), _canon(shown)))
+
+    def time(self, now):
+        self.begin(now)
+        self.app.refresh()
+        self.rows.append(("time", str(now), *self.outputs()))
+
+
+A_PARTS = [0, 1, 2, 3]
+A_STARTS = [0, 100, 569, 570, 719, 720, 1079, 1080, 1439]
+A_STAMPS = [(1, 2, "0123456789abcdef"), (W3_NOW, 0, W3_INSTALL)]
+A_FOLDERS = [W3_ROOT, "/no/such/folder"]
+
+
+def _a_tok(v):
+    if v is None:
+        return "~"
+    if v is True:
+        return "1"
+    if v is False:
+        return "0"
+    return str(v)
+
+
+def _a_args(name, rng, q):
+    """A press of `name` with arguments no control cannot give: (python args, tokens)."""
+    app, ui = q.app, q.app.ui
+    shown = app.view_tasks()
+    universe = W3_TASKS + [W3_MISSING_TASK]
+
+    def task():
+        r = rng.random()
+        if ui.task is not None and r < 0.4:
+            return ui.task
+        if shown and r < 0.75:
+            return rng.choice(shown)
+        return rng.choice(universe)
+
+    def step():
+        mine = app.steps(ui.task) if ui.task is not None else []
+        if mine and rng.random() < 0.7:
+            return rng.choice(mine)
+        return rng.choice(W3_STEPS + [W3_MISSING_STEP])
+
+    def before(me):
+        mine = app.steps(ui.task) if ui.task is not None else []
+        r = rng.random()
+        if r < 0.3:
+            return None
+        if mine and r < 0.8:
+            return rng.choice(mine + [me])
+        return rng.choice(W3_STEPS + [W3_MISSING_STEP])
+
+    if name == "show_view":
+        a = [rng.choice(views.VIEWS)]
+    elif name in ("show_previous_day", "show_next_day", "show_today", "open_panel", "close_panel",
+                  "change_folder_tapped", "still_working", "stop_now", "save_minutes_spent"):
+        a = []
+    elif name == "change_folder":
+        a = [rng.choice(A_FOLDERS)]
+    elif name in ("open_task", "close_task", "close_note", "tick", "untick", "delete_task",
+                  "put_on_todo", "clear_start", "move_to_next_day", "start_timer", "stop_timer",
+                  "keep_length"):
+        a = [task()]
+    elif name == "open_note":
+        a = [task(), rng.random() < 0.5]
+    elif name == "set_icon":
+        a = [task(), rng.choice(items.ICONS)]
+    elif name == "set_priority":
+        a = [task(), rng.choice([0, 1, 2, 3])]
+    elif name == "put_on_day":
+        a = [task(), rng.choice(W3_DAYS + [ui.day, ui.day]), rng.choice(A_PARTS)]
+    elif name == "set_start":
+        a = [task(), rng.choice(A_STARTS)]
+    elif name in ("tick_step", "untick_step", "delete_step"):
+        a = [step()]
+    elif name == "move_step":
+        st = step()
+        a = [st, before(st)]
+    elif name == "undo":
+        a = [task(), rng.choice(views.UNDO_FIELDS), rng.choice(A_STAMPS)]
+    elif name == "use_usual":
+        a = [task(), rng.choice([5, 7, 30, 480])]
+    else:
+        raise ValueError(name)
+    tokens = [("%d:%d:%s" % x) if isinstance(x, tuple) else _a_tok(x) for x in a]
+    return a, tokens
+
+
+A_PRESSES = (
+    ["show_view"] * 3 + ["show_previous_day"] * 2 + ["show_next_day"] * 2 + ["show_today"] * 2 +
+    ["open_task"] * 5 + ["close_task"] * 3 + ["open_panel", "close_panel", "open_note",
+                                              "close_note", "set_icon"] * 1 +
+    ["set_icon"] * 2 + ["set_priority"] * 3 + ["tick"] * 4 + ["untick"] * 4 + ["delete_task"] * 2 +
+    ["put_on_todo"] * 3 + ["put_on_day"] * 4 + ["set_start"] * 3 + ["clear_start"] * 3 +
+    ["tick_step"] * 3 + ["untick_step"] * 3 + ["delete_step"] * 2 + ["move_step"] * 4 +
+    ["change_folder_tapped"] * 2 + ["change_folder"] * 2 + ["move_to_next_day", "start_timer",
+                                                            "stop_timer", "still_working",
+                                                            "stop_now", "save_minutes_spent",
+                                                            "undo", "use_usual", "keep_length"])
+
+
+@generator("api_ui")
+def gen_api_ui(rows):
+    rng = random.Random(312)
+    kinds = ["press"] * 70 + ["chg"] * 14 + ["ent"] * 6 + ["pass"] * 4 + ["thirty"] * 2 + \
+            ["deliver"] * 5 + ["behind"] * 2 + ["failappend"] + ["failflush"] + ["cachefail"] * 2 + \
+            ["unavail"] + ["ferr"] * 3 + ["time"] * 2 + ["screen"] * 18
+    for number in range(260):
+        writes = _w3_state_writes(rng)
+        lines, _ = _w3_lines(writes)
+        own_pre = None
+        if rng.random() < 0.15:
+            own_pre = ref_line.write_line(1, 0, W3_INSTALL, [(W3_TASKS[1], "kept", 3)])
+        task = None if rng.random() < 0.4 else rng.choice(W3_TASKS + [W3_MISSING_TASK])
+        q = _ApiSeq(rows, number, lines, own_pre, rng.choice(["day", "day", "todo", "settings"]),
+                    rng.choice(W3_DAYS), task)
+        app, ui = q.app, q.ui
+        for _ in range(rng.randrange(10, 30)):
+            kind = rng.choice(kinds)
+            now = rng.choice(U_NOWS)
+            if kind == "press":
+                name = rng.choice(A_PRESSES)
+                args, tokens = _a_args(name, rng, q)
+                q.press(name, args, tokens, now, rng.randbytes(8))
+            elif kind in ("chg", "ent"):
+                universe = _f_universe(ui.task, W3_TASKS + [W3_MISSING_TASK])
+                shown = [f for f in universe if app.field_shown(app._plain(f))]
+                field = rng.choice(shown if shown and rng.random() < 0.85 else universe)
+                if kind == "ent":
+                    q.ent(field, now, rng.randbytes(8))
+                else:
+                    p = app._plain(field)
+                    content, _ = _u_content(rng, app, p, app.field_shown(p))
+                    q.chg(field, content, None, now, rng.randbytes(8))
+            elif kind == "pass":
+                q.pass_(now)
+            elif kind == "thirty":
+                q.thirty(now)
+            elif kind == "deliver":
+                q.k += 1
+                q.deliver(ref_line.write_line(W3_NOW + 10 * q.k, 0, W3_OTHER,
+                                              [rng.choice(U_EDITS)(rng)]))
+            elif kind == "behind":
+                q.behind()
+            elif kind == "time":
+                q.time(now)
+            elif kind == "screen":
+                q.screen(now)
+            else:
+                q.fault(kind, rng.choice([0, 0, 1, 2]))
+        q.screen(W3_NOW)
+        q.end()
+    # Every control in every context: the view (and the task view) the control is used in, the
+    # folder available or not, a dirty field or none.  The control is shown or not by 0.1 and
+    # 10.2; the commit of 0.7 comes first in every case.  TEST-11: after the random phase.
+    t0, t1, t2 = W3_TASKS[0], W3_TASKS[1], W3_TASKS[2]
+    s0, s1, s2, s3 = W3_STEPS[:4]
+    base = [(t0, "title", "Task zero"), (t0, "len", 30),
+            (t0, "place", {"day": "2026-12-08", "part": 1, "start": 570, "at": 5}),
+            (t1, "title", "Task one"),
+            (t2, "title", "Task two"), (t2, "done", 5),
+            (t2, "place", {"day": "2026-12-08", "part": 0, "start": None, "at": 5}),
+            (s0, "task", t0), (s0, "title", "a"), (s0, "pos", 1),
+            (s1, "task", t0), (s1, "title", "b"), (s1, "pos", 2), (s1, "done", True),
+            (s2, "task", t0), (s2, "title", "c"), (s2, "pos", 3),
+            (s3, "task", t1), (s3, "title", "d"), (s3, "pos", 1)]
+    base_lines, _ = _w3_lines(base)
+    icon = items.ICONS[1]
+    each = [("show_view", [v]) for v in views.VIEWS] + \
+           [(n, []) for n in ("show_previous_day", "show_next_day", "show_today",
+                              "change_folder_tapped")] + \
+           [("open_task", [t]) for t in (t0, t1, t2)] + [("close_task", [t]) for t in (t0, t1)] + \
+           [("set_icon", [t0, icon]), ("set_icon", [t1, icon]), ("set_priority", [t0, 2]),
+            ("set_priority", [t1, 3]), ("tick", [t0]), ("tick", [t2]), ("untick", [t0]),
+            ("untick", [t2]), ("delete_task", [t0]), ("delete_task", [t1]),
+            ("put_on_todo", [t0]), ("put_on_todo", [t1]), ("put_on_day", [t0, "2026-12-08", 1]),
+            ("put_on_day", [t0, "2026-12-09", 2]), ("put_on_day", [t1, "2026-12-08", 1]),
+            ("put_on_day", [t2, "1970-01-01", 3]), ("set_start", [t0, 600]),
+            ("set_start", [t1, 600]), ("clear_start", [t0]), ("clear_start", [t1]),
+            ("tick_step", [s0]), ("tick_step", [s1]), ("tick_step", [s3]),
+            ("untick_step", [s0]), ("untick_step", [s1]), ("untick_step", [s3]),
+            ("delete_step", [s0]), ("delete_step", [s3]), ("move_step", [s0, None]),
+            ("move_step", [s0, s2]), ("move_step", [s0, s0]), ("move_step", [s0, s3]),
+            ("move_step", [s3, s0]), ("move_step", [s3, None]),
+            ("change_folder", [W3_ROOT]), ("change_folder", ["/no/such/folder"])]
+    # The controls of later milestones: M3 shows none of them, so each does what the frame does
+    # (the commit of 0.7, the end of "Cannot use this folder") and nothing more; one sequence.
+    later = [("open_panel", []), ("close_panel", []), ("open_note", [t0, False]),
+             ("open_note", [t0, True]), ("close_note", [t0]), ("still_working", []),
+             ("stop_now", []), ("save_minutes_spent", []), ("move_to_next_day", [t0]),
+             ("start_timer", [t0]), ("stop_timer", [t0]),
+             ("undo", [t0, "place", (1, 2, "0123456789abcdef")]),
+             ("undo", [t0, "len", (1, 2, "0123456789abcdef")]),
+             ("undo", [t0, "deleted", (1, 2, "0123456789abcdef")]),
+             ("use_usual", [t0, 7]), ("keep_length", [t0])]
+    contexts = [(v, tk, ua, d) for v in views.VIEWS for tk in (None, t0, t1)
+                for ua in (False, True) for d in (False, True)
+                if not (ua and d) and not (tk == t1 and (ua or d))]
+    number = 2000
+    for view, open_task, unavailable, dirty in contexts:
+        for name, args in each:
+            number += 1
+            q = _ApiSeq(rows, number, base_lines, None, view, "2026-12-08", open_task)
+            if unavailable:
+                q.fault("unavail")
+                q.pass_(W3_NOW)         # the mode of 1.10 is entered by the pass that finds it
+            if dirty:
+                field = ("title", None) if open_task else ("budget", 2) if view == "settings" \
+                    else ("create_task", 1) if view == "day" else ("create_task", "todo")
+                if field[0] == "title":
+                    q.chg(field, "Dirty title", None, W3_NOW, b"\x01" * 8)
+                else:
+                    q.chg(field, "12" if field[0] == "budget" else "Typed", None, W3_NOW,
+                          b"\x01" * 8)
+            if rng.random() < 0.2:
+                q.fault("ferr")
+            tokens = [("%d:%d:%s" % x) if isinstance(x, tuple) else _a_tok(x) for x in args]
+            q.press(name, args, tokens, W3_NOW + 1, b"\x02" * 8)
+            q.screen(W3_NOW + 2)
+            q.end()
+        number += 1
+        q = _ApiSeq(rows, number, base_lines, None, view, "2026-12-08", open_task)
+        if unavailable:
+            q.fault("unavail")
+            q.pass_(W3_NOW)
+        if dirty:
+            field = ("title", None) if open_task else ("budget", 2) if view == "settings" \
+                else ("create_task", 1) if view == "day" else ("create_task", "todo")
+            q.chg(field, "Dirty title" if field[0] == "title" else
+                  "12" if field[0] == "budget" else "Typed", None, W3_NOW, b"\x01" * 8)
+        q.fault("ferr")
+        for k, (name, args) in enumerate(later):
+            tokens = [("%d:%d:%s" % x) if isinstance(x, tuple) else _a_tok(x) for x in args]
+            q.press(name, args, tokens, W3_NOW + 1 + k, b"\x02" * 8)
+            if k % 5 == 4:
+                q.screen(W3_NOW + 2 + k)
+        q.screen(W3_NOW + 100)
+        q.end()
+    # 0.1: a press that waited names a control of an earlier screen; the control is tested after
+    # the commit and the refresh.  A tick that has become an un-tick, a step another writer
+    # deleted or moved, a task view of a task that is gone.
+    changes = {"done": (t0, "done", 7), "deleted": (t0, "deleted", True),
+               "step deleted": (s0, "deleted", True), "step moved": (s0, "task", t1),
+               "placed away": (t0, "place", {"day": "2026-12-09", "part": 1, "start": None,
+                                             "at": 9}),
+               "unplaced": (t0, "place", None)}
+    pressed = [("tick", [t0]), ("untick", [t0]), ("tick_step", [s0]), ("delete_step", [s0]),
+               ("move_step", [s0, s1]), ("set_start", [t0, 600]), ("clear_start", [t0]),
+               ("close_task", [t0]), ("set_priority", [t0, 1]), ("put_on_todo", [t0]),
+               ("open_task", [t0])]
+    for what, edit in changes.items():
+        for name, args in pressed:
+            number += 1
+            q = _ApiSeq(rows, number, base_lines, None, "day", "2026-12-08", t0)
+            q.deliver(ref_line.write_line(W3_NOW + 100, 0, W3_OTHER, [edit]))
+            tokens = [_a_tok(x) for x in args]
+            q.press(name, args, tokens, W3_NOW + 1, b"\x02" * 8)
+            q.screen(W3_NOW + 2)
+            q.end()
+    # The arguments no control can give (waypoint.h WP_INVALID_ARGUMENT, MEM-4), by the reference's
+    # own tests of a control's arguments (views.py _checked, items.py): an icon that is not one of
+    # 10.6, a day that is not one of 1970-01-01..9999-12-31 (an 11-byte array without NUL too), a
+    # part, start or priority outside the controls' ranges.  The values the controls can give
+    # at their edges follow as "good" rows.
+    bad_icons = [b"", b"bogus", b"Task", b"TASK", b"task ", b" task", b"tas", b"tasks", b"hom\xc3\xa9",
+                 b"x" * 200, b"0", b"people\n"]
+    for icon in bad_icons:
+        assert icon.decode("utf-8") not in items.ICONS
+        rows.append(("badicon", hx(icon) or "-"))
+    for icon in items.ICONS:
+        rows.append(("goodicon", icon))
+    bad_days = ["2026-13-01", "2026-00-10", "2026-02-30", "2026-02-29", "1969-12-31", "0000-01-01",
+                "10000-1-1", "2026-1-01", "2026-12-8", "26-12-08", "2026/12/08", "2026-12-0a",
+                "2026-12-32", "9999-12-32", "+026-12-08", "", "          ", "2026-12-08x",
+                "xxxxxxxxxxx", "2026-12-08\n"]
+    for day in bad_days:
+        raw = day.encode("ascii")
+        assert len(raw) <= 11
+        if len(raw) < 11:
+            assert items.to_date(day) is None or day == "2026-12-08\n", day
+        raw = raw.ljust(11, b"\0") if len(raw) < 11 else raw
+        # an 11-byte array whose first NUL is missing is no day; one with a NUL is read up to it
+        assert len(raw) == 11
+        rows.append(("badday", hx(raw)))
+    for day in ["1970-01-01", "9999-12-31", "2028-02-29", "2026-12-08", "2026-12-09"]:
+        assert items.to_date(day) is not None
+        rows.append(("goodday", day))
+    for kind, low, high, bad in (("prio", 0, 4, [-1, 4, 5, 2 ** 31 - 1, -2 ** 31, 1000]),
+                                 ("part", 0, 4, [-1, 4, 7, 2 ** 31 - 1, -2 ** 31]),
+                                 ("start", 0, 1440, [-1, 1440, 1441, 2 ** 31 - 1, -2 ** 31, 86400])):
+        for v in bad:
+            assert not items.is_int(v, low, high)
+            rows.append(("badint", kind, str(v)))
+        for v in (low, high - 1):
+            assert items.is_int(v, low, high)
+            rows.append(("goodint", kind, str(v)))
 
 
 def main(argv):

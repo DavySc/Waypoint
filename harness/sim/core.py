@@ -67,6 +67,14 @@ class CoreInstall(Install):
         self.core.time_passed()
 
     def change_folder(self, path):
+        # WO-3.12 (0.1, 10.2): the control of "Change" is shown in Settings only.  (A core
+        # of M2 has no views: its change_folder works in any.)
+        try:
+            self.core.lib.wp_show_view
+        except AttributeError:
+            pass
+        else:
+            self.core.press("show_view", "settings")
         self.core.press("change_folder", path)
         return self.core.exit
 
