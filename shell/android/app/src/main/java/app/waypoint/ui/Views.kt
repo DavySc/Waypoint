@@ -52,6 +52,7 @@ fun stepDays(delta: Long) {
 }
 
 /** The Day view (10.2), as the canvas's "Phone: Today". */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun DayView(s: Screen, onAdd: () -> Unit) {
     val p = Theme.colours
@@ -59,7 +60,8 @@ fun DayView(s: Screen, onAdd: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             T(s.weekday ?: "", Theme.type.title, p.text, Modifier.testTag("weekday"))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Wraps, so the day line is never squeezed out on a narrow phone.
+            androidx.compose.foundation.layout.FlowRow {
                 T(s.date ?: "", Theme.type.body, p.muted)
                 if (cards.isNotEmpty()) {
                     T(SEPARATOR + "${cards.count { it.ticked }} of ${cards.size} done", Theme.type.body, p.muted)
@@ -71,8 +73,7 @@ fun DayView(s: Screen, onAdd: () -> Unit) {
                         line.text, Theme.type.bodyBold, colourOf(line.colour),
                         Modifier
                             .testTag("dayline")
-                            .let { if (line.tappable) it.clickable { CoreBridge.post(Act.OPEN_PANEL) } else it }
-                            .padding(vertical = 4.dp),
+                            .let { if (line.tappable) it.clickable { CoreBridge.post(Act.OPEN_PANEL) } else it },
                         decoration = if (line.tappable) TextDecoration.Underline else null,
                     )
                 }
