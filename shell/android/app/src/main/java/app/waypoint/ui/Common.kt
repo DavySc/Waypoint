@@ -30,6 +30,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
@@ -38,6 +43,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,14 +56,23 @@ import app.waypoint.Field
 import app.waypoint.Input
 import app.waypoint.Timer
 import app.waypoint.UndoOffer
-import app.waypoint.WpText
+import app.waypoint.Screen
 
 /* Names of controls the screen does not name, the same as the Windows
    shell's (shell/windows/src/ui.c).  Every other text drawn comes from the
    core (spec/STACK.md: "All text comes from the core"). */
 object Labels {
     const val TODAY = "Today"
-    val VIEWS = listOf("Day", "To-do", "Settings")
+    /** The bar of the phone canvas. */
+    const val FOCUS = "Focus"
+    const val SETTINGS = "Settings"
+    const val NOTHING_PLANNED = "Nothing planned"
+    const val MOVE_HELP = "Moving one of these would help"
+    const val NOTHING_RUNNING = "No timer is running"
+    const val START_ONE = "Start one from a task"
+    const val MINUTES_LEFT = "minutes left"
+    const val THEME = "Theme"
+    val THEMES = listOf("Light", "Dark")
     const val ADD_TASK = "Add a task"
     const val ADD_TODO = "Add it to your list"
     const val ADD_STEP = "Add a step"
@@ -78,6 +93,8 @@ object Labels {
     const val STEPS = "Steps"
     const val DELETE = "Delete task"
     const val MOVE = "Move"
+    const val DONE = "Done"
+    const val STOP = "Stop"
     const val STILL_WORKING = "Still working"
     const val STOP_NOW = "Stop now"
     const val SAVE = "Save"
@@ -95,10 +112,11 @@ fun T(
     modifier: Modifier = Modifier,
     decoration: TextDecoration? = null,
     maxLines: Int = Int.MAX_VALUE,
+    align: TextAlign? = null,
 ) {
     BasicText(
         text = text,
-        style = style.copy(color = colour, textDecoration = decoration),
+        style = style.copy(color = colour, textDecoration = decoration, textAlign = align ?: style.textAlign),
         modifier = modifier,
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
@@ -113,7 +131,10 @@ fun colourOf(c: Int, plain: Color = Theme.colours.muted): Color = when (c) {
     else -> plain
 }
 
-/** A pill button. `filled` is the accent button (the blue Move of 5.4). */
+/**
+ * A pill button, as the canvas draws them: outlined in `line` on no fill,
+ * or `filled` with the accent (the blue Move of 5.4, "Use N").
+ */
 @Composable
 fun Button(
     label: String,
@@ -127,27 +148,32 @@ fun Button(
     val p = Theme.colours
     val bg = when {
         filled -> p.accent
-        selected -> p.raised
-        else -> p.card
+        selected -> p.card
+        else -> Color.Transparent
     }
-    val fg = if (filled) p.onAccent else if (selected) p.accent else p.text
+    val fg = if (filled) p.onAccent else p.text
+    val edge = when {
+        filled -> p.accent
+        selected -> p.text
+        else -> p.line
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = Size.button)
             .clip(RoundedCornerShape(Size.pillRadius))
             .background(bg)
-            .border(1.dp, if (filled) p.accent else p.edge, RoundedCornerShape(Size.pillRadius))
+            .border(1.dp, edge, RoundedCornerShape(Size.pillRadius))
             .clickable(enabled = enabled, onClick = onClick)
             .alpha(if (enabled) 1f else 0.4f)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
             .let { if (tag != null) it.testTag(tag) else it },
     ) {
-        T(label, Theme.type.bodyBold, fg)
+        T(label, if (filled) Theme.type.bodyBold else Theme.type.body, fg)
     }
 }
 
-/** A round icon button. */
+/** A round icon button; `boxed` draws it as the canvas's header button. */
 @Composable
 fun IconButton(
     icon: String,
@@ -156,12 +182,15 @@ fun IconButton(
     enabled: Boolean = true,
     tag: String? = null,
     tint: Color = Theme.colours.text,
+    boxed: Boolean = false,
 ) {
+    val p = Theme.colours
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(Size.button)
             .clip(CircleShape)
+            .let { if (boxed) it.background(p.card).border(1.dp, p.edge, CircleShape) else it }
             .clickable(enabled = enabled, onClick = onClick)
             .alpha(if (enabled) 1f else 0.4f)
             .let { if (tag != null) it.testTag(tag) else it },
@@ -186,6 +215,8 @@ fun CoreField(
     number: Boolean = false,
     style: TextStyle = Theme.type.body,
     tag: String? = null,
+    dashed: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val p = Theme.colours
     var value by remember(field) {
@@ -219,18 +250,32 @@ fun CoreField(
             .let { if (tag != null) it.testTag(tag) else it }
             .alpha(if (input.enabled) 1f else 0.5f),
         decorationBox = { inner ->
-            Box(
-                contentAlignment = Alignment.CenterStart,
+            val shape = RoundedCornerShape(if (dashed) Size.pillRadius else Size.cardRadius)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = Size.field)
-                    .clip(RoundedCornerShape(Size.cardRadius))
-                    .background(p.card)
-                    .border(1.dp, p.edge, RoundedCornerShape(Size.cardRadius))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .heightIn(min = if (dashed) 48.dp else Size.field)
+                    .clip(shape)
+                    .let {
+                        if (dashed) it.drawBehind {
+                            val w = 1.5.dp.toPx()
+                            drawRoundRect(
+                                color = p.line,
+                                topLeft = Offset(w / 2, w / 2),
+                                size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w),
+                                cornerRadius = CornerRadius(size.height / 2),
+                                style = Stroke(width = w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))),
+                            )
+                        } else it.background(p.card).border(1.dp, p.edge, shape)
+                    }
+                    .padding(start = if (dashed) 18.dp else 14.dp, end = if (dashed) 8.dp else 14.dp, top = 10.dp, bottom = 10.dp),
             ) {
-                if (value.text.isEmpty()) T(placeholder, style, p.line)
-                inner()
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (value.text.isEmpty()) T(placeholder, style, if (dashed) p.muted else p.line)
+                    inner()
+                }
+                trailing?.invoke()
             }
         },
     )
@@ -244,7 +289,8 @@ fun Label(text: String) {
 
 /**
  * An undo offer of 7.5: the whole line as the core writes it, whose last
- * word is the control (after the last separator).
+ * word is the control (after the last separator), underlined as on the
+ * canvas.
  */
 @Composable
 fun UndoLine(offer: UndoOffer, modifier: Modifier = Modifier, tag: String = "undo") {
@@ -253,10 +299,10 @@ fun UndoLine(offer: UndoOffer, modifier: Modifier = Modifier, tag: String = "und
     val cut = text.lastIndexOf(SEPARATOR)
     val lead = if (cut >= 0) text.substring(0, cut + SEPARATOR.length) else ""
     val control = if (cut >= 0) text.substring(cut + SEPARATOR.length) else text
-    Row(modifier = modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (lead.isNotEmpty()) T(lead, Theme.type.small, p.muted)
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (lead.isNotEmpty()) T(lead, Theme.type.tiny, p.muted)
         T(
-            control, Theme.type.small.copy(fontWeight = Theme.type.bodyBold.fontWeight), p.accent,
+            control, Theme.type.tiny, p.text,
             Modifier
                 .testTag(tag)
                 .clickable {
@@ -265,27 +311,33 @@ fun UndoLine(offer: UndoOffer, modifier: Modifier = Modifier, tag: String = "und
                     )
                 }
                 .padding(vertical = 4.dp, horizontal = 2.dp),
+            decoration = TextDecoration.Underline,
         )
     }
 }
 
-/** The icon of a card, on its tint. */
+/** The icon of a card on its tint, with the canvas's 2 dp ring (`ring` null: the tint). */
 @Composable
-fun IconDot(name: String, size: androidx.compose.ui.unit.Dp = Size.iconDot) {
+fun IconDot(name: String, family: String = name, ring: Color? = null) {
     val p = Theme.colours
-    val f = iconFamily(name)
+    val f = iconFamily(family)
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.size(size).clip(CircleShape).background(p.tintBg[f]),
+        modifier = Modifier
+            .size(Size.iconDot)
+            .clip(CircleShape)
+            .background(p.tintBg[f])
+            .border(2.dp, ring ?: p.tintBg[f], CircleShape),
     ) {
         Icon(name, p.tintFg[f])
     }
 }
 
-/** The tick control (3.4). */
+/** The tick control (3.4): a ring, filled when ticked. */
 @Composable
 fun Tick(card: Card, enabled: Boolean) {
     val p = Theme.colours
+    val fg = if (card.ticked) p.muted else p.text
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -297,50 +349,93 @@ fun Tick(card: Card, enabled: Boolean) {
             .testTag("tick:${card.task}"),
     ) {
         Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
+            Modifier
                 .size(Size.tick)
                 .clip(CircleShape)
-                .background(if (card.ticked) p.text else Color.Transparent)
-                .border(2.dp, p.text, CircleShape),
-        ) {
-            if (card.ticked) Icon("check", p.card, size = 14.dp)
-        }
+                .background(if (card.ticked) fg else Color.Transparent)
+                .border(2.dp, fg, CircleShape),
+        )
     }
 }
 
-/** The texts of a card (10.7), joined by the separator; a tappable note opens it (8.5). */
+/** The step text of 10.7 ("k/n"), drawn as the canvas's bar; null when the card has none. */
+fun stepsOf(card: Card): Pair<Int, Int>? {
+    val t = card.texts.lastOrNull()?.text ?: return null
+    val m = Regex("""^(\d+)/(\d+)$""").find(t) ?: return null
+    val n = m.groupValues[2].toInt()
+    return if (n > 0) m.groupValues[1].toInt() to n else null
+}
+
+/**
+ * The texts of a card (10.7) on one line, joined by the separator, the
+ * priority first; the step text is the bar below instead.  A tappable
+ * note (8.4) opens its note, or closes it when it is the open one.
+ */
 @Composable
-fun CardTexts(card: Card, inTaskView: Boolean) {
-    if (card.texts.isEmpty() && card.priority == null) return
+fun CardTexts(card: Card, s: Screen, inTaskView: Boolean, plain: Color) {
+    val texts = if (stepsOf(card) != null) card.texts.dropLast(1) else card.texts
+    if (texts.isEmpty() && card.priority == null) return
     Row(verticalAlignment = Alignment.CenterVertically) {
         var first = true
         if (card.priority != null) {
-            T(card.priority, Theme.type.small, Theme.colours.text)
+            T(card.priority, Theme.type.small, plain)
             first = false
         }
-        for (t in card.texts) {
-            if (!first) T(SEPARATOR, Theme.type.small, Theme.colours.muted)
+        for (t in texts) {
+            if (!first) T(SEPARATOR, Theme.type.small, plain)
             first = false
-            NoteText(t, card.task, inTaskView)
+            val open = s.noteUse != null && s.noteTask == card.task
+            val m = if (t.tappable) {
+                Modifier
+                    .testTag("note:${card.task}")
+                    .clickable {
+                        CoreBridge.post(
+                            if (open) Action(Act.CLOSE_NOTE, id = card.task)
+                            else Action(Act.OPEN_NOTE, id = card.task, flag = inTaskView),
+                        )
+                    }
+                    .padding(vertical = 4.dp)
+            } else Modifier
+            T(
+                t.text, Theme.type.small, colourOf(t.colour, plain), m,
+                decoration = if (t.tappable) TextDecoration.Underline else null, maxLines = 1,
+            )
         }
     }
 }
 
+/** The bar of a card's steps: "k / n steps". */
 @Composable
-private fun NoteText(t: WpText, task: String, inTaskView: Boolean) {
-    val m = if (t.tappable) {
-        Modifier
-            .testTag("note:$task")
-            .clickable { CoreBridge.post(Action(Act.OPEN_NOTE, id = task, flag = inTaskView)) }
-    } else Modifier
-    T(
-        t.text, Theme.type.small, colourOf(t.colour), m,
-        decoration = if (t.tappable) TextDecoration.Underline else null, maxLines = 1,
-    )
+fun StepsBar(k: Int, n: Int, modifier: Modifier = Modifier) {
+    val p = Theme.colours
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        Box(Modifier.width(56.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(p.well)) {
+            Box(
+                Modifier
+                    .fillMaxWidth(k.coerceIn(0, n).toFloat() / n)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(p.accent),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        T("$k / $n ${Labels.STEPS.lowercase()}", Theme.type.tiny, p.muted)
+    }
 }
 
-/** The timer control of 10.3 and the large timer display of 10.4. */
+/** An opened note (8.5) under its card: "Use N" and "Keep N'". */
+@Composable
+fun NoteButtons(s: Screen, modifier: Modifier = Modifier) {
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(s.noteUse ?: "", {
+            CoreBridge.post(Action(Act.USE_USUAL, id = s.noteTask, n = s.noteMinutes))
+        }, enabled = s.canEdit, filled = true, tag = "note:use")
+        Button(s.noteKeep ?: "", { CoreBridge.post(Act.KEEP_LENGTH, s.noteTask) },
+            enabled = s.canEdit, tag = "note:keep")
+    }
+}
+
+/** The timer control of 10.3, in the task view. */
 @Composable
 fun TimerControl(card: Card, enabled: Boolean) {
     when (card.timer) {
@@ -356,58 +451,41 @@ fun TimerControl(card: Card, enabled: Boolean) {
 }
 
 /**
- * A card (10.7).  A tap anywhere but on its controls or a tappable note
- * opens its task view.
+ * A card of the Day view (10.7), as the canvas's phone row.  A tap
+ * anywhere but on its tick, its note or its Undo opens its task view.
+ * The running card is raised, with its texts in the accent.
  */
 @Composable
-fun CardRow(card: Card, canEdit: Boolean, modifier: Modifier = Modifier) {
+fun CardRow(card: Card, s: Screen) {
     val p = Theme.colours
     val running = card.timer == Timer.STOP
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(if (running) p.raised else p.card)
-            .clickable { CoreBridge.post(Act.OPEN_TASK, card.task) }
-            .testTag("card:${card.task}")
-            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconDot(card.icon)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                T(
-                    card.title, Theme.type.bodyBold, p.text, maxLines = 2,
-                    decoration = if (card.ticked) TextDecoration.LineThrough else null,
-                )
-                CardTexts(card, inTaskView = false)
-            }
-            TimerControl(card, canEdit)
-            Tick(card, canEdit)
-        }
-        if (card.timerDisplay != null) {
-            T(card.timerDisplay, Theme.type.heading, p.accent, Modifier.padding(start = 46.dp, top = 4.dp))
-        }
-        UndoLine(card.lengthUndo, Modifier.padding(start = 46.dp), tag = "undo:${card.task}")
-    }
-}
-
-/** A list of cards in one rounded block, with lines between them. */
-@Composable
-fun CardList(cards: List<Card>, canEdit: Boolean, header: (@Composable () -> Unit)? = null, footer: (@Composable () -> Unit)? = null) {
-    val p = Theme.colours
+    val steps = stepsOf(card)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Size.partRadius))
-            .background(p.card)
-            .border(1.dp, p.edge, RoundedCornerShape(Size.partRadius)),
+            .background(if (running) p.raised else Color.Transparent)
+            .clickable { CoreBridge.post(Act.OPEN_TASK, card.task) }
+            .testTag("card:${card.task}"),
     ) {
-        header?.invoke()
-        cards.forEachIndexed { i, c ->
-            if (i > 0 || header != null) Box(Modifier.fillMaxWidth().height(1.dp).background(p.edge))
-            CardRow(c, canEdit)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+        ) {
+            IconDot(if (card.ticked) "check" else card.icon, card.icon, if (running) p.accent else null)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                T(
+                    card.title, Theme.type.bodyBold, if (card.ticked) p.muted else p.text, maxLines = 2,
+                    decoration = if (card.ticked) TextDecoration.LineThrough else null,
+                )
+                CardTexts(card, s, inTaskView = false, plain = if (running) p.accent else p.muted)
+            }
+            Tick(card, s.canEdit)
         }
-        footer?.invoke()
+        val inset = Modifier.padding(start = 60.dp, end = 12.dp, bottom = 8.dp)
+        if (steps != null) StepsBar(steps.first, steps.second, inset)
+        if (s.noteUse != null && s.noteTask == card.task && s.task == null) NoteButtons(s, inset)
+        UndoLine(card.lengthUndo, inset, tag = "undo:${card.task}")
     }
 }
 

@@ -14,6 +14,7 @@ import android.content.IntentFilter
 class WaypointApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        app.waypoint.ui.ThemeChoice.init(this)
         // App-private storage (1.2) and the default folder `logs` (1.1) are
         // in the app's own files directory.
         CoreBridge.start(filesDir.absolutePath, null)

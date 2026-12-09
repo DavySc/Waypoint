@@ -1,7 +1,11 @@
 package app.waypoint.ui
 
 import android.content.res.AssetManager
-import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -119,9 +123,28 @@ object Theme {
     val type: Type @Composable get() = LocalType.current
 }
 
-/** Light or dark follows the system setting. */
+/**
+ * Light or dark, as chosen in Settings and kept in the app's preferences;
+ * light until the user picks dark (Davy, 2026-12-09: light by default).
+ */
+object ThemeChoice {
+    private var prefs: SharedPreferences? = null
+    var dark by mutableStateOf(false)
+        private set
+
+    fun init(context: Context) {
+        prefs = context.getSharedPreferences("shell", Context.MODE_PRIVATE)
+        dark = prefs?.getBoolean("dark", false) ?: false
+    }
+
+    fun set(dark: Boolean) {
+        this.dark = dark
+        prefs?.edit()?.putBoolean("dark", dark)?.apply()
+    }
+}
+
 @Composable
-fun WaypointTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+fun WaypointTheme(dark: Boolean = ThemeChoice.dark, content: @Composable () -> Unit) {
     val assets = LocalContext.current.assets
     val t = remember(assets) { type(assets) }
     CompositionLocalProvider(

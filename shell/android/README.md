@@ -13,18 +13,17 @@ cmake -S . -B ../../build/android-shell && ctest --test-dir ../../build/android-
 
 CI: `.github/workflows/android-shell.yml` (native checks under ASan/UBSan
 and TSan; the Gradle build and unit tests; the smoke test on an API 34
-emulator, its six PNGs and the debug APK as artifacts). Its
+emulator on the real core and on the stub, its PNGs and the debug APK as artifacts). Its
 `android-green` job is the one status of that workflow. No release
 builds yet.
 
 ## Which core
 
-`WPA_CORE=stub` (the default; Gradle: `-Pwaypoint.core=core` to switch)
-links the Windows shell's `shell/windows/stub/stub_core.c`: every function
-of `core/include/waypoint.h` over a few sample tasks in memory. It is not
-the rule book and saves nothing. `core` links the real core once it
-implements the API. The debug APK of CI runs on the stub: for
-development only, not for Davy (no sample-data builds, 2026-12-08).
+The app runs on the real core (`core/`, the default since the end of M3,
+as the Windows shell). `-Pwaypoint.core=stub` (CMake `WPA_CORE=stub`)
+links the Windows shell's `shell/windows/stub/stub_core.c` instead: sample
+tasks in memory, never published; CI's smoke test runs on both, the stub
+reaching what the core does not show yet (the panel, undo lines).
 
 ## Layers
 
@@ -58,7 +57,7 @@ ThreadSanitizer tests cover both apps. What is Android's own:
   into Kotlin is `CoreBridge.onWake`, which posts to the main looper.
   `jni.c` refuses `post` and `take` from any thread but the one that
   started it.
-- `tests/test_native.c` runs the POSIX host, the core thread on the stub,
+- `tests/test_native.c` runs the POSIX host, the core thread on the core,
   the bridge and the codec end to end under ASan and TSan, including JNI's
   form of text past U+FFFF (CONV-11).
 
@@ -79,11 +78,29 @@ with `test_codec tests/golden --write`.
   accepts (waypoint.h, CONV-11).
 - **Action codes are jni.c's own list** (`KINDS`), mirrored by `Act` in
   Kotlin, so a new kind in `shell/windows/src/action.h` cannot shift them.
-- **Views:** To-do, Day and Settings in a bar at the bottom, as the phone
-  canvas places To-do and Today; the canvas's Focus tab and week strip are
-  not in the rule book (10.2), so the Day view has previous, Today and next
-  controls. The task view, the panel, a note and the question are sheets
-  from the bottom; Back closes the one on top as its close control would.
+- **The design is followed** (Davy, 2026-12-09: "that's what the design
+  is for"): the phone boards of `design/canvas` (Today, To-do, Focus, the
+  dark board, the note and Move flows) set layout, controls and styling.
+  Where the rule book asks for a control the boards do not draw, it is
+  placed in the boards' style: Settings is the gear beside "+", the task
+  view (no board) is a sheet, the Start control of 10.3 is in the task view
+  and in Focus (the boards draw none on cards).
+- **The bar** is To-do, Today and Focus. Today shows today's Day view.
+  Focus shows the running card's task view whole-screen (ring, steps,
+  Done, Stop), or a line saying no timer runs.
+- **The Day view:** the header's "+" opens the create input of 3.2 with a
+  choice of part (the boards draw no input per part); a week strip goes to
+  a day (by the core's previous and next controls) and a swipe moves a
+  week; empty parts say "Nothing planned". The panel (5.3) and an opened
+  note (8.5) open inside the day and the card, as on the boards; a tap on
+  the open note's text closes it.
+- **Texts the shell writes** from the screen, where a board shows them and
+  the core gives the parts: "k of n done", the counts in part and group
+  headings, "n things without a day", the week strip's days, "k / n
+  steps" from the card's step text, "<weekday> is <day line>" and "to
+  <next weekday>" in the panel.
+- **Theme:** light by default; Settings switches light and dark, kept in
+  the app's preferences.
 - **Fields** are Compose text fields. Every change is reported as input,
   with `before` while an action is waiting (as the Windows shell); the
   field takes the screen's content whenever nothing is waiting.
@@ -103,6 +120,9 @@ with `test_codec tests/golden --write`.
 
 ## Not done yet
 
-Dragging cards (3.6) and steps (3.8) (the task view has the controls);
-design tokens generated from one file (STACK.md); the real core; a
-release build and signing; a check by eye on a real phone.
+What the boards show and the core does not give yet: Focus's "Now until
+15:00", the planned and usual line, Pause, "+10" and "Next:"; the note's
+"Last three times" and "would be over" lines; the To-do list's suggested
+tasks. Dragging cards (3.6) and steps (3.8); design tokens generated from
+one file (STACK.md); a release build and signing; a check by eye on a real
+phone.
