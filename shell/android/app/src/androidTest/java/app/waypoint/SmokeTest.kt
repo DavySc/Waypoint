@@ -74,7 +74,7 @@ class SmokeTest {
         rule.onNodeWithTag("add:part:1").performClick()
         type("add:field", "Smoke plan")
         until("the second task is on the day") { allCards(it).size == before + 2 }
-        rule.onNodeWithTag("addsheet:close").performClick()
+        tap("addsheet:close")
         rule.waitForIdle()
         shot("01-day")
 
@@ -86,7 +86,7 @@ class SmokeTest {
         type("field:step", "Warm up")
         until("the step is added") { s -> s.task?.steps?.any { it.title.content == "Warm up" } == true }
         shot("02-task")
-        rule.onNodeWithTag("taskview:close").performClick()
+        tap("taskview:close")
         until("the task view closes") { it.task == null }
 
         // The panel (5.3) where the core offers it (the stub does; the core once M4 shows it).
@@ -94,7 +94,7 @@ class SmokeTest {
             tap("dayline")
             until("the panel opens") { it.panelOpen }
             shot("03-panel")
-            rule.onNodeWithTag("panel:close").performClick()
+            tap("panel:close")
             until("the panel closes") { !it.panelOpen }
         }
 
