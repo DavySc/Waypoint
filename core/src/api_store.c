@@ -52,7 +52,9 @@ wp_status wp_open(const wp_host *host, wp_core **core)
     }
     int year, month, day;
     c->store.host.clock.local_date(c->store.host.clock.ctx, &year, &month, &day);
-    wp_views_init(&c->ui, wp_day_today(year, month, day)); /* 10.1 */
+    c->today = wp_day_today(year, month, day);
+    wp_undo_init(&c->undo, c->today);
+    wp_views_init(&c->ui, c->today); /* 10.1 */
     *core = c;
     return WP_OK;
 }
@@ -64,6 +66,7 @@ void wp_close(wp_core *core)
     wp_arena *self = core->self;
     wp_fields_free(&core->fields);
     wp_items_free(&core->items);
+    wp_undo_free(&core->undo);
     wp_arena_free(core->act);
     wp_arena_free(core->shown);
     wp_store_close(&core->store);

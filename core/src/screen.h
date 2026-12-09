@@ -6,6 +6,7 @@
    M5: timer controls, timer display, the question, next_change of 6.5;
    M6: notes). */
 #include "fields.h"
+#include "undo.h"
 
 /* What a screen is built from; every pointer is the caller's and is only
    read during the call (store: its cache is read). */
@@ -16,6 +17,8 @@ typedef struct wp_screen_in {
     const wp_items *items; /* loaded by the caller (wp_items_get) */
     int64_t now;           /* wp_hlc_now of the clock reading of this screen */
     bool clock_in_range;   /* that reading was 0 <= t < 2^53 (0.1) */
+    const wp_undo_slots *undo;
+    wp_date today;
 } wp_screen_in;
 
 /* Fill *out with what is shown.  Every text and array is allocated in
