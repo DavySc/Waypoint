@@ -2037,6 +2037,466 @@ def gen_newvalue(rows):
                              "-" if same else ",".join(str(ids.index(s)) for s in new)))
 
 
+# ---- Wave 3 of M3 (WO-3.08, WO-3.09) -----------------------------------------------------
+
+W3_INSTALL = "00000000000000aa"
+W3_OTHER = "00000000000000bb"
+W3_ROOT = "/private/logs"
+W3_TASKS = ["t%016x" % n for n in (1, 2, 0xa1, 0xa2)]
+W3_MISSING_TASK = "t%016x" % 0xdead
+W3_STEPS = ["s%016x" % n for n in (1, 2, 3, 4, 5, 6)]
+W3_MISSING_STEP = "s%016x" % 0xdead
+W3_DAYS = ["2026-12-08", "2026-12-09", "1970-01-01", "9999-12-31"]
+W3_TITLES = ["Write the report", "x", "é€\U0001f600", "a b", "Plan", "Q\"uo\\te", "Tabs",
+             "café", "あい", "Call mum", "y" * 200]
+W3_NOW = 1800000000000
+
+
+def _w3_lines(writes):
+    """The lines of `writes` [(item, field, python value)], each its own line with a newer l,
+    and an install that holds them."""
+    import json as pyjson
+    from harness.reference.install import Install
+    from harness.fakes.interfaces import FakeRandom
+    inst = Install(EFF_ID, FakeClock(), FakeRandom(1))
+    lines = []
+    for i, (item, field, value) in enumerate(writes):
+        text = value if isinstance(value, bytes) else ref_line.value_text(value).encode("utf-8")
+        j = (b'{"l":%d,"c":1,"d":"0123456789abcdef","w":[[%s,%s,%s]]}'
+             % (i + 1, pyjson.dumps(item).encode(), pyjson.dumps(field).encode(), text))
+        ln = framed_line(j)
+        assert inst.apply_line(ln), (item, field, value)
+        lines.append(ln)
+    return lines, inst
+
+
+def _w3_state_writes(rng, now_like=(W3_NOW, 5)):
+    """A random snapshot: tasks of W3_TASKS (some invisible, deleted, placed, done), steps of
+    W3_STEPS (some of a task that is not there), the budget."""
+    writes = []
+    for t in W3_TASKS:
+        if rng.random() < 0.15:
+            continue
+        r = rng.random()
+        writes.append((t, "title", "" if r < 0.1 else rng.choice(W3_TITLES)))
+        writes.append((t, "created", rng.choice([0, 1, 2, 5])))
+        if rng.random() < 0.6:
+            writes.append((t, "icon", rng.choice(items.ICONS)))
+        if rng.random() < 0.6:
+            writes.append((t, "prio", rng.choice([0, 1, 2, 3])))
+        if rng.random() < 0.7:
+            writes.append((t, "len", rng.choice([0, 15, 60, 480, 1440])))
+        if rng.random() < 0.3:
+            writes.append((t, "done", rng.choice(now_like)))
+        if rng.random() < 0.08:
+            writes.append((t, "deleted", True))
+        if rng.random() < 0.65:
+            start = rng.choice([None, None, 100, 719, 720, 1079, 1080, 1300])
+            part = rng.randrange(4) if start is None else items.part_of(start)
+            writes.append((t, "place", {"day": rng.choice(W3_DAYS), "part": part, "start": start,
+                                        "at": rng.choice([5, 6, W3_NOW])}))
+    for s in W3_STEPS:
+        if rng.random() < 0.2:
+            continue
+        writes.append((s, "task", rng.choice(W3_TASKS + W3_TASKS + [W3_MISSING_TASK])))
+        writes.append((s, "title", "" if rng.random() < 0.08 else rng.choice(["a", "b", "step c"])))
+        writes.append((s, "pos", rng.choice([0, 1, 2, 2, 3, 5, 2 ** 53 - 2, 2 ** 53 - 1])))
+        if rng.random() < 0.35:
+            writes.append((s, "done", rng.choice([True, False])))
+        if rng.random() < 0.08:
+            writes.append((s, "deleted", True))
+    if rng.random() < 0.4:
+        writes.append(("settings", "budget", [rng.choice([0, 60, 480, 1440]) for _ in range(7)]))
+    return writes
+
+
+# ---- actions (WO-3.08): 1.12, 3.1-3.9 ----------------------------------------------------
+
+W3_TEXTS = ["x", "New task", "  padded  ", " 　nbsp ", "   ", "", " ",
+            "say \"hi\" \\ there", "café € \U0001f600", "a" * 200, "a" * 201, " " * 3 + "b" * 250,
+            "c" * 199 + " dd", "é" * 201, "e" * 198 + "\U0001f600\U0001f600", "tab here",
+            "end ", "  ", "q" * 150 + " " * 60 + "z", "<&>'", "﻿bom"]
+W3_MINUTES = [-2 ** 63, -10 ** 12, -1441, -1, 0, 1, 59, 60, 480, 1439, 1440, 1441, 10 ** 12,
+              2 ** 63 - 1]
+W3_FAULTS = ["behind", "fail_append", "fail_flush", "cache_fail", "unavailable", "refused"]
+
+
+def _a_text_token(text):
+    return "x" + text.encode("utf-8").hex()
+
+
+def _a_run(action, args, lines, own_pre, now, fault, force):
+    """Run one action on the reference's App over the Python fakes.  `args` are Python values
+    (texts as str, `None` for NULL).  Returns the row's expected columns."""
+    from harness.fakes.interfaces import FakeDisk, FakeFolder, FakePrivateStorage
+    from harness.vectors import storage_scenarios as ss
+    clock = FakeClock(now_ms=now)
+    rng = ss._Recording(5)
+    private = FakePrivateStorage()
+    private.put("install id", W3_INSTALL.encode())
+    disk = FakeDisk()
+    folder = disk.folders[W3_ROOT] = FakeFolder()
+    if lines:
+        folder.deliver(W3_OTHER + ".log", b"".join(lines))
+    if own_pre:
+        folder.deliver(W3_INSTALL + ".log", own_pre)
+    if fault == "unavailable":
+        folder.available = False
+    app = App(clock, rng, private, disk)
+    assert app.exit is None
+    behind_line = None
+    if fault == "behind":
+        behind_line = ref_line.write_line(1, 0, W3_INSTALL, [(W3_TASKS[0], "kept", 77)])
+        folder.deliver(W3_INSTALL + ".log", (own_pre or b"") + behind_line)
+    elif fault == "fail_append":
+        folder.fail_append = 1
+    elif fault == "fail_flush":
+        folder.fail_flush = 1
+    elif fault == "cache_fail":
+        private.fail_cache_after, private.fail_cache = 0, 1
+    if force:
+        rng.force(force)
+    rng.draws = []
+    app.last_outcome = None
+    before = bytes(folder.files.get(W3_INSTALL + ".log", b""))
+    getattr(app, {"delete": "delete", "create_task": "create_task"}.get(action, action))(*args)
+    after = bytes(folder.files.get(W3_INSTALL + ".log", b""))
+    assert after.startswith(before), (action, fault)
+    assert app.exit is None
+    edited = app.last_outcome is not None
+    return (behind_line, "1" if edited else "0", app.last_outcome if edited else "-",
+            hx(after[len(before):]), str(len(rng.draws)), "1" if app.unavailable else "0",
+            *_items_dump(app))
+
+
+def _a_row(rows, action, args, tokens, lines, own_pre, now, fault, force):
+    behind, edited, outcome, appended, draws, mode, *state = _a_run(action, args, lines, own_pre,
+                                                                    now, fault, force)
+    fault_text = "-" if fault is None else fault
+    if fault == "behind":
+        fault_text = "behind:" + behind.hex()
+    rows.append(("act", action, ";".join(ln.hex() for ln in lines) or "-", hx(own_pre or b""),
+                 str(now), fault_text, hx(force or b""), ",".join(tokens) or "-", edited, outcome,
+                 appended, draws, mode, *state))
+
+
+def _a_lines_for_refused():
+    return [ref_line.write_line(100, 2 ** 53 - 1, W3_OTHER, [(W3_TASKS[0], "kept", 5)])]
+
+
+@generator("actions")
+def gen_actions(rows):
+    rng = random.Random(308)
+    from harness.reference.install import Install
+
+    def pick_task():
+        return rng.choice(W3_TASKS + W3_TASKS + [W3_MISSING_TASK])
+
+    def pick_step():
+        return rng.choice(W3_STEPS + [W3_MISSING_STEP])
+
+    def now_value():
+        return rng.choice([W3_NOW, W3_NOW, W3_NOW, 5, 100, 2 ** 53 - 2, 2 ** 53 - 1, 2 ** 53, -1, 0])
+
+    def make(action, count):
+        for n in range(count):
+            writes = _w3_state_writes(rng)
+            lines, inst = _w3_lines(writes)
+            own_pre = None
+            if rng.random() < 0.2:
+                own_pre = ref_line.write_line(1, 0, W3_INSTALL, [(W3_TASKS[1], "kept", 3)])
+            now = now_value()
+            force = rng.randbytes(8)
+            one(action, lines, inst, own_pre, now, None, force)
+        return None
+
+    def one(action, lines, inst, own_pre, now, fault, force):
+        # The arguments, from the state `inst` holds.
+        tokens, args = [], []
+        task = pick_task()
+        if action == "create_task":
+            text = rng.choice(W3_TEXTS)
+            part = rng.choice([-1, -1, 0, 1, 2, 3])
+            day = rng.choice(W3_DAYS)
+            tokens = [_a_text_token(text), day if part >= 0 else "-", str(part)]
+            args = [text, day if part >= 0 else None, part if part >= 0 else None]
+        elif action == "set_title":
+            text = rng.choice(W3_TEXTS + [inst.value(task, "title")])
+            tokens, args = [task, _a_text_token(text)], [task, text]
+        elif action == "set_icon":
+            icon = rng.choice(items.ICONS)
+            tokens, args = [task, str(items.ICONS.index(icon))], [task, icon]
+        elif action == "set_priority":
+            prio = rng.choice([0, 1, 2, 3, inst.value(task, "prio")])
+            tokens, args = [task, str(prio)], [task, prio]
+        elif action == "set_length":
+            minutes = rng.choice(W3_MINUTES + [inst.value(task, "len")])
+            tokens, args = [task, str(minutes)], [task, minutes]
+        elif action in ("tick", "untick", "delete", "put_on_todo"):
+            tokens, args = [task], [task]
+        elif action == "put_on_day":
+            place = inst.value(task, "place")
+            day = place["day"] if place and rng.random() < 0.5 else rng.choice(W3_DAYS)
+            part = place["part"] if place and rng.random() < 0.5 else rng.randrange(4)
+            tokens, args = [task, day, str(part)], [task, day, part]
+        elif action == "set_start":
+            start = rng.choice([-1, 0, 1, 719, 720, 1079, 1080, 1439, 1439])
+            place = inst.value(task, "place")
+            if place and place["start"] is not None and rng.random() < 0.3:
+                start = place["start"]
+            tokens, args = [task, str(start)], [task, None if start < 0 else start]
+        elif action == "create_step":
+            text = rng.choice(W3_TEXTS)
+            tokens, args = [task, _a_text_token(text)], [task, text]
+        elif action == "rename_step":
+            step = pick_step()
+            text = rng.choice(W3_TEXTS + [inst.value(step, "title")])
+            tokens, args = [step, _a_text_token(text)], [step, text]
+        elif action in ("tick_step", "untick_step", "delete_step"):
+            step = pick_step()
+            tokens, args = [step], [step]
+        elif action == "move_step":
+            step = pick_step()
+            mates = [s for s in W3_STEPS if s != step]
+            r = rng.random()
+            before = None if r < 0.25 else step if r < 0.3 else \
+                W3_MISSING_STEP if r < 0.35 else rng.choice(mates)
+            tokens, args = [step, before or "null"], [step, before]
+        elif action == "change_budget":
+            weekday = rng.randrange(7)
+            minutes = rng.choice(W3_MINUTES + [inst.value("settings", "budget")[weekday]])
+            tokens, args = [str(weekday), str(minutes)], [weekday, minutes]
+        else:
+            raise ValueError(action)
+        _a_row(rows, action, args, tokens, lines, own_pre, now, fault, force)
+
+    names = ["create_task", "set_title", "set_icon", "set_priority", "set_length", "tick", "untick",
+             "delete", "put_on_todo", "put_on_day", "set_start", "create_step", "rename_step",
+             "tick_step", "untick_step", "delete_step", "move_step", "change_budget"]
+    for action in names:
+        make(action, 45)
+        # The same action under each fault of 1.12 (the state and arguments random).
+        for fault in W3_FAULTS:
+            for _ in range(2):
+                writes = _w3_state_writes(rng)
+                now = W3_NOW
+                lines, inst = _w3_lines(writes)
+                if fault == "refused":
+                    lines = lines + _a_lines_for_refused()
+                    now = 50
+                    for ln in lines[-1:]:
+                        inst.apply_line(ln)
+                one(action, lines, inst, None, now, None if fault == "refused" else fault,
+                    rng.randbytes(8))
+    # Steps in one task: create_step and move_step on a task with several visible steps, the
+    # case 3.8 is about (every position of the moved step and of `before`).
+    task = W3_TASKS[0]
+    for n in range(2, 6):
+        writes = [(task, "title", "T")]
+        ids = W3_STEPS[:n]
+        for k, sid in enumerate(ids):
+            writes += [(sid, "task", task), (sid, "title", "s"), (sid, "pos", [3, 1, 4, 1, 5][k])]
+        lines, inst = _w3_lines(writes)
+        for frm in range(n):
+            for bef in range(n + 1):
+                before = None if bef == n else ids[bef]
+                _a_row(rows, "move_step", [ids[frm], before], [ids[frm], before or "null"], lines,
+                       None, W3_NOW, None, b"")
+        _a_row(rows, "create_step", [task, "next"], [task, _a_text_token("next")], lines, None,
+               W3_NOW, None, rng.randbytes(8))
+
+
+# ---- fields (WO-3.09): 0.3, 0.7 ----------------------------------------------------------
+
+F_KINDS = ("title", "length", "step_title", "budget", "create_task", "create_todo", "create_step",
+           "minutes_spent")
+F_GARBAGE_ITEM = "t%016x" % 0xbad
+F_TEXTS = ["", "x", "Hello", "Hello ", " Hello", "a\tb", "a\u0000b", "  ", "480", "4800", "48000",
+           "12345", "abc", "0042", "0", "٣٤", "1 2 3", "é", "café €",
+           "😀", "a\ud83db", "\ude00", "x y", "line\nbreak", " ", "9", "00000",
+           "7a8b9c", "Write the report", "y" * 250]
+
+
+def _f_text(field):
+    """A reference field as the tsv writes it: kind:item:index."""
+    kind, which = field
+    if kind == "create_task":
+        return "create_todo:-:0" if which == "todo" else "create_task:-:%d" % which
+    if kind in ("title", "length", "create_step"):
+        return "%s:%s:0" % (kind, "-" if which is None else which)
+    if kind == "step_title":
+        return "step_title:%s:0" % which
+    if kind == "budget":
+        return "budget:-:%d" % which
+    return "minutes_spent:-:0"
+
+
+def _f_parse(text):
+    kind, item, index = text.split(":")
+    if kind == "create_todo":
+        return ("create_task", "todo")
+    if kind == "create_task":
+        return ("create_task", int(index))
+    if kind == "budget":
+        return ("budget", int(index))
+    if kind == "step_title":
+        return ("step_title", item)
+    if kind in ("title", "length", "create_step"):
+        return (kind, None if item == "-" else item)
+    return ("minutes_spent", None)
+
+
+def _f_garbage(field, rng):
+    """The field as a caller may name it, with an item or index its kind does not use."""
+    text = _f_text(field)
+    kind, item, index = text.split(":")
+    if kind in ("budget", "create_task", "create_todo", "minutes_spent"):
+        item = rng.choice(["-", F_GARBAGE_ITEM])
+    if kind in ("title", "length", "step_title", "create_step", "create_todo", "minutes_spent"):
+        index = rng.choice(["0", "0", "3"])
+    return "%s:%s:%s" % (kind, item, index)
+
+
+def _f_dirty_text(dirty):
+    out = sorted("%s:%s" % (_f_text(f), hx(c.encode("utf-8", "surrogatepass")))
+                 for f, c in dirty.items())
+    return ";".join(out) or "-"
+
+
+def _f_bytes(text):
+    return text.encode("utf-8", "surrogatepass")
+
+
+def _f_universe(ui_task, tasks):
+    out = []
+    for kind in ("title", "length", "create_step"):
+        out.append((kind, None))
+        out += [(kind, t) for t in tasks]
+    out += [("step_title", s) for s in W3_STEPS + [W3_MISSING_STEP]]
+    out += [("budget", w) for w in range(7)]
+    out += [("create_task", p) for p in range(4)] + [("create_task", "todo"),
+                                                      ("minutes_spent", None)]
+    return out
+
+
+def _f_number(field):
+    return field[0] in fields.NUMBER
+
+
+def _f_random_dirty(rng, universe, inst):
+    """At most one field that edits an existing value; any create inputs."""
+    dirty = {}
+    plain = [inst._plain(f) for f in universe]
+    # A field named with another task is never shown, so never dirty.
+    plain = [f for f in dict.fromkeys(plain)
+             if not (f[0] in ("title", "length", "create_step") and f[1] is not None)]
+    existing = [f for f in plain if f[0] in fields.EXISTING]
+    other = [f for f in plain if f[0] not in fields.EXISTING]
+    if rng.random() < 0.5:
+        dirty[rng.choice(existing)] = None
+    for f in other:
+        if rng.random() < 0.12:
+            dirty[f] = None
+    for f in dirty:
+        if _f_number(f):
+            dirty[f] = rng.choice(["", "0", "5", "480", "1440", "99", "0042", "1234", "7"])
+        else:
+            dirty[f] = rng.choice([t for t in F_TEXTS if inst._entered(f, t) == t])
+    return dirty
+
+
+@generator("fields")
+def gen_fields(rows):
+    rng = random.Random(309)
+    from harness.reference.install import Install
+    # 0.3 and the number filter of 0.7: what a field holds when an ordinary text field would
+    # hold the text.
+    for kind in F_KINDS:
+        f = _f_parse(kind + ":-:0")
+        probe = Install(EFF_ID, FakeClock(), None)
+        for t in F_TEXTS:
+            rows.append(("entered", kind, hx(_f_bytes(t)), hx(_f_bytes(probe._entered(f, t)))))
+    for number in range(260):
+        writes = _w3_state_writes(rng)
+        lines, inst = _w3_lines(writes)
+        ui = inst.ui
+        ui.view = rng.choice(["day", "todo", "settings"])
+        ui.day = rng.choice(W3_DAYS)
+        r = rng.random()
+        ui.task = None if r < 0.25 else rng.choice(W3_TASKS + [W3_MISSING_TASK])
+        tasks = W3_TASKS + [W3_MISSING_TASK]
+        universe = _f_universe(ui.task, tasks)
+        ui.dirty = _f_random_dirty(rng, universe, inst)
+        prefix = (";".join(ln.hex() for ln in lines) or "-",
+                  "%s,%s,%s" % (ui.view, ui.day, ui.task or "-"), _f_dirty_text(ui.dirty))
+        rows.append(("state", *prefix))
+        # The discards (0.7), on a copy of the dirty fields.
+        saved = dict(ui.dirty)
+        inst._discard()
+        rows.append(("discard", "gone", _f_dirty_text(ui.dirty)))
+        ui.dirty = dict(saved)
+        for f in list(ui.dirty):
+            if f[0] in fields.OF_THE_TASK_VIEW:
+                del ui.dirty[f]
+        rows.append(("discard", "task_view", _f_dirty_text(ui.dirty)))
+        ui.dirty = dict(saved)
+        rows.append(("discard", "all", "-"))
+        # plain, shown, content, equal
+        for f in rng.sample(universe, 10):
+            rows.append(("plain", _f_garbage(f, rng), _f_text(inst._plain(f))))
+        for f in rng.sample(universe, 14):
+            p = inst._plain(f)
+            rows.append(("shown", _f_text(p), "1" if inst.field_shown(p) else "0"))
+            if p == f or f[1] is None:
+                if p[0] in fields.OF_THE_TASK_VIEW and p[1] is not None:
+                    continue
+                try:
+                    content = inst.field_content(p)
+                except Exception:
+                    continue
+                if p[0] in ("title", "length") and ui.task is None:
+                    continue
+                rows.append(("content", _f_text(p), hx(_f_bytes(content))))
+        for _ in range(4):
+            a, b = rng.choice(universe), rng.choice(universe)
+            if rng.random() < 0.4:
+                b = a
+            pa, pb = inst._plain(a), inst._plain(b)
+            rows.append(("equal", _f_text(pa), _f_text(pb), "1" if pa == pb else "0"))
+        # is_input and input
+        for _ in range(12):
+            f = rng.choice(universe)
+            p = inst._plain(f)
+            shown = inst.field_shown(p)
+            was = inst.field_content(p) if shown else ""
+            cands = list(F_TEXTS) + [was, was + "x", was + "7", was[:-1], was + " ", " " + was,
+                                     was + "\u0001", ""]
+            content = rng.choice(cands)
+            r = rng.random()
+            before = None if r < 0.5 else rng.choice(cands + [was])
+            if before is not None and rng.random() < 0.4:
+                content = before + rng.choice(["x", "q", " ", "7", "\u00e9"])
+            rows.append(("is_input", _f_text(p), hx(_f_bytes(content)),
+                         "~" if before is None else hx(_f_bytes(before)),
+                         "1" if inst.is_input(p, content, before) else "0"))
+            # `input`: a shown field, input by the test, no other field that edits an existing
+            # value dirty, and a state the refresh leaves alone.
+            if not shown or not inst.is_input(p, content, before):
+                continue
+            if any(g[0] in fields.EXISTING and g != p for g in ui.dirty):
+                continue
+            probe = inst.clone()
+            probe.ui = ui.clone()
+            probe.refresh()
+            if probe.ui.dirty != ui.dirty or probe.ui.task != ui.task:
+                continue
+            probe.field_changed(f, content, before)
+            rows.append(("input", _f_text(p), hx(_f_bytes(content)),
+                         "~" if before is None else hx(_f_bytes(before)),
+                         _f_dirty_text(probe.ui.dirty)))
+
+
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)
