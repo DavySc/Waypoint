@@ -3,8 +3,11 @@
 #include "api_values.h"
 #include "hlc.h"
 #include "id.h"
+#include "offers.h"
+#include "ownrun.h"
 #include "screen.h"
 #include "ui.h"
+#include "undoline.h"
 #include "values.h"
 
 typedef bool (*ui_shown_fn)(const wp_core *core, const wp_id *id);
@@ -147,6 +150,26 @@ static wp_status ui_run(wp_core *core, const wp_id *id, bool valid, ui_shown_fn 
     return ui_leave(core, e);
 }
 
+/* 5.3: the offers of ui.day in store->arena; 1.9 on a cache error (as wp_ui_items). */
+static wp_err ui_offers(wp_core *core, const wp_offers_offer **list, size_t *count)
+{
+    wp_store *store = &core->store;
+    bool running;
+    const uint8_t *run_task = NULL;
+    size_t run_len = 0;
+    int64_t start;
+    wp_err e = wp_ownrun_get(store, store->arena, &running, &run_task, &run_len, &start);
+    if (e == WP_ERR_OK)
+        e = wp_offers_list(core->items.tasks, core->items.task_count, core->items.budget,
+                           core->ui.day, core->today, running ? run_task : NULL, run_len,
+                           store->arena, list, count);
+    if (e == WP_ERR_CACHE) {
+        store->due = WP_DUE_REBUILD;
+        e = wp_store_after_action(store);
+    }
+    return e;
+}
+
 /* A control that is not shown in M3: nothing more than the frame. */
 static wp_status ui_later(wp_core *core, bool valid)
 {
@@ -228,7 +251,21 @@ wp_status wp_close_task(wp_core *core, wp_id task)
 
 wp_status wp_open_panel(wp_core *core)
 {
-    return ui_later(core, true); /* 5.3: no offers in M3 */
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    const wp_offers_offer *list = NULL;
+    size_t count = 0;
+    wp_err e = WP_ERR_OK;
+    bool closed = false;
+    if (core->ui.view == WP_VIEW_DAY) {
+        e = ui_offers(core, &list, &count);
+        closed = e == WP_ERR_OK && count > 0 && wp_views_open_panel(&core->ui);
+    }
+    if (closed)
+        wp_fields_discard_task_view(&core->fields);
+    return ui_leave(core, e);
 }
 
 wp_status wp_close_panel(wp_core *core)
@@ -396,7 +433,22 @@ wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before)
 
 wp_status wp_move_to_next_day(wp_core *core, wp_id task)
 {
-    return ui_later(core, wp_api_values_task_id(&task));
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_task_id(&task), &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && core->ui.panel) {
+        const wp_offers_offer *list = NULL;
+        size_t count = 0;
+        e = ui_offers(core, &list, &count);
+        if (e == WP_ERR_OK && wp_offers_has(list, count, core->items.tasks, &task)) {
+            const wp_act act = wp_ui_act(core);
+            wp_act_result result;
+            e = wp_actions_move_to_next_day(&act, &task, core->ui.day, &result);
+        }
+    }
+    return ui_leave(core, e);
 }
 
 wp_status wp_start_timer(wp_core *core, wp_id task)
@@ -424,12 +476,58 @@ wp_status wp_save_minutes_spent(wp_core *core)
     return ui_later(core, true);
 }
 
+/* 7.5: the line `field` of `task` would show now, in store->arena. */
+static wp_err ui_undo_line(wp_core *core, const wp_id *task, wp_undo_field field, wp_undoline *line)
+{
+    wp_store *store = &core->store;
+    const wp_ui *ui = &core->ui;
+    wp_err e = WP_ERR_OK;
+    switch (field) {
+    case WP_UNDO_LENGTH: {
+        const size_t t =
+            wp_items_task(&core->items, (const uint8_t *)task->text, strlen(task->text));
+        if (ui_card_shown(core, task) && t != SIZE_MAX)
+            e = wp_undoline_length(&core->undo, store->cache, &core->items, t, store->arena, line);
+        break;
+    }
+    case WP_UNDO_PLACE:
+        if (ui->view == WP_VIEW_DAY || ui->view == WP_VIEW_TODO)
+            e = wp_undoline_moved(&core->undo, store->cache, &core->items, ui->view == WP_VIEW_DAY,
+                                  ui->day, store->arena, line);
+        break;
+    case WP_UNDO_DELETED:
+        e = wp_undoline_deleted(&core->undo, store->cache, &core->items, store->arena, line);
+        break;
+    }
+    if (e == WP_ERR_CACHE) {
+        store->due = WP_DUE_REBUILD;
+        e = wp_store_after_action(store);
+    }
+    return e;
+}
+
 wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp)
 {
     const bool valid = wp_api_values_task_id(&task) &&
                        (unsigned)field <= (unsigned)WP_UNDO_DELETED &&
                        wp_id_is_hex16((const uint8_t *)stamp.d, 16) && stamp.d[16] == '\0';
-    return ui_later(core, valid);
+    bool go;
+    wp_status status = ui_start(core, valid, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable) {
+        wp_undoline line = {0};
+        e = ui_undo_line(core, &task, field, &line);
+        if (e == WP_ERR_OK && line.shown && ui_same_id(&line.task, &task) && line.field == field &&
+            strcmp(line.stamp.d, stamp.d) == 0 && line.stamp.l == stamp.l &&
+            line.stamp.c == stamp.c) {
+            const wp_act act = wp_ui_act(core);
+            wp_act_result result;
+            e = wp_actions_undo(&act, &task, field, &result);
+        }
+    }
+    return ui_leave(core, e);
 }
 
 wp_status wp_use_usual(wp_core *core, wp_id task, int minutes)

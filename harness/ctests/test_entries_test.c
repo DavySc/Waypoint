@@ -22,6 +22,14 @@
    3.10), wp_test_apply_line, wp_test_value, wp_test_fail_cache, and
    wp_test_clone (copies; no read of the logs, no lock).
 
+   WO-4.08 (WP_HAS_M4_ENTRIES, set by CMake once waypoint_test.h gives wp_test_user_action its
+   `result_json`): wp_test_day, wp_test_offers, wp_test_undo_offered and wp_test_user_action, on
+   the rows of entries4.tsv (the reference App through the methods of harness/sim/adapter.py:
+   every user action with its arguments as a JSON array, forced random bytes, the clock; the day
+   line, the offers and Undo on offer asked in between) and direct checks: every invalid argument
+   of the four (nothing done, no host call), the four after each exit status, every allocation
+   failing in turn, create_task returning the id the forced random bytes give.
+
    test_entries_test VECTOR_DIR [CACHE_DIR]
    The cache files of the scenarios go to CACHE_DIR (default: VECTOR_DIR). */
 #include "scenario.h"
@@ -29,6 +37,7 @@
 #include <sqlite3.h>
 
 #include "buf.h"
+#include "core.h"
 #include "waypoint.h"
 #include "waypoint_test.h"
 
@@ -1077,6 +1086,727 @@ static void test_entry_cache_error(void)
 
 /* ---- main ---------------------------------------------------------------------------- */
 
+#ifdef WP_HAS_M4_ENTRIES
+/* ---- WO-4.08: wp_test_day, wp_test_offers, wp_test_undo_offered, wp_test_user_action ------------ */
+
+#define PATH4 "/private/logs"
+#define A4 "t00000000000000a1"
+#define B4 "t00000000000000a2"
+#define C4 "t00000000000000a3"
+#define D4 "t00000000000000b1"
+#define DAY4 "2027-01-15" /* the day of the fake clock: a Friday */
+#define TOMORROW4 "2027-01-16"
+#define NOW4 ((int64_t)1800000000000)
+
+typedef struct e4 {
+    wp_fake dev;
+    wp_core *core;
+    bool open;
+    uint8_t *other; /* the other writer's log as delivered */
+    size_t other_len;
+} e4;
+
+static uint8_t *e4_unhex(const char *s, size_t *len)
+{
+    size_t n = strlen(s);
+    *len = 0;
+    if (strcmp(s, "-") == 0)
+        n = 0;
+    uint8_t *out = malloc(n / 2 + 1);
+    if (!out || n % 2)
+        vec_die("bad hex in vector");
+    for (size_t k = 0; k < n / 2; k++) {
+        int hi = vec_hexdigit(s[2 * k]), lo = vec_hexdigit(s[2 * k + 1]);
+        if (hi < 0 || lo < 0)
+            vec_die("bad hex in vector");
+        out[k] = (uint8_t)(hi * 16 + lo);
+    }
+    *len = n / 2;
+    return out;
+}
+
+/* The lines of `hex` (joined by ';') appended to *data. */
+static void e4_lines(uint8_t **data, size_t *len, const char *hex)
+{
+    if (strcmp(hex, "-") == 0)
+        return;
+    char *copy = malloc(strlen(hex) + 1);
+    if (!copy)
+        vec_die("out of memory");
+    strcpy(copy, hex);
+    for (char *p = copy; p;) {
+        char *next = strchr(p, ';');
+        if (next)
+            *next++ = '\0';
+        size_t n;
+        uint8_t *line = e4_unhex(p, &n);
+        *data = realloc(*data, *len + n + 1);
+        if (!*data)
+            vec_die("out of memory");
+        memcpy(*data + *len, line, n);
+        *len += n;
+        free(line);
+        p = next;
+    }
+    free(copy);
+}
+
+static void e4_clear_forced(wp_fake *dev)
+{
+    for (size_t i = 0; i < dev->forced_count; i++)
+        free(dev->forced[i].data);
+    dev->forced_count = 0;
+}
+
+static wp_fake_file *e4_own(e4 *q)
+{
+    wp_fake_folder *d = wp_fake_folder_find(&q->dev, PATH4);
+    return d ? wp_fake_file_find(d, "00000000000000aa.log") : NULL;
+}
+
+static size_t e4_own_len(e4 *q)
+{
+    wp_fake_file *f = e4_own(q);
+    return f && f->exists ? f->len : 0;
+}
+
+/* What the own log gained since `from`, as hex ("-" for nothing). */
+static char *e4_tail(e4 *q, size_t from)
+{
+    wp_fake_file *f = e4_own(q);
+    size_t n = f && f->exists ? f->len - from : 0;
+    char *out = malloc(2 * n + 2);
+    if (!out)
+        vec_die("out of memory");
+    if (n == 0) {
+        strcpy(out, "-");
+        return out;
+    }
+    for (size_t i = 0; i < n; i++)
+        snprintf(out + 2 * i, 3, "%02x", f->data[from + i]);
+    return out;
+}
+
+static unsigned long e4_calls(const wp_fake *dev)
+{
+    unsigned long n = 0;
+    for (int i = 0; i < WP_FAKE_CALL_COUNT; i++)
+        n += dev->calls[i];
+    return n;
+}
+
+static void e4_open(e4 *q, const char *own_hex, const char *lines_hex, int64_t now)
+{
+    static long serial;
+    memset(q, 0, sizeof *q);
+    char path[4096];
+    snprintf(path, sizeof path, "%s/test_entries4-%ld.sqlite", g_dir, serial++);
+    wp_fake_init(&q->dev, path, 1);
+    q->dev.now_ms = now;
+    wp_fake_put(&q->dev, WP_KEY_INSTALL_ID, (const uint8_t *)"00000000000000aa", 16);
+    wp_fake_folder *d = wp_fake_mkdir(&q->dev, PATH4);
+    e4_lines(&q->other, &q->other_len, lines_hex);
+    if (q->other_len)
+        wp_fake_deliver(d, "00000000000000bb.log", q->other, q->other_len);
+    if (strcmp(own_hex, "-") != 0) {
+        uint8_t *own = NULL;
+        size_t n = 0;
+        e4_lines(&own, &n, own_hex);
+        wp_fake_deliver(d, "00000000000000aa.log", own, n);
+        free(own);
+    }
+    if (wp_open(wp_fake_host(&q->dev), &q->core) != WP_OK || !q->core)
+        vec_die("wp_open failed on a fresh device");
+    q->open = true;
+}
+
+static void e4_close(e4 *q)
+{
+    if (q->open)
+        wp_close(q->core);
+    q->open = false;
+    e4_clear_forced(&q->dev);
+    free(q->other);
+    q->other = NULL;
+    wp_fake_cache_delete(&q->dev);
+    wp_fake_free(&q->dev);
+}
+
+static wp_day e4_day(const char *text)
+{
+    wp_day d;
+    memset(&d, 0, sizeof d);
+    if (strlen(text) > sizeof d.text) /* sizeof d.text bytes: no NUL, an invalid day */
+        vec_die("bad day %s", text);
+    memcpy(d.text, text, strlen(text));
+    return d;
+}
+
+static wp_id e4_id(const char *text)
+{
+    wp_id id;
+    memset(&id, 0, sizeof id);
+    if (strlen(text) != 17)
+        vec_die("bad id %s", text);
+    memcpy(id.text, text, 17);
+    return id;
+}
+
+static wp_undo_field e4_field(const char *name)
+{
+    return strcmp(name, "place") == 0 ? WP_UNDO_PLACE
+           : strcmp(name, "len") == 0 ? WP_UNDO_LENGTH
+                                      : WP_UNDO_DELETED;
+}
+
+typedef struct offers_out {
+    char text[2048];
+} offers_out;
+
+static void e4_offer_cb(void *arg, wp_id task, bool blue)
+{
+    offers_out *o = arg;
+    size_t n = strlen(o->text);
+    snprintf(o->text + n, sizeof o->text - n, "%s%s:%d", n ? ";" : "", task.text, (int)blue);
+}
+
+/* The rows of entries4.tsv (the reference App through the methods of harness/sim/adapter.py, with
+   the same clock, logs and forced random bytes):
+     seq N LINES OWN NOW0 UI                a device, the other writer's log, the own log, the clock
+     act NAME ARGS NOW FORCE DELTA DRAWS RESULT
+                                            wp_test_user_action NAME with the JSON array ARGS (hex),
+                                            the clock NOW, the 8 bytes FORCE; the bytes the own log
+                                            gained, the calls of random.bytes, *result_json (hex)
+     day DAY NOW FREE LINE AMBER            wp_test_day
+     offers DAY NOW LIST                    wp_test_offers: "task:blue" joined by ';', or "-"
+     undo_offered TASK FIELD NOW 0|1        wp_test_undo_offered
+     end */
+static void e4_replay(vec_file *v, long *rows)
+{
+    static e4 q;
+    e4_open(&q, vec_str(v, 3), vec_str(v, 2), vec_int(v, 4));
+    wp_core *core = q.core;
+    while (vec_next(v)) {
+        const char *op = vec_str(v, 0);
+        if (strcmp(op, "end") == 0)
+            break;
+        (*rows)++;
+        if (strcmp(op, "act") == 0) {
+            size_t an, fn, rn;
+            uint8_t *args = e4_unhex(vec_str(v, 2), &an);
+            uint8_t *force = e4_unhex(vec_str(v, 4), &fn);
+            uint8_t *want = e4_unhex(vec_str(v, 7), &rn);
+            char *args_z = malloc(an + 1);
+            if (!args_z)
+                vec_die("out of memory");
+            memcpy(args_z, args, an);
+            args_z[an] = '\0';
+            q.dev.now_ms = vec_int(v, 3);
+            e4_clear_forced(&q.dev);
+            wp_fake_force(&q.dev, force, fn);
+            size_t before = e4_own_len(&q);
+            unsigned long draws = q.dev.calls[WP_FAKE_CALL_BYTES];
+            const char *result = NULL;
+            wp_status st = wp_test_user_action(core, vec_str(v, 1), args_z, &result);
+            vec_check(st == WP_OK, v, "3.1", "wp_test_user_action(%s, %s) gave status %d",
+                      vec_str(v, 1), args_z, (int)st);
+            char *tail = e4_tail(&q, before);
+            vec_check(strcmp(tail, vec_str(v, 5)) == 0, v, "1.12",
+                      "%s %s: the own log gained %s, want %s", vec_str(v, 1), args_z, tail,
+                      vec_str(v, 5));
+            free(tail);
+            vec_check(q.dev.calls[WP_FAKE_CALL_BYTES] - draws == (unsigned long)vec_int(v, 6), v,
+                      "3.2", "%s %s drew %lu times, want %s", vec_str(v, 1), args_z,
+                      q.dev.calls[WP_FAKE_CALL_BYTES] - draws, vec_str(v, 6));
+            vec_check(result != NULL && strlen(result) == rn && memcmp(result, want, rn) == 0, v,
+                      "3.2", "%s %s: *result_json is %s, want %.*s", vec_str(v, 1), args_z,
+                      result ? result : "(NULL)", (int)rn, (const char *)want);
+            free(args);
+            free(args_z);
+            free(force);
+            free(want);
+        } else if (strcmp(op, "day") == 0) {
+            q.dev.now_ms = vec_int(v, 2);
+            int64_t free_min = 12345;
+            const char *line = NULL;
+            bool amber = false;
+            wp_status st = wp_test_day(core, e4_day(vec_str(v, 1)), &free_min, &line, &amber);
+            size_t ln;
+            uint8_t *want = e4_unhex(vec_str(v, 4), &ln);
+            vec_check(st == WP_OK, v, "5.2", "wp_test_day(%s) gave status %d", vec_str(v, 1),
+                      (int)st);
+            vec_check(st != WP_OK || free_min == vec_int(v, 3), v, "5.1",
+                      "wp_test_day(%s): free is %lld, want %s", vec_str(v, 1), (long long)free_min,
+                      vec_str(v, 3));
+            vec_check(st != WP_OK || (line && strlen(line) == ln && memcmp(line, want, ln) == 0),
+                      v, "5.2", "wp_test_day(%s): the line is %s, want %.*s", vec_str(v, 1),
+                      line ? line : "(NULL)", (int)ln, (const char *)want);
+            vec_check(st != WP_OK || amber == (strcmp(vec_str(v, 5), "1") == 0), v, "5.2",
+                      "wp_test_day(%s): amber is %d, want %s", vec_str(v, 1), (int)amber,
+                      vec_str(v, 5));
+            free(want);
+        } else if (strcmp(op, "offers") == 0) {
+            q.dev.now_ms = vec_int(v, 2);
+            offers_out out = {{0}};
+            wp_status st = wp_test_offers(core, e4_day(vec_str(v, 1)), e4_offer_cb, &out);
+            vec_check(st == WP_OK, v, "5.3", "wp_test_offers(%s) gave status %d", vec_str(v, 1),
+                      (int)st);
+            vec_check(strcmp(out.text[0] ? out.text : "-", vec_str(v, 3)) == 0, v, "5.5",
+                      "wp_test_offers(%s) gave %s, want %s", vec_str(v, 1),
+                      out.text[0] ? out.text : "-", vec_str(v, 3));
+        } else if (strcmp(op, "undo_offered") == 0) {
+            q.dev.now_ms = vec_int(v, 3);
+            bool offered = !(strcmp(vec_str(v, 4), "1") == 0);
+            wp_status st =
+                wp_test_undo_offered(core, e4_id(vec_str(v, 1)), e4_field(vec_str(v, 2)), &offered);
+            vec_check(st == WP_OK && offered == (strcmp(vec_str(v, 4), "1") == 0), v, "7.2",
+                      "wp_test_undo_offered(%s, %s): status %d, offered %d, want %s", vec_str(v, 1),
+                      vec_str(v, 2), (int)st, (int)offered, vec_str(v, 4));
+        } else {
+            vec_die("%s:%ld: unknown row %s", v->path, v->number, op);
+        }
+    }
+    e4_close(&q);
+}
+
+/* A device with the state of the direct checks: A (60), B (60), C (30 minutes) on today, a Friday
+   whose budget is 100 (over: all three are offered), D (30) on Saturday; the other writer's log. */
+static void e4_fixture(e4 *q)
+{
+    uint8_t buf[4096];
+    char json[2048];
+    int n = snprintf(
+        json, sizeof json,
+        "{\"l\":10,\"c\":1,\"d\":\"00000000000000bb\",\"w\":["
+        "[\"settings\",\"budget\",[480,480,480,480,100,480,480]],"
+        "[\"" A4 "\",\"title\",\"Alpha\"],[\"" A4 "\",\"len\",60],"
+        "[\"" A4 "\",\"place\",{\"day\":\"" DAY4 "\",\"part\":0,\"start\":null,\"at\":5}],"
+        "[\"" B4 "\",\"title\",\"Beta\"],[\"" B4 "\",\"len\",60],"
+        "[\"" B4 "\",\"place\",{\"day\":\"" DAY4 "\",\"part\":1,\"start\":null,\"at\":5}],"
+        "[\"" C4 "\",\"title\",\"Gamma\"],[\"" C4 "\",\"len\",30],"
+        "[\"" C4 "\",\"place\",{\"day\":\"" DAY4 "\",\"part\":2,\"start\":null,\"at\":5}],"
+        "[\"" D4 "\",\"title\",\"Delta\"],[\"" D4 "\",\"len\",30],"
+        "[\"" D4 "\",\"place\",{\"day\":\"" TOMORROW4 "\",\"part\":0,\"start\":null,\"at\":5}]]}");
+    if (n < 0 || (size_t)n >= sizeof json)
+        vec_die("line too long");
+    int m = snprintf((char *)buf, sizeof buf, "%08x %s\n", crc32_of((const uint8_t *)json, (size_t)n),
+                     json);
+    char hex[2 * 4096 + 2];
+    for (int i = 0; i < m; i++)
+        snprintf(hex + 2 * i, 3, "%02x", buf[i]);
+    e4_open(q, "-", hex, NOW4);
+}
+
+static wp_status e4_act(e4 *q, const char *name, const char *args, const char **result)
+{
+    return wp_test_user_action(q->core, name, args, result);
+}
+
+static void e4_setup(e4 *q)
+{
+    const char *r = NULL;
+    vec_check(e4_act(q, "set_length", "[\"" A4 "\",45]", &r) == WP_OK && r &&
+                  strcmp(r, "null") == 0,
+              NULL, "7.1", "setup: set_length");
+    vec_check(e4_act(q, "put_on_day", "[\"" C4 "\",\"" TOMORROW4 "\",1]", &r) == WP_OK, NULL,
+              "7.1", "setup: put_on_day");
+}
+
+/* ---- invalid arguments, after an exit status -------------------------------------------------- */
+
+typedef struct bad4 {
+    e4 *q;
+    unsigned long calls;
+    size_t own;
+    long n;
+} bad4;
+
+static void bad4_check(bad4 *b, const char *what, wp_status st)
+{
+    vec_check(st == WP_INVALID_ARGUMENT, NULL, "0.1", "%s gave status %d", what, (int)st);
+    vec_check(e4_calls(&b->q->dev) == b->calls && e4_own_len(b->q) == b->own, NULL, "0.1",
+              "%s did something (host calls %lu was %lu)", what, e4_calls(&b->q->dev), b->calls);
+}
+#define BAD4(expr) bad4_check(&b, #expr, (expr))
+
+static void test_m4_invalid(void)
+{
+    static e4 q;
+    e4_fixture(&q);
+    e4_setup(&q);
+    wp_core *core = q.core;
+    bad4 b = {&q, e4_calls(&q.dev), e4_own_len(&q), 0};
+    const char *r = "stale";
+    static const char *const bad_days[] = {"2026-13-01", "2026-00-10", "2026-02-30", "2026-02-29",
+                                           "1969-12-31", "0000-01-01", "2026-1-01",  "2026-12-8",
+                                           "2026/12/08", "2026-12-0a", "",           "2026-12-08x"};
+    for (size_t i = 0; i < sizeof bad_days / sizeof bad_days[0]; i++) {
+        int64_t f = 0;
+        const char *line;
+        bool amber;
+        wp_day d = e4_day(bad_days[i]);
+        BAD4(wp_test_day(core, d, &f, &line, &amber));
+        BAD4(wp_test_offers(core, d, e4_offer_cb, &(offers_out){{0}}));
+    }
+    /* An 11-byte day with no NUL. */
+    wp_day full;
+    memset(&full, '1', sizeof full);
+    int64_t f = 0;
+    const char *line;
+    bool amber, offered;
+    BAD4(wp_test_day(core, full, &f, &line, &amber));
+    BAD4(wp_test_offers(core, full, e4_offer_cb, &(offers_out){{0}}));
+    static const char *const bad_ids[] = {"",
+                                          "s0000000000000001",
+                                          "T0000000000000001",
+                                          "t000000000000001",
+                                          "t00000000000000001",
+                                          "t0000000000000A01",
+                                          "t00000000000000g1",
+                                          "xxxxxxxxxxxxxxxxx"};
+    for (size_t i = 0; i < sizeof bad_ids / sizeof bad_ids[0]; i++) {
+        wp_id id;
+        memset(&id, 0, sizeof id);
+        memcpy(id.text, bad_ids[i], strlen(bad_ids[i]) < 18 ? strlen(bad_ids[i]) : 18);
+        BAD4(wp_test_undo_offered(core, id, WP_UNDO_LENGTH, &offered));
+    }
+    static const int bad_fields[] = {-1, 3, 4, 99, 2000000000, -2000000000};
+    for (size_t i = 0; i < sizeof bad_fields / sizeof bad_fields[0]; i++)
+        BAD4(wp_test_undo_offered(core, e4_id(A4), (wp_undo_field)bad_fields[i], &offered));
+
+    /* wp_test_user_action: the name, the text and the arguments. */
+    BAD4(wp_test_user_action(core, NULL, "[]", &r));
+    BAD4(wp_test_user_action(core, "tick", NULL, &r));
+    static const char *const bad_names[] = {"",           "nope",     "Tick",         "tick ",
+                                            "edit",       "undo_",    "start_timer",  "stop_timer",
+                                            "still_working", "stop_now", "save_minutes"};
+    for (size_t i = 0; i < sizeof bad_names / sizeof bad_names[0]; i++)
+        BAD4(wp_test_user_action(core, bad_names[i], "[]", &r));
+    static const char *const not_array[] = {"",   "[",    "]",      "null",      "{}",     "\"t\"",
+                                            "1",  "[1,]", "[] x",   "[1 2]",     "[\"" A4 "\"",
+                                            "x",  "[\"" A4 "\"]]", "[,]", "[\"\\ud800\"]"};
+    for (size_t i = 0; i < sizeof not_array / sizeof not_array[0]; i++)
+        BAD4(wp_test_user_action(core, "tick", not_array[i], &r));
+    struct {
+        const char *name, *args;
+    } bad[] = {
+        {"tick", "[]"},
+        {"tick", "[\"" A4 "\",\"" B4 "\"]"},
+        {"tick", "[1]"},
+        {"tick", "[null]"},
+        {"tick", "[\"s0000000000000001\"]"}, /* a step id for a task */
+        {"tick", "[\"t00000000000000A1\"]"},
+        {"untick", "[]"},
+        {"delete", "[1.5]"},
+        {"put_on_todo", "[\"\"]"},
+        {"set_length", "[\"" A4 "\"]"},
+        {"set_length", "[\"" A4 "\",\"30\"]"},
+        {"set_length", "[\"" A4 "\",1.5]"},
+        {"set_length", "[\"" A4 "\",null]"},
+        {"set_length", "[\"" A4 "\",true]"},
+        {"set_length", "[\"" A4 "\",9007199254740992]"},
+        {"set_length", "[\"" A4 "\",-9007199254740992]"},
+        {"set_length", "[\"" A4 "\",99999999999999999999]"},
+        {"set_length", "[30,\"" A4 "\"]"},
+        {"set_title", "[\"" A4 "\"]"},
+        {"set_title", "[\"" A4 "\",1]"},
+        {"set_title", "[\"" A4 "\",null]"},
+        {"set_icon", "[\"" A4 "\",1]"},
+        {"set_priority", "[\"" A4 "\",\"2\"]"},
+        {"set_priority", "[\"" A4 "\",4]"},
+        {"set_priority", "[\"" A4 "\",-1]"},
+        {"put_on_day", "[\"" A4 "\",\"2026-13-01\",1]"},
+        {"put_on_day", "[\"" A4 "\",\"" DAY4 "\"]"},
+        {"put_on_day", "[\"" A4 "\",\"" DAY4 "\",\"1\"]"},
+        {"put_on_day", "[\"" A4 "\",\"" DAY4 "\",4]"},
+        {"put_on_day", "[\"" A4 "\",\"" DAY4 "\",-1]"},
+        {"put_on_day", "[\"" A4 "\",\"\",1]"},
+        {"put_on_day", "[\"" A4 "\",\"1969-12-31\",1]"},
+        {"set_start", "[\"" A4 "\"]"},
+        {"set_start", "[\"" A4 "\",\"600\"]"},
+        {"set_start", "[\"" A4 "\",1440]"},
+        {"set_start", "[\"" A4 "\",-1]"},
+        {"change_budget", "[1]"},
+        {"change_budget", "[\"1\",30]"},
+        {"change_budget", "[7,30]"},
+        {"change_budget", "[100,30]"},
+        {"change_budget", "[1,\"30\"]"},
+        {"create_task", "[]"},
+        {"create_task", "[\"x\"]"},
+        {"create_task", "[\"x\",null]"},
+        {"create_task", "[1,null,null]"},
+        {"create_task", "[null,null,null]"},
+        {"create_task", "[\"x\",\"2026-13-01\",1]"},
+        {"create_task", "[\"x\",\"" DAY4 "\",4]"},
+        {"create_task", "[\"x\",\"" DAY4 "\",\"1\"]"},
+        {"create_task", "[\"x\",1,1]"},
+        {"create_step", "[\"" A4 "\"]"},
+        {"create_step", "[\"s0000000000000001\",\"x\"]"},
+        {"create_step", "[\"" A4 "\",1]"},
+        {"rename_step", "[\"" A4 "\",\"x\"]"}, /* a task id for a step */
+        {"rename_step", "[\"s0000000000000001\"]"},
+        {"tick_step", "[\"" A4 "\"]"},
+        {"untick_step", "[]"},
+        {"delete_step", "[\"s000000000000001\"]"},
+        {"move_step", "[\"s0000000000000001\"]"},
+        {"move_step", "[\"s0000000000000001\",\"" A4 "\"]"}, /* `before` is a step id too */
+        {"move_step", "[\"s0000000000000001\",1]"},
+        {"move_step", "[\"" A4 "\",null]"},
+        {"move", "[\"" A4 "\"]"},
+        {"move", "[\"" A4 "\",\"2026-13-01\"]"},
+        {"move", "[\"" A4 "\",null]"},
+        {"move", "[\"s0000000000000001\",\"" DAY4 "\"]"},
+        {"undo", "[\"" A4 "\"]"},
+        {"undo", "[\"" A4 "\",\"other\"]"},
+        {"undo", "[\"" A4 "\",\"Len\"]"},
+        {"undo", "[\"" A4 "\",1]"},
+        {"undo", "[\"" A4 "\",\"len\",1]"},
+        {"undo", "[\"s0000000000000001\",\"len\"]"},
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        char what[160];
+        snprintf(what, sizeof what, "wp_test_user_action(%s, %s)", bad[i].name, bad[i].args);
+        bad4_check(&b, what, wp_test_user_action(core, bad[i].name, bad[i].args, &r));
+    }
+    vec_check(strcmp(r, "stale") == 0, NULL, "0.1", "an invalid call set *result_json");
+    /* The core still works, and the state is as it was. */
+    bool ok = false;
+    vec_check(wp_test_undo_offered(core, e4_id(A4), WP_UNDO_LENGTH, &ok) == WP_OK && ok, NULL, "7.2",
+              "after the invalid calls the slot is gone");
+    e4_close(&q);
+}
+
+static void test_m4_after_exit(void)
+{
+    static const wp_status exits[] = {WP_EXIT_ALREADY_RUNNING, WP_EXIT_NO_LOCAL_DATA, WP_RESTART};
+    static e4 q;
+    for (size_t e = 0; e < sizeof exits / sizeof exits[0]; e++) {
+        e4_fixture(&q);
+        wp_core *core = q.core;
+        core->store.exit = exits[e];
+        unsigned long calls = e4_calls(&q.dev);
+        size_t own = e4_own_len(&q);
+        int64_t f = 5;
+        const char *line = NULL, *r = NULL;
+        bool amber = true, offered = true;
+        vec_check(wp_test_day(core, e4_day(DAY4), &f, &line, &amber) == exits[e] && f == 5 &&
+                      line == NULL && amber,
+                  NULL, "1.9", "wp_test_day after exit %d", (int)exits[e]);
+        vec_check(wp_test_offers(core, e4_day(DAY4), e4_offer_cb, &(offers_out){{0}}) == exits[e],
+                  NULL, "1.9", "wp_test_offers after exit %d", (int)exits[e]);
+        vec_check(wp_test_undo_offered(core, e4_id(A4), WP_UNDO_LENGTH, &offered) == exits[e] &&
+                      offered,
+                  NULL, "1.9", "wp_test_undo_offered after exit %d", (int)exits[e]);
+        vec_check(wp_test_user_action(core, "set_length", "[\"" A4 "\",45]", &r) == exits[e] &&
+                      r == NULL,
+                  NULL, "1.9", "wp_test_user_action after exit %d", (int)exits[e]);
+        /* Invalid arguments after an exit: the exit comes first (the order of requirement 1). */
+        vec_check(wp_test_user_action(core, "nope", "[]", &r) == exits[e], NULL, "1.9",
+                  "wp_test_user_action with a bad name after exit %d", (int)exits[e]);
+        vec_check(e4_calls(&q.dev) == calls && e4_own_len(&q) == own, NULL, "1.9",
+                  "an entry point did something after exit %d", (int)exits[e]);
+        e4_close(&q);
+    }
+}
+
+/* ---- every allocation failing in turn --------------------------------------------------------- */
+
+typedef struct call4 {
+    const char *name;
+    const char *action, *args; /* a user action, or NULL: one of the three queries (`query`) */
+    int query;                 /* 1 day, 2 offers, 3 undo_offered len, 4 undo_offered place */
+    bool force;                /* force the id of create_task */
+} call4;
+
+/* The call, and what it gave as text. */
+static wp_status e4_call(e4 *q, const call4 *c, char *out, size_t cap)
+{
+    out[0] = '\0';
+    if (c->action) {
+        const char *r = NULL;
+        wp_status st = wp_test_user_action(q->core, c->action, c->args, &r);
+        if (st == WP_OK)
+            snprintf(out, cap, "%s", r ? r : "(NULL)");
+        return st;
+    }
+    switch (c->query) {
+    case 1: {
+        int64_t f = 0;
+        const char *line = NULL;
+        bool amber = false;
+        wp_status st = wp_test_day(q->core, e4_day(DAY4), &f, &line, &amber);
+        if (st == WP_OK)
+            snprintf(out, cap, "%lld|%s|%d", (long long)f, line ? line : "(NULL)", (int)amber);
+        return st;
+    }
+    case 2: {
+        offers_out o = {{0}};
+        wp_status st = wp_test_offers(q->core, e4_day(DAY4), e4_offer_cb, &o);
+        if (st == WP_OK)
+            snprintf(out, cap, "%s", o.text);
+        return st;
+    }
+    default: {
+        bool offered = false;
+        wp_status st = wp_test_undo_offered(q->core, e4_id(A4),
+                                            c->query == 3 ? WP_UNDO_LENGTH : WP_UNDO_PLACE,
+                                            &offered);
+        if (st == WP_OK)
+            snprintf(out, cap, "%d", (int)offered);
+        return st;
+    }
+    }
+}
+
+static void sweep4(const call4 *c)
+{
+    static e4 q;
+    char clean[512], tail_clean[8192];
+    e4_fixture(&q);
+    e4_setup(&q);
+    size_t own = e4_own_len(&q);
+    e4_clear_forced(&q.dev);
+    if (c->force)
+        wp_fake_force(&q.dev, (const uint8_t[]){1, 2, 3, 4, 5, 6, 7, 8}, 8);
+    wp_status st = e4_call(&q, c, clean, sizeof clean);
+    vec_check(st == WP_OK, NULL, "3.1", "%s: the clean run gave status %d", c->name, (int)st);
+    char *t = e4_tail(&q, own);
+    snprintf(tail_clean, sizeof tail_clean, "%s", t);
+    free(t);
+    e4_close(&q);
+    bool done = false;
+    for (long k = 0; k < 3000 && !done; k++) {
+        char out[512];
+        e4_fixture(&q);
+        e4_setup(&q);
+        own = e4_own_len(&q);
+        e4_clear_forced(&q.dev);
+        if (c->force)
+            wp_fake_force(&q.dev, (const uint8_t[]){1, 2, 3, 4, 5, 6, 7, 8}, 8);
+        wp_buf_fail_after(k);
+        st = e4_call(&q, c, out, sizeof out);
+        wp_buf_fail_after(-1);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                  "%s: allocation %ld failing: status %d", c->name, k, (int)st);
+        t = e4_tail(&q, own);
+        if (st == WP_OK) {
+            vec_check(strcmp(out, clean) == 0 && strcmp(t, tail_clean) == 0, NULL, "3.1",
+                      "%s: allocation %ld failing but the call went well: gave %s, log %s", c->name,
+                      k, out, t);
+            done = true;
+        } else {
+            /* waypoint.h WP_NO_MEMORY: an edit that was made stays made. */
+            vec_check(strcmp(t, "-") == 0 || strcmp(t, tail_clean) == 0, NULL, "0.1",
+                      "%s: allocation %ld failing: the own log gained %s", c->name, k, t);
+            /* The core stays usable: a read pass, and the same call again, give the answers. */
+            vec_check(wp_folder_changed(q.core) == WP_OK, NULL, "1.12",
+                      "%s: the read pass after allocation %ld failed", c->name, k);
+            bool offered = false;
+            vec_check(wp_test_undo_offered(q.core, e4_id(A4), WP_UNDO_LENGTH, &offered) == WP_OK,
+                      NULL, "7.2", "%s: no answer after allocation %ld failed", c->name, k);
+        }
+        free(t);
+        e4_close(&q);
+    }
+    vec_check(done, NULL, "0.1", "%s still fails with 3000 allocations allowed", c->name);
+}
+
+static void test_m4_out_of_memory(void)
+{
+    static const call4 calls[] = {
+        {"wp_test_day", NULL, NULL, 1, false},
+        {"wp_test_offers", NULL, NULL, 2, false},
+        {"wp_test_undo_offered len", NULL, NULL, 3, false},
+        {"wp_test_undo_offered place", NULL, NULL, 4, false},
+        {"set_length", "set_length", "[\"" B4 "\",15]", 0, false},
+        {"create_task", "create_task", "[\"New\",\"" DAY4 "\",2]", 0, true},
+        {"create_task on the To-do list", "create_task", "[\"New\",null,null]", 0, true},
+        {"move", "move", "[\"" A4 "\",\"" DAY4 "\"]", 0, false},
+        {"move of a task not offered", "move", "[\"" D4 "\",\"" DAY4 "\"]", 0, false},
+        {"undo", "undo", "[\"" A4 "\",\"len\"]", 0, false},
+        {"undo of the move", "undo", "[\"" C4 "\",\"place\"]", 0, false},
+        {"undo without a slot", "undo", "[\"" B4 "\",\"len\"]", 0, false},
+        {"put_on_day", "put_on_day", "[\"" B4 "\",\"" TOMORROW4 "\",3]", 0, false},
+        {"delete", "delete", "[\"" B4 "\"]", 0, false},
+        {"set_title with a NUL", "set_title", "[\"" B4 "\",\"a\\u0000b\"]", 0, false},
+        {"change_budget", "change_budget", "[4,500]", 0, false},
+        {"create_step", "create_step", "[\"" B4 "\",\"first\"]", 0, true},
+    };
+    for (size_t i = 0; i < sizeof calls / sizeof calls[0]; i++)
+        sweep4(&calls[i]);
+}
+
+/* 3.2: create_task returns the id the forced random bytes give; 7.2: undo on offer after a
+   change; the NUL of a title read by length, not strlen, and made a space (0.3). */
+static void test_m4_direct(void)
+{
+    static e4 q;
+    e4_fixture(&q);
+    wp_core *core = q.core;
+    const char *r = NULL;
+    e4_clear_forced(&q.dev);
+    wp_fake_force(&q.dev, (const uint8_t[]){0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11}, 8);
+    vec_check(e4_act(&q, "create_task", "[\"Walk\",\"" DAY4 "\",1]", &r) == WP_OK && r &&
+                  strcmp(r, "\"t0a0b0c0d0e0f1011\"") == 0,
+              NULL, "3.2", "create_task returned %s", r ? r : "(NULL)");
+    vec_check(e4_act(&q, "create_task", "[\"   \",null,null]", &r) == WP_OK && r &&
+                  strcmp(r, "null") == 0,
+              NULL, "3.2", "create_task with an empty text returned %s", r ? r : "(NULL)");
+    bool offered = true;
+    vec_check(wp_test_undo_offered(core, e4_id("t0a0b0c0d0e0f1011"), WP_UNDO_PLACE, &offered) ==
+                      WP_OK &&
+                  !offered,
+              NULL, "7.1", "a created task has no place slot to undo");
+    vec_check(e4_act(&q, "set_title", "[\"t0a0b0c0d0e0f1011\",\"a\\u0000b\"]", &r) == WP_OK, NULL, "3.3",
+              "set_title with a NUL");
+    const char *json = NULL;
+    vec_check(wp_test_value(core, "t0a0b0c0d0e0f1011", "title", &json) == WP_OK && json &&
+                  strcmp(json, "\"a b\"") == 0,
+              NULL, "0.3", "the title with a NUL is %s", json ? json : "(NULL)");
+    /* The move and its undo, through the entry points only. */
+    offers_out o = {{0}};
+    vec_check(wp_test_offers(core, e4_day(DAY4), e4_offer_cb, &o) == WP_OK && o.text[0], NULL,
+              "5.3", "no offers on an over day");
+    vec_check(e4_act(&q, "move", "[\"" A4 "\",\"" DAY4 "\"]", &r) == WP_OK, NULL, "5.6", "move");
+    vec_check(wp_test_undo_offered(core, e4_id(A4), WP_UNDO_PLACE, &offered) == WP_OK && offered,
+              NULL, "7.1", "the move left no slot");
+    vec_check(e4_act(&q, "undo", "[\"" A4 "\",\"place\"]", &r) == WP_OK, NULL, "7.3", "undo");
+    vec_check(wp_test_undo_offered(core, e4_id(A4), WP_UNDO_PLACE, &offered) == WP_OK && !offered,
+              NULL, "7.3", "the slot stays after Undo");
+    /* 9.1, D-M4-6: the test entry points refresh: a date change empties the slots at the next. */
+    vec_check(e4_act(&q, "set_length", "[\"" A4 "\",15]", &r) == WP_OK &&
+                  wp_test_undo_offered(core, e4_id(A4), WP_UNDO_LENGTH, &offered) == WP_OK &&
+                  offered,
+              NULL, "7.1", "setup: len slot");
+    q.dev.now_ms += 86400000;
+    vec_check(wp_test_undo_offered(core, e4_id(A4), WP_UNDO_LENGTH, &offered) == WP_OK && !offered,
+              NULL, "7.4", "the slot outlived the date change");
+    /* 5.3: offers use the local date of the refresh: tomorrow's day is today now, yesterday's none. */
+    o.text[0] = '\0';
+    vec_check(wp_test_offers(core, e4_day(DAY4), e4_offer_cb, &o) == WP_OK && o.text[0] == '\0', NULL,
+              "5.3", "a day in the past has offers: %s", o.text);
+    e4_close(&q);
+}
+
+static void run_m4_entries(const char *path)
+{
+    vec_file v;
+    vec_open(&v, path);
+    long seqs = 0, rows = 0;
+    while (vec_next(&v)) {
+        if (strcmp(vec_str(&v, 0), "seq") != 0)
+            vec_die("%s:%ld: unknown row %s", v.path, v.number, vec_str(&v, 0));
+        e4_replay(&v, &rows);
+        seqs++;
+    }
+    vec_check(seqs > 100 && rows > 2500, NULL, "5.1", "%ld sequences, %ld rows", seqs, rows);
+    test_m4_invalid();
+    test_m4_after_exit();
+    test_m4_direct();
+    test_m4_out_of_memory();
+}
+#endif
+
 int main(int argc, char **argv)
 {
     const char *vectors = vec_path(argc, argv, "storage.tsv");
@@ -1126,5 +1856,8 @@ int main(int argc, char **argv)
     test_rebuild_in_unavailable_mode();
     test_host_text_is_copied();
     test_entry_cache_error();
+#ifdef WP_HAS_M4_ENTRIES
+    run_m4_entries(vec_path(argc, argv, "entries4.tsv"));
+#endif
     return vec_done("test_entries");
 }
