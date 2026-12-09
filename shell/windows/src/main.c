@@ -23,6 +23,7 @@
 #include <windowsx.h>
 
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,6 +94,57 @@ static void say(const wchar_t *fmt, ...)
     va_start(ap, fmt);
     vfwprintf(stderr, fmt, ap);
     va_end(ap);
+}
+
+/* --smoke: a crash logs its code, the faulting module and an unwound stack
+ * (module+offset per frame) before the process dies, so a fault on a
+ * machine with no debugger (Wine in CI) still says where it happened. */
+static void say_address(const wchar_t *what, DWORD64 pc)
+{
+    HMODULE mod = NULL;
+    wchar_t name[MAX_PATH] = L"?";
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCWSTR)(uintptr_t)pc, &mod)) {
+        GetModuleFileNameW(mod, name, MAX_PATH);
+    }
+    const wchar_t *base = wcsrchr(name, L'\\');
+    say(L"smoke:   %ls %ls+0x%llx\n", what, base != NULL ? base + 1 : name,
+        (unsigned long long)(pc - (DWORD64)(uintptr_t)mod));
+}
+
+static LONG CALLBACK smoke_crash(EXCEPTION_POINTERS *ep)
+{
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code < 0xC0000000u) {
+        return EXCEPTION_CONTINUE_SEARCH; /* debug output, C++ throws, ... */
+    }
+    say(L"smoke: crash 0x%08lx on thread %lu\n", (unsigned long)code,
+        (unsigned long)GetCurrentThreadId());
+    if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
+        say(L"smoke:   %ls 0x%llx\n",
+            ep->ExceptionRecord->ExceptionInformation[0] ? L"writing" : L"reading",
+            (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1]);
+    }
+#if defined(_M_X64) || defined(__x86_64__)
+    CONTEXT c = *ep->ContextRecord;
+    for (int i = 0; i < 32 && c.Rip != 0; i++) {
+        say_address(i == 0 ? L"at" : L"from", c.Rip);
+        DWORD64 image = 0;
+        PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &image, NULL);
+        if (f == NULL) { /* a leaf function: the return address is on top */
+            c.Rip = *(DWORD64 *)(uintptr_t)c.Rsp;
+            c.Rsp += 8;
+        } else {
+            void *data = NULL;
+            DWORD64 frame = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, f, &c, &data, &frame, NULL);
+        }
+    }
+#else
+    say_address(L"at", (DWORD64)(uintptr_t)ep->ExceptionRecord->ExceptionAddress);
+#endif
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 /* A fatal start-up error: a message box, or in --smoke a log line. */
@@ -715,6 +767,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         wchar_t log[MAX_PATH];
         swprintf(log, MAX_PATH, L"%ls\\smoke.log", g.smoke_dir);
         smoke_log = _wfopen(log, L"w");
+        AddVectoredExceptionHandler(1, smoke_crash);
         /* The smoke test reports on the console it was started from. */
         if (AttachConsole(ATTACH_PARENT_PROCESS)) {
             freopen("CONOUT$", "w", stdout);

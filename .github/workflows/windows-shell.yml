@@ -77,7 +77,8 @@ jobs:
           sudo apt-get install -y -q mingw-w64 wine64 xvfb
       - name: Build
         run: |
-          cmake -S shell/windows -B build/mingw -DCMAKE_BUILD_TYPE=Release \
+          # RelWithDebInfo: a smoke crash's stack (smoke.log) maps to lines.
+          cmake -S shell/windows -B build/mingw -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/mingw-w64.cmake \
             -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
           cmake --build build/mingw -j 4
@@ -96,7 +97,8 @@ jobs:
           # outside it (winepath, an earlier ctest) leaves a wineserver whose
           # desktop has no display driver, and CreateWindow fails (1400).
           # The Ubuntu package keeps wineserver off PATH.
-          server=$(command -v wineserver || ls /usr/lib/wine/wineserver* | head -n 1)
+          server=$(command -v wineserver || dpkg -L wine64 libwine | grep -m 1 '/wineserver')
+          echo "wineserver: $server"
           "$server" -k || true
           "$server" -w || true
           dir="Z:$PWD/smoke"
@@ -110,6 +112,12 @@ jobs:
           ' smoke "$dir" || status=$?
           ls -la smoke
           cat smoke/smoke.log || true
+          # A crash: the app's own frames, as functions and lines.
+          base=$(x86_64-w64-mingw32-objdump -p build/mingw/waypoint.exe | awk '/^ImageBase/ {print $2}')
+          grep -o 'waypoint.exe+0x[0-9a-f]*' smoke/smoke.log 2>/dev/null | while read -r f; do
+            x86_64-w64-mingw32-addr2line -f -C -e build/mingw/waypoint.exe \
+              "$(printf '0x%x' $((0x$base + ${f#waypoint.exe+})))" | paste -sd ' '
+          done || true
           test "$status" -eq 0
           test "$(ls smoke/*.png | wc -l)" -eq 6
       - uses: actions/upload-artifact@v4
