@@ -38,8 +38,11 @@ foreach(src ${WP_CTESTS})
     set(needs test_entries)
   elseif(module STREQUAL "lists")
     set(needs lists labels)
+  elseif(module STREQUAL "ui")
+    set(needs ui api_fields)
   endif()
   # lists_test.c (WO-3.06) also checks labels.h: it waits for both modules.
+  # ui_test.c (WO-3.11) also checks api_fields.c (wp_field_changed, wp_field_enter).
   set(present TRUE)
   foreach(need ${needs})
     if(NOT EXISTS ${PROJECT_SOURCE_DIR}/core/src/${need}.c)

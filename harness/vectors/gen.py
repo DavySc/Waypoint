@@ -33,6 +33,7 @@ from harness.reference import usually  # noqa: E402
 from harness.reference.line import Edit as RefEdit  # noqa: E402
 from harness.reference.line import Write as RefWrite  # noqa: E402
 from harness.reference.line import crc32  # noqa: E402
+from harness.reference.install import Install  # noqa: E402
 from harness.reference.merge import fold, greatest_lc, next_stamp  # noqa: E402
 from harness.reference.storage import App  # noqa: E402
 from harness.fakes.interfaces import FakeClock  # noqa: E402
@@ -2502,6 +2503,572 @@ def gen_fields(rows):
                          "~" if before is None else hx(_f_bytes(before)),
                          _f_dirty_text(probe.ui.dirty)))
 
+
+
+# ---- Wave 4 of M3 (WO-3.10, WO-3.11) -------------------------------------------------------
+
+CANNOT_USE_FOLDER = "Cannot use this folder"
+BANNER_TEXT = "Folder unavailable"
+CLOCK_WARNING_TEXT = "A device clock looks wrong"
+
+
+def _cut(s):
+    """0.1 and the M3 projection (H13b d): a text up to its first U+0000, as a C string reaches
+    the shell."""
+    return s.split("\u0000", 1)[0]
+
+
+def _canon(v):
+    """The canonical JSON of screen_json.h: keys sorted, no spaces, a string escaped only for
+    '"', '\\' and the control characters (as \\u00xx), anything else as its UTF-8 bytes."""
+    if v is None:
+        return "null"
+    if v is True:
+        return "true"
+    if v is False:
+        return "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, str):
+        out = ['"']
+        for ch in _cut(v):
+            if ch == '"':
+                out.append('\\"')
+            elif ch == "\\":
+                out.append("\\\\")
+            elif ord(ch) < 0x20:
+                out.append("\\u%04x" % ord(ch))
+            else:
+                out.append(ch)
+        out.append('"')
+        return "".join(out)
+    if isinstance(v, list):
+        return "[" + ",".join(_canon(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ",".join(_canon(k) + ":" + _canon(v[k]) for k in sorted(v)) + "}"
+    raise TypeError(v)
+
+
+class _M3Install(Install):
+    """The reference under the scope of M3 (docs/PLAN.md H13b): the features of later milestones
+    switched off, and an install with the folder state of App (storage.py): the banner, the
+    damaged lines, the clock warning and the folder shown, as plain attributes."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.unavailable = False
+        self.damaged = 0
+        self.folder_path = "/private/logs"
+
+    # H13b (b)
+    def note(self, task):
+        return None
+
+    def took_text(self, task):
+        return None
+
+    def running_card(self):
+        return None
+
+    def timer_control(self, task):
+        return None
+
+    def timer_display(self, task):
+        return None
+
+    def offers(self, day):
+        return []
+
+    def question_shown(self):
+        return False
+
+    # App's own (storage.py)
+    def banner(self):
+        return BANNER_TEXT if self.unavailable else None
+
+    def damaged_text(self):
+        n = self.damaged
+        if n == 0:
+            return None
+        return "1 damaged line skipped" if n == 1 else "%d damaged lines skipped" % n
+
+    def clock_warning(self):
+        return CLOCK_WARNING_TEXT if self.newest_lc()[0] - self.now() > 600000 else None
+
+
+def _s_card(c):
+    """H13b (c): a card without the timer and undo parts."""
+    return {"task": c["task"], "icon": c["icon"], "title": c["title"], "ticked": c["ticked"],
+            "priority": c["priority"], "texts": c["texts"]}
+
+
+def _project(s):
+    """H13b (c): the screen under the M3 projection, as plain data (the texts are cut at U+0000
+    by _canon, H13b d)."""
+    out = {"view": s["view"], "banner": s["banner"], "can_edit": s["can_edit"],
+           "next_change": s["next_change"], "day": None, "todo": None, "settings": None,
+           "task": None}
+    if s["day"] is not None:
+        d = s["day"]
+        out["day"] = {"day": d["day"], "weekday": d["weekday"], "date": d["date"],
+                      "parts": [{"heading": p["heading"], "create": p["create"],
+                                 "cards": [_s_card(c) for c in p["cards"]]}
+                                for p in d["parts"]]}
+    if s["todo"] is not None:
+        t = s["todo"]
+        out["todo"] = {"create": t["create"],
+                       "groups": [{"heading": g["heading"], "cards": [_s_card(c) for c in g["cards"]]}
+                                  for g in t["groups"]]}
+    if s["settings"] is not None:
+        out["settings"] = s["settings"]
+    if s["task"] is not None:
+        t = s["task"]
+        out["task"] = {"card": _s_card(t["card"]), "title": t["title"], "length": t["length"],
+                       "start": t["start"], "has_start_control": t["has_start_control"],
+                       "steps": t["steps"], "create_step": t["create_step"]}
+    return out
+
+
+S_TASKS = ["t%016x" % n for n in (1, 2, 3, 4, 5, 6, 0xa1, 0xa2, 0xb0, 0xf1)]
+S_STEPS = ["s%016x" % n for n in (1, 2, 3, 4, 5, 6, 7, 0xa1)]
+S_DAYS = ["2026-12-07", "2026-12-08", "1970-01-01", "9999-12-31", "2028-02-29", "2026-09-03"]
+S_TITLES = ["Write the report", "x", "é€\U0001f600", "a b", "Plan", "Q\"uo\\te", "Tabs",
+            "café", "あい", "Call mum", "y" * 200, "cut\u0000here", "\u0000", "tab\there", "<&>'",
+            "line\nbreak", "ctl\u0001x", "Ünïcode", "9", "same", "same"]
+S_FOLDERS = ["/private/logs", "/new/folder", "/home/é/Waypoint \"x\"", "/a\\b", "/" + "d" * 150]
+
+
+def _s_writes(rng):
+    """A random snapshot with many tasks, ties, invisible tasks, steps, values that are not
+    allowed (so a default is shown) and titles with a U+0000."""
+    writes = []
+    for t in S_TASKS:
+        if rng.random() < 0.1:
+            continue
+        r = rng.random()
+        writes.append((t, "title", "" if r < 0.06 else rng.choice(S_TITLES)))
+        writes.append((t, "created", rng.choice([0, 1, 2, 2, 5, 7])))
+        if rng.random() < 0.6:
+            writes.append((t, "icon", rng.choice(items.ICONS + ("bogus", "Task", 3))))
+        if rng.random() < 0.6:
+            writes.append((t, "prio", rng.choice([0, 1, 2, 3, 3, 2, 4, -1])))
+        if rng.random() < 0.7:
+            writes.append((t, "len", rng.choice([0, 15, 60, 90, 480, 1440, 1441, -5])))
+        if rng.random() < 0.3:
+            writes.append((t, "done", rng.choice([W3_NOW, 5])))
+        if rng.random() < 0.08:
+            writes.append((t, "deleted", True))
+        if rng.random() < 0.7:
+            start = rng.choice([None, None, 0, 100, 570, 719, 720, 1079, 1080, 1300, 1439])
+            part = rng.randrange(4) if start is None else items.part_of(start)
+            writes.append((t, "place", {"day": rng.choice(S_DAYS + S_DAYS[:2]), "part": part,
+                                        "start": start, "at": rng.choice([5, 6, 6, 7, W3_NOW])}))
+    for s in S_STEPS:
+        if rng.random() < 0.15:
+            continue
+        writes.append((s, "task", rng.choice(S_TASKS[:5] + S_TASKS[:3] + [W3_MISSING_TASK])))
+        writes.append((s, "title", "" if rng.random() < 0.08 else rng.choice(["a", "b", "step c",
+                                                                             "s\u0000t", "é"])))
+        writes.append((s, "pos", rng.choice([0, 1, 2, 2, 3, 5])))
+        if rng.random() < 0.4:
+            writes.append((s, "done", rng.choice([True, False])))
+        if rng.random() < 0.08:
+            writes.append((s, "deleted", True))
+    if rng.random() < 0.5:
+        writes.append(("settings", "budget", [rng.choice([0, 60, 480, 1440]) for _ in range(7)]))
+    return writes
+
+
+def _s_install(writes, extra_lines=()):
+    """The lines of `writes` (each its own line, a newer l each) and an _M3Install holding them
+    and `extra_lines`."""
+    import json as pyjson
+    from harness.fakes.interfaces import FakeRandom
+    inst = _M3Install(EFF_ID, FakeClock(), FakeRandom(1))
+    lines = []
+    for i, (item, field, value) in enumerate(writes):
+        text = value if isinstance(value, bytes) else ref_line.value_text(value).encode("utf-8")
+        j = (b'{"l":%d,"c":1,"d":"0123456789abcdef","w":[[%s,%s,%s]]}'
+             % (i + 1, pyjson.dumps(item).encode(), pyjson.dumps(field).encode(), text))
+        ln = framed_line(j)
+        assert inst.apply_line(ln), (item, field, value)
+        lines.append(ln)
+    for ln in extra_lines:
+        assert inst.apply_line(ln)
+        lines.append(ln)
+    return lines, inst
+
+
+def _s_row(rows, inst, lines, now, unavailable, folder_error, damaged, folder, rng, dirty_for=None):
+    """One row: the state, set up as the C check sets it up, and the reference's screen() of it
+    under the M3 projection.  The state is the one after the refresh of 0.7 and 10.7 (what the
+    caller of wp_screen_build has done), so that the C side sets up what the reference shows."""
+    inst.clock.now_ms = now
+    inst.unavailable = unavailable
+    inst.damaged = damaged
+    inst.folder_path = folder
+    inst.ui.folder_error = CANNOT_USE_FOLDER if folder_error else None
+    inst.refresh()
+    ui = inst.ui
+    shown = _project(inst.screen())
+    rows.append(("screen", ";".join(ln.hex() for ln in lines) or "-",
+                 "%s,%s,%s" % (ui.view, ui.day, ui.task or "-"), _f_dirty_text(ui.dirty),
+                 "1" if unavailable else "0", "1" if folder_error else "0", str(damaged),
+                 str(now), hx(folder.encode("utf-8")), _canon(shown)))
+
+
+@generator("screen")
+def gen_screen(rows):
+    rng = random.Random(310)
+    nows = [W3_NOW, W3_NOW, W3_NOW, 5, 0, 2 ** 53 - 1, 2 ** 53, -1, 2 ** 62]
+    for number in range(480):
+        writes = _s_writes(rng)
+        extra = []
+        far = rng.random() < 0.3
+        now = rng.choice(nows)
+        if far:
+            # 1.14: a line of another writer whose l is ahead of the clock by about 600000.
+            base = now if 0 <= now < 2 ** 53 - 700000 else W3_NOW
+            ahead = rng.choice([599999, 600000, 600001, 600001, 10 ** 9, 700000])
+            extra.append(ref_line.write_line(base + ahead, 0, W3_OTHER,
+                                             [(rng.choice(S_TASKS), "kept", 5)]))
+        lines, inst = _s_install(writes, extra)
+        ui = inst.ui
+        ui.view = rng.choice(["day", "day", "todo", "todo", "settings", "settings"])
+        busy = [inst.value(t, "place")["day"] for t in S_TASKS
+                if inst.value(t, "place") is not None]
+        ui.day = rng.choice(busy + S_DAYS) if busy else rng.choice(S_DAYS)
+        ui.task = None if rng.random() < 0.4 else rng.choice(S_TASKS + [W3_MISSING_TASK])
+        universe = _f_universe(ui.task, S_TASKS[:5] + [W3_MISSING_TASK])
+        universe = [f for f in universe if f[0] != "step_title"] + \
+                   [("step_title", s) for s in S_STEPS]
+        ui.dirty = _f_random_dirty(rng, universe, inst)
+        if far and rng.random() < 0.5:
+            ui.view = "settings"
+        _s_row(rows, inst, lines, now, rng.random() < 0.12, rng.random() < 0.25,
+               rng.choice([0, 0, 0, 1, 2, 17, 123456]), rng.choice(S_FOLDERS), rng)
+    # Fixed states: nothing at all in every view; the first and the last day; a task view of a
+    # task with several steps (some not visible); 1.14 on both sides of its limit.
+    for view in ("day", "todo", "settings"):
+        for unavailable in (False, True):
+            lines, inst = _s_install([])
+            inst.ui.view = view
+            _s_row(rows, inst, lines, W3_NOW, unavailable, unavailable, 1, S_FOLDERS[0], rng)
+    for day in ("1970-01-01", "9999-12-31", "2028-02-29"):
+        writes = [(S_TASKS[0], "title", "On the edge"),
+                  (S_TASKS[0], "place", {"day": day, "part": 0, "start": None, "at": 1})]
+        lines, inst = _s_install(writes)
+        inst.ui.day = day
+        _s_row(rows, inst, lines, W3_NOW, False, False, 0, S_FOLDERS[0], rng)
+    t = S_TASKS[0]
+    writes = [(t, "title", "With steps"), (t, "len", 90), (t, "prio", 3),
+              (t, "place", {"day": "2026-12-08", "part": 1, "start": 570, "at": 5})]
+    for k, s in enumerate(S_STEPS[:5]):
+        writes += [(s, "task", t), (s, "title", "step %d" % k), (s, "pos", [3, 1, 4, 1, 5][k])]
+    writes += [(S_STEPS[0], "done", True), (S_STEPS[1], "done", True), (S_STEPS[2], "deleted", True),
+               (S_STEPS[3], "done", False)]
+    for mode in range(4):
+        lines, inst = _s_install(writes)
+        inst.ui.view, inst.ui.day, inst.ui.task = "day", "2026-12-08", t
+        if mode == 1:
+            inst.ui.dirty = {("title", None): "New title", ("create_step", None): "next"}
+        if mode == 2:
+            inst.ui.dirty = {("length", None): "45", ("create_task", 1): "typed"}
+        if mode == 3:
+            inst.ui.dirty = {("step_title", S_STEPS[0]): "Renamed", ("create_task", 1): "typed"}
+        _s_row(rows, inst, lines, W3_NOW, False, False, 0, S_FOLDERS[0], rng)
+    for ahead in (-5, 0, 599999, 600000, 600001, 600002, 10 ** 12):
+        far = ref_line.write_line(W3_NOW + ahead if ahead > -W3_NOW else 1, 0, W3_OTHER,
+                                  [(t, "kept", 5)])
+        for now in (W3_NOW, W3_NOW + ahead + 600000, 0):
+            lines, inst = _s_install([(t, "title", "x")], [far])
+            inst.ui.view = "settings"
+            _s_row(rows, inst, lines, now, False, False, 0, S_FOLDERS[0], rng)
+
+
+# ---- ui (WO-3.11): 0.1, 0.7, 10.1 ---------------------------------------------------------
+
+U_NOWS = [W3_NOW] * 8 + [W3_NOW + 1, W3_NOW + 60000, 5, 0, -1, 2 ** 53]
+U_EDITS = [
+    lambda r: (r.choice(W3_STEPS), "deleted", True),
+    lambda r: (r.choice(W3_TASKS), "deleted", True),
+    lambda r: (r.choice(W3_TASKS), "title", r.choice(W3_TITLES)),
+    lambda r: (r.choice(W3_STEPS), "title", r.choice(["a", "b", "other"])),
+    lambda r: (r.choice(W3_STEPS), "pos", r.choice([0, 1, 2, 9])),
+    lambda r: (r.choice(W3_TASKS), "len", r.choice([0, 15, 480])),
+    lambda r: (r.choice(W3_STEPS), "task", r.choice(W3_TASKS)),
+    lambda r: ("settings", "budget", [r.choice([0, 60, 480]) for _ in range(7)]),
+]
+
+
+def _c_bytes(text):
+    """A field's text as a C string reaches wp_field_changed: UTF-8, a surrogate in its three
+    bytes (waypoint.h).  No U+0000: a C string has none (waypoint.h lets the shell pass C0 80,
+    but wp_input_clean drops those two bytes, as the reference's utf-8 decoder does)."""
+    b = text.encode("utf-8", "surrogatepass")
+    assert b"\x00" not in b
+    return b
+
+
+def _u_content(rng, inst, p, shown):
+    cur = inst.field_content(p) if shown else ""
+    cands = [cur + "x", cur + "7", cur[:-1], "", "New title", "42", "480", "99999", " lead",
+             "tab\there", cur, cur, "x" * 210, "a\u0001b", "é", "1 2", "0", "  ", "7a8", "1440",
+             "ab\ud83d", "\U0001f600" * 3]
+    return rng.choice(cands), cands + [cur]
+
+
+class _UiSeq:
+    """One sequence of events on the reference's App over the Python fakes, written as rows."""
+
+    def __init__(self, rows, number, lines, own_pre, view, day, task):
+        from harness.fakes.interfaces import FakeDisk, FakeFolder, FakePrivateStorage
+        from harness.vectors import storage_scenarios as ss
+        self.rows = rows
+        self.own, self.other = W3_INSTALL + ".log", W3_OTHER + ".log"
+        self.clock = FakeClock(now_ms=W3_NOW)
+        self.rnd = ss._Recording(5)
+        self.private = FakePrivateStorage()
+        self.private.put("install id", W3_INSTALL.encode())
+        disk = FakeDisk()
+        self.folder = disk.folders[W3_ROOT] = FakeFolder()
+        self.other_bytes = b"".join(lines)
+        if lines:
+            self.folder.deliver(self.other, self.other_bytes)
+        if own_pre:
+            self.folder.deliver(self.own, own_pre)
+        self.app = App(self.clock, self.rnd, self.private, disk)
+        assert self.app.exit is None
+        self.ui = self.app.ui
+        self.ui.view, self.ui.day, self.ui.task = view, day, task
+        self.k = 0
+        rows.append(("seq", str(number), ";".join(ln.hex() for ln in lines) or "-", hx(own_pre or b""),
+                     str(W3_NOW), "%s,%s,%s" % (view, day, task or "-")))
+
+    def begin(self, now, force=None):
+        self.before_log = bytes(self.folder.files.get(self.own, b""))
+        self.rnd.draws = []
+        self.rnd.forced.clear()
+        if force is not None:
+            self.rnd.force(force)
+        self.clock.jump_to(now)
+
+    def outputs(self):
+        app, ui = self.app, self.ui
+        assert app.exit is None
+        after = bytes(self.folder.files.get(self.own, b""))
+        assert after.startswith(self.before_log)
+        return (hx(after[len(self.before_log):]), str(len(self.rnd.draws)), _f_dirty_text(ui.dirty),
+                "1" if ui.folder_error else "0", "1" if app.unavailable else "0", ui.task or "-")
+
+    def chg(self, field, content, before, now, force, garbage=None):
+        self.begin(now, force)
+        self.app.field_changed(field, content, before)
+        self.rows.append(("chg", garbage or _f_text(field), hx(_c_bytes(content)),
+                          "~" if before is None else hx(_c_bytes(before)), str(now), hx(force),
+                          *self.outputs()))
+
+    def ent(self, field, now, force, garbage=None):
+        self.begin(now, force)
+        self.app.field_enter(field)
+        self.rows.append(("ent", garbage or _f_text(field), str(now), hx(force), *self.outputs()))
+
+    def pass_(self, now):
+        self.begin(now)
+        self.app.read_pass()
+        self.rows.append(("pass", str(now), *self.outputs()))
+
+    def thirty(self, now):
+        self.begin(now)
+        self.app.thirty_seconds_passed()
+        self.rows.append(("thirty", str(now), *self.outputs()))
+
+    def deliver(self, line):
+        self.other_bytes += line
+        self.folder.deliver(self.other, self.other_bytes)
+        self.rows.append(("deliver", line.hex()))
+
+    def behind(self):
+        self.k += 1
+        ln = ref_line.write_line(1, self.k, W3_INSTALL, [(W3_TASKS[0], "kept", 70 + self.k)])
+        self.folder.deliver(self.own, bytes(self.folder.files.get(self.own, b"")) + ln)
+        self.rows.append(("behind", ln.hex()))
+
+    def fault(self, kind, good=0):
+        if kind == "failappend":
+            self.folder.fail_append = 1
+            self.rows.append(("failappend",))
+        elif kind == "failflush":
+            self.folder.fail_flush = 1
+            self.rows.append(("failflush",))
+        elif kind == "cachefail":
+            self.private.fail_cache_after, self.private.fail_cache = good, 1
+            self.rows.append(("cachefail", str(good), "1"))
+        elif kind == "unavail":
+            self.folder.available = not self.folder.available
+            self.rows.append(("unavail", "1" if self.folder.available else "0"))
+        elif kind == "ferr":
+            self.ui.folder_error = CANNOT_USE_FOLDER
+            self.rows.append(("ferr",))
+        elif kind == "limit":
+            self.deliver(ref_line.write_line(2 ** 53 - 1, 2 ** 53 - 1, W3_OTHER,
+                                             [(W3_TASKS[0], "kept", 9)]))
+        else:
+            raise ValueError(kind)
+
+    def end(self):
+        self.rows.append(("end",))
+
+
+@generator("ui")
+def gen_ui(rows):
+    rng = random.Random(311)
+    for number in range(170):
+        writes = _w3_state_writes(rng)
+        lines, _ = _w3_lines(writes)
+        own_pre = None
+        if rng.random() < 0.2:
+            own_pre = ref_line.write_line(1, 0, W3_INSTALL, [(W3_TASKS[1], "kept", 3)])
+        task = None if rng.random() < 0.3 else rng.choice(W3_TASKS + [W3_MISSING_TASK])
+        q = _UiSeq(rows, number, lines, own_pre, rng.choice(["day", "todo", "settings"]),
+                   rng.choice(W3_DAYS), task)
+        app, ui = q.app, q.ui
+        kinds = ["chg"] * 40 + ["ent"] * 30 + ["pass"] * 8 + ["thirty"] * 3 + ["deliver"] * 8 + \
+                ["behind"] * 3 + ["failappend"] * 1 + ["failflush"] * 1 + ["cachefail"] * 3 + \
+                ["unavail"] * 1 + ["ferr"] * 4 + ["limit"] * 1
+
+        def pick_field(dirty_share):
+            universe = _f_universe(ui.task, W3_TASKS + [W3_MISSING_TASK])
+            r = rng.random()
+            if r < dirty_share and ui.dirty:
+                return rng.choice(list(ui.dirty))
+            shown = [f for f in universe if app.field_shown(app._plain(f))]
+            if r < 0.85 and shown:
+                return rng.choice(shown)
+            return rng.choice(universe)
+
+        for _ in range(rng.randrange(8, 22)):
+            kind = rng.choice(kinds)
+            now = rng.choice(U_NOWS)
+            if kind == "chg":
+                field = pick_field(0.2)
+                p = app._plain(field)
+                content, cands = _u_content(rng, app, p, app.field_shown(p))
+                before = None if rng.random() < 0.6 else rng.choice(cands)
+                if before is not None and rng.random() < 0.4:
+                    content = before + rng.choice(["x", "q", " ", "7", "\u00e9"])
+                q.chg(field, content, before, now, rng.randbytes(8), _f_garbage(field, rng))
+            elif kind == "ent":
+                field = pick_field(0.7)
+                q.ent(field, now, rng.randbytes(8), _f_garbage(field, rng))
+            elif kind == "pass":
+                q.pass_(now)
+            elif kind == "thirty":
+                q.thirty(now)
+            elif kind == "deliver":
+                q.k += 1
+                q.deliver(ref_line.write_line(W3_NOW + 10 * q.k, 0, W3_OTHER,
+                                              [rng.choice(U_EDITS)(rng)]))
+            elif kind == "behind":
+                q.behind()
+            else:
+                q.fault(kind, rng.choice([0, 0, 1, 2]))
+        q.end()
+    # The commit of 0.7 under each fault of 1.12 (the commit stops at step 2 or 3, or the edit
+    # fails or is rebuilt), for every kind of field that edits an existing value, then the other
+    # action: Enter in the same field, input in another field, input in the same field, a read
+    # pass, and Enter in a create input.  TEST-11: after the random phase.
+    task, step = W3_TASKS[0], W3_STEPS[0]
+    base = [(task, "title", "Task"), (task, "len", 30),
+            (task, "place", {"day": "2026-12-08", "part": 1, "start": None, "at": 5}),
+            (step, "task", task), (step, "title", "a"), (step, "pos", 1)]
+    lines, _ = _w3_lines(base)
+    mine = {"title": ("title", None), "length": ("length", None), "step_title": ("step_title", step),
+            "budget": ("budget", 3)}
+    typed = {"title": "New title", "length": "45", "step_title": "Renamed", "budget": "120"}
+    others = [("create_step", None), ("create_task", 1), ("create_task", "todo"), ("budget", 5),
+              ("title", None), ("length", None)]
+    faults = [None, "behind", "failappend", "failflush", "cachefail", "limit", "unavail"]
+    number = 1000
+    for name, field in mine.items():
+        for fault in faults:
+            for follow in ("enter", "other", "same", "pass", "create_enter"):
+                number += 1
+                view = "settings" if name == "budget" else "day"
+                q = _UiSeq(rows, number, lines, None, view, "2026-12-08",
+                           None if name == "budget" else task)
+                q.chg(field, typed[name], None, W3_NOW, b"\x01" * 8)
+                if fault == "behind":
+                    q.behind()
+                elif fault == "unavail":
+                    q.fault("unavail")
+                elif fault:
+                    q.fault(fault)
+                q.fault("ferr")
+                if follow == "enter":
+                    q.ent(field, W3_NOW + 1, b"\x02" * 8)
+                elif follow == "other":
+                    other = [o for o in others if o != field and q.app.field_shown(q.app._plain(o))]
+                    q.chg(other[0], "x1", None, W3_NOW + 1, b"\x02" * 8)
+                elif follow == "same":
+                    q.chg(field, typed[name] + "9", None, W3_NOW + 1, b"\x02" * 8)
+                elif follow == "pass":
+                    q.pass_(W3_NOW + 1)
+                else:
+                    q.chg(("create_step", None) if name != "budget" else ("create_task", "todo"),
+                          "later", None, W3_NOW, b"\x03" * 8)
+                    q.ent(("create_step", None) if name != "budget" else ("create_task", "todo"),
+                          W3_NOW + 2, b"\x04" * 8)
+                if fault in ("unavail", "failappend", "failflush"):
+                    if fault == "unavail":
+                        q.fault("unavail")      # the folder is there again
+                    q.thirty(W3_NOW + 3)        # the attempt of 1.10
+                q.pass_(W3_NOW + 4)
+                q.end()
+    # 0.7, "discarded": a dirty step title goes when its step is no longer a visible step of the
+    # open task's view (the other writer deletes it, moves it to another task, or the task goes),
+    # whatever comes next; and a dirty field of a task view whose task is deleted goes with it.
+    base = [(task, "title", "Task"), (W3_TASKS[1], "title", "Other"),
+            (step, "task", task), (step, "title", "a"), (step, "pos", 1),
+            (W3_STEPS[1], "task", task), (W3_STEPS[1], "title", "b"), (W3_STEPS[1], "pos", 2)]
+    lines, _ = _w3_lines(base)
+    gone = {"deleted": (step, "deleted", True), "moved": (step, "task", W3_TASKS[1]),
+            "task deleted": (task, "deleted", True), "other step": (W3_STEPS[1], "deleted", True)}
+    for what, edit in gone.items():
+        for follow in ("pass", "other", "enter", "same", "thirty"):
+            number += 1
+            q = _UiSeq(rows, number, lines, None, "day", "2026-12-08", task)
+            q.chg(("step_title", step), "Renamed", None, W3_NOW, b"\x01" * 8)
+            q.deliver(ref_line.write_line(W3_NOW + 100, 0, W3_OTHER, [edit]))
+            if follow == "pass":
+                q.pass_(W3_NOW + 1)
+            elif follow == "thirty":
+                q.thirty(W3_NOW + 1)
+            elif follow == "other":
+                q.pass_(W3_NOW)         # (the read pass of the next event decides nothing here)
+                q.chg(("create_step", None), "more", None, W3_NOW + 1, b"\x02" * 8)
+            elif follow == "enter":
+                q.ent(("step_title", step), W3_NOW + 1, b"\x02" * 8)
+            else:
+                q.chg(("step_title", step), "Renamed again", None, W3_NOW + 1, b"\x02" * 8)
+            q.pass_(W3_NOW + 2)
+            q.end()
+            # the same, with the change read in by the read pass of an event that is not input
+            number += 1
+            q = _UiSeq(rows, number, lines, None, "day", "2026-12-08", task)
+            q.chg(("step_title", step), "Renamed", None, W3_NOW, b"\x01" * 8)
+            q.deliver(ref_line.write_line(W3_NOW + 100, 0, W3_OTHER, [edit]))
+            q.chg(("step_title", step), "Renamed", None, W3_NOW + 1, b"\x02" * 8)   # not input
+            q.ent(("create_step", None), W3_NOW + 1, b"\x02" * 8)
+            q.end()
+    # 10.1: every start opens the Day view on today (the device's local date, clamped to
+    # 1970-01-01..9999-12-31); nothing is open.
+    for now, offset in [(W3_NOW, 0), (W3_NOW, 840), (W3_NOW, -720), (0, 0), (0, -1), (-10 ** 12, 0),
+                        (86399999, 0), (86399999, 1), (253402300799999, 0), (253402300799999, 1),
+                        (253402300800000, 0), (2 ** 53, 0), (2 ** 53 - 1, 840),
+                        (1709164800000, 0), (1709164799999, 60)]:
+        inst = Install(EFF_ID, FakeClock(now_ms=now, utc_offset_min=offset), None)
+        rows.append(("open", str(now), str(offset), inst.ui.day))
 
 
 def main(argv):
