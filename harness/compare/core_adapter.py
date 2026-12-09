@@ -678,6 +678,19 @@ class Core(Implementation):
             self.lib.wp_close(self.core)
         self.core = c_void_p()
 
+    def __del__(self):
+        # The replays clone the core at every model state: a copy that is
+        # dropped must give back its SQLite files, or the process runs out
+        # of file descriptors ("unable to open database file").
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def _alive(self):
+        if not self.core:
+            raise HarnessError("a call on a core that is gone (exit %r)" % (self.exit,))
+
     def _after(self):
         """After a call of the core: what its callbacks could not return.
         A process that died is gone: its core is never called again (it
@@ -753,6 +766,7 @@ class Core(Implementation):
     def apply_line(self, line):
         """wp_test_apply_line (waypoint_test.h): True when the line is
         valid (1.3) and was applied.  For the golden lines."""
+        self._alive()
         valid = ctypes.c_bool()
         data = (ctypes.c_uint8 * max(1, len(line))).from_buffer_copy(line or b"\0")
         self._status(self.lib.wp_test_apply_line(self.core, data, c_size_t(len(line)),
@@ -776,6 +790,7 @@ class Core(Implementation):
     def _test(self, name, *args):
         """A test entry point: no fault forwarding, no "the app has ended"
         rule (the harness asks; the user does not act)."""
+        self._alive()
         self._status(getattr(self.lib, name)(self.core, *args))
         self._after()
 
@@ -854,8 +869,10 @@ class Core(Implementation):
         host, keep = make_host(clock, rng, private, disk, cache_file(private),
                                other._trouble)
         other._keep = (host, keep)      # the core keeps pointers into the host
-        self._status(self.lib.wp_test_clone(self.core, ctypes.byref(host),
-                                            ctypes.byref(other.core)))
+        self._alive()
+        status = self.lib.wp_test_clone(self.core, ctypes.byref(host), ctypes.byref(other.core))
+        if status != OK:
+            raise HarnessError("wp_test_clone returned %d" % status)
         other._after()
         return other
 
