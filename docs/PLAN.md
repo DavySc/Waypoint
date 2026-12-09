@@ -434,6 +434,38 @@ release: tasks, lists and day planning, without the timer (M5) or
 Parallel threads (see "Parallel work" below) make this possible without
 slowing the critical path.
 
+## Claude access: `wpc` (Davy, 2026-12-09)
+
+Waypoint is to replace the temporary "Todos" app, whose lists Claude
+creates and reads back as context for a discussion. Waypoint's log lines
+(1.3) cannot be written or read by hand: a line needs a CRC and a stamp,
+and the state is the merge of every log (1.5). So Claude needs a small
+command-line tool, **`wpc`**, before the switch. It is a shell like the
+Windows one: no rule of `SPEC.md` lives in it.
+
+- **An install of its own.** `wpc` has its own install id, own log and
+  own app-private storage (1.2), and points at the same folder as the
+  app (3.10). The app sees its edits as it sees another device's, at the
+  next read pass (1.8). No new storage rule and no new merge case.
+- **Only the public API.** It types into fields (`wp_field_changed`,
+  `wp_field_enter`) and uses the actions of `waypoint.h`, as the shells
+  do, and reads `wp_screen_now`. Ids it prints are the ids the screen
+  holds.
+- **Commands.** `add` a task (title; optional priority, day and part),
+  `step` (add a step to a task), `tick` / `untick` / `delete` (a task or
+  a step), and `show`: the To-do list, today and the coming days, with
+  their steps and done marks, as plain text (Markdown checklists with the
+  ids in them), so one call gives Claude the whole state. Several adds in
+  one call are welcome: Claude makes a list of 5 to 15 items at once.
+- **When.** After M4, built against the core like M8a; it ships in the
+  same pre-release zip. Tests: a run on a scratch folder, then the app's
+  read pass shows what `wpc` wrote, and `show` shows what the app wrote.
+
+Switch-over from Todos when all four hold: an M8a pre-release on the real
+core; `wpc` as above; one task with steps per Todos list is enough (no
+headings, one level of nesting, no free notes); Waypoint starts at login
+(a shortcut in the Startup folder, or a setting).
+
 ## M2 decomposition
 
 Architect's plan for M2 (store: SPEC 1.1–1.14 and 3.10), 2026-12-08.
