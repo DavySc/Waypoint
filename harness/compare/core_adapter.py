@@ -266,7 +266,8 @@ class HarnessError(Exception):
 
 def make_host(clock, rng, private, disk, cache_path, trouble=None):
     """A `wp_host` whose calls go to the fakes.  Returns (host, keep):
-    `keep` must stay alive as long as the host is used.  `trouble`
+    both must stay alive as long as the core uses the host (its strings
+    live in `host`).  `trouble`
     (a Trouble) collects what the callbacks could not return to C."""
     trouble = trouble or Trouble()
 
@@ -662,8 +663,9 @@ class Core(Implementation):
 
     def start(self, clock, rng, private, disk):
         self.private = private
-        host, self._keep = make_host(clock, rng, private, disk, cache_file(private),
-                                     self._trouble)
+        host, keep = make_host(clock, rng, private, disk, cache_file(private),
+                               self._trouble)
+        self._keep = (host, keep)       # the core keeps pointers into the host
         self._push_faults(None)
         try:
             self._status(self.lib.wp_open(ctypes.byref(host), ctypes.byref(self.core)))
@@ -849,8 +851,9 @@ class Core(Implementation):
         other.lib, other.exit, other.private = self.lib, None, private
         other._trouble = Trouble()
         other.core = c_void_p()
-        host, other._keep = make_host(clock, rng, private, disk, cache_file(private),
-                                      other._trouble)
+        host, keep = make_host(clock, rng, private, disk, cache_file(private),
+                               other._trouble)
+        other._keep = (host, keep)      # the core keeps pointers into the host
         self._status(self.lib.wp_test_clone(self.core, ctypes.byref(host),
                                             ctypes.byref(other.core)))
         other._after()
