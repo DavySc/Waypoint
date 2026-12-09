@@ -1606,6 +1606,437 @@ def gen_golden(rows):
                 rows.append(tuple(text.split("\t")))
 
 
+# ---- Wave 2 of M3 (WO-3.05, WO-3.06, WO-3.07) -------------------------------------------
+
+def _w2_install(writes):
+    """An install holding `writes` [(item, field, python value)], each in a line of its own with
+    a newer stamp than the one before.  Values are written as 1.12 step 4 writes them."""
+    import json as pyjson
+    from harness.reference.install import Install
+    inst = Install(EFF_ID, FakeClock(), None)
+    for i, (item, field, value) in enumerate(writes):
+        text = value if isinstance(value, bytes) else ref_line.value_text(value).encode("utf-8")
+        j = (b'{"l":%d,"c":1,"d":"0123456789abcdef","w":[[%s,%s,%s]]}'
+             % (i + 1, pyjson.dumps(item).encode(), pyjson.dumps(field).encode(), text))
+        assert inst.apply_line(framed_line(j)), (item, field, value)
+    return inst
+
+
+# ---- items (WO-3.05): 1.6, 2.1, 2.2, 2.5, 2.6 --------------------------------------------
+
+ITEMS_TASKS = ["t0000000000000001", "t0000000000000010", "t00000000000000a0", "t00000000000000a",
+               "t0123456789abcdef", "t0123456789abcdee", "tffffffffffffffff", "t00000000000000aa"]
+ITEMS_TASKS = [t for t in ITEMS_TASKS if len(t) == 17]
+ITEMS_STEPS = ["s0000000000000001", "s0000000000000002", "s00000000000000b0", "s0123456789abcdef",
+               "s0123456789abcdee", "sffffffffffffffff", "s00000000000000bb", "s1000000000000000"[:17]]
+ITEMS_OTHER = ["g0123456789abcdef", "r0123456789abcdef", "settings", "x0123456789abcdef", "t0123",
+               "T0123456789abcdef", "t0123456789abcdef\u0000", "settings\u0000", "Settings", "t0123456789abcdeg"]
+ITEMS_EXTRA = "t00000000000000ff"
+ITEMS_EXTRA_STEP = "s00000000000000ff"
+
+
+def _items_dump(inst):
+    """Tasks, steps and budget as the C check reads them (items.tsv)."""
+    tids = inst.task_ids()
+    sids = inst.step_ids()
+    val = inst.value
+    trecs = []
+    for t in tids:
+        place = val(t, "place")
+        place_text = "-" if place is None else "%s/%d/%d/%d" % (
+            place["day"], place["part"], -1 if place["start"] is None else place["start"],
+            place["at"])
+        done = val(t, "done")
+        steps = inst.steps(t)
+        trecs.append(":".join((
+            t, _rec_text(val(t, "title")), str(val(t, "created")),
+            str(items.ICONS.index(val(t, "icon"))), str(val(t, "prio")), place_text,
+            str(val(t, "len")), "-" if done is None else str(done), str(val(t, "kept")),
+            "1" if val(t, "deleted") else "0", "1" if inst.visible(t) else "0",
+            str(len(steps)), str(sum(1 for s in steps if val(s, "done"))))))
+    srecs = []
+    for s in sids:
+        task = val(s, "task")
+        srecs.append(":".join((
+            s, _rec_text(task), _rec_text(val(s, "title")), str(val(s, "pos")),
+            "1" if val(s, "done") else "0", "1" if val(s, "deleted") else "0",
+            "1" if inst.step_visible(s) else "0",
+            str(tids.index(task)) if task in tids else "-")))
+    budget = ",".join(str(n) for n in val("settings", "budget"))
+    return (";".join(trecs) or "-", ";".join(srecs) or "-", budget)
+
+
+def _items_lines(rng, cand):
+    """Random lines of tasks, steps, settings, other kinds and ids, allowed and not."""
+    import json as pyjson
+    task_fields = list(items.FIELDS["t"]) + ["zz", "Title", "seg"]
+    step_fields = list(items.FIELDS["s"]) + ["zz", "Task"]
+    step_tasks = []
+    for t in ITEMS_TASKS:
+        step_tasks += [t, t, t + "\u0000", t + "0", t[:-1], t.upper()]
+    step_tasks += ["", "settings", "x", "s0123456789abcdef", "t" * 40, "g0123456789abcdef"]
+    by_kind = {"t": {}, "s": {}}
+    for kind, fs in (("t", items.FIELDS["t"]), ("s", items.FIELDS["s"])):
+        for f in fs:
+            ok = []
+            for v in cand:
+                try:
+                    if items.allowed("t0123456789abcdef" if kind == "t" else "s0123456789abcdef",
+                                     f, ref_parse(v)):
+                        ok.append(v)
+                except ref_line.Invalid:
+                    pass
+            by_kind[kind][f] = ok
+    lines = []
+    for _ in range(rng.randrange(4, 14)):
+        ws, seen = [], set()
+        for _ in range(rng.randrange(1, 5)):
+            r = rng.random()
+            if r < 0.40:
+                item = rng.choice(ITEMS_TASKS)
+                field = rng.choice(task_fields)
+                pool = by_kind["t"].get(field, [])
+            elif r < 0.75:
+                item = rng.choice(ITEMS_STEPS)
+                field = rng.choice(step_fields)
+                pool = by_kind["s"].get(field, [])
+                if field == "task":
+                    pool = [pyjson.dumps(x).encode() for x in step_tasks]
+            elif r < 0.85:
+                item, field, pool = "settings", rng.choice(["budget", "budget", "title"]), \
+                    by_kind["t"]["place"]
+                if field == "budget":
+                    pool = [b"[480,480,480,480,480,480,480]", b"[1,2,3,4,5,6,7]",
+                            b"[0,0,0,0,0,0,1440]", b"[0,0,0,0,0,0,1441]", b"[1,2]"]
+            else:
+                item = rng.choice(ITEMS_OTHER)
+                field = rng.choice(["title", "budget", "seg", "run", "task", "done"])
+                pool = [b'"x"', b"1", b"null", b"[480,480,480,480,480,480,480]"]
+            if (item, field) in seen:
+                continue
+            seen.add((item, field))
+            # Mostly an allowed value, sometimes any candidate.
+            if pool and rng.random() < 0.7:
+                value = rng.choice(pool)
+            else:
+                value = rng.choice(cand)
+            ws.append(b"[" + pyjson.dumps(item).encode() + b"," + pyjson.dumps(field).encode() +
+                      b"," + value + b"]")
+        if not ws:
+            continue
+        l = rng.choice([1, 2, 3, 3, 7, 12])
+        c = rng.choice([0, 1, 2])
+        d = rng.choice(["0123456789abcdef", "0123456789abcdee", "ffffffffffffffff"])
+        j = ('{"l":%d,"c":%d,"d":"%s","w":[' % (l, c, d)).encode() + b",".join(ws) + b"]}"
+        ln = framed_line(j)
+        if ref_valid(ln):
+            lines.append(ln)
+    # Deliberate writes, so that visible tasks and steps with ticked steps are common.
+    for _ in range(rng.randrange(3, 9)):
+        item = rng.choice(ITEMS_TASKS + ITEMS_STEPS)
+        ws = []
+        if item[0] == "t":
+            ws = [(item, "title", b'"x"')]
+            if rng.random() < 0.15:
+                ws.append((item, "deleted", b"true"))
+        else:
+            ws = [(item, "task", pyjson.dumps(rng.choice(ITEMS_TASKS)).encode()),
+                  (item, "title", b'"y"')]
+            if rng.random() < 0.5:
+                ws.append((item, "done", rng.choice([b"true", b"false"])))
+            if rng.random() < 0.15:
+                ws.append((item, "deleted", b"true"))
+        body = b",".join(b"[" + pyjson.dumps(i).encode() + b"," + pyjson.dumps(f).encode() +
+                         b"," + v + b"]" for i, f, v in ws)
+        ln = framed_line(b'{"l":%d,"c":0,"d":"0123456789abcdef","w":[' % rng.choice([4, 8, 13])
+                         + body + b"]}")
+        if ref_valid(ln):
+            lines.append(ln)
+    return lines
+
+
+def _items_extra():
+    import json as pyjson
+    ws = [(ITEMS_EXTRA, "title", b'"Extra"'), (ITEMS_EXTRA, "created", b"1"),
+          (ITEMS_EXTRA_STEP, "task", pyjson.dumps(ITEMS_EXTRA).encode()),
+          (ITEMS_EXTRA_STEP, "title", b'"e"'), (ITEMS_EXTRA_STEP, "pos", b"1"),
+          (ITEMS_EXTRA_STEP, "done", b"true"), ("settings", "budget", b"[1,2,3,4,5,6,7]")]
+    body = b",".join(b"[" + pyjson.dumps(i).encode() + b"," + pyjson.dumps(f).encode() + b"," + v +
+                     b"]" for i, f, v in ws)
+    return framed_line(b'{"l":99,"c":9,"d":"0123456789abcdef","w":[' + body + b"]}")
+
+
+def _items_row(lines, extra):
+    from harness.reference.install import Install
+    inst = Install(EFF_ID, FakeClock(), None)
+    for ln in lines:
+        assert inst.apply_line(ln)
+    a = _items_dump(inst)
+    assert inst.apply_line(extra)
+    b = _items_dump(inst)
+    return ("items", ";".join(ln.hex() for ln in lines) or "-", extra.hex()) + a + b
+
+
+@generator("items")
+def gen_items(rows):
+    rng = random.Random(305)
+    cand, _ = record_candidates()
+    extra = _items_extra()
+    # The line the check applies to change the cache's token without changing a value.
+    rows.append(("bump", framed_line(b'{"l":1,"c":0,"d":"0123456789abcdef",'
+                                     b'"w":[["zzbump","zz",1]]}').hex()))
+    rows.append(_items_row([], extra))
+    # A step of a task that is invisible, deleted, missing, or not a task id (2.6).
+    def three(task_ops, step_ops):
+        writes = [(t, f, v) for t, f, v in task_ops] + [(s, f, v) for s, f, v in step_ops]
+        lines = []
+        for i, (item, field, value) in enumerate(writes):
+            import json as pyjson
+            text = value if isinstance(value, bytes) else ref_line.value_text(value).encode()
+            lines.append(framed_line(
+                b'{"l":%d,"c":1,"d":"0123456789abcdef","w":[[%s,%s,%s]]}'
+                % (i + 1, pyjson.dumps(item).encode(), pyjson.dumps(field).encode(), text)))
+        rows.append(_items_row(lines, extra))
+    T0, T1, T2 = ITEMS_TASKS[0], ITEMS_TASKS[1], ITEMS_TASKS[2]
+    S0, S1, S2, S3 = ITEMS_STEPS[:4]
+    three([(T0, "title", "a"), (T1, "title", "b"), (T1, "deleted", True), (T2, "title", "")],
+          [(S0, "task", T0), (S0, "title", "s"), (S1, "task", T1), (S1, "title", "s"),
+           (S2, "task", T2), (S2, "title", "s"), (S3, "task", "tffffffffffffffe"),
+           (S3, "title", "s")])
+    three([(T0, "title", "a")],
+          [(S0, "task", T0 + "\u0000"), (S0, "title", "s"), (S1, "task", "settings"),
+           (S1, "title", "s"), (S2, "task", S3), (S2, "title", "s"), (S3, "task", T0[:-1]),
+           (S3, "title", "s")])
+    three([(T0, "title", "a")],
+          [(S0, "task", T0), (S0, "title", "s"), (S0, "done", True), (S1, "task", T0),
+           (S1, "title", "s"), (S1, "done", True), (S1, "deleted", True), (S2, "task", T0),
+           (S2, "title", "s")])
+    for _ in range(300):
+        rows.append(_items_row(_items_lines(rng, cand), extra))
+
+
+# ---- lists (WO-3.06): 0.3, 4.1, 4.2, 4.3, 10.2, 10.7 ----------------------------------------
+
+LISTS_TASKS = ["t0000000000000001", "t0000000000000002", "t00000000000000a1", "t00000000000000a2",
+               "t0123456789abcdef", "t0123456789abcdee", "t1000000000000000", "tffffffffffffffe",
+               "tfffffffffffffff0", "t0000000000000000"]
+LISTS_TASKS = [t for t in LISTS_TASKS if len(t) == 17]
+LISTS_STEPS = ["s0000000000000001", "s0000000000000002", "s0000000000000003", "s00000000000000a1",
+               "s00000000000000a2", "s0123456789abcdef", "s0123456789abcdee", "sffffffffffffffe",
+               "sfffffffffffffff0", "s0000000000000000", "s1000000000000000", "s0000000000000010"]
+LISTS_STEPS = [s for s in LISTS_STEPS if len(s) == 17]
+LISTS_DAYS = ["2026-12-07", "2026-12-08"]
+
+
+def _lists_install(rng):
+    writes = []
+    for t in rng.sample(LISTS_TASKS, rng.randrange(2, len(LISTS_TASKS) + 1)):
+        r = rng.random()
+        writes.append((t, "title", "x" if r > 0.12 else ""))
+        writes.append((t, "created", rng.choice([0, 1, 1, 2, 5])))
+        writes.append((t, "prio", rng.choice([0, 1, 2, 3, 3])))
+        if rng.random() < 0.8:
+            writes.append((t, "len", rng.choice([0, 15, 60])))
+        if rng.random() < 0.3:
+            writes.append((t, "done", 9))
+        if rng.random() < 0.08:
+            writes.append((t, "deleted", True))
+        if rng.random() < 0.7:
+            start = rng.choice([None, None, 100, 100, 719, 720, 800, 1079, 1080, 1300])
+            part = rng.randrange(4) if start is None else items.part_of(start)
+            writes.append((t, "place", {"day": rng.choice(LISTS_DAYS + [LISTS_DAYS[0]]),
+                                        "part": part, "start": start,
+                                        "at": rng.choice([5, 5, 6, 7])}))
+    tids = sorted({w[0] for w in writes})
+    for s in rng.sample(LISTS_STEPS, rng.randrange(0, len(LISTS_STEPS) + 1)):
+        writes.append((s, "task", rng.choice(tids + tids + ["", "t0000000000000fff", "settings"])))
+        r = rng.random()
+        writes.append((s, "title", "y" if r > 0.12 else ""))
+        writes.append((s, "pos", rng.choice([0, 1, 2, 2, 3, 5, 9007199254740991])))
+        if rng.random() < 0.3:
+            writes.append((s, "done", True))
+        if rng.random() < 0.08:
+            writes.append((s, "deleted", True))
+    return _w2_install(writes)
+
+
+def _lists_task_text(inst, t):
+    place = inst.value(t, "place")
+    place_text = "-" if place is None else "%s/%d/%d/%d" % (
+        place["day"], place["part"], -1 if place["start"] is None else place["start"], place["at"])
+    done = inst.value(t, "done")
+    return ":".join((t, str(inst.value(t, "created")), str(inst.value(t, "prio")),
+                     "1" if inst.visible(t) else "0", place_text,
+                     "0" if done is None else "1"))
+
+
+def _id_list(ids):
+    return ",".join(ids) or "-"
+
+
+@generator("lists")
+def gen_lists(rows):
+    rng = random.Random(306)
+    from harness.reference import screen as ref_screen
+    from harness.reference import lists as ref_lists
+    from harness.reference import storage as ref_storage
+    # labels (10.2 headings, 4.1 group headings, 10.7 priority text and step text, section 1).
+    for i, name in enumerate(ref_screen.PART_HEADINGS):
+        rows.append(("label_part", str(i), hx(name.encode())))
+    for prio, name in ref_lists.TODO_GROUPS:
+        rows.append(("label_group", str(prio), hx(name.encode())))
+    for prio in range(4):
+        name = ref_screen.PRIORITIES.get(prio)
+        rows.append(("label_priority", str(prio), hx(name.encode()) if name else "-"))
+    for name, text in (("unavailable", ref_storage.BANNER), ("clock", ref_storage.CLOCK_WARNING),
+                       ("folder_error", ref_storage.CANNOT_USE)):
+        rows.append(("label_fixed", name, hx(text.encode())))
+    for done, total in ((0, 0), (0, 1), (1, 1), (3, 12), (12, 12), (9, 10), (10, 99), (100, 1000),
+                        (123456789, 9876543210), (2 ** 32, 2 ** 40), (2 ** 53, 2 ** 53 + 1)):
+        rows.append(("label_steps", str(done), str(total), hx(("%d/%d" % (done, total)).encode())))
+    for number in range(520):
+        inst = _lists_install(rng)
+        tids = inst.task_ids()
+        shuffle = list(range(len(tids)))
+        if number % 2:
+            rng.shuffle(shuffle)
+        arranged = [tids[i] for i in shuffle]
+        text = ";".join(_lists_task_text(inst, t) for t in arranged) or "-"
+        todo = {h: g for h, g in inst.todo_list()}
+        want = "|".join(_id_list(todo.get(h, [])) for _, h in ref_lists.TODO_GROUPS)
+        rows.append(("todo", text, want))
+        for day in LISTS_DAYS + ["1970-01-01"]:
+            parts = inst.day_parts(day)
+            rows.append(("day", day, text, "|".join(_id_list(p) for p in parts)))
+        # 4.3: step records with the task_index of the reference.
+        sids = inst.step_ids()
+        order2 = list(sids)
+        rng.shuffle(order2)
+        srecs = []
+        for s in order2:
+            task = inst.value(s, "task")
+            srecs.append("%s:%s:%d:%s" % (s, str(tids.index(task)) if task in tids else "-",
+                                          inst.value(s, "pos"),
+                                          "1" if inst.step_visible(s) else "0"))
+        want_steps = "|".join(_id_list(inst.steps(t)) for t in tids)
+        rows.append(("steps", str(len(tids)), ";".join(srecs) or "-", want_steps or "-"))
+
+
+# ---- newvalue (WO-3.07): 1.12 step 4, 3.3, 3.6, 3.7, 3.8, 3.9 ---------------------------
+
+def _place_text(place):
+    if place is None:
+        return "-"
+    return "%s/%d/%d/%d" % (place["day"], place["part"],
+                            -1 if place["start"] is None else place["start"], place["at"])
+
+
+def _value_bytes_of_line(item, field, value):
+    """The bytes of the value of a write as the reference's write_line makes them."""
+    ln = ref_line.write_line(1, 0, "0123456789abcdef", [(item, field, value)])
+    return ref_line.parse_line(ln).writes[0].value_bytes
+
+
+def _task_with_place(place):
+    task = "t0123456789abcdef"
+    writes = [(task, "title", "x")]
+    if place is not None:
+        writes.append((task, "place", place))
+    return task, _w2_install(writes)
+
+
+@generator("newvalue")
+def gen_newvalue(rows):
+    rng = random.Random(307)
+    from harness.reference.install import Install
+    from harness.fakes.interfaces import FakeRandom
+    # 3.3, 3.9: clamps.
+    for v in (-10 ** 12, -10 ** 9, -1441, -1, 0, 1, 59, 60, 1439, 1440, 1441, 2 ** 31, 10 ** 12,
+              -2 ** 53, 2 ** 53, -2 ** 63, 2 ** 63 - 1):
+        rows.append(("minutes", str(v), str(min(max(v, 0), 1440))))
+    # 3.6: put on a day.  The expected place is what the reference's put_on_day leaves.
+    day_a, day_b = "2026-12-08", "2026-12-09"
+    starts = (-1, 0, 719, 720, 1079, 1080, 1439)
+    sources = [None]
+    for start in starts:
+        parts = range(4) if start == -1 else [items.part_of(start)]
+        for part in parts:
+            sources.append({"day": day_a, "part": part,
+                            "start": None if start == -1 else start, "at": 7})
+    nows = (5, 1800000000000, 2 ** 53 - 1, 0, 7)
+    for place in sources:
+        for target_day in (day_a, day_b, "1970-01-01", "9999-12-31"):
+            for part in range(4):
+                now = rng.choice(nows)
+                task, inst = _task_with_place(place)
+                inst.clock.now_ms = now
+                inst.put_on_day(task, target_day, part)
+                after = inst.value(task, "place")
+                same = (place is not None and place["day"] == target_day
+                        and place["part"] == part)
+                rows.append(("put", _place_text(place), target_day, str(part), str(now),
+                             "1" if same else "0", "-" if same else _place_text(after)))
+    # 3.7: set and clear a start time of a task on a day.
+    for place in sources[1:] + [{"day": "1970-01-01", "part": 0, "start": None, "at": 0},
+                                {"day": "9999-12-31", "part": 3, "start": 1439,
+                                 "at": 2 ** 53 - 1}]:
+        for s in (None, 0, 719, 720, 1079, 1080, 1439):
+            task, inst = _task_with_place(place)
+            inst.set_start(task, s)
+            rows.append(("start", _place_text(place), "-1" if s is None else str(s),
+                         _place_text(inst.value(task, "place"))))
+    # 1.12 step 4: the JSON of a place and of a budget, as write_line writes them.
+    places = [None] + sources[1:] + [
+        {"day": "1970-01-01", "part": 0, "start": None, "at": 0},
+        {"day": "9999-12-31", "part": 3, "start": 1439, "at": 2 ** 53 - 1},
+        {"day": "2024-02-29", "part": 2, "start": 720, "at": 1800000000000}]
+    for place in places:
+        rows.append(("place_json", _place_text(place),
+                     hx(_value_bytes_of_line("t0123456789abcdef", "place", place))))
+    budgets = [[480] * 7, [0] * 7, [1440] * 7, [1, 2, 3, 4, 5, 6, 7], [0, 10, 100, 1000, 1440, 59, 60]]
+    for _ in range(40):
+        budgets.append([rng.choice([0, 1, 9, 10, 99, 100, 480, 1439, 1440]) for _ in range(7)])
+    for b in budgets:
+        rows.append(("budget_json", ",".join(map(str, b)),
+                     hx(_value_bytes_of_line("settings", "budget", b))))
+    # 3.8 create: 1 + the largest pos of the visible steps, at most 2^53 - 1.
+    big = 2 ** 53 - 1
+    pos_lists = [[], [0], [1], [5, 2, 9], [3, 3], [1, 7, 7, 2], [4, 100, 4], [2 ** 53 - 2],
+                 [big], [big, 1], [2 ** 53 - 3, big - 1], [0, 0, 0]]
+    for _ in range(40):
+        pos_lists.append([rng.choice([0, 1, 2, 2, 3, 10, 1000, big - 1, big])
+                          for _ in range(rng.randrange(1, 8))])
+    for plist in pos_lists:
+        task = "t0123456789abcdef"
+        writes = [(task, "title", "x")]
+        for k, p in enumerate(plist):
+            sid = "s%016x" % (k + 1)
+            writes += [(sid, "task", task), (sid, "title", "y"), (sid, "pos", p)]
+        inst = _w2_install(writes)
+        inst.rng = FakeRandom(11)
+        before = set(inst.step_ids())
+        inst.create_step(task, "new")
+        new = (set(inst.step_ids()) - before).pop()
+        rows.append(("step_pos", ",".join(map(str, plist)) or "-", str(inst.value(new, "pos"))))
+    # 3.8 move: every (n, from, before) up to n = 6, through the reference's move_step.
+    for n in range(1, 7):
+        for frm in range(n):
+            for before in range(n + 1):
+                task = "t0123456789abcdef"
+                writes = [(task, "title", "x")]
+                ids = ["s%016x" % (k + 1) for k in range(n)]
+                for k, sid in enumerate(ids):
+                    writes += [(sid, "task", task), (sid, "title", "y"), (sid, "pos", k + 1)]
+                inst = _w2_install(writes)
+                old = inst.steps(task)
+                assert old == ids
+                inst.move_step(ids[frm], None if before == n else ids[before])
+                new = inst.steps(task)
+                same = new == old
+                rows.append(("step_order", str(n), str(frm), str(before),
+                             "-" if same else ",".join(str(ids.index(s)) for s in new)))
+
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)
