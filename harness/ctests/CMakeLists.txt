@@ -1,7 +1,7 @@
 # C checks of the core modules (docs/PLAN.md H4).  harness/ctests/<m>_test.c
 # is built and run once core/src/<m>.c exists, so the test author can
 # write a check before the builder writes the module.
-find_package(Python3 3.13 REQUIRED COMPONENTS Interpreter)
+find_package(Python3 3.13...<3.14 REQUIRED COMPONENTS Interpreter) # Unicode 15.1, as the core (gen.py checks)
 
 # WO-3.02 (docs/PLAN.md, M3 wave 1): the cases of the store's change token in
 # cache_test.c, store_test.c and folderchange_test.c need wp_cache_commits and

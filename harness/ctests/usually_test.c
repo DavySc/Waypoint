@@ -16,7 +16,6 @@ static wp_usually_note_kind kind_of(const vec_file *v, const char *s)
     if (strcmp(s, "grey") == 0)
         return WP_USUALLY_NOTE_GREY;
     vec_die("%s:%ld: unknown note kind %s", v->path, v->number, s);
-    return WP_USUALLY_NOTE_NONE;
 }
 
 int main(int argc, char **argv)

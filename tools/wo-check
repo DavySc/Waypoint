@@ -112,7 +112,14 @@ def python_checks(node_ids, out):
         out.append(f"HARNESS ERROR: no shared library at {lib}")
         return True
     env = dict(os.environ, WAYPOINT_CORE_LIB=lib)
-    r = run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *node_ids], env=env)
+    # Every core when pytest-xdist is there: the simulator runs on the
+    # core are 120 tests of seconds each.
+    try:
+        import xdist  # noqa: F401
+        spread = ["-n", "auto"]
+    except ImportError:
+        spread = []
+    r = run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *spread, *node_ids], env=env)
     if r.returncode == 5:
         out.append("HARNESS ERROR: pytest collected nothing for " + " ".join(node_ids))
         return True

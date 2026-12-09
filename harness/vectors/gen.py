@@ -16,6 +16,13 @@ import datetime
 import os
 import random
 import sys
+import unicodedata
+
+# The core is pinned to Unicode 15.1 (utf8proc 2.9.0); the expected keys
+# come from Python's unicodedata, so another Unicode version gives wrong
+# vectors (Python 3.14 has 16.0).  Python 3.13 is the one that matches.
+if unicodedata.unidata_version != "15.1.0":
+    sys.exit(f"gen.py needs Unicode 15.1.0 (Python 3.13); this Python has {unicodedata.unidata_version}")
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
