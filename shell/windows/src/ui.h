@@ -60,6 +60,7 @@ typedef enum wpw_hit_kind {
     WPW_HIT_START,       /* the start-time field of the task view (shell-side text) */
     WPW_HIT_TARGET_DAY,  /* the day picker of "put on a day": `delta` days */
     WPW_HIT_PICK_FOLDER, /* "Change": post the tap, then show the folder picker */
+    WPW_HIT_THEME,       /* the theme button: light and dark swap (the shell's own) */
 } wpw_hit_kind;
 
 typedef struct wpw_hit {

@@ -104,11 +104,13 @@ and draws the last screen it sent back. STYLE.md ARCH-3's six items:
 - **Bundled fonts from the exe.** Figtree and Fraunces are resources,
   loaded with DirectWrite's in-memory loader (Windows 10 1803 or later);
   without it the shell falls back to Segoe UI and Georgia.
-- **One day.** The rule book's Day view shows one day (10.2), so the
-  canvas's "3 days" and "Agenda" boards and the To-do sidebar are not
-  drawn: To-do is a view of its own, as 10.2 says (the rule book wins over
-  a picture, `design/README.md`). The task view and the panel open on the
-  right, as on the canvas's "Day" board.
+- **The design decides** (Davy, 2026-12-09): the canvas's layout and
+  features are followed, the To-do list beside the day and the "3 days"
+  and "Agenda" views included. Those three wait for a core change that
+  puts the To-do list and three days on one screen; until then the
+  sidebar button opens To-do as a view. Settings, which the canvas does
+  not show, is the button at the right of the bar. The task view and the
+  panel open on the right, as on the canvas's "Day" board.
 - **Hidden for the early build** (PLAN): the timer controls and the large
   timer display, and the question of 6.5. The note of 8.5 and its two
   controls are drawn when the screen has them.
@@ -147,11 +149,13 @@ and draws the last screen it sent back. STYLE.md ARCH-3's six items:
   never the app-private directory, which holds the data. Tests use the
   hidden `--install-root DIR` and `--data DIR` so they touch nothing of the
   user's.
-- **Theme** follows Windows' app setting (light or dark).
+- **Theme** light by default; the sun or moon button swaps it and the
+  choice is kept in `HKCU\Software\Waypoint` (`Dark`). The title bar and
+  the window's edge take the app's background (Windows 11).
 
 ## Not done yet
 
 Dragging cards (3.6 by drag; the task view's controls do the same) and
-moving steps (3.8); a custom title bar like the canvas's; the large timer
+moving steps (3.8); the large timer
 display and Start/Stop (with M5); design tokens generated from one file
 (STACK.md); keyboard navigation between controls.

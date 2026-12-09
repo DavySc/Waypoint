@@ -90,6 +90,19 @@ endforeach()
 if(NOT MSVC)
   target_link_libraries(test_ui PRIVATE m)
 endif()
+# tools/preview.c: the layout drawn with cairo on Linux, to compare with
+# the design without Windows (a development aid; CI uploads its PNGs).
+if(NOT WIN32)
+  find_package(PkgConfig QUIET)
+  if(PKG_CONFIG_FOUND)
+    pkg_check_modules(WPW_CAIRO QUIET IMPORTED_TARGET cairo freetype2)
+  endif()
+  if(WPW_CAIRO_FOUND)
+    add_executable(wpw_preview tools/preview.c)
+    target_link_libraries(wpw_preview PRIVATE wpw_portable wpw_stub_core PkgConfig::WPW_CAIRO m)
+  endif()
+endif()
+
 # The core thread on the real core, with the harness's fake host.
 if(WPW_CORE STREQUAL "core")
   add_library(wpw_fakes STATIC ${WAYPOINT_ROOT}/harness/fakes/c/fakes.c)

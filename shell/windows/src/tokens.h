@@ -56,6 +56,7 @@ typedef enum wpw_font {
     WPW_F_TINY,      /* Figtree 12/16 */
     WPW_F_HEADING,   /* Fraunces 22/28 */
     WPW_F_TITLE,     /* Fraunces 30/36 */
+    WPW_F_TINY_BOLD, /* Figtree 12/16, 600: the day line */
     WPW_F_COUNT
 } wpw_font;
 
@@ -71,14 +72,14 @@ static const wpw_font_spec WPW_FONTS[WPW_F_COUNT] = {
     {"Figtree", 14.0f, 20.0f, 400, 0.0f},  {"Figtree", 14.0f, 20.0f, 600, 0.0f},
     {"Figtree", 13.0f, 18.0f, 400, 0.0f},  {"Figtree", 12.0f, 20.0f, 600, 0.08f},
     {"Figtree", 12.0f, 16.0f, 400, 0.0f},  {"Fraunces", 22.0f, 28.0f, 400, 0.0f},
-    {"Fraunces", 30.0f, 36.0f, 400, 0.0f},
+    {"Fraunces", 30.0f, 36.0f, 400, 0.0f}, {"Figtree", 12.0f, 16.0f, 600, 0.0f},
 };
 
 /* Sizes in device-independent pixels (Desktop.dc.html). */
 enum {
-    WPW_TOPBAR_H = 72,
+    WPW_TOPBAR_H = 68,
     WPW_PAD = 20,
-    WPW_DAY_MAX_W = 520,
+    WPW_DAY_MAX_W = 480,
     WPW_PANE_W = 380,
     WPW_BUTTON = 40,
     WPW_ICON_DOT = 30,

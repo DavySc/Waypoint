@@ -91,9 +91,13 @@ int main(void)
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PREVIOUS_DAY) == 1);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_NEXT_DAY) == 1);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_TODAY) == 1);
-    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SHOW_VIEW) == 3);
+    /* To-do and Settings buttons (10.2), and the theme button. */
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SHOW_VIEW) == 2);
     const wpw_hit *todo = find(&l, WPW_ACT_SHOW_VIEW, WP_VIEW_TODO);
     CHECK(todo != NULL && at_centre(&l, todo) == todo);
+    const wpw_hit *gear = find(&l, WPW_ACT_SHOW_VIEW, WP_VIEW_SETTINGS);
+    CHECK(gear != NULL && at_centre(&l, gear) == gear);
+    CHECK(count(&l, WPW_HIT_THEME, 0) == 1);
     size_t cards = 0;
     for (int p = 0; p < WP_PART_COUNT; p++) {
         cards += s->parts[p].card_count;
