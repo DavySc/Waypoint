@@ -33,6 +33,13 @@ wp_err wp_cache_create(const char *path, const char install_id[17], wp_cache_fau
 wp_err wp_cache_copy(wp_cache *cache, const char *path, wp_cache_faults *faults, wp_cache **copy);
 void wp_cache_close(wp_cache *cache); /* accepts NULL */
 
+/* Transactions committed on this cache since wp_cache_open, wp_cache_create
+   or wp_cache_copy made it: wp_cache_commit that returned WP_ERR_OK, and
+   the transactions inside wp_cache_create and wp_cache_forget_positions
+   that committed.  Never goes down.  A failed or rolled-back transaction
+   does not count. */
+uint64_t wp_cache_commits(const wp_cache *cache);
+
 /* One transaction.  begin counts it against the faults first: an
    injected failure returns WP_ERR_CACHE and starts nothing.  commit:
    WP_ERR_CACHE when it fails, and then it has rolled back. */

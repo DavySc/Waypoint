@@ -18,6 +18,8 @@ typedef struct wp_store {
     char own[21];           /* "<install id>.log" + NUL (1.2) */
     wp_buf folder;          /* the folder in use, NUL-terminated (1.1) */
     wp_cache *cache;        /* the open cache; NULL only while it is remade */
+    uint64_t cache_serial;  /* +1 at every assignment to `cache` (open,
+                               1.9 remake, close, 3.10 step 3) */
     wp_cache_faults faults; /* wp_test_fail_cache; outlives each cache */
     wp_status exit;         /* WP_OK while running, else the exit status */
     bool unavailable;       /* "Folder unavailable" mode (1.10) */
@@ -34,6 +36,16 @@ typedef struct wp_store {
     wp_arena *keep;  /* the host's text, copied; lives until wp_store_close */
     wp_buf bytes;    /* a log's bytes, reused (MEM-7) */
 } wp_store;
+
+/* The cache holds what it held when an earlier call gave an equal token:
+   (cache_serial, wp_cache_commits of the open cache; 0 when cache is
+   NULL).  Owned by value; no pointer. */
+typedef struct wp_store_token {
+    uint64_t serial;
+    uint64_t commits;
+} wp_store_token;
+wp_store_token wp_store_token_now(const wp_store *store);
+bool wp_store_token_equal(wp_store_token a, wp_store_token b);
 
 /* Startup (1.8, 1.9, 1.13; 10.1 first three sentences).  `store` is
    zeroed memory, except for test settings the caller may have put in it

@@ -713,9 +713,8 @@ under ASan.
 
 ### Questions for Davy (behaviour)
 
-- **Q3. A pre-release at the end of M3?** With D-M3-1 the core can run
-  the Windows shell at the end of M3: tasks, To-do, days, steps, fields
-  and Settings work; there is no "N free" day line, no panel, no undo and
-  no timer yet. Plan: wait for M4 as decided on 2026-12-08 (the first
-  build for the work device has the day line and undo). Say if you want
-  the M3 build earlier anyway.
+- **Q3. A pre-release at the end of M3?** Decided by Davy 2026-12-09:
+  yes. After the M3 gate, publish a Windows test build (the pre-release
+  zip from main, shell wired to the M3 core): tasks, To-do, days, steps,
+  fields and Settings; no "N free" day line, panel, undo or timer yet.
+  The M4 build stays as planned.

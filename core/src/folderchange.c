@@ -120,6 +120,7 @@ static wp_err folderchange_store(wp_store *store, const char *path)
     if (e == WP_ERR_CACHE) {
         wp_cache_close(store->cache);
         store->cache = NULL;
+        store->cache_serial++;
         if (!p->delete_cache(p->ctx)) {
             store->exit = WP_EXIT_NO_LOCAL_DATA; /* 1.9 */
             return WP_ERR_OK;

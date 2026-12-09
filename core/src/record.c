@@ -1,0 +1,201 @@
+#include "record.h"
+
+#include <string.h>
+
+#include "err.h"
+#include "values.h"
+
+#define FIELD_IS(name) (field_len == sizeof(name) - 1 && memcmp(field, name, field_len) == 0)
+
+static const uint8_t *node_text(const wp_json_doc *doc, size_t node, size_t *len)
+{
+    *len = doc->nodes[node].text.len;
+    return doc->strings + doc->nodes[node].text.off;
+}
+
+/* The decoded string of `node` copied into `arena`; an empty string points
+   to a static "" and allocates nothing (MEM-6). */
+static wp_err copy_text(const wp_json_doc *doc, size_t node, wp_arena *arena, const uint8_t **out,
+                        size_t *out_len)
+{
+    size_t len;
+    const uint8_t *src = node_text(doc, node, &len);
+    if (len == 0) {
+        *out = (const uint8_t *)"";
+        *out_len = 0;
+        return WP_ERR_OK;
+    }
+    uint8_t *p = wp_arena_alloc(arena, len);
+    if (p == NULL)
+        return WP_ERR_NO_MEMORY;
+    memcpy(p, src, len);
+    *out = p;
+    *out_len = len;
+    return WP_ERR_OK;
+}
+
+/* An integer the caller has checked as allowed (0.6). */
+static int64_t int_of(const wp_json_doc *doc, size_t node)
+{
+    int64_t v = 0;
+    WP_ASSERT(wp_values_int(doc, node, &v));
+    return v;
+}
+
+static bool bool_of(const wp_json_doc *doc, size_t node)
+{
+    return doc->nodes[node].kind == WP_JSON_TRUE;
+}
+
+/* The member `name` of the allowed object `node`, or WP_JSON_NONE. */
+static size_t member(const wp_json_doc *doc, size_t node, const char *name)
+{
+    size_t key = doc->nodes[node].first;
+    while (key != WP_JSON_NONE) {
+        size_t len;
+        const uint8_t *s = node_text(doc, key, &len);
+        size_t value = doc->nodes[key].next;
+        if (len == strlen(name) && memcmp(s, name, len) == 0)
+            return value;
+        key = doc->nodes[value].next;
+    }
+    return WP_JSON_NONE;
+}
+
+static void place_set(wp_place *place, const wp_json_doc *doc, size_t node)
+{
+    if (doc->nodes[node].kind == WP_JSON_NULL) {
+        place->on_day = false;
+        place->day = (wp_date){0, 0, 0};
+        place->part = 0;
+        place->start = -1;
+        place->at = 0;
+        return;
+    }
+    size_t len;
+    const uint8_t *s = node_text(doc, member(doc, node, "day"), &len);
+    place->on_day = true;
+    WP_ASSERT(wp_day_parse(s, len, &place->day));
+    place->part = (int)int_of(doc, member(doc, node, "part"));
+    size_t start = member(doc, node, "start");
+    place->start = doc->nodes[start].kind == WP_JSON_NULL ? -1 : (int)int_of(doc, start);
+    place->at = int_of(doc, member(doc, node, "at"));
+}
+
+void wp_record_task_init(wp_task_rec *task, const char id[18])
+{
+    memcpy(task->id.text, id, 18);
+    task->title = (const uint8_t *)"";
+    task->title_len = 0;
+    task->created = 0;
+    task->icon = wp_values_icon_name(0);
+    task->prio = 0;
+    task->place.on_day = false;
+    task->place.day = (wp_date){0, 0, 0};
+    task->place.part = 0;
+    task->place.start = -1;
+    task->place.at = 0;
+    task->len = 0;
+    task->done = false;
+    task->done_at = 0;
+    task->kept = 0;
+    task->deleted = false;
+    task->visible = false;
+    task->steps_visible = 0;
+    task->steps_done = 0;
+}
+
+void wp_record_step_init(wp_step_rec *step, const char id[18])
+{
+    memcpy(step->id.text, id, 18);
+    step->task = (const uint8_t *)"";
+    step->task_len = 0;
+    step->title = (const uint8_t *)"";
+    step->title_len = 0;
+    step->pos = 0;
+    step->done = false;
+    step->deleted = false;
+    step->task_index = SIZE_MAX;
+    step->visible = false;
+}
+
+void wp_record_budget_init(int budget[7])
+{
+    for (size_t i = 0; i < 7; i++)
+        budget[i] = 480;
+}
+
+wp_err wp_record_task_set(wp_task_rec *task, const uint8_t *field, size_t field_len,
+                          const wp_json_doc *doc, size_t node, wp_arena *arena)
+{
+    const wp_json_node *n = &doc->nodes[node];
+    if (FIELD_IS("title")) {
+        const uint8_t *p;
+        size_t len;
+        wp_err err = copy_text(doc, node, arena, &p, &len);
+        if (err != WP_ERR_OK)
+            return err;
+        task->title = p;
+        task->title_len = len;
+    } else if (FIELD_IS("created")) {
+        task->created = int_of(doc, node);
+    } else if (FIELD_IS("icon")) {
+        size_t len;
+        const uint8_t *s = node_text(doc, node, &len);
+        int index = wp_values_icon_index(s, len);
+        WP_ASSERT(index >= 0);
+        task->icon = wp_values_icon_name(index);
+    } else if (FIELD_IS("prio")) {
+        task->prio = (int)int_of(doc, node);
+    } else if (FIELD_IS("place")) {
+        place_set(&task->place, doc, node);
+    } else if (FIELD_IS("len")) {
+        task->len = (int)int_of(doc, node);
+    } else if (FIELD_IS("done")) {
+        task->done = n->kind != WP_JSON_NULL;
+        task->done_at = task->done ? int_of(doc, node) : 0;
+    } else if (FIELD_IS("kept")) {
+        task->kept = (int)int_of(doc, node);
+    } else if (FIELD_IS("deleted")) {
+        task->deleted = bool_of(doc, node);
+    }
+    return WP_ERR_OK;
+}
+
+wp_err wp_record_step_set(wp_step_rec *step, const uint8_t *field, size_t field_len,
+                          const wp_json_doc *doc, size_t node, wp_arena *arena)
+{
+    if (FIELD_IS("task")) {
+        const uint8_t *p;
+        size_t len;
+        wp_err err = copy_text(doc, node, arena, &p, &len);
+        if (err != WP_ERR_OK)
+            return err;
+        step->task = p;
+        step->task_len = len;
+    } else if (FIELD_IS("title")) {
+        const uint8_t *p;
+        size_t len;
+        wp_err err = copy_text(doc, node, arena, &p, &len);
+        if (err != WP_ERR_OK)
+            return err;
+        step->title = p;
+        step->title_len = len;
+    } else if (FIELD_IS("pos")) {
+        step->pos = int_of(doc, node);
+    } else if (FIELD_IS("done")) {
+        step->done = bool_of(doc, node);
+    } else if (FIELD_IS("deleted")) {
+        step->deleted = bool_of(doc, node);
+    }
+    return WP_ERR_OK;
+}
+
+void wp_record_budget_set(int budget[7], const wp_json_doc *doc, size_t node)
+{
+    size_t e = doc->nodes[node].first;
+    for (size_t i = 0; i < 7; i++) {
+        budget[i] = (int)int_of(doc, e);
+        e = doc->nodes[e].next;
+    }
+}

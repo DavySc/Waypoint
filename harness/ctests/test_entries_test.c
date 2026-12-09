@@ -1094,6 +1094,7 @@ int main(int argc, char **argv)
         const char *prefix, *rule;
     } areas[] = {
         {"readpass/", "1.7"}, {"edits/", "1.12"}, {"store/", "1.9"}, {"folderchange/", "3.10"}};
+    scn_file_tag = "te-"; /* readpass_test etc. run the same scenarios */
     long skipped_before = scn_skipped;
     for (size_t i = 0; i < sizeof areas / sizeof areas[0]; i++) {
         long ran = scn_ran;

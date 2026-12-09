@@ -11,6 +11,7 @@ struct wp_cache {
     sqlite3 *db;
     wp_cache_faults *faults;
     wp_arena *arena;
+    uint64_t commits;
 };
 
 static const char WP_CACHE_SCHEMA_SQL[] =
@@ -80,6 +81,7 @@ static wp_err make_cache(sqlite3 *db, wp_cache_faults *faults, wp_cache **cache)
     c->db = db;
     c->faults = faults;
     c->arena = arena;
+    c->commits = 0;
     *cache = c;
     return WP_ERR_OK;
 }
@@ -221,8 +223,11 @@ wp_err wp_cache_create(const char *path, const char install_id[17], wp_cache_fau
         if (e != WP_ERR_OK)
             sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
     }
-    if (e == WP_ERR_OK)
+    if (e == WP_ERR_OK) {
         e = make_cache(db, faults, cache);
+        if (e == WP_ERR_OK)
+            (*cache)->commits = 1;
+    }
     if (e != WP_ERR_OK)
         sqlite3_close(db);
     return e;
@@ -273,10 +278,17 @@ wp_err wp_cache_begin(wp_cache *cache)
 
 wp_err wp_cache_commit(wp_cache *cache)
 {
-    if (sqlite3_exec(cache->db, "COMMIT", NULL, NULL, NULL) == SQLITE_OK)
+    if (sqlite3_exec(cache->db, "COMMIT", NULL, NULL, NULL) == SQLITE_OK) {
+        cache->commits++;
         return WP_ERR_OK;
+    }
     sqlite3_exec(cache->db, "ROLLBACK", NULL, NULL, NULL);
     return WP_ERR_CACHE;
+}
+
+uint64_t wp_cache_commits(const wp_cache *cache)
+{
+    return cache->commits;
 }
 
 void wp_cache_rollback(wp_cache *cache)

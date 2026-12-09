@@ -40,14 +40,17 @@ static wp_err store_new_cache(wp_store *store)
     const wp_private *p = &store->host.private_storage;
     wp_cache_close(store->cache);
     store->cache = NULL;
+    store->cache_serial++;
     if (!p->delete_cache(p->ctx)) {
         store->exit = WP_EXIT_NO_LOCAL_DATA;
         return WP_ERR_OK;
     }
     wp_err e = wp_cache_create(p->cache_path, store->install_id, &store->faults, &store->cache);
+    store->cache_serial++;
     if (e == WP_ERR_NO_MEMORY) {
         /* No cache now: the next action makes it (wp_store_ensure_cache). */
         store->cache = NULL;
+        store->cache_serial++;
         store->due = WP_DUE_REBUILD;
         return e;
     }
@@ -239,6 +242,7 @@ wp_err wp_store_open(wp_store *store, const wp_host *host)
         goto done;
     bool usable = false;
     e = wp_cache_open(p->cache_path, store->install_id, &store->faults, &usable, &store->cache);
+    store->cache_serial++;
     if (e != WP_ERR_OK)
         goto done;
     if (!usable) {
@@ -256,6 +260,7 @@ void wp_store_close(wp_store *store)
 {
     wp_cache_close(store->cache);
     store->cache = NULL;
+    store->cache_serial++;
     wp_buf_free(&store->folder);
     wp_buf_free(&store->bytes);
     wp_arena_free(store->arena);
@@ -293,4 +298,15 @@ wp_err wp_store_thirty_seconds(wp_store *store)
 wp_err wp_store_after_action(wp_store *store)
 {
     return store->in_last_step ? WP_ERR_OK : store_run_due(store);
+}
+
+wp_store_token wp_store_token_now(const wp_store *store)
+{
+    wp_store_token t = {store->cache_serial, store->cache ? wp_cache_commits(store->cache) : 0};
+    return t;
+}
+
+bool wp_store_token_equal(wp_store_token a, wp_store_token b)
+{
+    return a.serial == b.serial && a.commits == b.commits;
 }
