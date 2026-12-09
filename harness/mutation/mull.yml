@@ -1,0 +1,15 @@
+# Mull's settings for the core (docs/PLAN.md H18b, HARNESS.md layer 5).  Read at compile time by
+# the IR plugin and at run time by mull-runner (MULL_CONFIG).  Only core/src is mutated: not
+# SQLite, utf8proc, the fakes or the checks.
+mutators:
+  - cxx_default        # increment, arithmetic, comparison, boundary
+  - cxx_logical        # && <-> ||, a removed !
+  - cxx_bitwise
+  - cxx_calls          # a call to a void function removed, a call's result replaced
+includePaths:
+  - ".*/core/src/.*"
+excludePaths:
+  - ".*/third_party/.*"
+  - ".*/harness/.*"
+timeout: 60000
+quiet: true
