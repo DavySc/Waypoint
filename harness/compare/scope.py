@@ -80,11 +80,16 @@ class Scope:
         if "exit" in screen:
             return screen
         for path in self.drop:
-            holder = screen
+            holders = [screen]
             for key in path[:-1]:
-                holder = holder.get(key) if isinstance(holder, dict) else None
-            if isinstance(holder, dict):
-                holder.pop(path[-1], None)
+                # A path through "day" is also one through each of "next_days" (10.2).
+                if key == "day" and isinstance(screen.get("next_days"), list):
+                    holders = [screen.get("day")] + screen["next_days"]
+                    continue
+                holders = [h.get(key) if isinstance(h, dict) else None for h in holders]
+            for holder in holders:
+                if isinstance(holder, dict):
+                    holder.pop(path[-1], None)
         for card in _cards(screen):
             # A card that is not a card (None, from a plant or a core) is
             # compared as it is: it is not the scope's to hide.
@@ -113,9 +118,10 @@ def _cut(value):
 
 
 def _cards(screen):
-    parts = (screen.get("day") or {}).get("parts") or []
-    for part in parts:
-        yield from part["cards"]
+    days = [screen.get("day") or {}] + list(screen.get("next_days") or [])
+    for day in days:
+        for part in (day.get("parts") if isinstance(day, dict) else None) or []:
+            yield from part["cards"]
     for group in (screen.get("todo") or {}).get("groups") or []:
         yield from group["cards"]
     if screen.get("task") and screen["task"]["card"] is not None:
@@ -172,7 +178,7 @@ M3 = Scope(
            "start", "stop", "still", "stop_now", "save", "undo", "use", "keep"),
     app_off=_m3_app,
     drop=(("day", "line"), ("day", "moved"), ("todo", "moved"), ("deleted",), ("panel",),
-          ("note",), ("question",)),
+          ("panel_day",), ("note",), ("question",)),
     card_drop=("timer", "timer_display", "len_undo", "len_undo_stamp"),
     # 0.7, 2.1-2.6, 3.1-3.9, 4.1-4.4, 10.2: the rules of M3 (docs/PLAN.md, gate after wave 5)
     rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 7)]
@@ -414,6 +420,13 @@ KNOWN_MISSES = {
     "test_views.ANoteOnACardKeepsTheTaskView": _NOTE,
     "test_views.TheOpenNoteClosesWhenTappedAgain": _NOTE,
     "test_views.NoteTapOfAnyNote": _NOTE,
+    # The design views (docs/PLAN.md D-V-1, D-V-3): the panel of a day
+    # among three, Move from it, and the moved lines of each day.
+    "test_views.PanelOfTheFirstDayOnly": _PANEL,
+    "test_views.PanelOfAnyDay": _PANEL,
+    "test_views.MoveFromTheFirstDay": _PANEL,
+    "test_views.MovedLineOnlyOnTheFirstDay": _UNDO,
+    "test_views.NoMovedLineOfTheTodoListBesideTheDay": _UNDO,
     "test_screen.LengthTextOnTheRunningCard": _TIMER,
     "test_screen.TaskViewWithoutTheTimer": _TIMER,
 }

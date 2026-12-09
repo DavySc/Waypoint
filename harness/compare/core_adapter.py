@@ -44,6 +44,7 @@ from harness.compare.adapter import Implementation
 from harness.fakes.interfaces import Died, FolderError
 
 PARTS = 4
+DAYS_MAX = 3                            # WP_DAYS_MAX
 VIEWS = ("day", "todo", "settings")
 COLOURS = ("plain", "amber", "grey")
 TIMERS = (None, "start", "stop")
@@ -154,6 +155,12 @@ class WpStep(Structure):
     _fields_ = [("step", WpId), ("title", WpInput), ("ticked", c_bool)]
 
 
+class WpShownDay(Structure):
+    _fields_ = [("day", WpDay), ("weekday", c_char_p), ("date", c_char_p),
+                ("day_line", WpText), ("parts", WpPart * PARTS),
+                ("move_undo", WpUndoOffer)]
+
+
 class WpOffer(Structure):
     _fields_ = [("task", WpId), ("title", c_char_p), ("length", c_char_p),
                 ("lines", WpText * 2), ("line_count", c_size_t), ("primary", c_bool)]
@@ -162,8 +169,7 @@ class WpOffer(Structure):
 class WpScreen(Structure):
     _fields_ = [
         ("view", c_int), ("banner", c_char_p), ("can_edit", c_bool),
-        ("day", WpDay), ("weekday", c_char_p), ("date", c_char_p),
-        ("day_line", WpText), ("parts", WpPart * PARTS),
+        ("days", WpShownDay * DAYS_MAX), ("day_count", c_size_t),
         ("groups", POINTER(WpGroup)), ("group_count", c_size_t),
         ("create_todo", WpInput),
         ("move_undo", WpUndoOffer),
@@ -175,7 +181,7 @@ class WpScreen(Structure):
         ("task_length", WpInput), ("create_step", WpInput),
         ("task_has_start_control", c_bool), ("task_start", c_int),
         ("steps", POINTER(WpStep)), ("step_count", c_size_t),
-        ("panel_open", c_bool), ("offers", POINTER(WpOffer)),
+        ("panel_open", c_bool), ("panel_day", WpDay), ("offers", POINTER(WpOffer)),
         ("offer_count", c_size_t),
         ("note_use", c_char_p), ("note_keep", c_char_p), ("note_task", WpId),
         ("note_minutes", c_int),
@@ -187,7 +193,8 @@ STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
            "wp_private": WpPrivate, "wp_host": WpHost, "wp_id": WpId,
            "wp_day": WpDay, "wp_field": WpField, "wp_text": WpText,
            "wp_input": WpInput, "wp_stamp": WpStamp, "wp_undo_offer": WpUndoOffer, "wp_card": WpCard,
-           "wp_group": WpGroup, "wp_part": WpPart, "wp_step": WpStep,
+           "wp_group": WpGroup, "wp_part": WpPart, "wp_shown_day": WpShownDay,
+           "wp_step": WpStep,
            "wp_offer": WpOffer, "wp_screen": WpScreen}
 
 
@@ -426,29 +433,35 @@ def _cards(pointer, count):
     return [_card(pointer[i]) for i in range(count)]
 
 
+def _shown_day(day):
+    return {"day": day.day.text.decode("ascii"),
+            "weekday": from_c_text(day.weekday), "date": from_c_text(day.date),
+            "line": _text(day.day_line), "moved": _undo(day.move_undo),
+            "parts": [{"heading": from_c_text(part.heading),
+                       "cards": _cards(part.cards, part.card_count),
+                       "create": _input(part.create)} for part in day.parts]}
+
+
 def screen_from_c(c):
     """A `wp_screen` as the plain data `screen()` of the reference gives."""
     view = VIEWS[c.view]
     out = {"view": view, "banner": from_c_text(c.banner), "can_edit": bool(c.can_edit),
-           "day": None, "todo": None, "settings": None,
-           "deleted": _undo(c.delete_undo), "task": None, "panel": None,
+           "day": None, "next_days": None, "todo": None, "settings": None,
+           "deleted": _undo(c.delete_undo), "task": None, "panel_day": None, "panel": None,
            "note": None, "question": None,
            "next_change": None if c.next_change == NOTHING_DUE else c.next_change}
     if view == "day":
-        out["day"] = {"day": c.day.text.decode("ascii"),
-                      "weekday": from_c_text(c.weekday), "date": from_c_text(c.date),
-                      "line": _text(c.day_line), "moved": _undo(c.move_undo),
-                      "parts": [{"heading": from_c_text(part.heading),
-                                 "cards": _cards(part.cards, part.card_count),
-                                 "create": _input(part.create)} for part in c.parts]}
-    elif view == "todo":
+        days = [_shown_day(c.days[i]) for i in range(min(c.day_count, DAYS_MAX))]
+        # A core that shows no day is compared as it is.
+        out["day"], out["next_days"] = (days[0], days[1:]) if days else (None, [])
+    if view in ("day", "todo"):
         out["todo"] = {"moved": _undo(c.move_undo),
                        "groups": [{"heading": from_c_text(c.groups[i].heading),
                                    "cards": _cards(c.groups[i].cards,
                                                    c.groups[i].card_count)}
                                   for i in range(c.group_count)],
                        "create": _input(c.create_todo)}
-    else:
+    if view == "settings":
         out["settings"] = {"budgets": [_input(b) for b in c.budgets],
                            "folder": from_c_text(c.folder),
                            "folder_error": from_c_text(c.folder_error),
@@ -465,6 +478,7 @@ def screen_from_c(c):
                                  for i in range(c.step_count)],
                        "create_step": _input(c.create_step)}
     if c.panel_open:
+        out["panel_day"] = c.panel_day.text.decode("ascii")
         out["panel"] = [{"task": _id(o.task), "title": from_c_text(o.title),
                          "length": from_c_text(o.length),
                          "lines": [_text(o.lines[k]) for k in range(o.line_count)],
@@ -526,13 +540,18 @@ def screen_to_c(screen):
     c.delete_undo = c_undo(screen["deleted"], 2)
     day, todo, settings = screen["day"], screen["todo"], screen["settings"]
     if day:
-        c.day = WpDay(day["day"].encode("ascii"))
-        c.weekday, c.date, c.day_line = text(day["weekday"]), text(day["date"]), c_text(day["line"])
-        c.move_undo = c_undo(day["moved"], 0)
-        for i, part in enumerate(day["parts"]):
-            cards = array(WpCard, [c_card(card) for card in part["cards"]])
-            c.parts[i] = WpPart(text(part["heading"]), cards, len(part["cards"]),
-                                c_input(part["create"]))
+        shown = [day] + (screen.get("next_days") or [])
+        for k, each in enumerate(shown):
+            out = c.days[k]
+            out.day = WpDay(each["day"].encode("ascii"))
+            out.weekday, out.date = text(each["weekday"]), text(each["date"])
+            out.day_line = c_text(each["line"])
+            out.move_undo = c_undo(each["moved"], 0)
+            for i, part in enumerate(each["parts"]):
+                cards = array(WpCard, [c_card(card) for card in part["cards"]])
+                out.parts[i] = WpPart(text(part["heading"]), cards, len(part["cards"]),
+                                      c_input(part["create"]))
+        c.day_count = len(shown)
     if todo:
         c.move_undo = c_undo(todo["moved"], 0)
         groups = []
@@ -567,6 +586,7 @@ def screen_to_c(screen):
             made.line_count, made.primary = len(offer["lines"]), offer["primary"]
             offers.append(made)
         c.panel_open, c.offers, c.offer_count = True, array(WpOffer, offers), len(offers)
+        c.panel_day = WpDay(screen["panel_day"].encode("ascii"))
     if screen["note"]:
         c.note_use, c.note_keep = text(screen["note"]["use"]), text(screen["note"]["keep"])
         c.note_task = c_id(screen["note"]["task"])
@@ -604,7 +624,8 @@ PRESSES = {
     "show_today": ("wp_show_today", None),
     "open_task": ("wp_open_task", "task"),
     "close_task": ("wp_close_task", lambda task: (id_to_c(task),)),
-    "open_panel": ("wp_open_panel", None),
+    "open_panel": ("wp_open_panel", lambda day: (WpDay(day.encode("ascii")),)),
+    "set_day_count": ("wp_set_day_count", lambda count: (c_int(count),)),
     "close_panel": ("wp_close_panel", None),
     "open_note": ("wp_open_note", lambda task, where=False: (
         WpId(task.encode("ascii")), c_bool(where))),
