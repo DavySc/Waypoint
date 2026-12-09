@@ -90,8 +90,8 @@ jobs:
 
   selftest:
     # The harness's own tests, with the model replays.  The fast tests on
-    # one runner; the slow ones (marked `slow`) split over six runners
-    # by WAYPOINT_SHARD; pytest-xdist uses every core of each.
+    # one runner; the slow ones (marked `slow`) split over four runners
+    # by WAYPOINT_SHARD, balanced by harness/tests/durations.json; pytest-xdist uses every core of each.
     needs: changes
     if: needs.changes.outputs.selftest == 'true'
     runs-on: ubuntu-latest
@@ -99,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [fast, slow-0/6, slow-1/6, slow-2/6, slow-3/6, slow-4/6, slow-5/6]
+        part: [fast, slow-0/4, slow-1/4, slow-2/4, slow-3/4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -124,7 +124,7 @@ jobs:
         run: |
           if [ "$PART" = fast ]; then sel="not slow"
           else sel="slow"; export WAYPOINT_SHARD="${PART#slow-}"; fi
-          python -m pytest -q -n auto --dist worksteal --durations=15 -m "$sel" harness/tests
+          python -m pytest -q -n auto --dist worksteal --durations=40 -m "$sel" harness/tests
 
   windows-wine:
     # docs/PLAN.md section 3, level 1: MinGW cross-build, checks under Wine.

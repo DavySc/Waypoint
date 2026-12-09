@@ -13,7 +13,7 @@ from harness.reference.install import Install
 from harness.reference.merge import fold, next_stamp
 from harness.reference.line import Invalid, parse_line, write_line
 from harness.replay.move import MoveAdapter
-from harness.replay.replay import parse_action, parse_split, replay
+from harness.replay.replay import parse_action, parse_split, replay, replay_shard, shards_of
 from harness.replay.store import StoreAdapter
 from harness.replay.undo import UndoAdapter
 from harness.tlc.export import export
@@ -82,6 +82,82 @@ def test_split_parts_take_every_step_once_between_them():
     assert parse_split("2/6") == (2, 6) and parse_split("") is None
     with pytest.raises(ValueError):
         parse_split("6/6")
+
+
+def steps_of_shard(graph, shard, shards):
+    owner = shards_of(graph, shards)
+    return sum(1 for source, _, _ in graph["edges"] if owner[source] == shard)
+
+
+# ---- the shards of a replay --------------------------------------------------
+
+def _random_graph(seed, n=300):
+    import random
+    rnd = random.Random(seed)
+    edges = []
+    for v in range(n):
+        for _ in range(rnd.randint(0, 4)):
+            edges.append((v, "A(%d)" % len(edges), rnd.randrange(n)))
+    for v in range(1, n):
+        edges.append((rnd.randrange(v), "T(%d)" % len(edges), v))
+    return {"states": {v: {"v": v} for v in range(n)}, "edges": edges, "initial": [0]}
+
+
+class _Walk:
+    """An implementation that is the path it took; counts every step."""
+    def __init__(self):
+        self.stepped = {}
+
+    def start(self, state):
+        return [state["v"]]
+
+    def clone(self, impl):
+        return list(impl)
+
+    def step(self, impl, name, args, before, after):
+        assert impl[-1] == before["v"]
+        impl.append(after["v"])
+        self.stepped[args[0]] = self.stepped.get(args[0], 0) + 1
+
+    def check(self, impl, state):
+        assert impl[-1] == state["v"]
+
+
+@pytest.mark.parametrize("shards", [1, 2, 5, 16])
+def test_the_shards_step_every_edge_once_from_a_reached_state(shards):
+    graph = _random_graph(shards)
+    walk = _Walk()
+    owner = shards_of(graph, shards)
+    total = 0
+    for shard in range(shards):
+        before = dict(walk.stepped)
+        got = replay_shard(graph, walk, shard, shards)
+        assert got == steps_of_shard(graph, shard, shards)
+        total += got
+    assert total == len(graph["edges"])
+    assert set(walk.stepped) == set(range(len(graph["edges"])))   # every edge
+    assert set(owner) == set(graph["states"])
+    if shards > 1:   # balanced: no shard has more than twice its share
+        loads = [steps_of_shard(graph, k, shards) for k in range(shards)]
+        assert max(loads) <= 2 * len(graph["edges"]) / shards
+
+
+def test_a_shard_finds_a_planted_bug(graphs):
+    # TEST-5: the bug of ZeroBudgetMeansNoLimit shows in some shard.
+    graph = graphs("WaypointMove", "WaypointMove_zero")
+    failed = 0
+    for shard in range(4):
+        try:
+            replay_shard(graph, MoveAdapter(ZeroBudgetMeansNoLimit, [1, 0, 1]), shard, 4)
+        except AssertionError:
+            failed += 1
+    assert failed > 0
+
+
+def test_the_shards_of_a_model_replay_add_up(graphs):
+    graph = graphs("WaypointMove", "WaypointMove_zero")
+    assert sum(replay_shard(graph, MoveAdapter(Install, [1, 0, 1]), k, 3)
+               for k in range(3)) == 39076
 
 
 # ---- WaypointMove ----------------------------------------------------------

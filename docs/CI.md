@@ -15,9 +15,9 @@ replays, the comparison).  It does not load the C core: nothing sets
 |---|---|---|
 | `core` (gcc, clang) | every run | rule coverage, format, build with sanitizers, ctest, symbol check |
 | `windows-wine`, `windows-msvc` | every run | MinGW under Wine, MSVC natively |
-| `selftest` (fast, slow 0/6 to 5/6) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`, `fakes/c/`), `spec/`, `core/include/` or the workflow, and a push to main that does; every night | `pytest harness/tests`, split over seven runners, each with pytest-xdist |
+| `selftest` (fast, slow 0/4 to 3/4) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`, `fakes/c/`), `spec/`, `core/include/` or the workflow, and a push to main that does; every night | `pytest harness/tests`, split over five runners, each with pytest-xdist |
 | `android` | every run | the core and every C check built with NDK r27c for x86_64 and run on an API 34 emulator (`harness/build_checks/android_ctest.py`) |
-| `core-python` (checks, replay 0/6 to 5/6) | every run | the core as a shared library; the Python checks listed in `harness/build_checks/core_pytests.txt` against it (`WAYPOINT_CORE_LIB`). The `test_replay.py` ids run split over six runners (`WAYPOINT_REPLAY_SPLIT=i/6`): each takes every step that first reaches a state plus a sixth of the rest, so together they take every step; the others run in part `checks` |
+| `core-python` (checks, replay 0/6 to 5/6) | every run | the core as a shared library; the Python checks listed in `harness/build_checks/core_pytests.txt` against it (`WAYPOINT_CORE_LIB`). The `test_replay.py` ids run split over six runners (`WAYPOINT_REPLAY_SPLIT=i/6`): the model's states are dealt out as whole subtrees of a breadth-first spanning tree, balanced by step count, and each part takes the steps out of its own states, so together they take every step once and each about a sixth; the others run in part `checks` |
 | `all-green` | always | fails unless every job passed or the self-test was skipped by that rule |
 
 Merge on `all-green`.
@@ -25,14 +25,17 @@ Merge on `all-green`.
 Nothing is checked less than before: each test still runs before a
 change to its inputs reaches main, and every night, and the slow tests now take one test per plant
 (`test_compare.py`) so they spread over cores; what each asserts is the
-same.  `WAYPOINT_SHARD=i/n` (in `harness/tests/conftest.py`) picks every
-n-th test, so the shards together run each test once.
+same.  `WAYPOINT_SHARD=i/n` (in `harness/tests/conftest.py`) deals the
+chosen tests out to n parts by their CI times in
+`harness/tests/durations.json`, longest first to the lightest part, so
+the parts together run each test once and finish together.  A test not
+in that file counts as one second: when a new test takes minutes, or the
+`--durations` lines of a `selftest` job show the parts drifting apart,
+add or refresh its line.
 
-**When the comparison runs against the C core** (once CI sets
-`WAYPOINT_CORE_LIB`), those tests depend on `core/src` too: give them
-their own job that runs on every PR, or add `core/` to the rule in the
-`changes` job.  Until then, a change to `core/src` cannot change the
-self-test's result.
+The checks against the C core are `core-python`, which runs on every PR;
+the self-test (the harness against its own reference) still cannot change
+with `core/src`.
 
 Locally, a builder never waits for CI: `tools/wo-check` runs the C
 checks of one work order in seconds.  `python -m pytest -n auto
