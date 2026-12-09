@@ -1,0 +1,31 @@
+name: MinGW-w64 (x86_64) and Wine
+description: >
+  For ubuntu-24.04 runners.  The x86_64 MinGW-w64 cross compilers (the win32 thread model, which the
+  mingw-w64 metapackage made the default) and Wine, from a cache of the
+  .deb files when there is one.  Not the metapackage: it also pulls the
+  i686 and posix toolchains (about 120 MB) nothing here uses, and a slow
+  Ubuntu mirror once kept a job downloading for 45 minutes.
+inputs:
+  extra:
+    description: More packages to install (space separated)
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: ~/apt-debs
+        key: apt-mingw-wine-ubuntu-24.04-${{ runner.arch }}-${{ inputs.extra }}-v1
+    - shell: bash
+      env:
+        EXTRA: ${{ inputs.extra }}
+      run: |
+        mkdir -p ~/apt-debs/partial
+        opts="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Dir::Cache::Archives=$HOME/apt-debs"
+        sudo apt-get update -q $opts
+        sudo apt-get install -y -q $opts \
+          gcc-mingw-w64-x86-64-win32 g++-mingw-w64-x86-64-win32 wine64 $EXTRA
+        sudo chown -R "$(id -u):$(id -g)" ~/apt-debs
+        rm -rf ~/apt-debs/partial ~/apt-debs/lock
+        x86_64-w64-mingw32-gcc --version | head -1
+        x86_64-w64-mingw32-g++ --version | head -1
