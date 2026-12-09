@@ -10,7 +10,7 @@ enum { ID_LEN = 17 };
 
 static bool id_is_zero(const wp_id *id)
 {
-    static const wp_id zero;
+    static const wp_id zero = {0};
     return memcmp(id, &zero, sizeof zero) == 0;
 }
 

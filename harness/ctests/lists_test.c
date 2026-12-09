@@ -45,9 +45,9 @@ static int split(char *s, char sep, char **part, int max)
     }
 }
 
-static long to_long(const char *s)
+static long long to_long(const char *s)
 {
-    return (long)strtoll(s, NULL, 10);
+    return strtoll(s, NULL, 10);
 }
 
 static char *unhex_text(const char *s)
@@ -161,8 +161,8 @@ static void check_ids(const vec_file *v, const char *rule, const char *what, con
         if (k < (is_step ? step_n : task_n))
             id = is_step ? steps[k].id.text : tasks[k].id.text;
         if (!id) {
-            len += (size_t)snprintf(got + len, sizeof got - len, "%s<bad index %zu>", i ? "," : "",
-                                    k);
+            len +=
+                (size_t)snprintf(got + len, sizeof got - len, "%s<bad index %zu>", i ? "," : "", k);
             break;
         }
         len += (size_t)snprintf(got + len, sizeof got - len, "%s%s", i ? "," : "", id);
@@ -291,8 +291,7 @@ static void run_steps(const vec_file *v, wp_arena *arena, long number)
                               "allocation %ld failing changed the outputs", n);
                     continue;
                 }
-                vec_check(e == WP_ERR_OK, v, "4.3", "allocation %ld failing: error %d", n,
-                          (int)e);
+                vec_check(e == WP_ERR_OK, v, "4.3", "allocation %ld failing: error %d", n, (int)e);
                 break;
             }
         }
@@ -311,7 +310,8 @@ static void run_steps_text(const vec_file *v)
     wp_buf_append_str(&out, "xy"); /* the text is appended */
     wp_err e = wp_labels_steps(&out, done, total);
     wp_buf_terminate(&out);
-    vec_check(e == WP_ERR_OK && strcmp((char *)out.data + 2, want) == 0 && out.len == 2 + strlen(want),
+    vec_check(e == WP_ERR_OK && strcmp((char *)out.data + 2, want) == 0 &&
+                  out.len == 2 + strlen(want),
               v, "10.7", "steps text %s/%s is \"%s\", want \"%s\"", vec_str(v, 1), vec_str(v, 2),
               out.data + 2, want);
     /* Every allocation failing in turn: the buffer is as it was. */
@@ -374,7 +374,7 @@ int main(int argc, char **argv)
         }
     }
     wp_arena_free(arena);
-    vec_check(todo > 400 && day > 1200 && step > 400, NULL, "4.1", "%ld, %ld, %ld rows", todo,
-              day, step);
+    vec_check(todo > 400 && day > 1200 && step > 400, NULL, "4.1", "%ld, %ld, %ld rows", todo, day,
+              step);
     return vec_done("lists");
 }
