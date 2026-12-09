@@ -95,7 +95,9 @@ jobs:
         env:
           WINEDEBUG: err+all,fixme-all
         run: |
-          mkdir -p smoke
+          # waypoint.exe runs on the real core from an empty folder (the smoke
+          # test types its tasks); waypoint_stub.exe on the stub's sample
+          # data, which shows the panel and the undo lines.
           # Everything runs inside one Xvfb session: any wine command started
           # outside it (winepath, an earlier ctest) leaves a wineserver whose
           # desktop has no display driver, and CreateWindow fails (1400).
@@ -104,25 +106,36 @@ jobs:
           echo "wineserver: $server"
           "$server" -k || true
           "$server" -w || true
-          dir="Z:$PWD/smoke"
-          dir="${dir//\//\\}"
-          status=0
-          timeout 600 xvfb-run -a bash -c '
-            # On a crash, winedbg prints a backtrace and exits; the default
-            # crash dialog would wait for a click until the job times out.
-            wine reg add "HKCU\\Software\\Wine\\WineDbg" /v ShowCrashDialog /t REG_DWORD /d 0 /f
-            wine build/mingw/waypoint.exe --smoke "$1"
-          ' smoke "$dir" || status=$?
-          ls -la smoke
-          cat smoke/smoke.log || true
-          # A crash: the app's own frames, as functions and lines.
-          base=$(x86_64-w64-mingw32-objdump -p build/mingw/waypoint.exe | awk '/^ImageBase/ {print $2}')
-          grep -o 'waypoint.exe+0x[0-9a-f]*' smoke/smoke.log 2>/dev/null | while read -r f; do
-            x86_64-w64-mingw32-addr2line -f -C -e build/mingw/waypoint.exe \
-              "$(printf '0x%x' $((0x$base + ${f#waypoint.exe+})))" | paste -sd ' '
-          done || true
-          test "$status" -eq 0
-          test "$(ls smoke/*.png | wc -l)" -eq 6
+          failed=0
+          for app in waypoint waypoint_stub; do
+            mkdir -p "smoke/$app"
+            dir="Z:$PWD/smoke/$app"
+            dir="${dir//\//\\}"
+            status=0
+            timeout 600 xvfb-run -a bash -c '
+              # On a crash, winedbg prints a backtrace and exits; the default
+              # crash dialog would wait for a click until the job times out.
+              wine reg add "HKCU\\Software\\Wine\\WineDbg" /v ShowCrashDialog /t REG_DWORD /d 0 /f
+              wine "build/mingw/$1.exe" --smoke "$2"
+            ' smoke "$app" "$dir" || status=$?
+            echo "== $app: exit $status"
+            ls -la "smoke/$app"
+            cat "smoke/$app/smoke.log" || true
+            # A crash: the app's own frames, as functions and lines.
+            exe="build/mingw/$app.exe"
+            base=$(x86_64-w64-mingw32-objdump -p "$exe" | awk '/^ImageBase/ {print $2}')
+            grep -o "$app.exe+0x[0-9a-f]*" "smoke/$app/smoke.log" 2>/dev/null | while read -r f; do
+              x86_64-w64-mingw32-addr2line -f -C -e "$exe" \
+                "$(printf '0x%x' $((0x$base + ${f#*.exe+})))" | paste -sd ' '
+            done || true
+            if [ "$status" -ne 0 ] || [ "$(ls smoke/$app/*.png 2>/dev/null | wc -l)" -ne 6 ]; then
+              failed=1
+            fi
+          done
+          test "$failed" -eq 0
+          # The published exe carries no debug information.
+          mkdir -p dist
+          x86_64-w64-mingw32-strip -o dist/waypoint.exe build/mingw/waypoint.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -132,8 +145,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: waypoint-mingw
-          path: |
-            build/mingw/waypoint.exe
+          path: dist/waypoint.exe
 
   msvc:
     runs-on: windows-latest
@@ -149,37 +161,27 @@ jobs:
       - name: Smoke test on real Windows (WIN-1)
         shell: pwsh
         run: |
-          $dir = New-Item -ItemType Directory -Force smoke
-          $p = Start-Process -FilePath build\msvc\Release\waypoint.exe `
-                 -ArgumentList '--smoke', $dir.FullName -Wait -PassThru
-          Get-ChildItem smoke
-          Get-Content smoke\smoke.log -ErrorAction SilentlyContinue
-          # The screenshots in the log too, for readers that cannot fetch artifacts.
-          foreach ($f in Get-ChildItem smoke\*.png) {
-            "PNG-BEGIN $($f.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)); "PNG-END"
+          # waypoint.exe on the real core from an empty folder; waypoint_stub.exe
+          # on the stub's sample data (panel, undo lines).
+          $failed = $false
+          foreach ($app in 'waypoint', 'waypoint_stub') {
+            $dir = New-Item -ItemType Directory -Force "smoke\$app"
+            $p = Start-Process -FilePath "build\msvc\Release\$app.exe" `
+                   -ArgumentList '--smoke', $dir.FullName -Wait -PassThru
+            "== ${app}: exit $($p.ExitCode)"
+            Get-Content "smoke\$app\smoke.log" -ErrorAction SilentlyContinue
+            # The screenshots in the log too, for readers that cannot fetch artifacts.
+            foreach ($f in Get-ChildItem "smoke\$app\*.png") {
+              "PNG-BEGIN $app/$($f.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)); "PNG-END"
+            }
+            if ($p.ExitCode -ne 0 -or (Get-ChildItem "smoke\$app\*.png").Count -ne 6) { $failed = $true }
           }
-          if ($p.ExitCode -ne 0) { throw "smoke test exited with $($p.ExitCode)" }
-          if ((Get-ChildItem smoke\*.png).Count -ne 6) { throw "expected 6 screenshots" }
-      - name: Smoke test from an empty folder (the smoke types its own tasks)
-        shell: pwsh
-        run: |
-          $env:WPW_STUB_EMPTY = '1'
-          $dir = New-Item -ItemType Directory -Force smoke-empty
-          $p = Start-Process -FilePath build\msvc\Release\waypoint.exe `
-                 -ArgumentList '--smoke', $dir.FullName -Wait -PassThru
-          Get-Content smoke-empty\smoke.log -ErrorAction SilentlyContinue
-          foreach ($f in Get-ChildItem smoke-empty\*.png) {
-            "PNG-BEGIN $($f.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)); "PNG-END"
-          }
-          if ($p.ExitCode -ne 0) { throw "smoke test exited with $($p.ExitCode)" }
-          if ((Get-ChildItem smoke-empty\*.png).Count -ne 6) { throw "expected 6 screenshots" }
+          if ($failed) { throw "a smoke test failed" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: smoke-windows
-          path: |
-            smoke/
-            smoke-empty/
+          path: smoke/
           if-no-files-found: ignore
 
   prerelease:
