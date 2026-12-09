@@ -57,7 +57,7 @@ jobs:
           sudo sysctl vm.mmap_rnd_bits=28
           cmake -S shell/windows -B build/tsan -DCMAKE_C_COMPILER=gcc -DWPW_TSAN=ON
           cmake --build build/tsan -j 4
-          for i in 1 2 3 4 5; do ctest --test-dir build/tsan --output-on-failure -R 'bridge|core_thread'; done
+          for i in 1 2 3 4 5; do ctest --test-dir build/tsan --output-on-failure -R 'bridge|core_thread|real_core'; done
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

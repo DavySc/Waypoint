@@ -90,6 +90,15 @@ endforeach()
 if(NOT MSVC)
   target_link_libraries(test_ui PRIVATE m)
 endif()
+# The core thread on the real core, with the harness's fake host.
+if(WPW_CORE STREQUAL "core")
+  add_library(wpw_fakes STATIC ${WAYPOINT_ROOT}/harness/fakes/c/fakes.c)
+  target_include_directories(wpw_fakes PUBLIC ${WAYPOINT_ROOT}/harness/fakes/c
+                                              ${WAYPOINT_ROOT}/core/include)
+  add_executable(test_real_core tests/test_real_core.c)
+  target_link_libraries(test_real_core PRIVATE wpw_portable waypoint_core wpw_fakes)
+  add_test(NAME real_core COMMAND test_real_core)
+endif()
 
 if(WIN32)
   enable_language(CXX)
