@@ -15,6 +15,7 @@
 struct wpw_host_win {
     wchar_t dir[MAX_PATH]; /* %LOCALAPPDATA%\Waypoint */
     char default_folder[4 * MAX_PATH];
+    char last_listed[4 * MAX_PATH]; /* the folder of the last good list (1.8 watch) */
     char cache_path[4 * MAX_PATH];
     HANDLE lock;
 };
@@ -124,10 +125,27 @@ static void random_bytes(void *ctx, uint8_t *out, size_t len)
 
 /* ---- Folder (1.1) ---------------------------------------------------------- */
 
+/* The folder of the last list that worked.  Every read pass lists the
+   shared folder (1.8), so after one it is that folder; 3.10's check of a
+   new folder lists it too, and a restart onto it follows. */
+static void remember_listed(wpw_host_win *h, const char *folder, bool ok)
+{
+    size_t n = strlen(folder);
+    if (ok && n < sizeof h->last_listed) {
+        memcpy(h->last_listed, folder, n + 1);
+    }
+}
+
+const char *wpw_host_win_watch_folder(void *ctx)
+{
+    const wpw_host_win *h = ctx;
+    return h->last_listed[0] != '\0' ? h->last_listed : NULL;
+}
+
 static bool folder_list(void *ctx, const char *folder, void (*each)(void *arg, const char *name),
                         void *arg)
 {
-    (void)ctx;
+    wpw_host_win *host = ctx;
     wchar_t *pattern = join(folder, "*");
     if (pattern == NULL) {
         return false;
@@ -136,7 +154,9 @@ static bool folder_list(void *ctx, const char *folder, void (*each)(void *arg, c
     HANDLE h = FindFirstFileExW(pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
     free(pattern);
     if (h == INVALID_HANDLE_VALUE) {
-        return GetLastError() == ERROR_FILE_NOT_FOUND;
+        bool empty = GetLastError() == ERROR_FILE_NOT_FOUND;
+        remember_listed(host, folder, empty);
+        return empty;
     }
     bool ok = true;
     do {
@@ -152,6 +172,7 @@ static bool folder_list(void *ctx, const char *folder, void (*each)(void *arg, c
         ok = false;
     }
     FindClose(h);
+    remember_listed(host, folder, ok);
     return ok;
 }
 

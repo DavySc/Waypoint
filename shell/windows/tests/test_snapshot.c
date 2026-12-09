@@ -99,6 +99,15 @@ int main(void)
     memset(&empty, 0, sizeof empty);
     wpw_snapshot *e = wpw_snapshot_copy(&empty, 0);
     CHECK(e != NULL && e->screen.groups == NULL && e->screen.task == NULL);
+    CHECK(e != NULL && e->watch_folder == NULL);
+    wpw_snapshot_free(e);
+    /* The folder to watch lives in the block: the caller's text may go. */
+    char folder[] = "D:\\Sync\\Waypoint";
+    e = wpw_snapshot_copy_watch(&empty, 1, folder);
+    folder[0] = 'X';
+    CHECK(e != NULL && e->watch_folder != NULL &&
+          strcmp(e->watch_folder, "D:\\Sync\\Waypoint") == 0);
+    CHECK(e != NULL && (const char *)e < e->watch_folder);
     wpw_snapshot_free(e);
     wpw_snapshot *x = wpw_snapshot_exit(WP_EXIT_NO_LOCAL_DATA, "Cannot open local data", 3);
     CHECK(x != NULL && x->status == WP_EXIT_NO_LOCAL_DATA && x->seq == 3);
