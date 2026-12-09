@@ -2209,21 +2209,21 @@ typedef struct wp_undo_slot {
     size_t before_len;   /* value.data[0 .. before_len) is `before` */
 } wp_undo_slot;
 
-typedef struct wp_undo {
+typedef struct wp_undo_slots {
     wp_buf slots;        /* an array of wp_undo_slot, sorted by (task text, field) */
     size_t count;
     wp_date day;         /* the local date the slots belong to (7.4) */
-} wp_undo;
+} wp_undo_slots;
 
-void wp_undo_init(wp_undo *undo, wp_date today); /* no slots, allocates nothing */
-void wp_undo_free(wp_undo *undo);                /* frees every slot's value */
+void wp_undo_init(wp_undo_slots *undo, wp_date today); /* no slots, allocates nothing */
+void wp_undo_free(wp_undo_slots *undo);                /* frees every slot's value */
 /* An independent copy (wp_test_clone).  WP_ERR_NO_MEMORY: *to is empty
    (initialised) and owns nothing. */
-wp_err wp_undo_copy(const wp_undo *from, wp_undo *to);
+wp_err wp_undo_copy(const wp_undo_slots *from, wp_undo_slots *to);
 
 /* 7.4, 9.1: when `today` is not undo->day, empty every slot; then
    undo->day = today.  Cannot fail. */
-void wp_undo_expire(wp_undo *undo, wp_date today);
+void wp_undo_expire(wp_undo_slots *undo, wp_date today);
 
 /* "place", "len", "deleted": the field's name in the log. */
 const char *wp_undo_field_name(wp_undo_field field);
@@ -2236,22 +2236,22 @@ const char *wp_undo_field_name(wp_undo_field field);
    (replacing any earlier one).  `scratch` holds the parse of the two
    places.  WP_ERR_NO_MEMORY: the slot is emptied (emptying cannot fail)
    and the error returned (docs/PLAN.md D-M4-5). */
-wp_err wp_undo_note(wp_undo *undo, const wp_id *task, wp_undo_field field, const uint8_t *before,
+wp_err wp_undo_note(wp_undo_slots *undo, const wp_id *task, wp_undo_field field, const uint8_t *before,
                     size_t before_len, const uint8_t *after, size_t after_len,
                     const wp_stamp *stamp, bool creating, wp_arena *scratch);
 
 /* The slot of (task, field), or NULL when it is empty.  Valid until the
    next call that changes `undo`.  Binary search. */
-const wp_undo_slot *wp_undo_find(const wp_undo *undo, const wp_id *task, wp_undo_field field);
+const wp_undo_slot *wp_undo_find(const wp_undo_slots *undo, const wp_id *task, wp_undo_field field);
 
 /* 7.3: empty the slot; nothing when it is empty. */
-void wp_undo_remove(wp_undo *undo, const wp_id *task, wp_undo_field field);
+void wp_undo_remove(wp_undo_slots *undo, const wp_id *task, wp_undo_field field);
 
 /* 7.2: the slot is not empty, the stamp of the cache entry of (task,
    field) equals the slot's stamp (l, c and d), and the raw cache value
    equals (0.6) the slot's `after`.  `arena` holds the entry and the two
    parses.  WP_ERR_CACHE, WP_ERR_NO_MEMORY: *offered untouched. */
-wp_err wp_undo_offered(const wp_undo *undo, wp_cache *cache, const wp_id *task,
+wp_err wp_undo_offered(const wp_undo_slots *undo, wp_cache *cache, const wp_id *task,
                        wp_undo_field field, wp_arena *arena, bool *offered);""",
    spec=["7.1", "7.2", "7.4", "9.1"], reqs=[
        "(7.1) Mirror harness/reference/install.py Install._act's slot part and _slots: set, empty, or leave; the 'leave' case (the edit wrote nothing for the field) is the caller's: it does not call wp_undo_note.",
@@ -2274,11 +2274,11 @@ wo(id="WO-4.05", ms="M4", title="Undo slots in the core, Move and Undo", builder
                  "harness/tests/test_sim_core.py"],
    goal="The undo slots live in wp_core and the one edit helper of actions.c fills them (7.1); the rules of 5.6 (Move) and 7.3 (Undo); today read in every refresh, emptying the slots when it changes (7.4, 9.1).",
    iface="""/* core.h, added to struct wp_core: */
-    wp_undo undo;     /* 7.1 slots (undo.c); memory only */
+    wp_undo_slots undo;     /* 7.1 slots (undo.c); memory only */
     wp_date today;    /* the local date read by the last wp_ui_refresh (0.1) */
 
 /* actions.h, added to struct wp_act: */
-    wp_undo *undo;    /* the slots the helper fills (7.1) */
+    wp_undo_slots *undo;    /* the slots the helper fills (7.1) */
 
 /* actions.h, added: */
 /* 5.6: a tap on Move for `task` in the panel of `day`.  Acts only if the
@@ -2298,7 +2298,7 @@ wp_err wp_actions_undo(const wp_act *a, const wp_id *task, wp_undo_field field,
     wp_date today;    /* core->today, for 5.3 "today or later" */
 
 /* screen.h, added to wp_screen_in (screen.c reads them from WO-4.07 on): */
-    const wp_undo *undo;
+    const wp_undo_slots *undo;
     wp_date today;""",
    spec=["@Each action is one edit", "7.1", "7.3", "7.4", "5.6", "9.1"], reqs=[
        "(7.1, D-M4-4) In the one edit helper of actions.c: before wp_edits_make, for each write whose item is a task (wp_id_kind TASK) and whose field is place, len or deleted, read its effective value with wp_effective_value into a->arena (a cache read error: 1.9 as act_read does, nothing written, result {edited false}). After wp_edits_make, when the outcome is WRITTEN, for each such write with kept[i] true: wp_undo_note(a->undo, ..., creating) with `creating` true only for wp_actions_create_task. Then, as now, wp_store_after_action. Slots are filled before wp_store_after_action.",
@@ -2332,14 +2332,14 @@ typedef struct wp_undoline {
 } wp_undoline;
 
 /* 7.5 `len`: the line on the card of items->tasks[t] (visible). */
-wp_err wp_undoline_length(const wp_undo *undo, wp_cache *cache, const wp_items *items, size_t t,
+wp_err wp_undoline_length(const wp_undo_slots *undo, wp_cache *cache, const wp_items *items, size_t t,
                           wp_arena *arena, wp_undoline *out);
 /* 7.5 `place`: the line at the top of `day` (on_day true) or of the To-do
    list (on_day false). */
-wp_err wp_undoline_moved(const wp_undo *undo, wp_cache *cache, const wp_items *items, bool on_day,
+wp_err wp_undoline_moved(const wp_undo_slots *undo, wp_cache *cache, const wp_items *items, bool on_day,
                          wp_date day, wp_arena *arena, wp_undoline *out);
 /* 7.5 `deleted`: the line at the bottom of the screen. */
-wp_err wp_undoline_deleted(const wp_undo *undo, wp_cache *cache, const wp_items *items,
+wp_err wp_undoline_deleted(const wp_undo_slots *undo, wp_cache *cache, const wp_items *items,
                            wp_arena *arena, wp_undoline *out);
 /* Every function: WP_ERR_CACHE or WP_ERR_NO_MEMORY leave *out untouched. */""",
    spec=["7.5", "0.4"], reqs=[

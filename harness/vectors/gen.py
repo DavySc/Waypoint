@@ -36,7 +36,7 @@ from harness.reference.line import crc32  # noqa: E402
 from harness.reference.install import Install  # noqa: E402
 from harness.reference.merge import fold, greatest_lc, next_stamp  # noqa: E402
 from harness.reference.storage import App  # noqa: E402
-from harness.fakes.interfaces import FakeClock  # noqa: E402
+from harness.fakes.interfaces import FakeClock, FakeRandom  # noqa: E402
 
 GENERATORS = {}
 
@@ -3397,6 +3397,553 @@ def gen_api_ui(rows):
         for v in (low, high - 1):
             assert items.is_int(v, low, high)
             rows.append(("goodint", kind, str(v)))
+
+
+
+# ---- Wave 1 of M4 (WO-4.02, WO-4.03, WO-4.04) --------------------------------------------
+
+def _o_place_text(place):
+    return "-" if place is None else "%s/%d/%d" % (
+        place["day"], place["part"], -1 if place["start"] is None else place["start"])
+
+
+def _o_tasks_text(inst):
+    """The records offers_test.c builds: id:len:done:deleted:titled:place (place "-" or
+    "day/part/start"); the reference's visible is asserted to be titled and not deleted."""
+    out = []
+    for t in inst.task_ids():
+        val = inst.value
+        titled = val(t, "title") != ""
+        assert inst.visible(t) == (titled and not val(t, "deleted"))
+        out.append(":".join((t, str(val(t, "len")), "0" if val(t, "done") is None else "1",
+                             "1" if val(t, "deleted") else "0", "1" if titled else "0",
+                             _o_place_text(val(t, "place")))))
+    return ";".join(out) or "-"
+
+
+def _o_budget_text(inst):
+    return ",".join(str(n) for n in inst.value("settings", "budget"))
+
+
+def _o_offers_text(offers):
+    out = []
+    for o in offers:
+        for text in (o["first"], o["second"] or ""):
+            assert not any(c in text for c in ";|:,\t")
+        out.append("|".join((o["task"], o["first"], "1" if o["first_amber"] else "0",
+                             o["second"] or "-", "1" if o["blue"] else "0")))
+    return ";".join(out) or "-"
+
+
+def _o_clock_for(today):
+    """A clock whose local date is `today` (a day string)."""
+    n = items.to_date(today).toordinal() - items.FIRST_DAY.toordinal()
+    return FakeClock(n * 86_400_000 + 3_600_000)
+
+
+def _o_install(writes, today):
+    inst = Install(EFF_ID, _o_clock_for(today), None)
+    for i, (item, field, value) in enumerate(writes):
+        text = value if isinstance(value, bytes) else ref_line.value_text(value).encode("utf-8")
+        j = (b'{"l":%d,"c":1,"d":"0123456789abcdef","w":[["%s","%s",%s]]}'
+             % (i + 1, item.encode(), field.encode(), text))
+        assert inst.apply_line(framed_line(j)), (item, field, value)
+    assert inst.today() == today
+    return inst
+
+
+def _o_shift(day, k):
+    n = items.to_date(day).toordinal() + k
+    n = min(max(n, items.FIRST_DAY.toordinal()), items.LAST_DAY.toordinal())
+    return items.to_day(datetime.date.fromordinal(n))
+
+
+def _o_same_number(day):
+    """Another day with the same day number (another month, or another year): the days of 5.1
+    are compared whole."""
+    date = items.to_date(day)
+    for month, year in ((date.month % 12 + 1, date.year), (date.month, date.year + 1),
+                        (date.month, date.year - 1)):
+        try:
+            other = datetime.date(year, month, date.day)
+        except ValueError:
+            continue
+        if items.FIRST_DAY <= other <= items.LAST_DAY:
+            return items.to_day(other)
+    return _o_shift(day, -1)
+
+
+OFFERS_IDS = ["t00000000000000a1", "t00000000000000a2", "t00000000000000a3", "t00000000000000b0",
+              "t00000000000000b1", "t00000000000000c0", "t0123456789abcdef", "t0123456789abcdee",
+              "tfedcba9876543210", "t0000000000000001", "t0000000000000010", "t00000000000000ff"]
+OFFERS_DAYS = ["2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11",
+               "2026-12-12", "2026-12-13", "2028-02-29", "2028-02-28", "1970-01-01", "1970-01-02",
+               "9999-12-30", "9999-12-31", "2026-12-31", "2027-01-01"]
+OFFERS_LENS = [0, 1, 15, 30, 30, 30, 60, 60, 60, 60, 90, 120, 480, 1440]
+OFFERS_NOT_TASK = ["", "x", "t", "t0123456789abcde", "t0123456789abcdefg", "tfedcba98765432100",
+                   "T0123456789ABCDEF", "t0123456789abcdef\u0000", "s0123456789abcdef", "\u0000",
+                   "settings", "t00000000000000A1"]
+
+
+def _o_random_case(rng, day, ids, today_off):
+    """(writes, today, run) of a random task set around `day`."""
+    nxt = _o_shift(day, 1)
+    budget = [rng.choice([0, 1, 60, 240, 480, 480, 1440, rng.randrange(0, 1441)]) for _ in range(7)]
+    if rng.random() < 0.7:          # a tight day, the next one often loose: every form of 5.4
+        budget[items.to_date(day).weekday()] = rng.choice([0, 1, 100, 200, 300, 480])
+        budget[items.to_date(nxt).weekday()] = rng.choice([0, 100, 480, 1440, 1440])
+    writes = [("settings", "budget", budget)]
+    chosen = rng.sample(ids, rng.randrange(0, len(ids) + 1))
+    for t in chosen:
+        r = rng.random()
+        if r < 0.6:
+            where = day
+        elif r < 0.78:
+            where = nxt
+        elif r < 0.88:
+            where = _o_shift(day, -1)
+        elif r < 0.94:
+            where = _o_same_number(day)
+        else:
+            where = None
+        if where is not None:
+            start = rng.choice([None, None, None, 0, 600, 719, 720, 1079, 1080, 1439])
+            part = rng.randrange(0, 4) if start is None else items.part_of(start)
+            writes.append((t, "place", {"day": where, "part": part, "start": start,
+                                        "at": rng.randrange(0, 5000)}))
+        length = rng.choice(OFFERS_LENS)
+        if length:
+            writes.append((t, "len", length))
+        if rng.random() < 0.17:
+            writes.append((t, "done", rng.randrange(0, 2 ** 40)))
+        if rng.random() < 0.12:
+            writes.append((t, "deleted", True))
+        if rng.random() < 0.88:
+            writes.append((t, "title", rng.choice(["a", "Walk", "x y", "é"])))
+    if rng.random() < 0.5:          # a day that is only a little over
+        load = 0
+        for t in chosen:
+            mine = [w[2] for w in writes if w[0] == t]
+            place = next((w[2] for w in writes if w[0] == t and w[1] == "place"), None)
+            length = next((w[2] for w in writes if w[0] == t and w[1] == "len"), 0)
+            titled = any(w[0] == t and w[1] == "title" for w in writes)
+            gone = any(w[0] == t and w[1] == "deleted" for w in writes)
+            if place is not None and place["day"] == day and titled and not gone:
+                load += length
+        budget[items.to_date(day).weekday()] = min(1440, max(0, load - rng.choice([0, 0, 1, 10, 30, 60, 100])))
+    today = _o_shift(day, today_off)
+    r = rng.random()
+    run = None
+    if r > 0.5:
+        if r < 0.78 and chosen:
+            run = rng.choice(chosen)
+        elif r < 0.9:
+            run = "t00000000000000ee"
+        else:
+            run = rng.choice(OFFERS_NOT_TASK)
+        writes.append(("r" + EFF_ID, "run", {"task": run, "start": rng.randrange(0, 100)}))
+    return writes, today, run
+
+
+@generator("offers")
+def gen_offers(rows):
+    rng = random.Random(402)
+
+    def emit(writes, day, today, run):
+        if run is not None and not any(w[0] == "r" + EFF_ID for w in writes):
+            writes = writes + [("r" + EFF_ID, "run", {"task": run, "start": 5})]
+        inst = _o_install(writes, today)
+        assert (inst.own_run() or {}).get("task") == run
+        tasks, budget = _o_tasks_text(inst), _o_budget_text(inst)
+        for d in sorted({day, _o_shift(day, 1)}):
+            rows.append(("free", tasks, budget, d, str(inst.free(d))))
+        run_text = "n" if run is None else "s:" + hx(run.encode("utf-8")).replace("-", "")
+        rows.append(("offers", tasks, budget, day, today, run_text,
+                     _o_offers_text(inst.offers(day))))
+        return inst
+
+    # Fixed cases first (TEST-11): every form of 5.4, ties, the run, today around the day.
+    def task(t, length, day="2026-12-09", part=0, start=None, title="a", done=False,
+             deleted=False):
+        w = [(t, "len", length)] if length else []
+        if day:
+            w.append((t, "place", {"day": day, "part": part, "start": start, "at": 1}))
+        if title:
+            w.append((t, "title", title))
+        if done:
+            w.append((t, "done", 100))
+        if deleted:
+            w.append((t, "deleted", True))
+        return w
+
+    a1, a2, a3, b0, b1, c0 = OFFERS_IDS[:6]
+    day = "2026-12-09"                                    # a Wednesday
+    base = [("settings", "budget", [480, 480, 100, 480, 480, 480, 480])]
+    ties = base + task(a1, 60) + task(a2, 60) + task(a3, 60) + task(b0, 30) + task(b1, 90)
+    for off in (-3, -1, 0, 1, 7):
+        emit(ties, day, _o_shift(day, off), None)
+    emit(ties, day, day, a2)                              # the run's task
+    emit(ties, day, day, "t00000000000000ee")             # a run on a task id with no task
+    emit(ties, day, day, a2 + "\u0000")                   # not the task id
+    emit(ties, day, day, a2[:16])
+    emit(ties, day, day, "")
+    # src > 0, = 0 and < 0; dst < 0 and >= 0 with a task on the next day
+    for budget_nx in (480, 100, 0):
+        for nxt_len in (0, 30, 120):
+            w = ([("settings", "budget", [480, 480, 200, budget_nx, 480, 480, 480])] +
+                 task(a1, 90) + task(a2, 60) + task(a3, 30) + task(b0, 120) +
+                 (task(b1, nxt_len, day="2026-12-10") if nxt_len else []))
+            emit(w, day, day, None)
+    emit(base + task(a1, 100) + task(a2, 100), day, day, None)           # src exactly 0
+    for budget_day in (119, 120, 121):                    # free -1, 0 and 1: only a negative one
+        w = ([("settings", "budget", [480, 480, budget_day, 480, 480, 480, 480])] +
+             task(a1, 60) + task(a2, 60))
+        emit(w, day, day, None)
+    emit([("settings", "budget", [480, 480, 119, 480, 480, 480, 480])] + task(a1, 60) +
+         task(a2, 60) + task(a3, 60, day=_o_same_number(day)) +
+         task(b0, 60, day=_o_shift(day, 28)) + task(b1, 60, day="2027-12-09"), day, day, None)
+    emit(base + task(a1, 30, done=True) + task(a2, 400) + task(a3, 100, start=600, part=1), day,
+         day, None)                                                      # done, start set
+    emit(base + task(a1, 400, title="") + task(a2, 400, deleted=True) + task(a3, 500), day, day,
+         None)                                                           # invisible
+    emit(base + task(a1, 0) + task(a2, 600), day, day, None)             # len 0
+    emit([("settings", "budget", [0] * 7)] + task(a1, 1), day, day, None)
+    emit([("settings", "budget", [1440] * 7)] + task(a1, 1440) + task(a2, 1) + task(a3, 1440), day,
+         day, None)
+    emit([("settings", "budget", [0] * 7)] + task(a1, 1440) * 1 + task(a2, 1440)
+         + task(a3, 1440) + task(b0, 1440) + task(b1, 1440) + task(c0, 1440), day, day, None)
+    # 9999-12-31 has no next day; 9999-12-30 does; the first day.
+    for d in ("9999-12-31", "9999-12-30", "1970-01-01"):
+        w = [("settings", "budget", [0] * 7)] + task(a1, 60, day=d) + task(a2, 30, day=d)
+        emit(w, d, d, None)
+        emit(w, d, _o_shift(d, -1), None)
+    # Done and deleted and untitled tasks: load without offers.
+    emit([("settings", "budget", [60] * 7)] + task(a1, 100, done=True) + task(a2, 100, deleted=True)
+         + task(a3, 100, title=""), day, day, None)
+    emit([], day, day, None)
+    emit([("settings", "budget", [0] * 7)], day, day, None)
+    # Random sets.
+    for k in range(700):
+        d = rng.choice(OFFERS_DAYS)
+        writes, today, run = _o_random_case(rng, d, OFFERS_IDS, rng.choice([-5, -1, 0, 0, 0, 1, 3]))
+        emit(writes, d, today, run)
+    # A larger set: many ties on one day.
+    ids = ["t%016x" % (0xabc000 + i) for i in range(150)]
+    for k in range(3):
+        d = rng.choice(OFFERS_DAYS[:8])
+        writes, today, run = _o_random_case(rng, d, ids, 0)
+        emit(writes, d, today, run)
+    # 5.1 "can be far below -1440": more than 2^31 minutes, built by the check (N records).
+    rows.append(("freebulk", "1500000", "1440", "1440", str(1440 - 1500000 * 1440)))
+    rows.append(("freebulk", "1500000", "1440", "0", str(0 - 1500000 * 1440)))
+    rows.append(("freebulk", "10", "1440", "480", str(480 - 10 * 1440)))
+
+
+# ---- ownrun (WO-4.03): 2.4, 1.6 ----------------------------------------------------------
+
+OWNRUN_VALUES = [
+    b'null', b'{"task":"t0123456789abcdef","start":0}', b'{"start":5,"task":"t0123456789abcdef"}',
+    b'{"task":"t00000000000000a1","start":1700000000000}', b'{"task":"x","start":1}',
+    b'{"task":"","start":2}', b'{"task":"a\\u0000b","start":3}', b'{"task":"\\u0000","start":4}',
+    b'{"task":"t0123456789abcdef\\u0000","start":6}', b'{"task":"t0123456789abcde","start":7}',
+    b'{"task":"\\u00e9 \\ud83d\\ude00","start":8}', b'{"task":"t\\u0030123456789abcdef","start":9}',
+    b'{"task":"s0123456789abcdef","start":9007199254740991}',
+    b'{"task":"x","start":9007199254740992}', b'{"task":"x","start":-1}',
+    b'{"task":"x","start":1.5}', b'{"task":"x","start":1e1}', b'{"task":"x","start":1.0}',
+    b'{"task":"x","start":"1"}', b'{"task":"x","start":null}', b'{"task":"x"}', b'{"start":1}',
+    b'{"task":1,"start":1}', b'{"task":null,"start":1}', b'{"task":"x","start":1,"extra":1}',
+    b'{"task":"x","task":"y","start":1}', b'{}', b'[]', b'0', b'"x"', b'true', b'false',
+    b'{"task":"x","start":0}',
+]
+OWNRUN_OTHER = "r00000000000000ff"
+
+
+def _ownrun_inst(ops):
+    """ops: (item, raw value bytes), each in a line of its own with a newer stamp."""
+    inst = Install(EFF_ID, FakeClock(), None)
+    lines = []
+    for i, (item, value) in enumerate(ops):
+        j = (b'{"l":%d,"c":1,"d":"0123456789abcdef","w":[["%s","run",%s]]}'
+             % (i + 1, item.encode(), value))
+        line = framed_line(j)
+        if not inst.apply_line(line):
+            return None, None
+        lines.append(line)
+    return inst, lines
+
+
+@generator("ownrun")
+def gen_ownrun(rows):
+    rng = random.Random(403)
+    own = "r" + EFF_ID
+
+    def row(ops):
+        inst, lines = _ownrun_inst(ops)
+        if inst is None:
+            return
+        run = inst.own_run()
+        want = "null" if run is None else "run:%s:%d" % (hx(run["task"].encode("utf-8")).replace("-", ""),
+                                                        run["start"])
+        rows.append(("ownrun", ";".join(ln.hex() for ln in lines) or "-", want))
+
+    row([])
+    for v in OWNRUN_VALUES:
+        row([(own, v)])
+        row([(OWNRUN_OTHER, v)])
+        row([(own, b'null'), (own, v)])
+        row([(OWNRUN_OTHER, v), (own, b'null')])
+        row([(own, b'{"task":"t0123456789abcdef","start":11}'), (own, v)])  # not allowed wins: null
+    # Other installs' runs beside this one's; the later write of this one wins.
+    row([(OWNRUN_OTHER, OWNRUN_VALUES[1]), (own, OWNRUN_VALUES[3])])
+    row([(own, OWNRUN_VALUES[3]), (OWNRUN_OTHER, OWNRUN_VALUES[1])])
+    row([("r" + EFF_ID[:15] + "e", OWNRUN_VALUES[1])])
+    row([("r" + EFF_ID[:15] + "0", OWNRUN_VALUES[1])])
+    row([("r" + EFF_ID, b'null'), ("t" + EFF_ID, b'1')])
+    for _ in range(120):
+        ops = [(rng.choice([own, own, OWNRUN_OTHER]), rng.choice(OWNRUN_VALUES))
+               for _ in range(rng.randrange(1, 5))]
+        row(ops)
+    # A long task string.
+    big = b'{"task":"' + b"x" * 5000 + b'","start":12}'
+    row([(own, big)])
+
+
+# ---- undo (WO-4.04): 7.1, 7.2, 7.4, 9.1 --------------------------------------------------
+
+UNDO_FIELDS = ("place", "len", "deleted")
+
+
+class _UInst(Install):
+    """The reference with a trace of what the C side is told: for every operation the line the
+    own log gained, the notes of 7.1 (written edits only, one per kept write of a slot field),
+    and for Undo what it did."""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.event = None
+        self._edit_seen = None
+        self.last_stamp = None
+        self.last_kept = []
+
+    def edit(self, now, writes):
+        n = len(self.log)
+        result = super().edit(now, writes)
+        self._edit_seen = (result, bytes(self.log[n:]))
+        if result[0] == "written":
+            self.last_stamp = result[1]
+            self.last_kept = result[2]
+        return result
+
+    def _act(self, now, writes, creating=False):
+        before = {(i, f): self.value(i, f) for i, f, _ in writes}
+        self._edit_seen = None
+        outcome = super()._act(now, writes, creating)
+        if outcome == "written":
+            (_, stamp, kept), line = self._edit_seen
+            notes = []
+            for item, field, value in kept:
+                if items.kind_of(item) == "t" and field in UNDO_FIELDS:
+                    notes.append((item, field, ref_line.value_text(before[item, field]),
+                                  ref_line.value_text(value), stamp, creating))
+            self.event = {"line": line, "notes": notes, "undo": None}
+        return outcome
+
+    def undo(self, task, field):
+        offered = self.undo_offered(task, field)
+        had = (task, field) in self._slots()
+        self._edit_seen = None
+        super().undo(task, field)
+        line = None
+        if self._edit_seen is not None and self._edit_seen[0][0] == "written":
+            line = self._edit_seen[1]
+        removed = had and (task, field) not in self._slots()
+        self.event = {"line": line, "notes": [], "undo": (task, field, offered, removed)}
+
+
+def _u_place_variant(rng, text):
+    """The same place spelled differently (0.6: equal), or the text as it is."""
+    v = ref_parse(text.encode())
+    if not isinstance(v, dict) or rng.random() < 0.4:
+        return text
+    keys = list(v)
+    rng.shuffle(keys)
+    day = v["day"]
+    if rng.random() < 0.5:
+        day_text = '"\\u0032' + day[1:] + '"'
+    else:
+        day_text = '"' + day + '"'
+    parts = []
+    for k in keys:
+        val = day_text if k == "day" else ref_line.value_text(v[k])
+        parts.append('"%s":%s' % (k, val))
+    sep = rng.choice([",", ", ", " ,"])
+    out = "{" + rng.choice(["", " "]) + sep.join(parts) + rng.choice(["", " "]) + "}"
+    assert ref_line.equal(ref_parse(out.encode()), v)
+    return out
+
+
+def _u_slots_text(inst, texts, tasks):
+    slots = inst._slots()
+    out = []
+    for task in sorted(tasks):
+        for f in UNDO_FIELDS:
+            if (task, f) in slots:
+                before, after, stamp = slots[task, f]
+                b, a = texts.get((task, f), (None, None))
+                if b is None:
+                    b, a = ref_line.value_text(before), ref_line.value_text(after)
+                out.append(",".join((task, f, hx(b.encode()), hx(a.encode()), str(stamp[0]),
+                                     str(stamp[1]), stamp[2])))
+    for k in list(texts):
+        if k not in slots:
+            del texts[k]
+    return ";".join(out) or "-"
+
+
+def _u_offered_text(inst, tasks):
+    return ";".join("%s,%s" % (t, f) for t in sorted(tasks) for f in UNDO_FIELDS
+                    if inst.undo_offered(t, f)) or "-"
+
+
+def _u_foreign(rng, inst, tasks, kind):
+    """A line another install (or the same stamp) writes to a slot field of a task."""
+    t = rng.choice(tasks)
+    f = rng.choice(UNDO_FIELDS)
+    now = inst.now()
+    if kind == "samelc":
+        # Another install writes the value the last edit wrote, with its l and c: only d differs.
+        kept = [w for w in inst.last_kept if items.kind_of(w[0]) == "t" and w[1] in UNDO_FIELDS]
+        if inst.last_stamp is None or not kept:
+            return None
+        t, f, value = rng.choice(kept)
+        l, c, _ = inst.last_stamp
+        j = ('{"l":%d,"c":%d,"d":"%s","w":[["%s","%s",%s]]}'
+             % (l, c, rng.choice(["fedcba9876543210", "0000000000000001"]), t, f,
+                ref_line.value_text(value))).encode()
+        line = framed_line(j)
+        return {"line": line, "notes": [], "undo": None} if inst.apply_line(line) else None
+    if f == "place":
+        value = rng.choice([b'null', ('{"day":"%s","part":1,"start":null,"at":9}'
+                                      % _o_shift(inst.today(), rng.randrange(-1, 3))).encode()])
+    elif f == "len":
+        value = rng.choice([b'0', b'15', b'30', b'60', b'1440'])
+    else:
+        value = rng.choice([b'true', b'false'])
+    if kind == "garbage":
+        value = rng.choice({"place": [b'5', b'"x"', b'{"day":"x"}', b'{"day":"2026-12-09"}'],
+                            "len": [b'1441', b'"x"', b'-1', b'null'],
+                            "deleted": [b'1', b'"true"', b'null']}[f])
+    big_l, big_c = inst.newest_lc()
+    if kind == "same" and inst.last_stamp is not None:
+        l, c, d = inst.last_stamp
+    elif kind == "later":
+        l, c, d = big_l + rng.choice([0, 1, 5]), 0, "fedcba9876543210"
+        if l == big_l:
+            c = big_c + 1
+    else:                                           # garbage, or same stamp not yet there
+        l, c, d = big_l + 1, 0, "fedcba9876543210"
+    j = ('{"l":%d,"c":%d,"d":"%s","w":[["%s","%s",%s]]}' % (l, c, d, t, f, value.decode())).encode()
+    line = framed_line(j)
+    if not inst.apply_line(line):
+        return None
+    return {"line": line, "notes": [], "undo": None}
+
+
+@generator("undo")
+def gen_undo(rows):
+    rng = random.Random(404)
+    day0 = "2026-12-09"
+
+    def sequence(seed, length, with_foreign=True):
+        r = random.Random(seed)
+        today = _o_shift(day0, r.randrange(-3, 4))
+        clock = _o_clock_for(today)
+        inst = _UInst(EFF_ID, clock, FakeRandom(seed))
+        tasks, texts = [], {}
+        rows.append(("seq", today, "TASKS"))
+        head = len(rows) - 1
+        steps = []
+
+        def record(event, day=None):
+            if event is None:
+                event = {"line": None, "notes": [], "undo": None}
+            notes = []
+            for item, field, b, a, stamp, creating in event["notes"]:
+                if field == "place":
+                    a = _u_place_variant(r, a)
+                    b = _u_place_variant(r, b)
+                notes.append((item, field, b, a, stamp, creating))
+            slots_before = dict(inst._slots())
+            steps.append((event, notes))
+            # The texts the slots will hold: what the notes passed.
+            for item, field, b, a, stamp, creating in notes:
+                texts[item, field] = (b, a)
+            rows.append(("step",
+                         event["line"].hex() if event["line"] else "-",
+                         ";".join(",".join((i, f, hx(b.encode()), hx(a.encode()), str(s[0]),
+                                            str(s[1]), s[2], "1" if cr else "0"))
+                                  for i, f, b, a, s, cr in notes) or "-",
+                         ("%s,%s,%d,%d" % (event["undo"][0], event["undo"][1],
+                                           event["undo"][2], event["undo"][3]))
+                         if event["undo"] else "-",
+                         inst.today(),
+                         _u_slots_text(inst, texts, tasks),
+                         _u_offered_text(inst, tasks)))
+
+        for step in range(length):
+            inst.event = None
+            op = r.choices(
+                ["create", "put_on_day", "put_on_todo", "set_length", "delete", "undo", "tick",
+                 "set_start", "foreign", "same", "garbage", "date", "noop", "recreate", "advance",
+                 "samelc"],
+                [8, 9, 4, 8, 4, 12, 2, 3, 5, 4, 3, 3, 3, 2, 3, 5])[0]
+            if not tasks and op not in ("create", "date", "advance"):
+                op = "create"
+            t = r.choice(tasks) if tasks else None
+            day_here = _o_shift(inst.today(), r.randrange(-1, 3))
+            if op == "create":
+                new = inst.create_task(r.choice(["a", "Walk", "x y"]),
+                                       r.choice([None, day_here]) if r.random() < 0.7 else None,
+                                       r.randrange(0, 4))
+                if new is not None and new not in tasks:
+                    tasks.append(new)
+            elif op == "recreate":
+                tid = t
+                inst.rng.force(bytes.fromhex(tid[1:]))
+                inst.create_task("again", day_here, r.randrange(0, 4))
+            elif op == "put_on_day":
+                inst.put_on_day(t, day_here, r.randrange(0, 4))
+            elif op == "put_on_todo":
+                inst.put_on_todo(t)
+            elif op == "set_length":
+                inst.set_length(t, r.choice([0, 15, 30, 60, 60, 1440, 2000, -5]))
+            elif op == "delete":
+                inst.delete(t)
+            elif op == "tick":
+                inst.tick(t) if r.random() < 0.6 else inst.untick(t)
+            elif op == "set_start":
+                inst.set_start(t, r.choice([None, 0, 600, 800, 1100]))
+            elif op == "undo":
+                inst.undo(t, r.choice(UNDO_FIELDS))
+            elif op == "noop":
+                inst.set_length(t, inst.value(t, "len"))        # step 1 drops it (7.1: left as is)
+            elif op in ("foreign", "same", "garbage", "samelc"):
+                kind = {"foreign": "later"}.get(op, op)
+                inst.event = _u_foreign(r, inst, tasks, kind)
+            elif op == "date":
+                clock.jump_to(clock.now_ms + r.choice([-3, -1, 1, 1, 2, 30]) * 86_400_000)
+            elif op == "advance":
+                clock.advance(r.choice([0, 1, 1000, 60_000]))
+            ev = inst.event
+            inst.event = None
+            record(ev)
+        rows[head] = ("seq", today, ",".join(sorted(tasks)) or "-")
+
+    for k in range(70):
+        sequence(4000 + k, 16)
+    for k in range(40):
+        sequence(5000 + k, 40)
+    sequence(6000, 120)
 
 
 def main(argv):
