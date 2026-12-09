@@ -311,7 +311,7 @@ jobs:
     # a vector, a `covers:` id, a reviewed-list entry added, a skip added, a budget lowered, a CI
     # job dropped), unless its description has a line `CHECK-CHANGE: <why>`.  The description is
     # read when the job runs, so after adding the line, re-run the failed jobs.  About 2 minutes.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
