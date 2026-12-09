@@ -425,6 +425,8 @@ static void pick_folder(void)
     d->lpVtbl->Release(d);
 }
 
+static void toggle_theme(void);
+
 static void click(float x, float y)
 {
     const wpw_hit *h = wpw_layout_hit(&g.layout, x, y);
@@ -458,6 +460,9 @@ static void click(float x, float y)
         break;
     case WPW_HIT_PICK_FOLDER:
         pick_folder();
+        break;
+    case WPW_HIT_THEME:
+        toggle_theme();
         break;
     case WPW_HIT_FIELD:
     case WPW_HIT_START:
@@ -650,26 +655,59 @@ static void smoke(void)
 
 /* ---- Window -------------------------------------------------------------- */
 
+/* The theme (Davy, 2026-12-09): light unless the user chose dark with the
+   theme button; the choice is the shell's own, kept in the registry. */
+#define THEME_KEY L"Software\\Waypoint"
+
 static bool dark_theme(void)
 {
-    DWORD light = 1, size = sizeof light;
-    RegGetValueW(HKEY_CURRENT_USER,
-                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
-    return light == 0;
+    if (g.smoke_dir != NULL) {
+        return g.st.dark; /* the smoke test sets it per screen */
+    }
+    DWORD dark = 0, size = sizeof dark;
+    RegGetValueW(HKEY_CURRENT_USER, THEME_KEY, L"Dark", RRF_RT_REG_DWORD, NULL, &dark, &size);
+    return dark != 0;
+}
+
+static COLORREF theme_colour(wpw_colour k)
+{
+    uint32_t c = WPW_THEME[g.st.dark ? 1 : 0][k];
+    return RGB((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
 }
 
 static void apply_theme(void)
 {
     g.st.dark = dark_theme();
     BOOL dark = g.st.dark;
-    /* DWMWA_USE_IMMERSIVE_DARK_MODE (20): the title bar follows. */
+    /* DWMWA_USE_IMMERSIVE_DARK_MODE (20), and on Windows 11 the title
+       bar, its text and the window's edge in the app's own colours
+       (DWMWA_BORDER_COLOR 34, DWMWA_CAPTION_COLOR 35, DWMWA_TEXT_COLOR
+       36), so the frame matches the app. */
     DwmSetWindowAttribute(g.hwnd, 20, &dark, sizeof dark);
+    COLORREF bg = theme_colour(WPW_C_BG), text = theme_colour(WPW_C_MUTED);
+    DwmSetWindowAttribute(g.hwnd, 34, &bg, sizeof bg);
+    DwmSetWindowAttribute(g.hwnd, 35, &bg, sizeof bg);
+    DwmSetWindowAttribute(g.hwnd, 36, &text, sizeof text);
     if (g.edit_brush != NULL) {
         DeleteObject(g.edit_brush);
     }
-    uint32_t c = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_CARD];
-    g.edit_brush = CreateSolidBrush(RGB((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF));
+    g.edit_brush = CreateSolidBrush(theme_colour(WPW_C_CARD));
+}
+
+static void toggle_theme(void)
+{
+    DWORD dark = g.st.dark ? 0 : 1;
+    if (g.smoke_dir == NULL) {
+        RegSetKeyValueW(HKEY_CURRENT_USER, THEME_KEY, L"Dark", REG_DWORD, &dark, sizeof dark);
+    } else {
+        g.st.dark = dark != 0;
+    }
+    apply_theme();
+    relayout();
+    InvalidateRect(g.hwnd, NULL, TRUE);
+    if (g.edit != NULL) {
+        InvalidateRect(g.edit, NULL, TRUE);
+    }
 }
 
 static void resized(void)
@@ -781,10 +819,6 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         post_kind(WPW_ACT_TIME_PASSED); /* the clock was set (waypoint.h, wp_time_passed) */
         return 0;
     case WM_SETTINGCHANGE:
-        if (lp != 0 && wcscmp((const wchar_t *)lp, L"ImmersiveColorSet") == 0) {
-            apply_theme();
-            InvalidateRect(hwnd, NULL, TRUE);
-        }
         if (lp != 0 && wcscmp((const wchar_t *)lp, L"intl") == 0) {
             post_kind(WPW_ACT_TIME_PASSED); /* perhaps the time zone */
         }
