@@ -41,6 +41,35 @@ foreach(header actions.h core.h)
   endif()
 endforeach()
 
+# WO-4.07, WO-4.08, WO-4.09 (docs/PLAN.md, M4 wave 3): the cases of the M4 screen (screen_test.c,
+# api_ui_test.c), of the test entry points (test_entries_test.c) and of the controls and the panel
+# in the refresh (api_ui_test.c, ui_test.c) are compiled as soon as the file or header of the work
+# order shows any trace of its work (so a half-done work order fails, it is not skipped), and not
+# before, so that the core of wave 2 still passes the rest.  Remove this block and the #ifdef lines
+# when wave 3 has merged.
+#   WP_HAS_M4_SCREEN    core/src/screen.c calls wp_offers_list or wp_undoline_*
+#   WP_HAS_M4_ENTRIES   core/include/waypoint_test.h gives wp_test_user_action its result_json
+#   WP_HAS_M4_CONTROLS  core/src/ui.c or api_ui.c calls wp_offers_*, wp_views_open_panel or the
+#                       rules of Move and Undo
+foreach(file src/screen.c src/ui.c src/api_ui.c include/waypoint_test.h)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+               ${PROJECT_SOURCE_DIR}/core/${file})
+endforeach()
+file(READ ${PROJECT_SOURCE_DIR}/core/src/screen.c wp_screen_text)
+if(wp_screen_text MATCHES "wp_offers_list|wp_undoline_")
+  add_compile_definitions(WP_HAS_M4_SCREEN=1)
+endif()
+file(READ ${PROJECT_SOURCE_DIR}/core/include/waypoint_test.h wp_test_header_text)
+if(wp_test_header_text MATCHES "result_json")
+  add_compile_definitions(WP_HAS_M4_ENTRIES=1)
+endif()
+file(READ ${PROJECT_SOURCE_DIR}/core/src/ui.c wp_ui_text)
+file(READ ${PROJECT_SOURCE_DIR}/core/src/api_ui.c wp_api_ui_text)
+if("${wp_ui_text}${wp_api_ui_text}" MATCHES
+   "wp_offers_list|wp_offers_has|wp_views_open_panel|wp_actions_undo|wp_actions_move_to_next_day")
+  add_compile_definitions(WP_HAS_M4_CONTROLS=1)
+endif()
+
 set(WP_VECTORS ${CMAKE_BINARY_DIR}/vectors)
 add_test(NAME vectors
          COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/harness/vectors/gen.py ${WP_VECTORS})
