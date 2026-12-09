@@ -88,6 +88,50 @@ typedef enum wpw_days_view {
     WPW_DAYS_AGENDA,  /* Agenda: a row per day, its parts side by side */
     WPW_DAYS_COUNT
 } wpw_days_view;
+/* Drag and drop (3.6, 3.8; drag.h).  A card or a step that can be picked
+   up, and a place it can be dropped on, as the layout found them. */
+typedef struct wpw_drag_source {
+    wpw_rect r;     /* where a press picks it up (cut to what shows) */
+    wpw_rect whole; /* the card or the step's row: the ghost's size */
+    bool step;      /* a step of the task view (3.8), or a task's card */
+    wp_id id;
+    /* For the ghost: texts of the screen the layout was built from. */
+    const char *title;
+    const char *icon;
+    bool ticked;
+    /* Where a task is now: the To-do list, or part `part` of `day`. */
+    bool on_todo;
+    wp_day day;
+    int part;
+} wpw_drag_source;
+
+typedef enum wpw_drop_kind {
+    WPW_DROP_TODO = 0, /* the To-do list: place = null */
+    WPW_DROP_PART,     /* part `part` of `day` */
+    WPW_DROP_STEPS,    /* the steps of the task view: before the step under the cursor */
+} wpw_drop_kind;
+
+typedef struct wpw_drop {
+    wpw_drop_kind kind;
+    wpw_rect r;
+    wp_day day;
+    int part;
+} wpw_drop;
+
+typedef enum wpw_drag_phase {
+    WPW_DRAG_NONE = 0,
+    WPW_DRAG_PRESSED,  /* the button went down on a source; not moved far enough yet */
+    WPW_DRAG_DRAGGING, /* the source follows the cursor */
+} wpw_drag_phase;
+
+typedef struct wpw_drag {
+    wpw_drag_phase phase;
+    bool step;
+    wp_id id;
+    float press_x, press_y; /* where the button went down */
+    float x, y;             /* the cursor now */
+    float grab_x, grab_y;   /* the cursor's offset into the source's `whole` at the press */
+} wpw_drag;
 
 /* What the shell keeps between screens; none of it is the core's. */
 typedef struct wpw_ui_state {
@@ -104,6 +148,7 @@ typedef struct wpw_ui_state {
     bool sidebar;      /* the user wants the To-do sidebar (fit.h) */
     bool drawer;       /* it is open over the main column */
     float side_scroll; /* of the sidebar */
+    wpw_drag drag;
 } wpw_ui_state;
 
 typedef struct wpw_measure {
@@ -131,6 +176,17 @@ typedef struct wpw_layout {
     bool sidebar_docked;
     float side_height; /* of the sidebar's content, to clamp scrolling */
     bool failed;       /* memory ran out: draw nothing new */
+    /* Drag and drop (drag.h): later entries lie on top of earlier ones. */
+    wpw_drag_source *sources;
+    size_t source_count, source_cap;
+    wpw_drop *drops;
+    size_t drop_count, drop_cap;
+    size_t base_ops; /* ops before the drag overlay */
+    /* While dragging: the action a drop here would post, when it changes
+       anything; and whether the dragged item is still on the screen. */
+    bool drop_ok;
+    wpw_action drop_action;
+    bool drag_lost;
 } wpw_layout;
 
 void wpw_layout_init(wpw_layout *l);
@@ -140,6 +196,9 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
                       const wpw_measure *m);
 /* The topmost hit area at (x, y), or NULL. */
 const wpw_hit *wpw_layout_hit(const wpw_layout *l, float x, float y);
+
+/* The tint family (1-4) of an icon of 10.6 (Desktop.dc.html). */
+int wpw_icon_family(const char *name);
 
 /* Day arithmetic for the picker: `day` plus `delta` days, clamped to
    1970-01-01..9999-12-31.  False when `day` is not a day. */

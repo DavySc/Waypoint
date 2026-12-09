@@ -52,6 +52,7 @@ fields a user types in, so the run also checks that input reaches the core.
 | `src/main.c` | UI | Window, event loop, the text field, clicks, the smoke test |
 | `src/ui.c` | UI | Layout: screen + size → display list and hit areas. No Windows; tested on Linux |
 | `src/fit.c` | UI | What fits at a window size: sidebar, pane, how many day columns, the minimum size. Tested on Linux |
+| `src/drag.c` | UI | Drag and drop: press, drag distance, the drop under the cursor and the action it posts (3.6, 3.8), the ghost and highlight. Tested on Linux (`tests/test_drag.c`) |
 | `src/render.cpp` | UI | Direct2D/DirectWrite drawing of the display list; PNG for the smoke test |
 | `src/icons.c` | UI | Icon paths (SVG subset) and their parser |
 | `src/core_thread.c` | core | Opens the core, applies actions, runs the timed calls, puts screens |
