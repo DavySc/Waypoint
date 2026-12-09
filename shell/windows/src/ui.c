@@ -1,5 +1,7 @@
 #include "ui.h"
 
+#include "drag.h"
+
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -326,7 +328,7 @@ static void tick(ctx *c, float x, float y, bool ticked, wp_id task, bool step)
 
 /* Family of an icon, for its tint (Desktop.dc.html: code 1, run 2,
    cards 3, the rest 4). */
-static int family(const char *name)
+int wpw_icon_family(const char *name)
 {
     if (name == NULL) {
         return 4;
@@ -345,7 +347,7 @@ static int family(const char *name)
 
 static void icon_dot(ctx *c, float x, float y, const char *name, bool ticked)
 {
-    int f = family(name);
+    int f = wpw_icon_family(name);
     wpw_colour bg = (wpw_colour)(WPW_C_T1B + 2 * (f - 1));
     wpw_colour fg = (wpw_colour)(WPW_C_T1F + 2 * (f - 1));
     fill(c, (wpw_rect){x, y, WPW_ICON_DOT, WPW_ICON_DOT}, bg, WPW_ICON_DOT / 2.0f);
@@ -472,6 +474,71 @@ static bool is_open(ctx *c, const wp_card *k)
     return c->s->task != NULL && same_id(c->s->task->task, k->task);
 }
 
+/* ---- Drag and drop (drag.h) ------------------------------------------------ */
+
+static wpw_drag_source *add_source(ctx *c, wpw_rect r, wpw_rect whole)
+{
+    wpw_layout *l = c->l;
+    if (!c->s->can_edit || !cut(&r, c->clip)) {
+        return NULL;
+    }
+    if (!grow((void **)&l->sources, &l->source_cap, l->source_count, sizeof *l->sources)) {
+        l->failed = true;
+        return NULL;
+    }
+    wpw_drag_source *d = &l->sources[l->source_count++];
+    memset(d, 0, sizeof *d);
+    d->r = r;
+    d->whole = whole;
+    return d;
+}
+
+/* A card that can be dragged (3.6), `r` as laid out; where it is now:
+   the To-do list, or part `part` of `day`. */
+static void drag_card(ctx *c, wpw_rect r, const wp_card *k, bool on_todo, wp_day day, int part)
+{
+    wpw_drag_source *d = add_source(c, r, r);
+    if (d != NULL) {
+        d->id = k->task;
+        d->title = k->title;
+        d->icon = k->icon;
+        d->ticked = k->ticked;
+        d->on_todo = on_todo;
+        d->day = day;
+        d->part = part;
+    }
+}
+
+static wpw_drop *add_drop(ctx *c, wpw_drop_kind kind, wpw_rect r)
+{
+    wpw_layout *l = c->l;
+    if (!c->s->can_edit || !cut(&r, c->clip)) {
+        return NULL;
+    }
+    if (!grow((void **)&l->drops, &l->drop_cap, l->drop_count, sizeof *l->drops)) {
+        l->failed = true;
+        return NULL;
+    }
+    wpw_drop *d = &l->drops[l->drop_count++];
+    memset(d, 0, sizeof *d);
+    d->kind = kind;
+    d->r = r;
+    return d;
+}
+
+/* A part of a day that takes a dragged card: the whole box of the part. */
+static void drop_part(ctx *c, wpw_rect r, wp_day day, int part)
+{
+    wpw_drop *d = add_drop(c, WPW_DROP_PART, r);
+    if (d != NULL) {
+        d->day = day;
+        d->part = part;
+    }
+}
+
+/* The To-do list as a drop target (the sidebar beside the day, once the
+   screen carries it): add_drop(c, WPW_DROP_TODO, r) over the whole list. */
+
 /* ---- Views -------------------------------------------------------------- */
 
 /* The day's head (Desktop.dc.html): a chip with the weekday and the day
@@ -534,7 +601,9 @@ static float day_view(ctx *c, float x, float y, float w)
         y += WPW_PART_HEAD_H;
         for (size_t i = 0; i < part->card_count; i++) {
             line(c, x, y, w, 0, WPW_C_EDGE);
-            y += card(c, x, y, w, &part->cards[i], is_open(c, &part->cards[i]));
+            float ch = card(c, x, y, w, &part->cards[i], is_open(c, &part->cards[i]));
+            drag_card(c, (wpw_rect){x, y, w, ch}, &part->cards[i], false, s->day, p);
+            y += ch;
         }
         /* Adding a task (3.2): a quiet row at the end of the part. */
         line(c, x, y, w, 0, WPW_C_EDGE);
@@ -545,6 +614,7 @@ static float day_view(ctx *c, float x, float y, float w)
             c->l->ops[bg].r.h = y - top;
         }
         stroke(c, (wpw_rect){x, top, w, y - top}, WPW_C_EDGE, WPW_RADIUS, 1.0f, false);
+        drop_part(c, (wpw_rect){x, top, w, y - top}, s->day, p);
         y += WPW_GAP;
     }
     return y;
@@ -607,6 +677,7 @@ static float todo_view(ctx *c, float x, float y, float w)
         for (size_t i = 0; i < grp->card_count; i++) {
             size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
             float h = card(c, x, y, w, &grp->cards[i], is_open(c, &grp->cards[i]));
+            drag_card(c, (wpw_rect){x, y, w, h}, &grp->cards[i], true, s->day, 0);
             if (!c->l->failed) {
                 c->l->ops[bg].r.h = h;
             }
@@ -824,16 +895,34 @@ static float task_pane(ctx *c, float x, float y, float w)
     y += 20;
 
     y += label(c, x, y, w, S_STEPS);
+    /* 3.8: with two steps or more, a grip beside each moves it. */
+    bool grips = edit && s->step_count > 1;
+    float steps_top = y;
     for (size_t i = 0; i < s->step_count; i++) {
         const wp_step *st = &s->steps[i];
         tick(c, x - 9, y + 2, st->ticked, st->step, true);
         wp_field f = {WP_FIELD_STEP_TITLE, st->step, 0};
-        field(c, (wpw_rect){x + 30, y, w - 30 - 40, WPW_FIELD_H}, f, st->title, NULL, WPW_F_BODY,
-              false, false);
+        float gw = grips ? 28.0f : 0.0f;
+        field(c, (wpw_rect){x + 30, y, w - 30 - 40 - gw, WPW_FIELD_H}, f, st->title, NULL,
+              WPW_F_BODY, false, false);
+        if (grips) {
+            wpw_rect g = {x + w - 40 - gw, y, gw, WPW_FIELD_H};
+            icon(c, (wpw_rect){g.x + 4, y + (WPW_FIELD_H - 20) / 2.0f, 20, 20}, "grip", WPW_C_LINE);
+            wpw_drag_source *d = add_source(c, g, (wpw_rect){x, y, w, WPW_FIELD_H});
+            if (d != NULL) {
+                d->step = true;
+                d->id = st->step;
+                d->title = st->title.content;
+                d->ticked = st->ticked;
+            }
+        }
         if (edit) {
             close_button(c, x + w - 36, y + 2, WPW_ACT_DELETE_STEP, &st->step);
         }
         y += WPW_FIELD_H + 6;
+    }
+    if (grips) {
+        add_drop(c, WPW_DROP_STEPS, (wpw_rect){x - 12, steps_top - 12, w + 24, y - steps_top + 18});
     }
     wp_field add = {WP_FIELD_CREATE_STEP, k->task, 0};
     field(c, (wpw_rect){x, y, w, 40}, add, s->create_step, S_ADD_STEP, WPW_F_BODY, true, false);
@@ -1020,6 +1109,11 @@ static void clear(wpw_layout *l)
     l->text_count = 0;
     l->op_count = 0;
     l->hit_count = 0;
+    l->source_count = 0;
+    l->drop_count = 0;
+    l->base_ops = 0;
+    l->drop_ok = false;
+    l->drag_lost = false;
     l->failed = false;
 }
 
@@ -1032,6 +1126,8 @@ void wpw_layout_free(wpw_layout *l)
     free(l->ops);
     free(l->hits);
     free(l->texts);
+    free(l->sources);
+    free(l->drops);
     memset(l, 0, sizeof *l);
 }
 
@@ -1043,6 +1139,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
     fill(&c, (wpw_rect){0, 0, w, h}, WPW_C_BG, 0);
     l->pane = (wpw_rect){0, 0, 0, 0};
     if (s == NULL) {
+        l->base_ops = l->op_count;
         return;
     }
     bool pane = s->task != NULL || (s->panel_open && s->offer_count > 0);
@@ -1097,6 +1194,8 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
     if (s->delete_undo.text != NULL) {
         toast(&c, main_w, h, &s->delete_undo);
     }
+    l->base_ops = l->op_count;
+    wpw_drag_overlay(l, &st->drag);
 }
 
 const wpw_hit *wpw_layout_hit(const wpw_layout *l, float x, float y)
