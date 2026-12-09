@@ -43,15 +43,23 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
     s->view = WP_VIEW_DAY;
     s->banner = NULL;
     s->can_edit = true;
-    snprintf(s->day.text, sizeof s->day.text, "2026-12-07");
-    s->weekday = "Monday";
-    s->date = "7 December 2026";
-    s->day_line = (wp_text){"40 min over", WP_COLOUR_AMBER, true};
     static const char *const HEADINGS[WP_PART_COUNT] = {"Anytime", "Morning", "Afternoon",
                                                         "Evening"};
-    for (int p = 0; p < WP_PART_COUNT; p++) {
-        s->parts[p].heading = HEADINGS[p];
-        s->parts[p].create = in(p == 1 ? "Ru" : "", true);
+    static const char *const WEEKDAYS[WP_DAYS_MAX] = {"Monday", "Tuesday", "Wednesday"};
+    static const char *const DATES[WP_DAYS_MAX] = {"7 December 2026", "8 December 2026",
+                                                   "9 December 2026"};
+    s->day_count = WP_DAYS_MAX;
+    for (int d = 0; d < WP_DAYS_MAX; d++) {
+        wp_shown_day *sd = &s->days[d];
+        snprintf(sd->day.text, sizeof sd->day.text, "2026-12-%02d", 7 + d);
+        sd->weekday = WEEKDAYS[d];
+        sd->date = DATES[d];
+        sd->day_line = d == 0 ? (wp_text){"40 min over", WP_COLOUR_AMBER, true}
+                              : (wp_text){"5 h 30 min free", WP_COLOUR_PLAIN, false};
+        for (int p = 0; p < WP_PART_COUNT; p++) {
+            sd->parts[p].heading = HEADINGS[p];
+            sd->parts[p].create = in(d == 0 && p == 1 ? "Ru" : "", true);
+        }
     }
     morning[0] = card("t00000000000000a1", "run", "Run \xF0\x9F\x8F\x83 caf\xC3\xA9");
     morning[0].ticked = true;
@@ -68,8 +76,14 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
                                              {1765100000000LL, 3, "0123456789abcdef"}};
     morning[1] = card("t00000000000000a2", "task", "Day job");
     morning[1].timer = WP_TIMER_START;
-    s->parts[1].cards = morning;
-    s->parts[1].card_count = 2;
+    s->days[0].parts[1].cards = morning;
+    s->days[0].parts[1].card_count = 2;
+    s->days[2].parts[3].cards = &morning[1];
+    s->days[2].parts[3].card_count = 1;
+    s->days[1].move_undo = (wp_undo_offer){"Moved Day job to Tuesday \xC2\xB7 Undo",
+                                           id("t00000000000000a2"),
+                                           WP_UNDO_PLACE,
+                                           {7, 1, "00112233445566ff"}};
 
     todo[0] = card("t00000000000000b1", "code", "Renew the domain");
     group[0] = (wp_group){"No priority", todo, 1};
@@ -99,6 +113,7 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
     s->step_count = 2;
 
     s->panel_open = true;
+    snprintf(s->panel_day.text, sizeof s->panel_day.text, "2026-12-07");
     offer[0].task = id("t00000000000000a2");
     offer[0].title = "Day job";
     offer[0].length = "3 h";

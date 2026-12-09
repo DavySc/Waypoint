@@ -6,7 +6,7 @@
  * (app/src/main/java/app/waypoint/ScreenCodec.kt).  Nothing is shared.
  *
  * The format, all little-endian:
- *   u8 version (1)
+ *   u8 version (2)
  *   u64 seq, i32 status, str exit_message
  *   when status is WP_OK, the screen, field by field in the order of
  *   wp_screen in waypoint.h (encode_screen below is the definition).
@@ -23,7 +23,7 @@
 
 #include "snapshot.h"
 
-#define WPA_CODEC_VERSION 1
+#define WPA_CODEC_VERSION 2
 
 /* The bytes of `snapshot` in a new allocation, length in `*len`; NULL when
    memory ran out. */
