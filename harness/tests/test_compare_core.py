@@ -512,13 +512,14 @@ def test_a_core_without_the_entry_points_is_noticed():
     assert lacking(libc, ["strlen", "wp_screen_now", "wp_tick"]) == ["wp_screen_now", "wp_tick"]
 
 
-def compare_m3(new_process, corpus_size=CORPUS_SIZE, budget=HYPOTHESIS_BUDGET):
-    """Layer 3 under the M3 scope on `new_process`: the corpus, the
-    regressions the scope admits, then Hypothesis.  Raises the first
-    `Difference`."""
+def compare_m3(new_process, corpus_size=CORPUS_SIZE, budget=HYPOTHESIS_BUDGET, a_scope=None):
+    """Layer 3 under the M3 scope (or `a_scope`) on `new_process`: the
+    corpus, the regressions the scope admits, then Hypothesis.  Raises
+    the first `Difference`."""
+    a_scope = a_scope or scope.M3
     for number in range(corpus_size):
-        steps = generate.sequence(number, scope.M3)
-        difference = check(record(steps, scope=scope.M3), new_process, steps, scope.M3)
+        steps = generate.sequence(number, a_scope)
+        difference = check(record(steps, scope=a_scope), new_process, steps, a_scope)
         if difference is not None:
             raise difference
 
@@ -528,16 +529,16 @@ def compare_m3(new_process, corpus_size=CORPUS_SIZE, budget=HYPOTHESIS_BUDGET):
         with open(path, encoding="utf-8") as f:
             exec(compile(f.read(), path, "exec"), loaded)
         steps = loaded["SEQUENCE"]
-        if all(generate.well_formed(step, scope.M3) for step in steps):
+        if all(generate.well_formed(step, a_scope) for step in steps):
             admitted += 1
-            compare(steps, new_process, scope=scope.M3)
+            compare(steps, new_process, scope=a_scope)
     assert admitted > 0
 
     @settings(max_examples=budget, deadline=None, database=None, derandomize=True,
               suppress_health_check=list(HealthCheck))
-    @given(generate.sequences(scope=scope.M3))
+    @given(generate.sequences(scope=a_scope))
     def run(steps):
-        compare(steps, new_process, scope=scope.M3)
+        compare(steps, new_process, scope=a_scope)
     run()
 
 
@@ -565,6 +566,36 @@ def test_m3_on_the_core():
                     % (", ".join(missing[:4]), " and %d more" % (len(missing) - 4)
                        if len(missing) > 4 else ""))
     compare_m3(ca.core(LIBRARY))
+
+
+# ---- layer 3 under the M4 scope, on the core (docs/PLAN.md H13c) -------------------
+
+def test_the_m4_scope_calls_only_what_the_header_declares():
+    names = entry_points_of(scope.M4)
+    declared = header() + open(os.path.join(HEADERS, "waypoint_test.h"), encoding="utf-8").read()
+    assert [n for n in sorted(names) if not re.search(r"\b%s\(" % n, declared)] == []
+    assert {"wp_undo", "wp_open_panel", "wp_close_panel", "wp_move_to_next_day"} <= names
+    for later in ("wp_start_timer", "wp_open_note", "wp_use_usual", "wp_save_minutes_spent"):
+        assert later not in names
+
+
+def test_the_m4_comparison_runs_and_finds_a_bug():
+    # What test_m4_on_the_core runs, on the reference with the timer, the
+    # note and the question off (it passes) and on a plant of 5.6 (it fails).
+    compare_m3(reference(scope.M4.app(App)), corpus_size=6, budget=5, a_scope=scope.M4)
+    plant = scope.M4.app(dict(plants.everything())["test_views.MoveWithoutThePanel"])
+    with pytest.raises(AssertionError):
+        compare_m3(reference(plant), corpus_size=60, budget=5, a_scope=scope.M4)
+
+
+@pytest.mark.skipif(not LIBRARY, reason="WAYPOINT_CORE_LIB is not set")
+def test_m4_on_the_core():
+    # covers: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 7.1, 7.2, 7.3, 7.4, 7.5, 9.1
+    # Layer 3 under the M4 scope (scope.py, H13c) on the core.  The
+    # library has every function of waypoint.h from M3 on (the controls of
+    # M4 as stubs until WO-4.09), so this is not skipped for a lacking
+    # symbol: it is listed in core_pytests.txt when WO-4.09 makes it pass.
+    compare_m3(ca.core(LIBRARY), a_scope=scope.M4)
 
 
 def test_every_function_of_the_header_is_in_the_library():
