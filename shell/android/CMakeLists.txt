@@ -29,21 +29,26 @@ if(WPA_TSAN)
   add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
   add_link_options(-fsanitize=thread)
 endif()
-add_compile_options(-Wall -Wextra -Wpedantic -Werror)
 # arc4random_buf, flock, pread: POSIX and BSD, outside strict C11.
 add_compile_definitions(_DEFAULT_SOURCE)
 
-# Which core the app runs on: "stub" until the core implements the public
-# API (as shell/windows), then "core".
-set(WPA_CORE stub CACHE STRING "stub, or core: the real core of core/")
-if(WPA_CORE STREQUAL "core")
-  add_subdirectory(${WAYPOINT_ROOT}/third_party/utf8proc utf8proc)
-  add_subdirectory(${WAYPOINT_ROOT}/core core)
-  set(WPA_CORE_LIB waypoint_core)
-else()
-  add_library(wpa_stub_core STATIC ${WAYPOINT_ROOT}/shell/windows/stub/stub_core.c)
-  target_include_directories(wpa_stub_core PUBLIC ${WAYPOINT_ROOT}/core/include)
+# The core's two libraries, built before this project's warnings apply.
+add_subdirectory(${WAYPOINT_ROOT}/third_party/utf8proc utf8proc)
+add_subdirectory(${WAYPOINT_ROOT}/third_party/sqlite sqlite)
+
+add_compile_options(-Wall -Wextra -Wpedantic -Werror)
+
+# Which core the app runs on: the real core (core/, the default since the
+# end of M3, as shell/windows), or "stub": the Windows shell's sample-data
+# test aid, whose smoke test reaches what the core does not show yet.
+add_subdirectory(${WAYPOINT_ROOT}/core core)
+add_library(wpa_stub_core STATIC ${WAYPOINT_ROOT}/shell/windows/stub/stub_core.c)
+target_include_directories(wpa_stub_core PUBLIC ${WAYPOINT_ROOT}/core/include)
+set(WPA_CORE core CACHE STRING "core (core/), or stub: the sample-data test aid")
+if(WPA_CORE STREQUAL "stub")
   set(WPA_CORE_LIB wpa_stub_core)
+else()
+  set(WPA_CORE_LIB waypoint_core)
 endif()
 
 find_package(Threads REQUIRED)

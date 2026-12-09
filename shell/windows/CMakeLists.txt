@@ -90,6 +90,19 @@ endforeach()
 if(NOT MSVC)
   target_link_libraries(test_ui PRIVATE m)
 endif()
+# tools/preview.c: the layout drawn with cairo on Linux, to compare with
+# the design without Windows (a development aid; CI uploads its PNGs).
+if(NOT WIN32)
+  find_package(PkgConfig QUIET)
+  if(PKG_CONFIG_FOUND)
+    pkg_check_modules(WPW_CAIRO QUIET IMPORTED_TARGET cairo freetype2)
+  endif()
+  if(WPW_CAIRO_FOUND)
+    add_executable(wpw_preview tools/preview.c)
+    target_link_libraries(wpw_preview PRIVATE wpw_portable wpw_stub_core PkgConfig::WPW_CAIRO m)
+  endif()
+endif()
+
 # The core thread on the real core, with the harness's fake host.
 if(WPW_CORE STREQUAL "core")
   add_library(wpw_fakes STATIC ${WAYPOINT_ROOT}/harness/fakes/c/fakes.c)
@@ -114,7 +127,8 @@ if(WIN32)
     list(APPEND WPW_APPS waypoint_stub)
   endif()
   foreach(app ${WPW_APPS})
-    add_executable(${app} WIN32 src/main.c src/host_win.c src/render.cpp res/waypoint.rc)
+    add_executable(${app} WIN32 src/main.c src/host_win.c src/render.cpp src/watch.c src/instance.c
+                   src/placement.c src/install.c res/waypoint.rc)
     target_include_directories(${app} PRIVATE src res)
     target_compile_definitions(${app} PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
     if(app STREQUAL "waypoint")
@@ -135,6 +149,21 @@ if(WIN32)
       target_link_options(${app} PRIVATE -static -municode)
     endif()
   endforeach()
+  # The desktop around the window (src/desk.h): starts waypoint.exe in
+  # processes of its own.  Run on real Windows only (WIN-1): under Wine in
+  # CI there is no display for ctest.
+  add_executable(test_desktop tests/test_desktop.c)
+  target_include_directories(test_desktop PRIVATE src tests)
+  target_compile_definitions(test_desktop PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+  target_link_libraries(test_desktop PRIVATE ole32 uuid shell32 user32)
+  if(NOT MSVC)
+    target_link_options(test_desktop PRIVATE -municode)
+  endif()
+  add_dependencies(test_desktop waypoint)
+  if(MSVC)
+    add_test(NAME desktop COMMAND test_desktop $<TARGET_FILE:waypoint>)
+    set_tests_properties(desktop PROPERTIES TIMEOUT 600)
+  endif()
   # The app's resources (fonts) sit next to the .rc file.
   set_source_files_properties(res/waypoint.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Figtree.ttf;${CMAKE_CURRENT_SOURCE_DIR}/fonts/Fraunces.ttf;${CMAKE_CURRENT_SOURCE_DIR}/res/waypoint.ico;${CMAKE_CURRENT_SOURCE_DIR}/res/waypoint.manifest")

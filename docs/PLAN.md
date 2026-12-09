@@ -878,3 +878,80 @@ a create input of day `i` is `index = i * WP_PART_COUNT + p`; call
 `wp_set_day_count` after `wp_open` with the stored choice and on the
 Day/3 days/Agenda switch (Agenda passes 3). The stub core of
 `shell/windows/stub` follows the same members.
+
+## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
+
+Waypoint is built almost entirely by agents. When a milestone gate or a
+pre-release says "green", Davy can check in a few minutes what was tested,
+how thoroughly, and that no check was weakened to get there, without
+trusting any model's summary. The bar is SQLite's testing (branch and
+MC/DC coverage, independent harnesses) and DO-178C (structural coverage,
+traceability, reviewed deviations). This adds measurement and evidence; it
+does not change `spec/SPEC.md`.
+
+### Decisions (Davy, 2026-12-09)
+
+| # | Question | Decision |
+|---|---|---|
+| Q-E1 | What the coverage gate requires | **100% branch and MC/DC of `core/src`, with reviewed exceptions** (SQLite / DO-178C level A): every outcome no check reaches is listed in `harness/coverage/uncovered.tsv` with its reason |
+| Q-E2 | Who signs off the uncovered list | **The Opus milestone reviewer**, as for the equivalent mutants of layer 5 |
+| Q-E3 | CODEOWNERS on checks | **No.** The check-drift job (H20) alone guards the checks; Davy reads its list in the gate report |
+
+### Harness items
+
+Built by Opus in the "evidence" thread (harness work: a weak check lets
+every later builder through). Nothing here is on the path of a PR except
+H20, which takes about two minutes beside the `core` job.
+
+| Id | Item | Where | State |
+|---|---|---|---|
+| H16 | Coverage build: clang 18 source-based coverage with MC/DC of the core only (`-DWAYPOINT_COVERAGE=ON`), separate from the sanitizer builds; every C check and every Python layer on the core (through `WAYPOINT_CORE_LIB`) writes its own profiles (`LLVM_PROFILE_FILE=...%p-%m.profraw`), merged per layer and all together | `CMakeLists.txt`, `.github/workflows/evidence.yml` jobs `coverage-c`, `coverage-py`, `report` | Built; measured, no gate |
+| H17 | Gate report `evidence/<commit>/report.json` and `report.html`, built only from raw outputs (JUnit of every job, the GitHub API's job list, llvm-cov exports, fuzz logs, Mull's Elements JSON, the drift list), with the SHA-256 of each; `evidence.py verify` rebuilds it and compares byte for byte | `tools/evidence/evidence.py`; JUnit and artifacts from `harness.yml` | First version: build facts, rules with the checks that name them and their result, jobs with test and skip counts and the command to run each again, sanitizers, coverage per layer, file and function, the uncovered list, fuzzing, mutation, drift |
+| H17b | Model checking in the report: states explored per TLA+ model and config, steps replayed per adapter | `harness/replay/replay.py` writes a small JSON per replay | To do |
+| H18 | libFuzzer targets for the line parser (1.3) and value validation (1.6), exactly sized buffers (TEST-3), with checks of what 1.3 says a valid line is; committed corpus (seeded from the vectors by `harness/fuzz/seed.py`); replayed by gcc with sanitizers (TEST-4); 2 minutes per target after every merge, 20 minutes nightly, longer on TheAlien; any crash fails | `harness/fuzz/`, `evidence.yml` job `fuzz` | Built. Plant check: a parser that skips the CRC test (1.3 a) fails the corpus replay |
+| H18b | Mull on `core/src` against every C check, nightly, 4 shards; a mutant counts as killed when any check kills it; survivors listed with their entry in `harness/mutation/equivalent.tsv` | `harness/mutation/mull.yml`, `evidence.yml` job `mutation` | Built; first runs measure |
+| H19 | The gates: (1) coverage: the build fails if an outcome of `core/src` is not reached and not in `uncovered.tsv`, or if coverage drops; (2) mutation: no survivor outside `equivalent.tsv` on the milestone's files; (3) a skip not in `harness/coverage/skips.tsv` is red (TEST-7); (4) the full report attached to each pre-release | `evidence.yml`, `windows-shell.yml` pre-release | After H16 and H18b have measured: the first lists are written by the test author (Sonnet) and signed off by the Opus milestone reviewer |
+| H20 | Check drift on every PR: compared with `main`, the test ids per layer, the vectors of every C check, C check files and corpus inputs, `covers:` ids, `core_pytests.txt`, the reviewed lists (`not_testable.txt`, `reference_only.txt`, `uncovered.tsv`, `skips.tsv`, `equivalent.tsv`, the `KNOWN_MISSES` of `harness/compare`), skips, budgets and seeds, `tools/`, the CI jobs and `all-green`'s needs. Fails when a check was removed or weakened unless the PR description has `CHECK-CHANGE: <why>`; the list goes into the job summary and the gate report | `tools/evidence/check_drift.py`, `harness.yml` job `check-drift` (in `all-green`) | Built. Tried on the last 12 merges: it flags the 3 that narrowed a check (each would have needed a `CHECK-CHANGE:` line) and nothing else |
+
+### Work orders
+
+Each work order below is for the evidence thread or, once the core is
+done, a Sonnet test author with Opus review. Checks for them: the tool's
+own output on a real CI run, and a planted weakening that must be caught.
+
+1. **WO-E1 (H16, H17): first report from CI.** Run `evidence.yml` by
+   hand after this lands; fix what the first real run shows (artifact
+   layout, Mull's command line, profile merging across builds). Done when
+   `report.html` of a nightly run has every section filled but model
+   checking.
+2. **WO-E2 (H20): drift in practice.** Watch the first PRs of other
+   threads; tune what is listed only (noise) against what fails. Never
+   loosen a failure rule without a planted weakening that it still
+   catches.
+3. **WO-E3 (H17b): model-checking numbers.** `replay.py` writes states,
+   steps and per-adapter replays to `$WAYPOINT_EVIDENCE/tlc-*.json`;
+   `evidence.py` reads them.
+4. **WO-E4 (H19, part 1): the uncovered list.** From the first full
+   report: for each outcome not reached, either a test (by the test author,
+   from the reference) or an entry with its reason. Opus signs off. Then
+   turn on the gate in `evidence.yml` (and on PRs that touch `core/src`:
+   the C-checks coverage takes about three minutes beside `core`).
+5. **WO-E5 (H19, part 2): the equivalent-mutant list and the mutation
+   gate** on the files of the current milestone, then all of `core/src`
+   at M7.
+6. **WO-E6 (H19, part 3): the report on pre-releases.** The Windows
+   pre-release job attaches `report.html` of its commit (or links the
+   nightly report of the nearest commit).
+
+### How to read and use it
+
+- A gate report: Actions, workflow `evidence`, the run for the commit,
+  artifact `evidence-<commit>`; open `evidence/<commit>/report.html`. Red
+  items are listed at the top. `python3 tools/evidence/evidence.py verify
+  raw evidence/<commit>` on the unpacked artifact proves the report is
+  what the raw outputs give.
+- A PR that legitimately removes or narrows a check (a plant that the
+  generator now finds, a test renamed, a list entry added after review)
+  adds a line `CHECK-CHANGE: <why>` to its description and re-runs the
+  failed jobs (`check-drift`, then `all-green`). The reason ends up in the
+  gate report.

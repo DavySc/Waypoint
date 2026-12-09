@@ -21,10 +21,16 @@ typedef struct wpw_snapshot {
     wp_status status;
     const char *exit_message;
     wp_screen screen;
+    /* The folder the core last listed (the shared folder, 1.1): the UI
+       thread watches it for changes (1.8).  NULL when not known. */
+    const char *watch_folder;
 } wpw_snapshot;
 
 /* A copy of `screen` in one allocation, or NULL when memory ran out. */
 wpw_snapshot *wpw_snapshot_copy(const wp_screen *screen, uint64_t seq);
+/* The same, with `watch_folder` (copied into the block; may be NULL). */
+wpw_snapshot *wpw_snapshot_copy_watch(const wp_screen *screen, uint64_t seq,
+                                      const char *watch_folder);
 /* A snapshot that says the app must end with `status`. */
 wpw_snapshot *wpw_snapshot_exit(wp_status status, const char *message, uint64_t seq);
 /* Accepts NULL. */
