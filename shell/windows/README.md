@@ -24,13 +24,21 @@ development and the smoke tests.
 
 ## Which core
 
-`WPW_CORE=stub` (the default) links `stub/stub_core.c`: every function of
-`core/include/waypoint.h` over a few sample tasks in memory, so the views
-can be drawn and clicked before the core implements its API. It is not the
-rule book and saves nothing. `WPW_CORE=core` links the real core once it
-implements the API; switching the default to `core` is also what turns
-on the pre-release (after M3 freezes the header). Expect header churn until
-then; the stub follows the header.
+`WPW_CORE=stub` (the default) links `stub/stub_core.c` into the app: every
+function of `core/include/waypoint.h` over a few sample tasks in memory
+(none with `WPW_STUB_EMPTY=1` in the environment), so the views can be
+drawn and clicked before the core implements its API. It is not the rule
+book and saves nothing. `WPW_CORE=core` links the real core. The real core
+is always built here, with this project's flags, so MSVC and MinGW
+problems in it show up before the switch; the checks of the queues, the
+screen copy and the layout always run on the stub, whose screens are known.
+Switching the default to `core` (once the core defines every function of
+the header, end of M3) is also what turns on the pre-release.
+
+`--smoke DIR` keeps its app-private data in `DIR\Waypoint`, never in
+`%LOCALAPPDATA%`. On a Day view with no tasks (the real core on a new
+folder, or the empty stub) it types its tasks, steps and to-dos into the
+fields a user types in, so the run also checks that input reaches the core.
 
 ## Files
 

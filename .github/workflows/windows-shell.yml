@@ -23,7 +23,9 @@ on:
   pull_request:
     paths:
       - "shell/windows/**"
-      - "core/include/**"
+      # The shell builds the real core with MSVC and MinGW flags.
+      - "core/**"
+      - "third_party/**"
       - "cmake/**"
       - ".github/workflows/windows-shell.yml"
   workflow_dispatch:
@@ -55,7 +57,7 @@ jobs:
           sudo sysctl vm.mmap_rnd_bits=28
           cmake -S shell/windows -B build/tsan -DCMAKE_C_COMPILER=gcc -DWPW_TSAN=ON
           cmake --build build/tsan -j 4
-          for i in 1 2 3 4 5; do ctest --test-dir build/tsan --output-on-failure -R 'bridge|core_thread'; done
+          for i in 1 2 3 4 5; do ctest --test-dir build/tsan --output-on-failure -R 'bridge|core_thread|real_core'; done
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -158,11 +160,26 @@ jobs:
           }
           if ($p.ExitCode -ne 0) { throw "smoke test exited with $($p.ExitCode)" }
           if ((Get-ChildItem smoke\*.png).Count -ne 6) { throw "expected 6 screenshots" }
+      - name: Smoke test from an empty folder (the smoke types its own tasks)
+        shell: pwsh
+        run: |
+          $env:WPW_STUB_EMPTY = '1'
+          $dir = New-Item -ItemType Directory -Force smoke-empty
+          $p = Start-Process -FilePath build\msvc\Release\waypoint.exe `
+                 -ArgumentList '--smoke', $dir.FullName -Wait -PassThru
+          Get-Content smoke-empty\smoke.log -ErrorAction SilentlyContinue
+          foreach ($f in Get-ChildItem smoke-empty\*.png) {
+            "PNG-BEGIN $($f.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)); "PNG-END"
+          }
+          if ($p.ExitCode -ne 0) { throw "smoke test exited with $($p.ExitCode)" }
+          if ((Get-ChildItem smoke-empty\*.png).Count -ne 6) { throw "expected 6 screenshots" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: smoke-windows
-          path: smoke/
+          path: |
+            smoke/
+            smoke-empty/
           if-no-files-found: ignore
 
   prerelease:

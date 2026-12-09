@@ -193,14 +193,92 @@ int main(void)
     CHECK(budgets == 7);
     CHECK(count(&l, WPW_HIT_PICK_FOLDER, 0) == 1);
 
-    /* Undo lines: delete a task, the bottom line offers its Undo. */
+    /* M4 (docs/PLAN.md, Windows shell M8a): each Move names its offer. */
     wp_show_view(core, WP_VIEW_DAY);
+    wp_open_panel(core);
     s = wp_screen_now(core);
-    wp_delete_task(core, s->parts[0].cards[0].task);
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    for (size_t o = 0; o < s->offer_count; o++) {
+        size_t hits = 0;
+        for (size_t i = 0; i < l.hit_count; i++) {
+            const wpw_hit *h = &l.hits[i];
+            hits += h->kind == WPW_HIT_ACTION && h->action.kind == WPW_ACT_MOVE_TO_NEXT_DAY &&
+                    strcmp(h->action.id.text, s->offers[o].task.text) == 0;
+        }
+        CHECK(hits == 1);
+    }
+
+    /* The three undo lines of 7.5 at once, each Undo naming its task, field
+       and stamp as the screen gave them: a length change (on the card),
+       a move (top of the day), a delete (bottom of the screen). */
+    wp_id moved = s->offers[0].task;
+    wp_move_to_next_day(core, moved);
+    wp_close_panel(core);
+    s = wp_screen_now(core);
+    wp_id lengthened = {{0}}, deleted = {{0}};
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        for (size_t i = 0; i < s->parts[p].card_count; i++) {
+            const wp_card *k = &s->parts[p].cards[i];
+            if (deleted.text[0] == '\0') {
+                deleted = k->task;
+            } else if (lengthened.text[0] == '\0') {
+                lengthened = k->task;
+            }
+        }
+    }
+    CHECK(lengthened.text[0] != '\0');
+    wp_open_task(core, lengthened);
+    wp_field len = {WP_FIELD_LENGTH, {{0}}, 0};
+    wp_field_changed(core, len, "50", NULL);
+    wp_field_enter(core, len);
+    wp_close_task(core, lengthened);
+    wp_delete_task(core, deleted);
     s = wp_screen_now(core);
     wpw_layout_build(&l, s, &st, W, H, &M);
     sound(&l, W, H);
-    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_UNDO) == 1);
+    CHECK(s->move_undo.text != NULL && s->delete_undo.text != NULL);
+    const wp_undo_offer *len_offer = NULL;
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        for (size_t i = 0; i < s->parts[p].card_count; i++) {
+            if (s->parts[p].cards[i].length_undo.text != NULL) {
+                len_offer = &s->parts[p].cards[i].length_undo;
+            }
+        }
+    }
+    CHECK(len_offer != NULL);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_UNDO) == 3);
+    const wp_undo_offer *offers[3] = {len_offer, &s->move_undo, &s->delete_undo};
+    for (int u = 0; u < 3; u++) {
+        size_t hits = 0;
+        for (size_t i = 0; i < l.hit_count; i++) {
+            const wpw_hit *h = &l.hits[i];
+            if (h->kind == WPW_HIT_ACTION && h->action.kind == WPW_ACT_UNDO &&
+                h->action.undo_field == offers[u]->field) {
+                CHECK(strcmp(h->action.id.text, offers[u]->task.text) == 0);
+                CHECK(h->action.stamp.l == offers[u]->stamp.l &&
+                      h->action.stamp.c == offers[u]->stamp.c &&
+                      strcmp(h->action.stamp.d, offers[u]->stamp.d) == 0);
+                CHECK(at_centre(&l, h) == h);
+                hits++;
+            }
+        }
+        CHECK(hits == 1);
+    }
+
+    /* Taking each Undo takes its line away. */
+    wpw_action undo[3];
+    size_t n_undo = 0;
+    for (size_t i = 0; i < l.hit_count && n_undo < 3; i++) {
+        if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_UNDO) {
+            undo[n_undo++] = l.hits[i].action;
+        }
+    }
+    for (size_t i = 0; i < n_undo; i++) {
+        wp_undo(core, undo[i].id, undo[i].undo_field, undo[i].stamp);
+    }
+    s = wp_screen_now(core);
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_UNDO) == 0);
     wpw_layout_free(&l);
     wp_close(core);
 
