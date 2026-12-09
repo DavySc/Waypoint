@@ -1,0 +1,72 @@
+#ifndef WP_ACTIONS_H
+#define WP_ACTIONS_H
+
+/* core/src/actions.h: the rules of 3.2-3.9.  Each makes at most one edit
+   (1.12), whatever is on the screen. */
+#include "edits.h"
+#include "items.h"
+
+/* What an action works with.  Owned by the caller (core.h); the action
+   reads and writes through the pointers during the call only. */
+typedef struct wp_act {
+    wp_store *store;
+    wp_items *items; /* the actions call wp_items_get themselves */
+    wp_arena *arena; /* this action's writes and values: NOT store->arena,
+                         which wp_edits_make resets.  The caller resets it
+                         before each user action. */
+    int64_t now;     /* the action's "now" (0.1): wp_hlc_now of one reading */
+} wp_act;
+
+/* How an action ended.  edited false: it made no edit (the rule says it
+   does nothing, or a cleaned title is empty, or 1.9 ran on a cache read
+   error); `outcome` is then WP_EDITS_DROPPED and means nothing.  edited
+   true: `outcome` is its edit's. */
+typedef struct wp_act_result {
+    bool edited;
+    wp_edits_outcome outcome;
+} wp_act_result;
+
+/* Every function: WP_ERR_OK with *result set, or WP_ERR_NO_MEMORY.
+   WP_ERR_NO_MEMORY before the edit: nothing was done (an id may have been
+   drawn).  When memory runs out after the edit was made (in
+   wp_store_after_action), *result IS set and WP_ERR_NO_MEMORY returned:
+   the edit stands (waypoint.h, WP_NO_MEMORY).  Texts are a field's
+   content: valid UTF-8 with 0.3 applied, `len` bytes, owned by the caller
+   and only read. */
+
+/* 3.2.  `part` -1: created in the To-do view, no place; else on `day` in
+   `part` (0..3). */
+wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, wp_date day,
+                              int part, wp_act_result *result);
+/* 3.3. */
+wp_err wp_actions_set_title(const wp_act *a, const wp_id *task, const uint8_t *text, size_t len,
+                            wp_act_result *result);
+wp_err wp_actions_set_icon(const wp_act *a, const wp_id *task, int icon, wp_act_result *result);
+wp_err wp_actions_set_priority(const wp_act *a, const wp_id *task, int prio, wp_act_result *result);
+wp_err wp_actions_set_length(const wp_act *a, const wp_id *task, int64_t minutes,
+                             wp_act_result *result);
+/* 3.4, 3.5.  The timer rule is M5's: it adds its writes here. */
+wp_err wp_actions_tick(const wp_act *a, const wp_id *task, wp_act_result *result);
+wp_err wp_actions_untick(const wp_act *a, const wp_id *task, wp_act_result *result);
+wp_err wp_actions_delete_task(const wp_act *a, const wp_id *task, wp_act_result *result);
+/* 3.6. */
+wp_err wp_actions_put_on_todo(const wp_act *a, const wp_id *task, wp_act_result *result);
+wp_err wp_actions_put_on_day(const wp_act *a, const wp_id *task, wp_date day, int part,
+                             wp_act_result *result);
+/* 3.7.  `start` 0..1439, or -1 to clear. */
+wp_err wp_actions_set_start(const wp_act *a, const wp_id *task, int start, wp_act_result *result);
+/* 3.8.  `before` NULL: at the end. */
+wp_err wp_actions_create_step(const wp_act *a, const wp_id *task, const uint8_t *text, size_t len,
+                              wp_act_result *result);
+wp_err wp_actions_rename_step(const wp_act *a, const wp_id *step, const uint8_t *text, size_t len,
+                              wp_act_result *result);
+wp_err wp_actions_tick_step(const wp_act *a, const wp_id *step, wp_act_result *result);
+wp_err wp_actions_untick_step(const wp_act *a, const wp_id *step, wp_act_result *result);
+wp_err wp_actions_delete_step(const wp_act *a, const wp_id *step, wp_act_result *result);
+wp_err wp_actions_move_step(const wp_act *a, const wp_id *step, const wp_id *before,
+                            wp_act_result *result);
+/* 3.9.  `weekday` 0 Monday .. 6. */
+wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
+                                wp_act_result *result);
+
+#endif /* WP_ACTIONS_H */
