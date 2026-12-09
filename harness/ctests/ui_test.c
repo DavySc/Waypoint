@@ -1,4 +1,4 @@
-// covers: 0.1, 0.7, 10.1
+// covers: 0.1, 0.7, 10.1, 7.4, 9.1
 /* Checks of WO-3.11 (core/src/ui.h, api_fields.c, core.h, api_store.c, test_entries.c) on the C
    fakes of H11, with harness/vectors ui.tsv from reference/fields.py and reference/storage.py App.
    The core is the real one (wp_open); the state of the screen is read from `struct wp_core`
@@ -26,11 +26,16 @@
    Then the direct checks: WP_INVALID_ARGUMENT for every bad field and a NULL content with nothing
    done (not even the refresh), every allocation failing in turn on each entry point and on wp_open
    and wp_test_clone (an edit is made with its field clean, or not made with the field as it was;
-   no leak), and the copy of wp_test_clone.
+   no leak), and the copy of wp_test_clone.  The same with SQLite's allocator failing in turn (sqfail.h):
+   step 6 of 1.12 then runs out of memory with the line in the log, and the field is clean (D-M3-5).
+   WO-4.05 (WP_HAS_UNDO_SLOTS, set by CMake once core.h shows the slots): a local date change between
+   two calls empties the undo slots and moves "today", and the view's day stays (7.4, 9.1); the copy
+   of wp_test_clone has the slots and today.
    ui_test VECTOR_DIR [CACHE_DIR] */
 #include <inttypes.h>
 
 #include "buf.h"
+#include "sqfail.h"
 #include "core.h"
 #include "crc32.h"
 #include "fakes.h"
@@ -695,7 +700,8 @@ static wp_status act(seq *q, const sweep_case *c)
     return wp_field_changed(q->core, c->field2, c->text2, NULL);
 }
 
-static void test_sweep_case(const sweep_case *c)
+/* Every allocation failing in turn, the core's (wp_buf) or SQLite's. */
+static void test_sweep_case(const sweep_case *c, bool in_sqlite)
 {
     static seq q;
     /* The clean run: what the action does with memory. */
@@ -718,8 +724,12 @@ static void test_sweep_case(const sweep_case *c)
         direct_start(&q, c->ui);
         if (c->typed)
             wp_field_changed(q.core, c->field, c->typed, NULL);
-        wp_buf_fail_after(k);
+        if (in_sqlite)
+            sq_fail_after(k);
+        else
+            wp_buf_fail_after(k);
         st = act(&q, c);
+        sq_fail_after(-1);
         wp_buf_fail_after(-1);
         bool grown = own_len(&q) > len0;
         char *tail = own_tail_hex(&q, len0);
@@ -740,6 +750,11 @@ static void test_sweep_case(const sweep_case *c)
             vec_check(strcmp(dirty, dirty_after) == 0 || strcmp(dirty, "-") == 0, NULL, "0.7",
                       "%s: allocation %ld failing after the edit: dirty %s, want %s or none",
                       c->name, k, dirty, dirty_after);
+            /* D-M3-5: the field that was committed is clean, whichever step ran out of memory
+               (SQLite: step 6, the line is in the log and not yet applied). */
+            vec_check(wp_fields_dirty(&q.core->fields, c->field) == NULL, NULL, "0.7",
+                      "%s: %s allocation %ld failing after the edit: the committed field is still dirty",
+                      c->name, in_sqlite ? "SQLite" : "core", k);
         } else {
             /* Not made: nothing changed (what was dirty is, with its content). */
             vec_check(strcmp(dirty, dirty_before) == 0, NULL, "0.7",
@@ -813,7 +828,10 @@ static void test_out_of_memory(void)
     };
 #undef CASE
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++)
-        test_sweep_case(&cases[i]);
+    {
+        test_sweep_case(&cases[i], false);
+        test_sweep_case(&cases[i], true);
+    }
 }
 
 /* wp_open with every allocation failing in turn: a core, or WP_NO_MEMORY and none (10.1). */
@@ -920,6 +938,149 @@ static void test_clone(void)
     seq_end(&q);
 }
 
+#ifdef WP_HAS_UNDO_SLOTS
+/* ---- WO-4.05: the undo slots and today in the core (7.1, 7.4, 9.1) ------------------------------ */
+
+static const wp_undo_slot *len_slot(wp_core *core)
+{
+    wp_id task = id_of(T1);
+    return wp_undo_find(&core->undo, &task, WP_UNDO_LENGTH);
+}
+
+/* The slot of (T1, len) holds `before` and `after` as JSON text, written by this install. */
+static bool len_slot_is(wp_core *core, const char *before, const char *after)
+{
+    const wp_undo_slot *s = len_slot(core);
+    return s != NULL && s->before_len == strlen(before) &&
+           s->value.len == strlen(before) + strlen(after) &&
+           memcmp(s->value.data, before, strlen(before)) == 0 &&
+           memcmp(s->value.data + s->before_len, after, strlen(after)) == 0 &&
+           memcmp(s->stamp.d, INSTALL, 16) == 0;
+}
+
+/* The length of T1 typed and committed with Enter in the task view: 7.1 fills the slot of `len`
+   (an edit of section 3). */
+static void set_len(wp_core *core, const char *minutes)
+{
+    wp_field f = mk(WP_FIELD_LENGTH, NULL, 0);
+    vec_check(wp_field_changed(core, f, minutes, NULL) == WP_OK && wp_field_enter(core, f) == WP_OK,
+              NULL, "7.1", "setup: the length %s", minutes);
+}
+
+static void check_today(wp_core *core, int y, int m, int d, const char *what)
+{
+    wp_date want = {y, m, d};
+    vec_check(wp_day_compare(core->today, want) == 0, NULL, "9.1", "%s: today is not %d-%02d-%02d",
+              what, y, m, d);
+}
+
+/* The local date as the fake clock reports it (UTC plus the offset):
+   1800000000000 ms is 2027-01-15 08:00, one day more 2027-01-16 08:00 (checked with Python's
+   datetime, as the reference's FakeClock.local_day does). */
+static void test_date_change(void)
+{
+    static seq q;
+    direct_start(&q, "day,2026-12-08," T1); /* the view's day is far from today */
+    wp_core *core = q.core;
+    check_today(core, 2027, 1, 15, "after wp_open");
+    vec_check(core->undo.count == 0, NULL, "7.4", "a fresh core has undo slots");
+    set_len(core, "45");
+    vec_check(core->undo.count == 1 && len_slot_is(core, "30", "45"), NULL, "7.1",
+              "the edit of the length left %zu slots, the len slot is not {30, 45}", core->undo.count);
+
+    /* The same local date: the slots stay (7.4). */
+    q.dev.now_ms += 3600000;
+    vec_check(wp_thirty_seconds_passed(core) == WP_OK && wp_time_passed(core) == WP_OK &&
+                  wp_folder_changed(core) == WP_OK,
+              NULL, "7.4", "calls on the same day");
+    check_today(core, 2027, 1, 15, "the same day");
+    vec_check(core->undo.count == 1 && len_slot_is(core, "30", "45"), NULL, "7.4",
+              "the slots were emptied with no change of the date");
+
+    /* The date changes between two calls: one call later the slots are empty, today has moved and
+       the view has not (9.1: no edit is made either). */
+    size_t own = own_len(&q);
+    q.dev.now_ms = 1800086400000;
+    vec_check(wp_thirty_seconds_passed(core) == WP_OK, NULL, "9.1", "the call after midnight");
+    check_today(core, 2027, 1, 16, "the day after");
+    vec_check(core->undo.count == 0 && len_slot(core) == NULL, NULL, "7.4",
+              "the slots are not emptied by the change of the date (%zu left)", core->undo.count);
+    vec_check(core->ui.view == WP_VIEW_DAY && wp_day_compare(core->ui.day, (wp_date){2026, 12, 8}) == 0 &&
+                  core->ui.task_open,
+              NULL, "9.1", "the date change moved the view");
+    vec_check(own_len(&q) == own, NULL, "9.1", "the date change made an edit");
+
+    /* Again, by the offset of the local time (the clock stays), seen by wp_time_passed alone. */
+    set_len(core, "50");
+    vec_check(core->undo.count == 1 && len_slot_is(core, "45", "50"), NULL, "7.1",
+              "the slot after midnight is not {45, 50}");
+    q.dev.utc_offset_min = 960;
+    vec_check(wp_time_passed(core) == WP_OK, NULL, "9.1", "wp_time_passed after the offset changed");
+    check_today(core, 2027, 1, 17, "the offset moved the date");
+    vec_check(core->undo.count == 0, NULL, "7.4", "wp_time_passed left %zu slots after a date change",
+              core->undo.count);
+
+    /* The date goes back (the clock was set back): it changed, so the slots go too. */
+    set_len(core, "55");
+    vec_check(core->undo.count == 1, NULL, "7.1", "setup: a slot on the 17th");
+    q.dev.utc_offset_min = 0;
+    q.dev.now_ms = 1799827200000;
+    vec_check(wp_folder_changed(core) == WP_OK, NULL, "9.1", "the call after the clock went back");
+    check_today(core, 2027, 1, 13, "the date went back");
+    vec_check(core->undo.count == 0, NULL, "7.4", "a date that went back left %zu slots",
+              core->undo.count);
+    seq_end(&q);
+}
+
+/* wp_test_clone copies the slots and today; the copy's slots are its own (D-M4: wp_undo_copy). */
+static void test_clone_slots(void)
+{
+    static seq q;
+    direct_start(&q, "day,2026-12-08," T1);
+    wp_core *core = q.core;
+    set_len(core, "45");
+    vec_check(len_slot_is(core, "30", "45"), NULL, "7.1", "setup: the slot");
+    bool cloned = false;
+    for (long k = 0; k < 400 && !cloned; k++) {
+        wp_fake dev2;
+        char path[4096];
+        snprintf(path, sizeof path, "%s/ui_test-s%ld.sqlite", cache_dir, cache_serial++);
+        wp_fake_init(&dev2, path, 1);
+        copy_folder(&q.dev, &dev2);
+        wp_core *copy = NULL;
+        wp_buf_fail_after(k);
+        wp_status s = wp_test_clone(core, wp_fake_host(&dev2), &copy);
+        wp_buf_fail_after(-1);
+        if (s != WP_OK) {
+            vec_check(s == WP_NO_MEMORY && copy == NULL, NULL, "7.4",
+                      "wp_test_clone with allocation %ld failing: status %d", k, (int)s);
+            wp_fake_cache_delete(&dev2);
+            wp_fake_free(&dev2);
+            continue;
+        }
+        vec_check(copy->undo.count == 1 && len_slot_is(copy, "30", "45") &&
+                      wp_day_compare(copy->undo.day, core->undo.day) == 0 &&
+                      wp_day_compare(copy->today, core->today) == 0,
+                  NULL, "7.4", "the copy does not have the slots and today of the original");
+        vec_check(len_slot(copy) != NULL && len_slot(copy) != len_slot(core) &&
+                      len_slot(copy)->value.data != len_slot(core)->value.data,
+                  NULL, "7.4", "the copy shares the slot's memory with the original");
+        /* The original's date changes: its slots go, the copy's stay. */
+        q.dev.now_ms += 86400000;
+        vec_check(wp_time_passed(core) == WP_OK && core->undo.count == 0, NULL, "7.4",
+                  "setup: the original's slots go with the date");
+        vec_check(copy->undo.count == 1 && len_slot_is(copy, "30", "45"), NULL, "7.4",
+                  "the copy's slots went with the original's");
+        wp_close(copy);
+        wp_fake_cache_delete(&dev2);
+        wp_fake_free(&dev2);
+        cloned = true;
+    }
+    vec_check(cloned, NULL, "7.4", "wp_test_clone still fails with 400 allocations allowed");
+    seq_end(&q);
+}
+#endif
+
 /* wp_close frees what is dirty (ASan finds a leak), also after wp_field_changed made many fields
    dirty. */
 static void test_close_with_dirty_fields(void)
@@ -941,6 +1102,7 @@ static void test_close_with_dirty_fields(void)
 
 int main(int argc, char **argv)
 {
+    sq_install();
     cache_dir = argc > 2 ? argv[2] : argv[1];
     vec_file v;
     vec_open(&v, vec_path(argc, argv, "ui.tsv"));
@@ -963,6 +1125,10 @@ int main(int argc, char **argv)
     test_out_of_memory();
     test_open_out_of_memory();
     test_clone();
+#ifdef WP_HAS_UNDO_SLOTS
+    test_date_change();
+    test_clone_slots();
+#endif
     test_close_with_dirty_fields();
     return vec_done("ui");
 }

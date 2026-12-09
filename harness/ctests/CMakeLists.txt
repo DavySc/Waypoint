@@ -27,6 +27,20 @@ if(wp_api_ui)
   add_compile_definitions(WP_HAS_API_UI=1)
 endif()
 
+# WO-4.05 (docs/PLAN.md, M4 wave 2): the cases of the undo slots in actions_test.c and ui_test.c
+# need wp_act.undo, wp_actions_move_to_next_day, wp_actions_undo and wp_core.undo.  They are
+# compiled as soon as actions.h or core.h shows any trace of the slots (so a half-done work order
+# fails, it is not skipped), and not before, so that the M3 core still passes the rest.  Remove this
+# block and the #ifdef WP_HAS_UNDO_SLOTS lines when WO-4.05 has merged.
+foreach(header actions.h core.h)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+               ${PROJECT_SOURCE_DIR}/core/src/${header})
+  file(READ ${PROJECT_SOURCE_DIR}/core/src/${header} wp_header_text)
+  if(wp_header_text MATCHES "wp_undo_slots|wp_actions_undo|wp_actions_move_to_next_day")
+    add_compile_definitions(WP_HAS_UNDO_SLOTS=1)
+  endif()
+endforeach()
+
 set(WP_VECTORS ${CMAKE_BINARY_DIR}/vectors)
 add_test(NAME vectors
          COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/harness/vectors/gen.py ${WP_VECTORS})

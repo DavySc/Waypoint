@@ -2133,9 +2133,26 @@ def _a_text_token(text):
     return "x" + text.encode("utf-8").hex()
 
 
-def _a_run(action, args, lines, own_pre, now, fault, force):
+def _a_slots_text(app):
+    """The undo slots of `app` (7.1) as "task,field,before,after,l,c,d" joined by ';', the
+    values as hex of their JSON text, in the order task, place/len/deleted ("-" for none)."""
+    slots = app._slots()
+    out = []
+    for task in sorted({t for t, _ in slots}):
+        for f in UNDO_FIELDS:
+            if (task, f) in slots:
+                before, after, stamp = slots[task, f]
+                out.append(",".join((task, f, hx(ref_line.value_text(before).encode()),
+                                     hx(ref_line.value_text(after).encode()), str(stamp[0]),
+                                     str(stamp[1]), stamp[2])))
+    return ";".join(out) or "-"
+
+
+def _a_run(action, args, lines, own_pre, now, fault, force, pre=()):
     """Run one action on the reference's App over the Python fakes.  `args` are Python values
-    (texts as str, `None` for NULL).  Returns the row's expected columns."""
+    (texts as str, `None` for NULL).  `pre` are the operations that come first on the same
+    install: ("act", name, args, force), ("deliver", line) (another install's log gets it) and
+    ("pass",) (a read pass); the fault is set after them.  Returns the row's expected columns."""
     from harness.fakes.interfaces import FakeDisk, FakeFolder, FakePrivateStorage
     from harness.vectors import storage_scenarios as ss
     clock = FakeClock(now_ms=now)
@@ -2152,10 +2169,22 @@ def _a_run(action, args, lines, own_pre, now, fault, force):
         folder.available = False
     app = App(clock, rng, private, disk)
     assert app.exit is None
+    for op in pre:
+        if op[0] == "act":
+            if op[3]:
+                rng.force(op[3])
+            getattr(app, op[1])(*op[2])
+        elif op[0] == "deliver":
+            name = W3_OTHER + ".log"
+            folder.deliver(name, bytes(folder.files.get(name, b"")) + op[1])
+        else:
+            app.read_pass()
+        assert app.exit is None and not app.unavailable
     behind_line = None
     if fault == "behind":
         behind_line = ref_line.write_line(1, 0, W3_INSTALL, [(W3_TASKS[0], "kept", 77)])
-        folder.deliver(W3_INSTALL + ".log", (own_pre or b"") + behind_line)
+        folder.deliver(W3_INSTALL + ".log",
+                       bytes(folder.files.get(W3_INSTALL + ".log", b"")) + behind_line)
     elif fault == "fail_append":
         folder.fail_append = 1
     elif fault == "fail_flush":
@@ -2166,26 +2195,54 @@ def _a_run(action, args, lines, own_pre, now, fault, force):
         rng.force(force)
     rng.draws = []
     app.last_outcome = None
+    outcomes = []
+    plain_edit = app.edit
+
+    def recording_edit(at, writes):
+        result = plain_edit(at, writes)
+        outcomes.append(result[0])
+        return result
+
+    app.edit = recording_edit
     before = bytes(folder.files.get(W3_INSTALL + ".log", b""))
     getattr(app, {"delete": "delete", "create_task": "create_task"}.get(action, action))(*args)
     after = bytes(folder.files.get(W3_INSTALL + ".log", b""))
     assert after.startswith(before), (action, fault)
     assert app.exit is None
     edited = app.last_outcome is not None
+    if action == "undo":
+        # Undo calls the edit itself: the outcome of its one edit (7.3).
+        assert len(outcomes) <= 1
+        edited = bool(outcomes)
+        app.last_outcome = outcomes[0] if outcomes else None
+    else:
+        assert action != "move" or len(outcomes) <= 1
     return (behind_line, "1" if edited else "0", app.last_outcome if edited else "-",
             hx(after[len(before):]), str(len(rng.draws)), "1" if app.unavailable else "0",
-            *_items_dump(app))
+            *_items_dump(app), _a_slots_text(app))
 
 
-def _a_row(rows, action, args, tokens, lines, own_pre, now, fault, force):
-    behind, edited, outcome, appended, draws, mode, *state = _a_run(action, args, lines, own_pre,
-                                                                    now, fault, force)
+def _a_pre_text(pre):
+    out = []
+    for op in pre:
+        if op[0] == "act":
+            out.append("/".join(("act", op[1], ",".join(op[4]) or "-", hx(op[3] or b""))))
+        elif op[0] == "deliver":
+            out.append("deliver/" + op[1].hex())
+        else:
+            out.append("pass")
+    return "|".join(out) or "-"
+
+
+def _a_row(rows, action, args, tokens, lines, own_pre, now, fault, force, pre=()):
+    behind, edited, outcome, appended, draws, mode, *state, slots = _a_run(
+        action, args, lines, own_pre, now, fault, force, pre)
     fault_text = "-" if fault is None else fault
     if fault == "behind":
         fault_text = "behind:" + behind.hex()
     rows.append(("act", action, ";".join(ln.hex() for ln in lines) or "-", hx(own_pre or b""),
                  str(now), fault_text, hx(force or b""), ",".join(tokens) or "-", edited, outcome,
-                 appended, draws, mode, *state))
+                 appended, draws, mode, *state, _a_pre_text(pre), slots))
 
 
 def _a_lines_for_refused():
@@ -2312,6 +2369,310 @@ def gen_actions(rows):
                        None, W3_NOW, None, b"")
         _a_row(rows, "create_step", [task, "next"], [task, _a_text_token("next")], lines, None,
                W3_NOW, None, rng.randbytes(8))
+    # Move, Undo and the undo slots (WO-4.05): a new phase goes last (TEST-11).
+    m4 = random.Random(405)
+    _m4_targeted(rows, m4)
+    _m4_random(m4, rows, 260)
+
+
+# ---- the slots and Move and Undo in the actions (WO-4.05): 5.6, 7.1, 7.3 -----------------
+# Rows of the same form, with the operations that come first (column 16, see _a_run) and the
+# undo slots after the action (column 17); the rows above have no operations first and the
+# slots the reference holds after them.  The days are around M4_TODAY, the clock at its noon.
+
+M4_TODAY = "2026-12-09"
+M4_FAULTS = [None, None, None, None, "behind", "fail_append", "fail_flush", "cache_fail"]
+
+
+def _m4_now(today):
+    return (items.to_date(today).toordinal() - items.FIRST_DAY.toordinal()) * 86_400_000 + 43_200_000
+
+
+def _m4_op(rng, today, kind, task, extra=None):
+    """(name, args, tokens, force) of an operation of kind `kind` on `task`."""
+    day = lambda k: _o_shift(today, k)                                  # noqa: E731
+    if kind == "put_on_day":
+        d, part = extra or (day(rng.choice([0, 0, 1, 2, 3])), rng.randrange(4))
+        return "put_on_day", [task, d, part], [task, d, str(part)], b""
+    if kind == "set_length":
+        m = extra if extra is not None else rng.choice([0, 15, 30, 60, 90])
+        return "set_length", [task, m], [task, str(m)], b""
+    if kind == "set_start":
+        st = extra if extra is not None else rng.choice([-1, 600, 800, 1100])
+        return "set_start", [task, None if st < 0 else st], [task, str(st)], b""
+    if kind == "move":
+        d = extra or day(rng.choice([-1, 0, 0, 0, 1, 1]))
+        return "move", [task, d], [task, d], b""
+    if kind == "undo":
+        f = extra or rng.choice(UNDO_FIELDS)
+        return "undo", [task, f], [task, f], b""
+    if kind == "recreate":
+        d, part = extra if extra is not None else (day(rng.choice([0, 1, 2])), rng.randrange(4))
+        withplace = d is not None
+        return ("create_task", ["again", d if withplace else None, part if withplace else None],
+                [_a_text_token("again"), d if withplace else "-", str(part) if withplace else "-1"],
+                bytes.fromhex(task[1:]))
+    return kind, [task], [task], b""        # put_on_todo, delete, tick, untick
+
+
+def _m4_scene(rng, today):
+    """The setup writes: a budget and four tasks around `today`, some over budget."""
+    if rng.random() < 0.6:                  # tight: today and tomorrow over, to be moved
+        writes = [("settings", "budget", [rng.choice([0, 20, 30, 45]) for _ in range(7)])]
+        for t in W3_TASKS:
+            writes += [(t, "title", "T" + t[-1]), (t, "len", rng.choice([15, 30, 45, 60, 90])),
+                       (t, "place", {"day": _o_shift(today, rng.choice([0, 0, 1])),
+                                     "part": rng.randrange(4), "start": None, "at": 5})]
+            if rng.random() < 0.12:
+                writes.append((t, rng.choice(["done", "deleted"]), 7))
+                if writes[-1][1] == "deleted":
+                    writes[-1] = (t, "deleted", True)
+        live = [t for t in W3_TASKS if not any(w[0] == t and w[1] in ("done", "deleted")
+                                               for w in writes)]
+        if live and rng.random() < 0.15:
+            writes.append(("r" + W3_INSTALL, "run", {"task": rng.choice(live), "start": 9}))
+        return writes
+    budget = [rng.choice([0, 15, 30, 45, 60]) for _ in range(7)]
+    writes = [("settings", "budget", budget)]
+    for t in W3_TASKS:
+        if rng.random() < 0.1:
+            continue
+        writes.append((t, "title", rng.choice(["A", "Bb", "c d"])))
+        writes.append((t, "created", 1))
+        writes.append((t, "len", rng.choice([0, 15, 30, 45, 60, 60, 90])))
+        if rng.random() < 0.9:
+            start = rng.choice([None, None, None, None, None, 600, 800, 1100])
+            writes.append((t, "place", {"day": _o_shift(today, rng.choice([-1, 0, 0, 0, 0, 1, 1, 2])),
+                                        "part": rng.randrange(4) if start is None
+                                        else items.part_of(start), "start": start, "at": 5}))
+        if rng.random() < 0.1:
+            writes.append((t, "done", 7))
+        if rng.random() < 0.06:
+            writes.append((t, "deleted", True))
+    # A run of this install (6.3 would end it at the start of the App when its task is not
+    # visible or done: M5), so on a visible task that is not done.
+    live = [t for t in W3_TASKS if any(w[0] == t and w[1] == "title" for w in writes)
+            and not any(w[0] == t and w[1] in ("done", "deleted") for w in writes)]
+    if live and rng.random() < 0.15:
+        writes.append(("r" + W3_INSTALL, "run", {"task": rng.choice(live), "start": 9}))
+    return writes
+
+
+def _m4_planted():
+    """A line of another install that leaves no stamp (1.12 step 3 refuses)."""
+    return ref_line.write_line(2 ** 53 - 1, 2 ** 53 - 1, "fedcba9876543210",
+                               [(W3_TASKS[0], "kept", 5)])
+
+
+def _m4_row(rows, writes, pre, main, fault, today=M4_TODAY, now=None):
+    """One row: the install of `writes`, the operations `pre` (each (name, args, tokens, force)
+    or ("deliver", line) or ("pass",)), then `main` under `fault`."""
+    lines, inst = _w3_lines(writes)
+    ops = []
+    for op in pre:
+        if isinstance(op[0], str) and op[0] in ("deliver", "pass"):
+            ops.append(op)
+        else:
+            ops.append(("act", op[0], op[1], op[3], op[2]))
+    name, args, tokens, force = main
+    _a_row(rows, name, args, tokens, lines, None, _m4_now(today) if now is None else now, fault,
+           force, ops)
+
+
+def _m4_targeted(rows, rng):
+    today = M4_TODAY
+    day = lambda k: _o_shift(today, k)                                   # noqa: E731
+    T1, T2, T3, T4 = W3_TASKS
+    flat = [("settings", "budget", [60] * 7)]
+    base = flat + [(T1, "title", "A"), (T1, "len", 60),
+                   (T1, "place", {"day": today, "part": 1, "start": None, "at": 5}),
+                   (T2, "title", "B"), (T2, "len", 45),
+                   (T2, "place", {"day": today, "part": 2, "start": None, "at": 5}),
+                   (T3, "title", "C"), (T3, "len", 30),
+                   (T3, "place", {"day": day(1), "part": 0, "start": None, "at": 5}),
+                   (T4, "title", "D")]
+
+    def op(kind, task, extra=None):
+        return _m4_op(rng, today, kind, task, extra)
+
+    def faults(pre, main, writes=base, cases=("ok", "behind", "fail_append", "fail_flush",
+                                              "cache_fail", "refused")):
+        for c in cases:
+            if c == "refused":
+                _m4_row(rows, writes, list(pre) + [("deliver", _m4_planted()), ("pass",)], main,
+                        None)
+            else:
+                _m4_row(rows, writes, pre, main, None if c == "ok" else c)
+
+    # Move (5.6): offered, with every fault of 1.12 after a slot is there and when none is.
+    faults([], op("move", T1, today))
+    faults([], op("move", T2, today))
+    faults([op("set_length", T1, 15)], op("move", T1, today))
+    # Move of a task that is not offered at that moment does nothing.
+    for pre in ([op("tick", T1)], [op("delete", T1)], [op("set_length", T1, 0)],
+                [op("set_start", T1, 600)], [op("put_on_todo", T1)],
+                [op("put_on_day", T1, (day(1), 1))], [op("move", T1, today)],
+                [op("set_length", T2, 0), op("set_length", T1, 20)]):
+        _m4_row(rows, base, pre, op("move", T1, today), None)
+    _m4_row(rows, base, [], op("move", T4, today), None)                  # not placed
+    _m4_row(rows, base, [], op("move", "t%016x" % 0xdead, today), None)   # unknown
+    _m4_row(rows, base, [], op("move", T1, day(1)), None)                 # not on that day
+    _m4_row(rows, base, [], op("move", T3, day(1)), None)                 # day not over
+    _m4_row(rows, base, [], op("move", T1, day(-1)), None)
+    # A past day, 5.3: over budget, but before today.
+    past = flat + [(T1, "title", "A"), (T1, "len", 60),
+                   (T1, "place", {"day": day(-1), "part": 1, "start": None, "at": 5}),
+                   (T2, "title", "B"), (T2, "len", 45),
+                   (T2, "place", {"day": day(-1), "part": 2, "start": None, "at": 5})]
+    _m4_row(rows, past, [], op("move", T1, day(-1)), None)
+    _m4_row(rows, past, [], op("move", T2, day(-1)), None)
+    # Today itself and tomorrow: Move acts (the same rows on the day of `today`).
+    # The last day has no next day (5.3), the day before it has.
+    for last_day in ("9999-12-31", "9999-12-30"):
+        edge = [("settings", "budget", [0] * 7), (T1, "title", "A"), (T1, "len", 60),
+                (T1, "place", {"day": last_day, "part": 1, "start": None, "at": 5})]
+        _m4_row(rows, edge, [], op("move", T1, last_day), None)
+    # This install's run excludes its task (5.3), the other task is offered.
+    run = base + [("r" + W3_INSTALL, "run", {"task": T1, "start": 9})]
+    _m4_row(rows, run, [], op("move", T1, today), None)
+    _m4_row(rows, run, [], op("move", T2, today), None)
+    # Move keeps the part and drops the start (5.6): a task with a start is not offered, a part
+    # other than 0 is kept.
+    for part in range(4):
+        w = flat + [(T1, "title", "A"), (T1, "len", 90),
+                    (T1, "place", {"day": today, "part": part, "start": None, "at": 5})]
+        _m4_row(rows, w, [], op("move", T1, today), None)
+    # After a Move the next day may be over too: a second Move (offered on the next day).
+    twice = [("settings", "budget", [30] * 7), (T1, "title", "A"), (T1, "len", 60),
+             (T1, "place", {"day": today, "part": 1, "start": None, "at": 5}),
+             (T2, "title", "B"), (T2, "len", 45),
+             (T2, "place", {"day": day(1), "part": 2, "start": None, "at": 5})]
+    _m4_row(rows, twice, [op("move", T1, today)], op("move", T1, day(1)), None)
+    _m4_row(rows, twice, [op("move", T1, today)], op("undo", T1, "place"), None)
+    _m4_row(rows, twice, [op("move", T1, today), op("undo", T1, "place")],
+            op("undo", T1, "place"), None)
+    _m4_row(rows, twice, [op("move", T1, today), op("undo", T1, "place")],
+            op("move", T1, today), None)
+
+    # Undo (7.3): each field, then the faults of 1.12 (the slot is kept) and the slot emptied
+    # when 1.12 step 1 drops the write.
+    for pre, field in (([op("put_on_day", T1, (day(2), 1))], "place"),
+                       ([op("put_on_todo", T1)], "place"),
+                       ([op("move", T1, today)], "place"),
+                       ([op("set_length", T1, 15)], "len"),
+                       ([op("set_length", T4, 30)], "len"),
+                       ([op("delete", T1)], "deleted"),
+                       ([op("delete", T4)], "deleted"),
+                       ([op("put_on_day", T4, (day(1), 2))], "place")):
+        faults(pre, op("undo", pre[0][1][0], field))
+    # Undo of the other field or another task: no slot, nothing.
+    _m4_row(rows, base, [op("set_length", T1, 15)], op("undo", T1, "place"), None)
+    _m4_row(rows, base, [op("set_length", T1, 15)], op("undo", T2, "len"), None)
+    _m4_row(rows, base, [], op("undo", T1, "len"), None)
+    # Undo twice: the slot is gone after the first.
+    _m4_row(rows, base, [op("set_length", T1, 15), op("undo", T1, "len")], op("undo", T1, "len"),
+            None)
+    # Undo of a slot that is not on offer (7.2): another install's later line to the field, a
+    # later edit of the field by this install (that fills the slot afresh), the same value.
+    later = ref_line.write_line(_m4_now(today) + 50_000, 0, "fedcba9876543210", [(T1, "len", 77)])
+    _m4_row(rows, base, [op("set_length", T1, 15), ("deliver", later), ("pass",)],
+            op("undo", T1, "len"), None)
+    later = ref_line.write_line(_m4_now(today) + 50_000, 0, "fedcba9876543210",
+                                [(T1, "len", 15)])
+    _m4_row(rows, base, [op("set_length", T1, 15), ("deliver", later), ("pass",)],
+            op("undo", T1, "len"), None)
+    same = ref_line.write_line(_m4_now(today) + 50_000, 0, "fedcba9876543210", [(T1, "deleted", True)])
+    _m4_row(rows, base, [op("delete", T1), ("deliver", same), ("pass",)], op("undo", T1, "deleted"),
+            None)
+    _m4_row(rows, base, [op("set_length", T1, 15), op("set_length", T1, 20)],
+            op("undo", T1, "len"), None)
+    _m4_row(rows, base, [op("set_length", T1, 15), op("set_length", T1, 20), op("undo", T1, "len")],
+            op("undo", T1, "len"), None)
+    # The slot's write dropped by step 1 (7.3): the raw value 1441 is not allowed, the
+    # effective value is 0, so set_length 0 writes 0 over it, the slot is {0, 0}, and Undo's
+    # write of 0 is dropped.
+    bad_len = [("settings", "budget", [60] * 7), (T1, "title", "A"), (T1, "len", 1441),
+               (T1, "place", {"day": today, "part": 1, "start": None, "at": 5})]
+    faults([op("set_length", T1, 0)], op("undo", T1, "len"), bad_len,
+           cases=("ok", "behind", "fail_append", "refused"))
+    bad_place = [("settings", "budget", [60] * 7), (T1, "title", "A"),
+                 (T1, "place", {"day": "x"})]
+    # Not allowed raw place: the effective place is none; a write of null is kept (it differs
+    # from the raw text), before and after are both null: the slot is emptied, not set (7.1).
+    _m4_row(rows, bad_place, [], op("put_on_todo", T1), None)
+    _m4_row(rows, bad_place, [op("put_on_day", T1, (day(1), 2))], op("put_on_todo", T1), None)
+    lateplace = ref_line.write_line(_m4_now(today) + 50_000, 0, "fedcba9876543210",
+                                    [(T1, "place", {"day": "x"})])
+    _m4_row(rows, base, [op("put_on_day", T1, (day(1), 2)), ("deliver", lateplace), ("pass",)],
+            op("put_on_todo", T1), None)
+    # Same day (7.1): the slot is emptied, not set; the same-day write of Move's kind
+    # (set_start) and put_on_day to another part.
+    _m4_row(rows, base, [op("put_on_day", T1, (day(2), 1))], op("put_on_day", T1, (day(2), 3)), None)
+    _m4_row(rows, base, [op("put_on_day", T1, (day(2), 1))], op("set_start", T1, 1100), None)
+    _m4_row(rows, base, [op("put_on_day", T1, (day(2), 1))], op("set_start", T1, 700), None)
+    _m4_row(rows, base, [op("put_on_day", T1, (day(2), 1))], op("set_start", T1, -1), None)
+    _m4_row(rows, base, [op("put_on_day", T1, (day(2), 1)), op("put_on_day", T1, (day(2), 3))],
+            op("undo", T1, "place"), None)
+    # A dropped write leaves the slot as it is (7.1).
+    _m4_row(rows, base, [op("set_length", T1, 15)], op("set_length", T1, 15), None)
+    _m4_row(rows, base, [op("put_on_todo", T1)], op("put_on_todo", T1), None)
+    _m4_row(rows, base, [op("delete", T1)], op("delete", T1), None)
+    _m4_row(rows, base, [op("set_length", T1, 15)], op("set_length", T1, 9999), None)
+    _m4_row(rows, base, [op("set_length", T1, 15)], op("set_length", T1, 15), "behind")
+    # Creating a task (3.2) empties the place slot, whatever the day.
+    for d, part in ((day(2), 2), (today, 1), (None, None)):
+        _m4_row(rows, base, [op("put_on_day", T1, (day(2), 1))],
+                op("recreate", T1, (d, part)), None)
+        _m4_row(rows, base, [op("put_on_day", T1, (day(2), 1))],
+                op("recreate", T1, (d, part)), "behind")
+        _m4_row(rows, base, [op("set_length", T1, 15)], op("recreate", T1, (d, part)), None)
+    _m4_row(rows, base, [], op("recreate", T4, (day(1), 1)), None)
+    # A fault with no slot and with one: the slot is as it was.
+    for kind, extra in (("put_on_day", (day(2), 2)), ("put_on_todo", None), ("delete", None),
+                        ("set_length", 20), ("set_start", 700)):
+        for pre in ([], [op("set_length", T1, 15), op("put_on_day", T1, (day(1), 3)),
+                         op("delete", T2)]):
+            faults(pre, op(kind, T1, extra), cases=("behind", "fail_append", "fail_flush",
+                                                    "cache_fail", "refused"))
+    # Slots of other tasks and fields are left as they are.
+    _m4_row(rows, base, [op("set_length", T1, 15), op("set_length", T2, 20), op("delete", T3)],
+            op("set_length", T1, 30), None)
+    _m4_row(rows, base, [op("set_length", T1, 15), op("set_length", T2, 20), op("delete", T3)],
+            op("undo", T2, "len"), None)
+
+
+def _m4_random(rng, rows, count):
+    kinds = ["put_on_day", "put_on_day", "put_on_todo", "set_length", "set_length", "delete",
+             "set_start", "tick", "untick", "move", "move", "move", "undo", "undo", "recreate"]
+    for _ in range(count):
+        today = M4_TODAY
+        writes = _m4_scene(rng, today)
+        # The timer rule of tick and delete (M5) is not in the core yet: no tick or delete of the
+        # task of this install's run.
+        run_tasks = [w[2]["task"] for w in writes if w[1] == "run"]
+        free_tasks = [t for t in W3_TASKS if t not in run_tasks]
+
+        def pick(kind):
+            return rng.choice(free_tasks if kind in ("tick", "delete") else W3_TASKS)
+
+        pre = []
+        for _ in range(rng.randrange(0, 4)):
+            kind = rng.choice(kinds)
+            pre.append(_m4_op(rng, today, kind, pick(kind)))
+        pre = [(o[0], o[1], o[2], o[3]) for o in pre]
+        last = pre[-1] if pre else None
+        main_kind = rng.choice(kinds + ["undo", "move", "move"])
+        task = pick(main_kind)
+        extra = None
+        if main_kind == "undo" and last is not None and last[0] != "undo" and rng.random() < 0.8:
+            task = "t" + last[3].hex() if last[0] == "create_task" else last[1][0]
+            extra = {"create_task": "place", "put_on_day": "place", "put_on_todo": "place", "set_length": "len",
+                     "delete": "deleted", "set_start": "place", "move": "place"}.get(last[0])
+        if main_kind == "move" and rng.random() < 0.7:
+            extra = rng.choice([today, _o_shift(today, 1)])
+        main = _m4_op(rng, today, main_kind, task, extra)
+        fault = rng.choice(M4_FAULTS)
+        _m4_row(rows, writes, pre, main, fault)
 
 
 # ---- fields (WO-3.09): 0.3, 0.7 ----------------------------------------------------------
@@ -3849,101 +4210,239 @@ def _u_foreign(rng, inst, tasks, kind):
     return {"line": line, "notes": [], "undo": None}
 
 
+def _undo_sequence(rows, seed, length, extra=None, day0="2026-12-09"):
+    """One random sequence of operations on a _UInst, its rows ('seq' then one 'step' per
+    operation); `extra(inst, tasks)` gives columns to append to each step."""
+    r = random.Random(seed)
+    today = _o_shift(day0, r.randrange(-3, 4))
+    clock = _o_clock_for(today)
+    inst = _UInst(EFF_ID, clock, FakeRandom(seed))
+    tasks, texts = [], {}
+    rows.append(("seq", today, "TASKS"))
+    head = len(rows) - 1
+    steps = []
+
+    def record(event, day=None):
+        if event is None:
+            event = {"line": None, "notes": [], "undo": None}
+        notes = []
+        for item, field, b, a, stamp, creating in event["notes"]:
+            if field == "place":
+                a = _u_place_variant(r, a)
+                b = _u_place_variant(r, b)
+            notes.append((item, field, b, a, stamp, creating))
+        slots_before = dict(inst._slots())
+        steps.append((event, notes))
+        # The texts the slots will hold: what the notes passed.
+        for item, field, b, a, stamp, creating in notes:
+            texts[item, field] = (b, a)
+        rows.append(("step",
+                     event["line"].hex() if event["line"] else "-",
+                     ";".join(",".join((i, f, hx(b.encode()), hx(a.encode()), str(s[0]),
+                                        str(s[1]), s[2], "1" if cr else "0"))
+                              for i, f, b, a, s, cr in notes) or "-",
+                     ("%s,%s,%d,%d" % (event["undo"][0], event["undo"][1],
+                                       event["undo"][2], event["undo"][3]))
+                     if event["undo"] else "-",
+                     inst.today(),
+                     _u_slots_text(inst, texts, tasks),
+                     _u_offered_text(inst, tasks),
+                     *(extra(inst, tasks) if extra else ())))
+
+    for step in range(length):
+        inst.event = None
+        op = r.choices(
+            ["create", "put_on_day", "put_on_todo", "set_length", "delete", "undo", "tick",
+             "set_start", "foreign", "same", "garbage", "date", "noop", "recreate", "advance",
+             "samelc"],
+            [8, 9, 4, 8, 4, 12, 2, 3, 5, 4, 3, 3, 3, 2, 3, 5])[0]
+        if not tasks and op not in ("create", "date", "advance"):
+            op = "create"
+        t = r.choice(tasks) if tasks else None
+        day_here = _o_shift(inst.today(), r.randrange(-1, 3))
+        if op == "create":
+            new = inst.create_task(r.choice(["a", "Walk", "x y"]),
+                                   r.choice([None, day_here]) if r.random() < 0.7 else None,
+                                   r.randrange(0, 4))
+            if new is not None and new not in tasks:
+                tasks.append(new)
+        elif op == "recreate":
+            tid = t
+            inst.rng.force(bytes.fromhex(tid[1:]))
+            inst.create_task("again", day_here, r.randrange(0, 4))
+        elif op == "put_on_day":
+            inst.put_on_day(t, day_here, r.randrange(0, 4))
+        elif op == "put_on_todo":
+            inst.put_on_todo(t)
+        elif op == "set_length":
+            inst.set_length(t, r.choice([0, 15, 30, 60, 60, 1440, 2000, -5]))
+        elif op == "delete":
+            inst.delete(t)
+        elif op == "tick":
+            inst.tick(t) if r.random() < 0.6 else inst.untick(t)
+        elif op == "set_start":
+            inst.set_start(t, r.choice([None, 0, 600, 800, 1100]))
+        elif op == "undo":
+            inst.undo(t, r.choice(UNDO_FIELDS))
+        elif op == "noop":
+            inst.set_length(t, inst.value(t, "len"))        # step 1 drops it (7.1: left as is)
+        elif op in ("foreign", "same", "garbage", "samelc"):
+            kind = {"foreign": "later"}.get(op, op)
+            inst.event = _u_foreign(r, inst, tasks, kind)
+        elif op == "date":
+            clock.jump_to(clock.now_ms + r.choice([-3, -1, 1, 1, 2, 30]) * 86_400_000)
+        elif op == "advance":
+            clock.advance(r.choice([0, 1, 1000, 60_000]))
+        ev = inst.event
+        inst.event = None
+        record(ev)
+    rows[head] = ("seq", today, ",".join(sorted(tasks)) or "-")
+
+
 @generator("undo")
 def gen_undo(rows):
-    rng = random.Random(404)
-    day0 = "2026-12-09"
-
-    def sequence(seed, length, with_foreign=True):
-        r = random.Random(seed)
-        today = _o_shift(day0, r.randrange(-3, 4))
-        clock = _o_clock_for(today)
-        inst = _UInst(EFF_ID, clock, FakeRandom(seed))
-        tasks, texts = [], {}
-        rows.append(("seq", today, "TASKS"))
-        head = len(rows) - 1
-        steps = []
-
-        def record(event, day=None):
-            if event is None:
-                event = {"line": None, "notes": [], "undo": None}
-            notes = []
-            for item, field, b, a, stamp, creating in event["notes"]:
-                if field == "place":
-                    a = _u_place_variant(r, a)
-                    b = _u_place_variant(r, b)
-                notes.append((item, field, b, a, stamp, creating))
-            slots_before = dict(inst._slots())
-            steps.append((event, notes))
-            # The texts the slots will hold: what the notes passed.
-            for item, field, b, a, stamp, creating in notes:
-                texts[item, field] = (b, a)
-            rows.append(("step",
-                         event["line"].hex() if event["line"] else "-",
-                         ";".join(",".join((i, f, hx(b.encode()), hx(a.encode()), str(s[0]),
-                                            str(s[1]), s[2], "1" if cr else "0"))
-                                  for i, f, b, a, s, cr in notes) or "-",
-                         ("%s,%s,%d,%d" % (event["undo"][0], event["undo"][1],
-                                           event["undo"][2], event["undo"][3]))
-                         if event["undo"] else "-",
-                         inst.today(),
-                         _u_slots_text(inst, texts, tasks),
-                         _u_offered_text(inst, tasks)))
-
-        for step in range(length):
-            inst.event = None
-            op = r.choices(
-                ["create", "put_on_day", "put_on_todo", "set_length", "delete", "undo", "tick",
-                 "set_start", "foreign", "same", "garbage", "date", "noop", "recreate", "advance",
-                 "samelc"],
-                [8, 9, 4, 8, 4, 12, 2, 3, 5, 4, 3, 3, 3, 2, 3, 5])[0]
-            if not tasks and op not in ("create", "date", "advance"):
-                op = "create"
-            t = r.choice(tasks) if tasks else None
-            day_here = _o_shift(inst.today(), r.randrange(-1, 3))
-            if op == "create":
-                new = inst.create_task(r.choice(["a", "Walk", "x y"]),
-                                       r.choice([None, day_here]) if r.random() < 0.7 else None,
-                                       r.randrange(0, 4))
-                if new is not None and new not in tasks:
-                    tasks.append(new)
-            elif op == "recreate":
-                tid = t
-                inst.rng.force(bytes.fromhex(tid[1:]))
-                inst.create_task("again", day_here, r.randrange(0, 4))
-            elif op == "put_on_day":
-                inst.put_on_day(t, day_here, r.randrange(0, 4))
-            elif op == "put_on_todo":
-                inst.put_on_todo(t)
-            elif op == "set_length":
-                inst.set_length(t, r.choice([0, 15, 30, 60, 60, 1440, 2000, -5]))
-            elif op == "delete":
-                inst.delete(t)
-            elif op == "tick":
-                inst.tick(t) if r.random() < 0.6 else inst.untick(t)
-            elif op == "set_start":
-                inst.set_start(t, r.choice([None, 0, 600, 800, 1100]))
-            elif op == "undo":
-                inst.undo(t, r.choice(UNDO_FIELDS))
-            elif op == "noop":
-                inst.set_length(t, inst.value(t, "len"))        # step 1 drops it (7.1: left as is)
-            elif op in ("foreign", "same", "garbage", "samelc"):
-                kind = {"foreign": "later"}.get(op, op)
-                inst.event = _u_foreign(r, inst, tasks, kind)
-            elif op == "date":
-                clock.jump_to(clock.now_ms + r.choice([-3, -1, 1, 1, 2, 30]) * 86_400_000)
-            elif op == "advance":
-                clock.advance(r.choice([0, 1, 1000, 60_000]))
-            ev = inst.event
-            inst.event = None
-            record(ev)
-        rows[head] = ("seq", today, ",".join(sorted(tasks)) or "-")
-
     for k in range(70):
-        sequence(4000 + k, 16)
+        _undo_sequence(rows, 4000 + k, 16)
     for k in range(40):
-        sequence(5000 + k, 40)
-    sequence(6000, 120)
+        _undo_sequence(rows, 5000 + k, 40)
+    _undo_sequence(rows, 6000, 120)
+
+
+# ---- undo lines (WO-4.06): 7.5, 0.4 ------------------------------------------------------
+
+def _ul_expect(inst, tasks, asks):
+    """The lines of 7.5 the reference shows (len of each task, moved of each day in `asks` and
+    of the To-do list, deleted), each with the stamp of its slot, as the rows write them."""
+    slots = inst._slots()
+    out = []
+
+    def entry(kind, key, task, field, text):
+        stamp = slots[task, field][2]
+        out.append(",".join((kind, key, task, str(stamp[0]), str(stamp[1]), stamp[2],
+                             hx(text.encode()))))
+
+    for task in sorted(tasks):
+        text = inst.len_undo_line(task)
+        if text is not None:
+            entry("len", "-", task, "len", text)
+    for key, day in [("todo", None)] + [(d, d) for d in asks]:
+        line = inst.moved_line(day)
+        if line is not None:
+            entry("moved", key, line["task"], "place", line["text"])
+    line = inst.deleted_line()
+    if line is not None:
+        entry("deleted", "-", line["task"], "deleted", line["text"])
+    return ";".join(out) or "-"
+
+
+def _ul_extra(inst, tasks):
+    today = inst.today()
+    days = {_o_shift(today, k) for k in range(-1, 4)}
+    for (task, field), (before, after, stamp) in inst._slots().items():
+        for v in (before, after):
+            if field == "place" and v is not None:
+                days.add(v["day"])
+    asks = sorted(days)
+    return ",".join(asks), _ul_expect(inst, tasks, asks)
+
+
+def _ul_hand_sequence(rows, kind):
+    """A short sequence built by hand, for what the random operations do not reach: a title
+    holding U+0000 (D-M4-10; only another install can write one), a `deleted` slot whose before
+    is true (7.5: no line), a place slot whose task is not visible, three moves off one day."""
+    today = "2026-12-09"
+    clock = _o_clock_for(today)
+    inst = _UInst(EFF_ID, clock, FakeRandom(77))
+    tasks, texts = [], {}
+    rows.append(("seq", today, "TASKS"))
+    head = len(rows) - 1
+
+    def step(event, notes=None):
+        event = event or {"line": None, "notes": [], "undo": None}
+        notes = event["notes"] if notes is None else notes
+        for item, field, b, a, stamp, creating in notes:
+            texts[item, field] = (b, a)
+        rows.append(("step", event["line"].hex() if event["line"] else "-",
+                     ";".join(",".join((i, f, hx(b.encode()), hx(a.encode()), str(s[0]), str(s[1]),
+                                        s[2], "1" if cr else "0"))
+                              for i, f, b, a, s, cr in notes) or "-",
+                     "-", inst.today(), _u_slots_text(inst, texts, tasks),
+                     _u_offered_text(inst, tasks), *_ul_extra(inst, tasks)))
+
+    def run(fn, *args):
+        inst.event = None
+        fn(*args)
+        event, inst.event = inst.event, None
+        step(event)
+
+    def foreign(task, field, value):
+        clock.advance(1)
+        big_l, big_c = inst.newest_lc()
+        j = ('{"l":%d,"c":0,"d":"fedcba9876543210","w":[["%s","%s",%s]]}'
+             % (big_l + 1, task, field, ref_line.value_text(value))).encode()
+        line = framed_line(j)
+        assert inst.apply_line(line)
+        step({"line": line, "notes": [], "undo": None})
+
+    ids = []
+    for title, day in (("A", today), ("Bb", today), ("C c", today), ("D", None)):
+        inst.event = None
+        t = inst.create_task(title, day, 1)
+        tasks.append(t)
+        ids.append(t)
+        event, inst.event = inst.event, None
+        step(event)
+    a, b, c, d = ids
+    tomorrow, later = _o_shift(today, 1), _o_shift(today, 3)
+    if kind == "nul":
+        foreign(a, "title", "ab\u0000cd")
+        foreign(c, "title", "\u0000x")
+        run(inst.put_on_day, a, tomorrow, 2)
+        run(inst.put_on_todo, b)
+        run(inst.set_length, a, 30)
+        run(inst.delete, c)
+        run(inst.delete, d)
+        foreign(d, "title", "q\u0000")
+        run(inst.put_on_day, d, later, 0)
+    elif kind == "moves":
+        # Three moves off one day, the greatest stamp is not the last one asked for or the
+        # greatest id: c, a, b in that order; then b is changed by another install.
+        run(inst.put_on_day, c, tomorrow, 0)
+        run(inst.put_on_day, a, later, 3)
+        run(inst.put_on_todo, b)
+        run(inst.put_on_day, d, tomorrow, 1)          # off the To-do list
+        foreign(b, "place", {"day": tomorrow, "part": 1, "start": None, "at": 9})
+        run(inst.put_on_day, b, later, 2)
+        run(inst.put_on_todo, a)
+        run(inst.delete, c)                            # an invisible task: no moved line
+        run(inst.put_on_day, a, tomorrow, 1)
+    else:
+        # A `deleted` slot with before true: no line; and with before false.
+        run(inst.delete, a)
+        clock.advance(1)
+        outcome, stamp, kept = inst.edit(inst.now(), [(a, "deleted", False)])
+        assert outcome == "written"
+        # The note a slot of before true would come from: made by hand, as undo.tsv's
+        # reference trace cannot make one (no user action writes `deleted` false).
+        inst._slots()[a, "deleted"] = (True, False, stamp)
+        step({"line": ref_line.write_line(stamp[0], stamp[1], stamp[2], [(a, "deleted", False)]),
+              "notes": [(a, "deleted", "true", "false", stamp, False)], "undo": None})
+        run(inst.delete, b)
+        run(inst.set_length, c, 0)
+        run(inst.set_length, c, 15)
+        run(inst.set_length, c, 0)
+    rows[head] = ("seq", today, ",".join(sorted(tasks)))
+
+
+@generator("undoline")
+def gen_undoline(rows):
+    for k in range(70):
+        _undo_sequence(rows, 7000 + k, 16, _ul_extra)
+    for k in range(40):
+        _undo_sequence(rows, 8000 + k, 40, _ul_extra)
+    _undo_sequence(rows, 9000, 120, _ul_extra)
+    for kind in ("nul", "moves", "deleted"):
+        _ul_hand_sequence(rows, kind)
 
 
 def main(argv):
