@@ -147,7 +147,8 @@ static float measure_width(void *ctx, wpw_font f, const char *text)
     if (l == NULL) {
         return 0;
     }
-    l->SetTrimming(NULL, NULL);
+    DWRITE_TRIMMING none = {DWRITE_TRIMMING_GRANULARITY_NONE, 0, 0};
+    l->SetTrimming(&none, NULL); // the struct is required (Wine reads it)
     DWRITE_TEXT_METRICS m;
     float w = SUCCEEDED(l->GetMetrics(&m)) ? m.widthIncludingTrailingWhitespace : 0;
     l->Release();
