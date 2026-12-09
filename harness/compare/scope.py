@@ -196,6 +196,9 @@ _NOTE = ("differs only in a note (8.5, 10.2) or in what it offers (Use, Keep, th
          "length, 'took' texts): M5, the note is projected away and its controls are not pressed")
 _TIMER = ("differs only in the timer (6.1-6.2, 10.3, 10.4): M4, no timer runs, and the "
           "control and display of a card are projected away")
+_TIMER_RULE = ("differs only in the timer rule of 3.4 and 3.5 (ending the own running timer): "
+               "D-M3-10 leaves it out of M3, the scope's reference has no timer rule "
+               "(`_timer_rule` gives no writes), and no M3 step starts a timer")
 KNOWN_MISSES = {
     "compare.EnterSavesTheMinutesSpent": _QUESTION,
     "test_fields.EnterInTheMinutesFieldIsNoAction": _QUESTION,
@@ -297,7 +300,8 @@ KNOWN_MISSES = {
     "test_views.OnlyTheNoteOfTheTaskViewClosesWithTheView": _NOTE,
     "test_views.TheOpenNoteClosesWhenTappedOnTheCard": _NOTE,
     "test_views.UseOfAnyN": _NOTE,
-    "compare.DeleteLeavesTheTimerRunning": _TIMER,
+    "compare.DeleteLeavesTheTimerRunning": _TIMER_RULE,
+    "compare.TickLeavesTheTimerRunning": _TIMER_RULE,
     "test_screen.NoTextOnARunningCardWithoutLength": _TIMER,
     "test_screen.RunningTextAlwaysAmber": _TIMER,
     "test_screen.RunningTextNeverAmber": _TIMER,

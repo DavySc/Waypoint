@@ -24,6 +24,7 @@ REMOTE = "00000000000000ee"             # an install that is only lines
 PINNER = "00000000000000ff"             # its line stops every edit (1.12 step 3)
 REMOTE_LOG = REMOTE + ".log"
 PINNER_LOG = PINNER + ".log"
+WHOLE = 1 << 30                         # a tear after more bytes than any append has
 MINUTE = 60_000
 DAY = 86_400_000
 
@@ -1882,8 +1883,13 @@ class Resolver:
         yield ("read_pass", d)
 
     def _fail_append(self, d, how):
-        """1.12 step 5: the next append or flush fails."""
-        yield ("fault", d) + (("fail_append", 1), ("fail_flush", 1), ("tear_append", 5))[how]
+        """1.12 step 5: the next append or flush fails.  A torn append
+        writes 5 bytes on device 0; on device 1 it writes every byte it
+        was given and still fails, so the line is all in the log, `\\n`
+        included (1.12: "a step 5 failure with the whole line in the
+        file"), and an append made in two calls shows."""
+        tear = 5 if d == 0 else WHOLE
+        yield ("fault", d) + (("fail_append", 1), ("fail_flush", 1), ("tear_append", tear))[how]
 
     def _fail_cache(self, d, good):
         """1.12 step 6, 1.9: a cache transaction fails."""

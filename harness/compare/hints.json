@@ -460,7 +460,7 @@
 "test_storage_cache.SaysLinesForOne": 3,
 "test_storage_cache.WarnsAtTenMinutesExactly": 73,
 "test_storage_cache.WarnsByTheClockOfTheLastPass": 1,
-"test_storage_edit.AppendsInTwoCalls": 965,
+"test_storage_edit.AppendsInTwoCalls": 19,
 "test_storage_edit.AppliesHalfAnEdit": 0,
 "test_storage_edit.CacheChangedBeforeTheAppend": 4,
 "test_storage_edit.CatchesUpWithoutRepair": 16,

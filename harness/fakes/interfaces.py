@@ -228,6 +228,10 @@ class FakeFolder:
             raise FolderError("folder is read-only")
         if name not in self.files:
             raise FolderError("no such file: " + name)
+        if not data:
+            # waypoint.h: an append of 0 bytes writes nothing and cannot
+            # fail part-way; the C fakes (cb_append) agree.  No fault is used.
+            return
         if self.fail_append > 0:
             self.fail_append -= 1
             raise FolderError("append failed")

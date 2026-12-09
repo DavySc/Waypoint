@@ -542,10 +542,14 @@ def test_the_scope_reaches_every_kind_of_field():
 
 def test_the_scope_reaches_every_way_an_edit_ends():
     # covers: 1.10, 1.12
-    # Behind, refused, failed and rebuilt, in the last step of a pass too
-    # where that can be (see OUTCOMES above).
+    # Behind, refused, failed and rebuilt (see OUTCOMES above), but none in
+    # the last step of a read pass: the only rule of that step is 6.3, the
+    # timer ending, and D-M3-10 leaves the timer out of M3 (scope.py: the
+    # reference's `end_after_read_pass` does nothing; core/src/store.h:
+    # the last step is NULL until M5).  No edit is made there, so none
+    # can end there.
     got = {name for name in SCOPED.outcomes if not name.startswith("user action")}
-    assert got == OUTCOMES
+    assert got == {name for name in OUTCOMES if not name.startswith("last step")}
     assert {"behind", "refused", "failed", "rebuilt"} <= got
 
 
