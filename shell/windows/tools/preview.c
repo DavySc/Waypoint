@@ -439,8 +439,11 @@ int main(int argc, char **argv)
     wpw_layout_init(&l);
     wpw_ui_state st;
     memset(&st, 0, sizeof st);
-    const char *names[] = {"day", "task", "panel", "todo", "settings", "day-dark"};
-    for (int step = 0; step < 6; step++) {
+    st.sidebar = true;
+    snprintf(st.last_day.text, sizeof st.last_day.text, "%s", "2026-12-07");
+    const char *names[] = {"day",      "task",     "panel",      "todo",
+                           "settings", "day-dark", "three-dark", "agenda"};
+    for (int step = 0; step < 8; step++) {
         const wp_screen *s = wp_screen_now(core);
         if (step == 1) {
             for (int p = WP_PART_COUNT - 1; p >= 0; p--) {
@@ -458,7 +461,8 @@ int main(int argc, char **argv)
             wp_show_view(core, WP_VIEW_DAY);
         }
         s = wp_screen_now(core);
-        st.dark = step == 5;
+        st.dark = step == 5 || step == 6;
+        st.days_view = step == 6 ? WPW_DAYS_THREE : step == 7 ? WPW_DAYS_AGENDA : WPW_DAYS_ONE;
         wpw_layout_build(&l, s, &st, W, H, &m);
         char path[512];
         snprintf(path, sizeof path, "%s/%02d-%s.png", argv[1], step + 1, names[step]);

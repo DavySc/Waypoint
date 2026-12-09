@@ -391,7 +391,10 @@ static void build(wp_core *c)
             s->parts[p].card_count = n;
             s->parts[p].create = (wp_input){c->create_part[p], true};
         }
-    } else if (c->view == WP_VIEW_TODO) {
+    }
+    /* The To-do list: its own view, and beside the day (the design's
+       sidebar, as the core's Day screen will carry it). */
+    if (c->view == WP_VIEW_DAY || c->view == WP_VIEW_TODO) {
         size_t g = 0;
         for (int prio = 3; prio >= 0; prio--) {
             size_t n = 0;
@@ -409,7 +412,8 @@ static void build(wp_core *c)
         s->groups = c->groups;
         s->group_count = g;
         s->create_todo = (wp_input){c->create_todo, true};
-    } else {
+    }
+    if (c->view == WP_VIEW_SETTINGS) {
         for (int d = 0; d < 7; d++) {
             s->budgets[d] = (wp_input){c->budget_text[d], true};
         }

@@ -11,7 +11,7 @@ ctest --test-dir build/shell
 cmake -S shell/windows -B build/win -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/mingw-w64.cmake \
       -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++   # waypoint.exe, cross-built
 cmake -S shell/windows -B build/msvc && cmake --build build/msvc --config Release   # on Windows
-waypoint.exe --smoke DIR   # clicks through every view, writes DIR\01-day.png ... 06-day-dark.png
+waypoint.exe --smoke DIR   # clicks through every view, writes DIR\01-day.png ... 08-agenda.png
 waypoint.exe --install     # Start Menu + Startup shortcuts; run again from a newer zip to update
 waypoint.exe --uninstall   # removes those; never the data
 ```
@@ -153,6 +153,17 @@ and draws the last screen it sent back. STYLE.md ARCH-3's six items:
 - **Theme** light by default; the sun or moon button swaps it and the
   choice is kept in `HKCU\Software\Waypoint` (`Dark`). The title bar and
   the window's edge take the app's background (Windows 11).
+- **To-do beside the day, and Day / 3 days / Agenda** (Davy 2026-12-09,
+  "Yes, beside the day"; the design decides). The Day screen carries the
+  To-do list, shown in a sidebar on the left (docked when it fits, else a
+  drawer over the day: `fit.h`); its cards have no tick, as in the design.
+  The view switch lays out the Day screen's days: Day is the one column,
+  3 days a column per day (as many as fit), Agenda a row per day with its
+  four parts side by side. Which of the three, and whether the sidebar
+  shows, are the shell's own choices, kept in `HKCU\Software\Waypoint`
+  (`DaysView`, `Sidebar`); `screen_days()` in `ui.c` is the one place that
+  reads the screen's days. The design's "Suggested tasks" under the list
+  have no core feature yet and are not drawn.
 
 ## Not done yet
 

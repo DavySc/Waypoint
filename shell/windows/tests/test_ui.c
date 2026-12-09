@@ -91,10 +91,10 @@ int main(void)
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PREVIOUS_DAY) == 1);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_NEXT_DAY) == 1);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_TODAY) == 1);
-    /* To-do and Settings buttons (10.2), and the theme button. */
-    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SHOW_VIEW) == 2);
-    const wpw_hit *todo = find(&l, WPW_ACT_SHOW_VIEW, WP_VIEW_TODO);
-    CHECK(todo != NULL && at_centre(&l, todo) == todo);
+    /* The sidebar button, Settings (10.2), the theme, the view switch. */
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SHOW_VIEW) == 1);
+    CHECK(count(&l, WPW_HIT_SIDEBAR, 0) == 1);
+    CHECK(count(&l, WPW_HIT_DAYS, 0) == WPW_DAYS_COUNT);
     const wpw_hit *gear = find(&l, WPW_ACT_SHOW_VIEW, WP_VIEW_SETTINGS);
     CHECK(gear != NULL && at_centre(&l, gear) == gear);
     CHECK(count(&l, WPW_HIT_THEME, 0) == 1);
@@ -140,6 +140,68 @@ int main(void)
     CHECK(!l.failed);
     wpw_layout_build(&l, NULL, &st, W, H, &M);
     CHECK(!l.failed && l.hit_count == 0 && l.op_count == 1);
+
+    /* The To-do sidebar beside the day (Desktop.dc.html): docked at 1280,
+       with the list's field and every task without a day. */
+    st.sidebar = true;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(l.sidebar_docked && l.sidebar.x == 0 && l.sidebar.w == WPW_SIDEBAR_W);
+    size_t todo_cards = 0;
+    for (size_t g = 0; g < s->group_count; g++) {
+        todo_cards += s->groups[g].card_count;
+    }
+    CHECK(todo_cards > 0);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK) == cards + todo_cards);
+    const wpw_hit *add_todo = NULL;
+    for (size_t i = 0; i < l.hit_count; i++) {
+        if (l.hits[i].kind == WPW_HIT_FIELD && l.hits[i].field.kind == WP_FIELD_CREATE_TODO) {
+            add_todo = &l.hits[i];
+        }
+    }
+    CHECK(add_todo != NULL && add_todo->enabled && add_todo->r.x + add_todo->r.w <= l.sidebar.w);
+    const wpw_hit *side = NULL;
+    for (size_t i = 0; i < l.hit_count; i++) {
+        side = l.hits[i].kind == WPW_HIT_SIDEBAR ? &l.hits[i] : side;
+    }
+    CHECK(side != NULL && side->r.x > l.sidebar.w && at_centre(&l, side) == side);
+    /* Too narrow to dock: hidden, then a drawer over the day on top of it. */
+    wpw_layout_build(&l, s, &st, 520, H, &M);
+    sound(&l, 520, H);
+    CHECK(!l.sidebar_docked && l.sidebar.w == 0);
+    st.drawer = true;
+    wpw_layout_build(&l, s, &st, 520, H, &M);
+    sound(&l, 520, H);
+    CHECK(!l.sidebar_docked && l.sidebar.w > 0);
+    add_todo = NULL;
+    for (size_t i = 0; i < l.hit_count; i++) {
+        if (l.hits[i].kind == WPW_HIT_FIELD && l.hits[i].field.kind == WP_FIELD_CREATE_TODO) {
+            add_todo = &l.hits[i];
+        }
+    }
+    CHECK(add_todo != NULL && at_centre(&l, add_todo) == add_todo);
+    st.drawer = false;
+
+    /* 3 days and Agenda: every part keeps its field, at any width. */
+    for (int v = WPW_DAYS_THREE; v <= WPW_DAYS_AGENDA; v++) {
+        st.days_view = v;
+        const float ws[3] = {1600, W, 700};
+        for (int k = 0; k < 3; k++) {
+            wpw_layout_build(&l, s, &st, ws[k], H, &M);
+            sound(&l, ws[k], H);
+            int seen = 0;
+            for (size_t i = 0; i < l.hit_count; i++) {
+                if (l.hits[i].kind == WPW_HIT_FIELD &&
+                    l.hits[i].field.kind == WP_FIELD_CREATE_TASK) {
+                    seen |= 1 << l.hits[i].field.index;
+                }
+            }
+            CHECK(seen == 15);
+            CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK) >= cards);
+        }
+    }
+    st.days_view = WPW_DAYS_ONE;
+    st.sidebar = false;
 
     /* The task view of the task with steps. */
     wp_open_task(core, s->parts[2].cards[0].task);

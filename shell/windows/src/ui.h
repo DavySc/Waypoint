@@ -61,6 +61,8 @@ typedef enum wpw_hit_kind {
     WPW_HIT_TARGET_DAY,  /* the day picker of "put on a day": `delta` days */
     WPW_HIT_PICK_FOLDER, /* "Change": post the tap, then show the folder picker */
     WPW_HIT_THEME,       /* the theme button: light and dark swap (the shell's own) */
+    WPW_HIT_SIDEBAR,     /* the sidebar button: the To-do list beside the day */
+    WPW_HIT_DAYS,        /* the view switch: `delta` is a wpw_days_view */
 } wpw_hit_kind;
 
 typedef struct wpw_hit {
@@ -79,6 +81,14 @@ typedef struct wpw_hit {
     bool pane; /* inside the right-hand pane: scrolls with it */
 } wpw_hit;
 
+/* How the Day screen's days are laid out (Desktop.dc.html's view switch). */
+typedef enum wpw_days_view {
+    WPW_DAYS_ONE = 0, /* Day: the day's one column */
+    WPW_DAYS_THREE,   /* 3 days: a column per day */
+    WPW_DAYS_AGENDA,  /* Agenda: a row per day, its parts side by side */
+    WPW_DAYS_COUNT
+} wpw_days_view;
+
 /* What the shell keeps between screens; none of it is the core's. */
 typedef struct wpw_ui_state {
     float scroll;      /* of the main column, in DIPs from the top */
@@ -90,6 +100,10 @@ typedef struct wpw_ui_state {
        screen of another view does not carry it). */
     wp_day last_day;
     bool dark;
+    int days_view;     /* wpw_days_view */
+    bool sidebar;      /* the user wants the To-do sidebar (fit.h) */
+    bool drawer;       /* it is open over the main column */
+    float side_scroll; /* of the sidebar */
 } wpw_ui_state;
 
 typedef struct wpw_measure {
@@ -113,6 +127,9 @@ typedef struct wpw_layout {
     float pane_height;
     float view_height; /* visible height of the main column */
     wpw_rect pane;     /* the right-hand pane, or w = 0 */
+    wpw_rect sidebar;  /* the To-do sidebar, or w = 0 */
+    bool sidebar_docked;
+    float side_height; /* of the sidebar's content, to clamp scrolling */
     bool failed;       /* memory ran out: draw nothing new */
 } wpw_layout;
 
