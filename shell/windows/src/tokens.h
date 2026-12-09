@@ -81,6 +81,13 @@ enum {
     WPW_PAD = 20,
     WPW_DAY_MAX_W = 480,
     WPW_PANE_W = 380,
+    WPW_SIDEBAR_W = 300, /* the To-do sidebar */
+    WPW_COL_GAP = 20,    /* between the day columns of 3 days */
+    /* Not in the design, which is drawn at 1280 and 1600 wide: the
+       narrowest a day column gets before one is dropped (fit.h).  A card
+       of the 3-days board at 1280 is 300 wide; 260 still holds a title
+       of two lines, its length and the tick. */
+    WPW_COL_MIN_W = 260,
     WPW_BUTTON = 40,
     WPW_ICON_DOT = 30,
     WPW_TICK = 18,
