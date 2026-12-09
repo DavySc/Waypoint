@@ -8,23 +8,27 @@
 #include "actions.h"
 
 /* The start of every entry point: store.exit when the app has ended;
-   wp_store_ensure_cache; reset store->arena; then wp_ui_refresh.  Returns
-   WP_OK to go on, else the status to return. */
-wp_status wp_ui_begin(wp_core *core);
+   wp_store_ensure_cache; reset store->arena; then wp_ui_refresh.  *go
+   true to go on; otherwise return the status at once (WP_OK when the
+   snapshot could not be read: D-M3-8, the call does nothing more). */
+wp_status wp_ui_begin(wp_core *core, bool *go);
 /* The status an entry point returns after `e`: store.exit if the app has
    ended, WP_NO_MEMORY for WP_ERR_NO_MEMORY, else WP_OK. */
 wp_status wp_ui_status(const wp_core *core, wp_err e);
 /* The snapshot, now: wp_items_get; on WP_ERR_CACHE 1.9 (store->due =
    WP_DUE_REBUILD, wp_store_after_action) and one more wp_items_get.
-   *ok false when the caller must stop: the second load failed too, or
-   the app ended. */
+   *ok false when the caller must stop: the second load failed too (a
+   rebuild is then due again, D-M3-8), or the app ended. */
 wp_err wp_ui_items(wp_core *core, bool *ok);
 /* A wp_act for a new user action: resets core->act, reads the clock once
    (wp_hlc_now). */
 wp_act wp_ui_act(wp_core *core);
 /* What happens by itself, M3's part (reference views.py refresh): see the
-   requirements.  Later milestones add theirs here. */
-wp_err wp_ui_refresh(wp_core *core);
+   requirements.  Later milestones add theirs here.  *ok false when the
+   snapshot could not be read (wp_ui_items) or the app ended: nothing
+   was refreshed (an open task view may name a task the empty snapshot
+   lacks), and a caller must not go on to an action or a screen. */
+wp_err wp_ui_refresh(wp_core *core, bool *ok);
 /* 0.7: commit the (plain) field: its action once, with its content, as a
    user action of its own.  Not dirty: nothing.  *stopped true when 1.12
    stopped at step 2 or 3 (the field stays dirty); else the field is

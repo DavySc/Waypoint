@@ -9,8 +9,9 @@ wp_status wp_field_changed(wp_core *core, wp_field field, const char *content, c
         return store->exit;
     if (content == NULL || !wp_ui_field_valid(&field))
         return WP_INVALID_ARGUMENT;
-    wp_status status = wp_ui_begin(core);
-    if (status != WP_OK)
+    bool go;
+    wp_status status = wp_ui_begin(core, &go);
+    if (!go)
         return status;
     const wp_field plain = wp_fields_plain(field, &core->ui);
     const size_t len = strlen(content);
@@ -40,8 +41,9 @@ wp_status wp_field_enter(wp_core *core, wp_field field)
         return store->exit;
     if (!wp_ui_field_valid(&field))
         return WP_INVALID_ARGUMENT;
-    wp_status status = wp_ui_begin(core);
-    if (status != WP_OK)
+    bool go;
+    wp_status status = wp_ui_begin(core, &go);
+    if (!go)
         return status;
     const wp_field plain = wp_fields_plain(field, &core->ui);
     bool go_on;
@@ -54,6 +56,7 @@ wp_status wp_field_enter(wp_core *core, wp_field field)
         bool stopped;
         e = wp_ui_commit(core, plain, &stopped);
     }
-    wp_err r = wp_ui_refresh(core);
+    bool ok; /* nothing follows the refresh */
+    wp_err r = wp_ui_refresh(core, &ok);
     return wp_ui_status(core, e != WP_ERR_OK ? e : r);
 }

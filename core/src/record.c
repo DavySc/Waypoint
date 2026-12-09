@@ -38,7 +38,8 @@ static wp_err copy_text(const wp_json_doc *doc, size_t node, wp_arena *arena, co
 static int64_t int_of(const wp_json_doc *doc, size_t node)
 {
     int64_t v = 0;
-    WP_ASSERT(wp_values_int(doc, node, &v));
+    const bool ok = wp_values_int(doc, node, &v);
+    WP_ASSERT(ok);
     return v;
 }
 
@@ -75,7 +76,8 @@ static void place_set(wp_place *place, const wp_json_doc *doc, size_t node)
     size_t len;
     const uint8_t *s = node_text(doc, member(doc, node, "day"), &len);
     place->on_day = true;
-    WP_ASSERT(wp_day_parse(s, len, &place->day));
+    const bool parsed = wp_day_parse(s, len, &place->day);
+    WP_ASSERT(parsed);
     place->part = (int)int_of(doc, member(doc, node, "part"));
     size_t start = member(doc, node, "start");
     place->start = doc->nodes[start].kind == WP_JSON_NULL ? -1 : (int)int_of(doc, start);

@@ -73,31 +73,34 @@ void wp_close(wp_core *core)
 /* The status after a read pass or an action that ended with `e` (0.1). */
 static wp_status api_finish(wp_core *core, wp_err e)
 {
-    wp_err r = wp_ui_refresh(core);
+    bool ok; /* nothing follows the refresh */
+    wp_err r = wp_ui_refresh(core, &ok);
     return wp_ui_status(core, e != WP_ERR_OK ? e : r);
 }
 
 wp_status wp_folder_changed(wp_core *core)
 {
-    wp_status status = wp_ui_begin(core);
-    if (status != WP_OK)
+    bool go;
+    wp_status status = wp_ui_begin(core, &go);
+    if (!go)
         return status;
     return api_finish(core, wp_store_folder_changed(&core->store));
 }
 
 wp_status wp_thirty_seconds_passed(wp_core *core)
 {
-    wp_status status = wp_ui_begin(core);
-    if (status != WP_OK)
+    bool go;
+    wp_status status = wp_ui_begin(core, &go);
+    if (!go)
         return status;
     return api_finish(core, wp_store_thirty_seconds(&core->store));
 }
 
 wp_status wp_change_folder_tapped(wp_core *core)
 {
-    wp_status status = wp_ui_begin(core);
     bool go_on;
-    if (status != WP_OK)
+    wp_status status = wp_ui_begin(core, &go_on);
+    if (!go_on)
         return status;
     wp_err e = wp_ui_action(core, NULL, &go_on);
     if (e != WP_ERR_OK || !go_on)
@@ -112,9 +115,9 @@ wp_status wp_change_folder(wp_core *core, const char *folder)
         return store->exit;
     if (!folder)
         return WP_INVALID_ARGUMENT;
-    wp_status status = wp_ui_begin(core);
     bool go_on;
-    if (status != WP_OK)
+    wp_status status = wp_ui_begin(core, &go_on);
+    if (!go_on)
         return status;
     wp_err e = wp_ui_action(core, NULL, &go_on);
     if (e != WP_ERR_OK || !go_on)

@@ -19,8 +19,8 @@ static wp_status ui_start(wp_core *core, bool valid, bool *go)
         return core->store.exit;
     if (!valid)
         return WP_INVALID_ARGUMENT;
-    wp_status status = wp_ui_begin(core);
-    if (status != WP_OK)
+    wp_status status = wp_ui_begin(core, go);
+    if (!*go)
         return status;
     wp_err e = wp_ui_action(core, NULL, go);
     if (e != WP_ERR_OK || !*go) {
@@ -33,7 +33,8 @@ static wp_status ui_start(wp_core *core, bool valid, bool *go)
 /* The end of every control: the refresh, then the status of the rule's `e`. */
 static wp_status ui_leave(wp_core *core, wp_err e)
 {
-    wp_err r = wp_ui_refresh(core);
+    bool ok; /* nothing follows the refresh */
+    wp_err r = wp_ui_refresh(core, &ok);
     return wp_ui_status(core, e != WP_ERR_OK ? e : r);
 }
 
@@ -79,19 +80,23 @@ static bool ui_card_shown(const wp_core *core, const wp_id *task)
     }
 }
 
+/* (ui_task is NULL for an open task view whose task the snapshot lacks.) */
 static bool ui_card_undone(const wp_core *core, const wp_id *task)
 {
-    return ui_card_shown(core, task) && !ui_task(core, task)->done;
+    const wp_task_rec *t = ui_card_shown(core, task) ? ui_task(core, task) : NULL;
+    return t != NULL && !t->done;
 }
 
 static bool ui_card_done(const wp_core *core, const wp_id *task)
 {
-    return ui_card_shown(core, task) && ui_task(core, task)->done;
+    const wp_task_rec *t = ui_card_shown(core, task) ? ui_task(core, task) : NULL;
+    return t != NULL && t->done;
 }
 
 static bool ui_open_task_on_day(const wp_core *core, const wp_id *task)
 {
-    return ui_open_task_is(core, task) && ui_task(core, task)->place.on_day;
+    const wp_task_rec *t = ui_open_task_is(core, task) ? ui_task(core, task) : NULL;
+    return t != NULL && t->place.on_day;
 }
 
 /* The step is a visible step of the open task view's task. */
@@ -204,12 +209,12 @@ wp_status wp_open_task(wp_core *core, wp_id task)
     return ui_leave_views(core, ui_card_shown(core, &task) && wp_views_open_task(&core->ui, &task));
 }
 
-/* A close or stop control's task: a task id, or all zero when the
-   control was pressed while none was shown (waypoint.h wp_close_task). */
+/* A close or stop control's task: a task id, or an empty id (text[0] ==
+   '\0') when the control was pressed while none was shown (waypoint.h
+   wp_close_task). */
 static bool ui_task_or_zero(const wp_id *task)
 {
-    static const wp_id zero = {0};
-    return memcmp(task, &zero, sizeof zero) == 0 || wp_api_values_task_id(task);
+    return task->text[0] == '\0' || wp_api_values_task_id(task);
 }
 
 wp_status wp_close_task(wp_core *core, wp_id task)
@@ -310,7 +315,7 @@ wp_status wp_put_on_todo(wp_core *core, wp_id task)
 
 wp_status wp_put_on_day(wp_core *core, wp_id task, wp_day day, int part)
 {
-    wp_date date;
+    wp_date date = {0};
     bool go;
     wp_status status = ui_start(core,
                                 wp_api_values_task_id(&task) && wp_api_values_day(&day, &date) &&
@@ -442,7 +447,8 @@ wp_status wp_keep_length(wp_core *core, wp_id task)
 
 wp_status wp_time_passed(wp_core *core)
 {
-    return wp_ui_begin(core); /* M4 adds 7.4 and 9.1 */
+    bool go;
+    return wp_ui_begin(core, &go); /* M4 adds 7.4 and 9.1 */
 }
 
 /* True when the screen could not be built: exit or an error. */
@@ -454,7 +460,8 @@ static bool ui_screen_failed(const wp_core *core, wp_err e)
 const wp_screen *wp_screen_now(wp_core *core)
 {
     wp_store *store = &core->store;
-    if (store->exit != WP_OK || wp_ui_begin(core) != WP_OK)
+    bool go = false;
+    if (store->exit != WP_OK || wp_ui_begin(core, &go) != WP_OK || !go)
         return NULL;
     bool ok;
     wp_err e = wp_ui_items(core, &ok);
@@ -473,9 +480,10 @@ const wp_screen *wp_screen_now(wp_core *core)
     if (e == WP_ERR_CACHE) {
         store->due = WP_DUE_REBUILD; /* 1.9 */
         e = wp_store_after_action(store);
+        ok = false;
         if (!ui_screen_failed(core, e))
-            e = wp_ui_refresh(core);
-        if (ui_screen_failed(core, e))
+            e = wp_ui_refresh(core, &ok);
+        if (ui_screen_failed(core, e) || !ok)
             return NULL;
         wp_arena_reset(core->shown);
         e = wp_screen_build(&in, core->shown, &core->screen);

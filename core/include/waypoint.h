@@ -317,8 +317,9 @@ wp_status wp_show_next_day(wp_core *core);
 wp_status wp_show_today(wp_core *core);
 wp_status wp_open_task(wp_core *core, wp_id task); /* 10.7: a tap on its card */
 /* 0.1: closes the task view only while it is the one of `task`.  An
-   all-zero `task` is a close control pressed when none was shown: only
-   the commit of 0.7 is made (also wp_close_note, wp_stop_timer). */
+   empty id (text[0] == '\0') as `task` is a close control pressed when
+   none was shown: only the commit of 0.7 is made (also wp_close_note,
+   wp_stop_timer). */
 wp_status wp_close_task(wp_core *core, wp_id task);
 wp_status wp_open_panel(wp_core *core); /* 5.3: a tap on the day line */
 wp_status wp_close_panel(wp_core *core);
@@ -327,7 +328,7 @@ wp_status wp_close_panel(wp_core *core);
    then the task view stays open). */
 wp_status wp_open_note(wp_core *core, wp_id task, bool in_task_view);
 /* 0.1: closes the opened note only while it is the one of `task`
-   (all zero: as wp_close_task). */
+   (an empty id, text[0] == '\0': as wp_close_task). */
 wp_status wp_close_note(wp_core *core, wp_id task);
 
 /* ---- User actions --------------------------------------------------------- */
@@ -548,7 +549,9 @@ typedef struct wp_screen {
    screen and every pointer in it stay valid until the next call on this
    core (see "Memory" at the top).  NULL when memory ran out (the screen
    of an earlier call is not valid either: a shell keeps its own copy),
-   and after an exit status. */
+   and after an exit status.  So NULL means "no screen now (out of
+   memory, a cache that cannot be read, or after an exit status): keep
+   drawing your last copy and ask again after the next call". */
 const wp_screen *wp_screen_now(wp_core *core);
 
 /* Time has passed (6.5, 9.1, 7.4, 1.14).  The shell calls this when its

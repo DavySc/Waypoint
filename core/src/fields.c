@@ -3,27 +3,25 @@
 #include <string.h>
 
 #include "input.h"
+#include "json_write.h"
 #include "numfield.h"
 #include "record.h"
 
 enum { ID_LEN = 17 };
 
+/* An empty id (text[0] == '\0', whatever follows): "the task view open
+   now" (waypoint.h wp_field). */
 static bool id_is_zero(const wp_id *id)
 {
-    static const wp_id zero = {0};
-    return memcmp(id, &zero, sizeof zero) == 0;
+    return id->text[0] == '\0';
 }
 
-/* A minutes value (0 to 1440) in plain decimal digits. */
+/* A minutes value (0 to 1440) in plain decimal digits: a non-negative
+   JSON integer is exactly that. */
 static wp_err append_minutes(wp_buf *out, int minutes)
 {
-    char digits[5];
-    size_t n = 0;
-    for (int d = 1000; d > 0; d /= 10) {
-        if (n > 0 || minutes / d > 0 || d == 1)
-            digits[n++] = (char)('0' + minutes / d % 10);
-    }
-    return wp_buf_append(out, digits, n);
+    WP_ASSERT(minutes >= 0);
+    return wp_json_write_int(out, minutes);
 }
 
 static size_t id_len(const wp_id *id)
@@ -116,7 +114,8 @@ wp_field wp_fields_plain(wp_field field, const wp_ui *ui)
     if (field.kind == WP_FIELD_STEP_TITLE) {
         plain.item = field.item;
     } else if (of_the_task_view(field.kind)) {
-        if (!(ui->task_open && memcmp(&field.item, &ui->task, sizeof field.item) == 0))
+        if (!id_is_zero(&field.item) &&
+            !(ui->task_open && memcmp(&field.item, &ui->task, sizeof field.item) == 0))
             plain.item = field.item;
     } else if (field.kind == WP_FIELD_BUDGET || field.kind == WP_FIELD_CREATE_TASK) {
         plain.index = field.index;

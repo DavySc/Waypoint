@@ -28,8 +28,10 @@
    outside Settings do nothing more than the frame; wp_screen_now is not a user action.
    api_ui_test VECTOR_DIR [CACHE_DIR] */
 #include <inttypes.h>
+#include <sqlite3.h>
 
 #include "buf.h"
+#include "cache.h"
 #include "core.h"
 #include "crc32.h"
 #include "fakes.h"
@@ -294,7 +296,7 @@ static void seq_open(seq *q, const char *own_hex, const char *lines_hex, int64_t
 {
     memset(q, 0, sizeof *q);
     char path[4096];
-    snprintf(path, sizeof path, "%s/ui_test-%ld.sqlite", cache_dir, cache_serial++);
+    snprintf(path, sizeof path, "%s/api_ui_test-%ld.sqlite", cache_dir, cache_serial++);
     wp_fake_init(&q->dev, path, 1);
     q->dev.now_ms = now;
     wp_fake_put(&q->dev, WP_KEY_INSTALL_ID, (const uint8_t *)INSTALL, 16);
@@ -1694,6 +1696,124 @@ static void test_session(void)
     vec_check(done, NULL, "0.1", "the session still fails with 6000 allocations allowed");
 }
 
+/* ---- A cache read that fails twice (D-M3-8) ----------------------------------------------- */
+
+/* A cache whose snapshot cannot be read (wp_items_get: WP_ERR_CACHE). */
+static void spoil_cache(wp_core *core)
+{
+    char *msg = NULL;
+    if (sqlite3_exec(wp_cache_db(core->store.cache), "DROP TABLE entries", NULL, NULL, &msg) !=
+        SQLITE_OK)
+        vec_die("cannot drop entries: %s", msg ? msg : "?");
+}
+
+/* The last step of the rebuild's read pass spoils the new cache: the second read of the
+   snapshot (wp_ui_items) fails too. */
+static void spoil_again(void *ctx, int64_t now)
+{
+    (void)now;
+    wp_core *core = ctx;
+    core->store.last_step = NULL;
+    spoil_cache(core);
+}
+
+/* The open task view of T1, a snapshot to read again, and both reads of it failing. */
+static void two_failing_reads(seq *q)
+{
+    api_start(q, "day,2026-12-08," T1);
+    vec_check(wp_screen_now(q->core) != NULL, NULL, "10.2", "no screen before the cache fails");
+    q->core->items.loaded = false;
+    q->core->store.last_step = spoil_again;
+    q->core->store.last_step_ctx = q->core;
+    spoil_cache(q->core);
+}
+
+typedef struct rcase {
+    const char *name;
+    wp_status (*call)(wp_core *);
+} rcase;
+
+CALL(r_tick, wp_tick(core, id_of(T1)))
+CALL(r_untick, wp_untick(core, id_of(T1)))
+CALL(r_set_start, wp_set_start(core, id_of(T1), 600))
+CALL(r_clear_start, wp_clear_start(core, id_of(T1)))
+CALL(r_put_on_todo, wp_put_on_todo(core, id_of(T1)))
+CALL(r_put_on_day, wp_put_on_day(core, id_of(T1), (wp_day){"2026-12-09"}, 2))
+CALL(r_set_icon, wp_set_icon(core, id_of(T1), wp_values_icon_name(2)))
+CALL(r_set_prio, wp_set_priority(core, id_of(T1), 2))
+CALL(r_delete, wp_delete_task(core, id_of(T1)))
+CALL(r_tick_step, wp_tick_step(core, id_of(S1)))
+CALL(r_open_task, wp_open_task(core, id_of(T1)))
+CALL(r_enter, wp_field_enter(core, (wp_field){WP_FIELD_TITLE, {{0}}, 0}))
+CALL(r_time, wp_time_passed(core))
+
+static void test_cache_read_fails_twice(void)
+{
+    static const rcase cases[] = {
+        {"wp_tick", r_tick},
+        {"wp_untick", r_untick},
+        {"wp_set_start", r_set_start},
+        {"wp_clear_start", r_clear_start},
+        {"wp_put_on_todo", r_put_on_todo},
+        {"wp_put_on_day", r_put_on_day},
+        {"wp_set_icon", r_set_icon},
+        {"wp_set_priority", r_set_prio},
+        {"wp_delete_task", r_delete},
+        {"wp_tick_step", r_tick_step},
+        {"wp_open_task", r_open_task},
+        {"wp_field_enter", r_enter},
+        {"wp_time_passed", r_time},
+    };
+    static seq q;
+    for (size_t i = 0; i <= COUNT(cases); i++) {
+        const char *name = i < COUNT(cases) ? cases[i].name : "wp_screen_now";
+        two_failing_reads(&q);
+        size_t own = own_len(&q);
+        if (i < COUNT(cases)) {
+            wp_status st = cases[i].call(q.core);
+            vec_check(st == WP_OK, NULL, "1.9", "%s after two failing reads: status %d", name,
+                      (int)st);
+        } else {
+            vec_check(wp_screen_now(q.core) == NULL, NULL, "1.9",
+                      "wp_screen_now after two failing reads: a screen of an empty snapshot");
+        }
+        vec_check(q.core->store.last_step == NULL, NULL, "1.9",
+                  "%s: the first read did not fail (no rebuild)", name);
+        vec_check(q.core->store.exit == WP_OK && q.core->store.due == WP_DUE_REBUILD, NULL,
+                  "D-M3-8", "%s after two failing reads: exit %d, due %d (want a rebuild due)",
+                  name, (int)q.core->store.exit, (int)q.core->store.due);
+        vec_check(own_len(&q) == own, NULL, "D-M3-8",
+                  "%s after two failing reads: the action was carried out", name);
+        /* The next call reads the snapshot again and shows the task view. */
+        const wp_screen *s = wp_screen_now(q.core);
+        vec_check(s != NULL && s->task != NULL && q.core->ui.task_open, NULL, "10.7",
+                  "%s: no screen of the task view once the cache reads again", name);
+        seq_end(&q);
+    }
+}
+
+/* An empty id is "none" whatever follows its NUL (waypoint.h wp_close_task, wp_field). */
+static void test_empty_id(void)
+{
+    static seq q;
+    api_start(&q, "day,2026-12-08," T1);
+    wp_id empty;
+    memset(&empty, 'x', sizeof empty);
+    empty.text[0] = '\0';
+    wp_field title = {WP_FIELD_TITLE, empty, 0};
+    vec_check(wp_close_task(q.core, empty) == WP_OK && wp_close_note(q.core, empty) == WP_OK &&
+                  wp_stop_timer(q.core, empty) == WP_OK,
+              NULL, "0.1", "a close or stop control with an empty id that is not all zero");
+    vec_check(q.core->ui.task_open, NULL, "0.1", "an empty id closed the task view");
+    vec_check(wp_field_changed(q.core, title, "Typed", NULL) == WP_OK &&
+                  wp_field_enter(q.core, title) == WP_OK,
+              NULL, "0.7", "a field of the task view with an empty id that is not all zero");
+    const wp_screen *s = wp_screen_now(q.core);
+    vec_check(s != NULL && s->task_title.content && strcmp(s->task_title.content, "Typed") == 0,
+              NULL, "0.7", "the field with an empty id is not the open task view's title");
+    seq_end(&q);
+}
+
 /* ---- main --------------------------------------------------------------------------------- */
 
 int main(int argc, char **argv)
@@ -1721,6 +1841,8 @@ int main(int argc, char **argv)
     test_change_folder_view();
     test_screen_not_an_action();
     test_out_of_memory();
+    test_cache_read_fails_twice();
+    test_empty_id();
     test_screen_out_of_memory();
     test_session();
     return vec_done("api_ui");
