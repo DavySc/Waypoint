@@ -510,7 +510,8 @@ wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp
 {
     const bool valid = wp_api_values_task_id(&task) &&
                        (unsigned)field <= (unsigned)WP_UNDO_DELETED &&
-                       wp_id_is_hex16((const uint8_t *)stamp.d, 16) && stamp.d[16] == '\0';
+                       (stamp.d[0] == '\0' ||
+                        (wp_id_is_hex16((const uint8_t *)stamp.d, 16) && stamp.d[16] == '\0'));
     bool go;
     wp_status status = ui_start(core, valid, &go);
     if (!go)
@@ -519,8 +520,10 @@ wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp
     if (!core->store.unavailable) {
         wp_undoline line = {0};
         e = ui_undo_line(core, &task, field, &line);
-        if (e == WP_ERR_OK && line.shown && ui_same_id(&line.task, &task) && line.field == field &&
-            strcmp(line.stamp.d, stamp.d) == 0 && line.stamp.l == stamp.l &&
+        /* An empty stamp (d[0] == '\0') is an Undo pressed while none
+           was shown (waypoint.h wp_undo): only the commit of 0.7. */
+        if (e == WP_ERR_OK && stamp.d[0] != '\0' && line.shown && ui_same_id(&line.task, &task) &&
+            line.field == field && strcmp(line.stamp.d, stamp.d) == 0 && line.stamp.l == stamp.l &&
             line.stamp.c == stamp.c) {
             const wp_act act = wp_ui_act(core);
             wp_act_result result;

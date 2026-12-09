@@ -572,10 +572,17 @@ wp_err wp_actions_undo(const wp_act *a, const wp_id *task, wp_undo_field field,
         act_nothing(result);
         return WP_ERR_OK;
     }
-    /* The slot may move: its `before` is copied first. */
+    /* The slot may move: its `before` is copied first, written as 1.12
+       step 4 asks (it is the effective value as some line wrote it, whose
+       members and escapes may be in another form). */
     wp_buf vals;
     wp_buf_init(&vals);
-    e = wp_buf_append(&vals, slot->value.data, slot->before_len);
+    wp_json_doc doc;
+    bool valid = false;
+    e = wp_json_parse(slot->value.data, slot->before_len, a->arena, &valid, &doc);
+    if (e == WP_ERR_OK)
+        e = valid ? wp_json_write_node(&vals, &doc, 0)
+                  : wp_buf_append(&vals, slot->value.data, slot->before_len);
     if (e == WP_ERR_OK) {
         act_write w = {*task, 17, wp_undo_field_name(field), {0, vals.len}};
         e = act_edit(a, &w, 1, &vals, (act_mode){false, false}, result);

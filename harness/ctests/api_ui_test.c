@@ -1001,13 +1001,10 @@ static void test_invalid_arguments(void)
         b.n = bad_fields[i];
         BAD(wp_undo(core, t1, (wp_undo_field)bad_fields[i], stamp));
     }
-    static const char *const bad_d[] = {"",
-                                        "0123456789abcde",
-                                        "0123456789ABCDEF",
-                                        "0123456789abcdeg",
-                                        "0123456789abcdef0",
-                                        "0123456789abcd f",
-                                        "-123456789abcdef"};
+    /* An empty d is an Undo none was shown of (waypoint.h wp_undo): test_empty_id. */
+    static const char *const bad_d[] = {"0123456789abcde",  "0123456789ABCDEF",
+                                        "0123456789abcdeg", "0123456789abcdef0",
+                                        "0123456789abcd f", "-123456789abcdef"};
     for (size_t i = 0; i < COUNT(bad_d); i++) {
         wp_stamp s = stamp;
         memset(s.d, 0, sizeof s.d);
@@ -1827,7 +1824,8 @@ static void test_cache_read_fails_twice(void)
     }
 }
 
-/* An empty id is "none" whatever follows its NUL (waypoint.h wp_close_task, wp_field). */
+/* An empty id is "none" whatever follows its NUL (waypoint.h wp_close_task, wp_field); so is
+   an empty stamp of wp_undo. */
 static void test_empty_id(void)
 {
     static seq q;
@@ -1840,6 +1838,12 @@ static void test_empty_id(void)
                   wp_stop_timer(q.core, empty) == WP_OK,
               NULL, "0.1", "a close or stop control with an empty id that is not all zero");
     vec_check(q.core->ui.task_open, NULL, "0.1", "an empty id closed the task view");
+    wp_stamp none_shown;
+    memset(&none_shown, 'x', sizeof none_shown);
+    none_shown.d[0] = '\0';
+    vec_check(wp_undo(q.core, id_of(T1), WP_UNDO_PLACE, none_shown) == WP_OK &&
+                  wp_undo(q.core, id_of(T1), WP_UNDO_DELETED, (wp_stamp){0}) == WP_OK,
+              NULL, "0.1", "an Undo with an empty stamp (none shown)");
     vec_check(wp_field_changed(q.core, title, "Typed", NULL) == WP_OK &&
                   wp_field_enter(q.core, title) == WP_OK,
               NULL, "0.7", "a field of the task view with an empty id that is not all zero");
@@ -1885,7 +1889,8 @@ static void api_start4(seq *q, const char *view_day_task)
              "[\"" C4 "\",\"title\",\"Gamma\"],[\"" C4 "\",\"len\",30],"
              "[\"" C4 "\",\"place\",{\"day\":\"" DAY4 "\",\"part\":2,\"start\":null,\"at\":5}],"
              "[\"" D4 "\",\"title\",\"Delta\"],[\"" D4 "\",\"len\",30],"
-             "[\"" D4 "\",\"place\",{\"day\":\"" TOMORROW4 "\",\"part\":0,\"start\":null,\"at\":5}]");
+             "[\"" D4 "\",\"place\",{\"day\":\"" TOMORROW4
+             "\",\"part\":0,\"start\":null,\"at\":5}]");
     len += make_line(buf + len, sizeof buf - len, 10, w);
     wp_fake_deliver(d, OTHER_LOG, buf, len);
     seq_start(q);
@@ -1984,11 +1989,12 @@ static void sweep_case4(const case4 *c)
         vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
                   "%s: allocation %ld failing: status %d", c->name, k, (int)st);
         if (st == WP_OK) {
-            vec_check(strcmp(got.tail, clean.tail) == 0 && strcmp(got.ui, clean.ui) == 0 &&
-                          strcmp(got.dirty, clean.dirty) == 0,
-                      NULL, "0.1",
-                      "%s: allocation %ld failing but the call went well: own log %s ui %s dirty %s",
-                      c->name, k, got.tail, got.ui, got.dirty);
+            vec_check(
+                strcmp(got.tail, clean.tail) == 0 && strcmp(got.ui, clean.ui) == 0 &&
+                    strcmp(got.dirty, clean.dirty) == 0,
+                NULL, "0.1",
+                "%s: allocation %ld failing but the call went well: own log %s ui %s dirty %s",
+                c->name, k, got.tail, got.ui, got.dirty);
             done = true;
         } else {
             vec_check(strcmp(got.tail, "-") == 0 || strcmp(got.tail, clean.tail) == 0, NULL, "0.1",
@@ -2033,8 +2039,8 @@ static void test_m4_out_of_memory(void)
         {"wp_undo of the move", day, m_undo_place, setup_moved, TYPE_NONE, 1},
         {"wp_undo of the length", day, m_undo_len, setup_length, TYPE_NONE, 1},
         {"wp_undo of the delete", day, m_undo_deleted, setup_deleted, TYPE_NONE, 1},
-        {"wp_undo of the length, the task view open", day_a, m_undo_len, setup_length,
-         TYPE_NONE, 1},
+        {"wp_undo of the length, the task view open", day_a, m_undo_len, setup_length, TYPE_NONE,
+         1},
     };
     for (size_t i = 0; i < COUNT(cases); i++)
         sweep_case4(&cases[i]);
