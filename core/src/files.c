@@ -90,6 +90,7 @@ wp_err wp_files_read_all(const wp_folder *f, const char *folder, const char *nam
     uint64_t size = 0;
     uint64_t off = 0;
     size_t total;
+    size_t kept_len;
     wp_err err;
 
     if (!f->size(f->ctx, folder, name, &size))
@@ -97,22 +98,31 @@ wp_err wp_files_read_all(const wp_folder *f, const char *folder, const char *nam
     if (size > (uint64_t)SIZE_MAX)
         return WP_ERR_NO_MEMORY;
     total = (size_t)size;
-    /* Room for the whole file first, so that running out of memory leaves
-       `out` untouched and no read has to grow it (MEM-1). */
-    err = wp_buf_reserve(out, total);
-    if (err != WP_ERR_OK)
-        return err;
+    /* Room for the whole file first, so that no read has to grow `out`
+       (MEM-1).  Only this file's size is reserved: `out` is cleared for
+       it, and put back as it was when memory runs out. */
+    kept_len = out->len;
     wp_buf_clear(out);
-    while (off < size) {
+    err = wp_buf_reserve(out, total);
+    if (err != WP_ERR_OK) {
+        out->len = kept_len;
+        return err;
+    }
+    /* At least one read, also of 0 bytes: a log that cannot be read is
+       found out here (1.10). */
+    for (;;) {
         uint64_t rem = size - off;
         size_t want = rem > (uint64_t)WP_FILES_READ_MAX ? WP_FILES_READ_MAX : (size_t)rem;
         size_t got = 0;
+        uint8_t spare = 0; /* where a read of 0 bytes goes: `out` may have no memory */
 
-        if (!f->read(f->ctx, folder, name, off, out->data + out->len, want, &got) || got > want)
+        if (!f->read(f->ctx, folder, name, off, want > 0 ? out->data + out->len : &spare, want,
+                     &got) ||
+            got > want)
             goto failed;
         out->len += got;
         off += (uint64_t)got;
-        if (got < want)
+        if (got < want || off >= size)
             break; /* the file ended: it shrank since its size was taken */
     }
     *ok = true;

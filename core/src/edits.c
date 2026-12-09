@@ -51,20 +51,15 @@ static wp_err edits_caught_up(wp_store *store, bool *caught)
     return WP_ERR_OK;
 }
 
-/* Step 6: apply and advance the own log, one transaction. */
-static wp_err edits_apply(wp_store *store, const wp_buf *line)
+/* Step 6: apply the parsed `edit` of `line` and advance the own log, one
+   transaction. */
+static wp_err edits_apply(wp_store *store, const wp_buf *line, bool valid, const wp_edit *edit)
 {
     wp_cache *cache = store->cache;
-    wp_arena_reset(store->arena);
-    bool valid = false;
-    wp_edit edit;
-    wp_err e = wp_line_parse(line->data, line->len, store->arena, &valid, &edit);
-    if (e != WP_ERR_OK)
-        return e;
     bool found = false;
     uint64_t pos = 0;
     uint32_t head = 0;
-    e = wp_cache_position(cache, store->own, &found, &pos, &head);
+    wp_err e = wp_cache_position(cache, store->own, &found, &pos, &head);
     if (e != WP_ERR_OK)
         return e;
     if (!found) {
@@ -75,7 +70,7 @@ static wp_err edits_apply(wp_store *store, const wp_buf *line)
     if (e != WP_ERR_OK)
         return e;
     if (valid)
-        e = wp_entries_apply(cache, &edit);
+        e = wp_entries_apply(cache, edit);
     if (e == WP_ERR_OK)
         e = wp_cache_set_position(cache, store->own, pos + line->len,
                                   wp_crc32_update(head, line->data, line->len));
@@ -89,6 +84,14 @@ static wp_err edits_apply(wp_store *store, const wp_buf *line)
 static wp_err edits_run(wp_store *store, int64_t now, const wp_out_write *writes, size_t count,
                         bool *kept, wp_edits_outcome *outcome, wp_stamp *stamp)
 {
+    if (store->unavailable || store->exit != WP_OK) {
+        *outcome = WP_EDITS_DISABLED;
+        return WP_ERR_OK;
+    }
+    /* A rebuild that ran out of memory earlier is made first (1.9). */
+    wp_err ensured = wp_store_ensure_cache(store);
+    if (ensured != WP_ERR_OK)
+        return ensured;
     if (store->unavailable || store->exit != WP_OK) {
         *outcome = WP_EDITS_DISABLED;
         return WP_ERR_OK;
@@ -146,6 +149,15 @@ static wp_err edits_run(wp_store *store, int64_t now, const wp_out_write *writes
         wp_buf_free(&line);
         return e;
     }
+    /* Everything that can fail for lack of memory is made before the line
+       reaches the log (step 6 then has the line's edit ready). */
+    bool valid = false;
+    wp_edit edit;
+    e = wp_line_parse(line.data, line.len, store->arena, &valid, &edit);
+    if (e != WP_ERR_OK) {
+        wp_buf_free(&line);
+        return e;
+    }
     /* Step 5. */
     if (!wp_files_append(&store->host.folder, (const char *)store->folder.data, store->own,
                          line.data, line.len)) {
@@ -155,10 +167,13 @@ static wp_err edits_run(wp_store *store, int64_t now, const wp_out_write *writes
         return WP_ERR_OK;
     }
     /* Step 6. */
-    e = edits_apply(store, &line);
+    e = edits_apply(store, &line, valid, &edit);
     wp_buf_free(&line);
-    if (e == WP_ERR_NO_MEMORY)
+    if (e == WP_ERR_NO_MEMORY) {
+        /* The line is in the log: the next read applies it. */
+        store->due = WP_DUE_CATCH_UP;
         return e;
+    }
     if (e != WP_ERR_OK) {
         *outcome = edits_cache_failed(store);
         return WP_ERR_OK;

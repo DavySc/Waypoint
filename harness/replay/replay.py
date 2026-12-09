@@ -14,8 +14,6 @@ Every step of the graph is taken exactly once, from an implementation
 that reached its starting state along some path from the initial state.
 """
 
-from collections import deque
-
 from harness.tlc.tla_value import parse_value
 
 
@@ -33,17 +31,24 @@ def replay(graph, adapter):
     outgoing = {}
     for source, label, target in graph["edges"]:
         outgoing.setdefault(source, []).append((label, target))
-    reached = {}
-    queue = deque()
+    reached = set()
+    # The implementation of each state still to be stepped from.  Depth
+    # first (a stack), and dropped once stepped from, so that a large
+    # graph does not keep one live copy (with its open files) per state:
+    # the store replay on the C core ran out of file descriptors.
+    waiting = {}
+    queue = []
     for state_id in graph["initial"]:
-        reached[state_id] = adapter.start(states[state_id])
-        adapter.check(reached[state_id], states[state_id])
+        waiting[state_id] = adapter.start(states[state_id])
+        adapter.check(waiting[state_id], states[state_id])
+        reached.add(state_id)
         queue.append(state_id)
     steps = 0
     while queue:
-        source = queue.popleft()
+        source = queue.pop()
+        origin = waiting.pop(source)
         for label, target in outgoing.get(source, []):
-            impl = adapter.clone(reached[source])
+            impl = adapter.clone(origin)
             name, args = parse_action(label)
             try:
                 adapter.step(impl, name, args, states[source], states[target])
@@ -54,7 +59,8 @@ def replay(graph, adapter):
                                         states[target])) from e
             steps += 1
             if target not in reached:
-                reached[target] = impl
+                reached.add(target)
+                waiting[target] = impl
                 queue.append(target)
     if len(reached) != len(states) or steps != len(graph["edges"]):
         raise AssertionError("replayed %d of %d states and %d of %d steps"

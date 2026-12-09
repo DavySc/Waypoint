@@ -1343,6 +1343,20 @@ def gen_storage(rows):
     storage_scenarios.generate(rows)
 
 
+# ---- golden (WO-2.14): the committed golden folders of harness/golden ---------------
+
+@generator("golden")
+def gen_golden(rows):
+    """harness/golden/golden.tsv is written by harness/golden/make.py and
+    committed; it goes next to the other vectors so that the checks that
+    run without Python (Wine, the emulator) find it."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "golden", "golden.tsv")
+    with open(path, encoding="utf-8", newline="") as f:
+        for text in f.read().split("\n"):
+            if text and not text.startswith("#"):
+                rows.append(tuple(text.split("\t")))
+
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)

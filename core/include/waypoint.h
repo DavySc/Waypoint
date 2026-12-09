@@ -41,12 +41,13 @@ typedef enum wp_status {
        anything when wp_exit_message() is NULL, otherwise after showing
        that text.  After a WP_EXIT_* or WP_RESTART status the only call
        allowed on the core is wp_close(). */
-    WP_EXIT_ALREADY_RUNNING,    /* 1.13: another process holds the lock;
+    WP_EXIT_ALREADY_RUNNING, /* 1.13: another process holds the lock;
                                    nothing is shown */
-    WP_EXIT_NO_LOCAL_DATA,      /* 1.9: "Cannot open local data" */
+    WP_EXIT_NO_LOCAL_DATA,   /* 1.9: "Cannot open local data" */
     /* 3.10 step 3: close this core and open a new one. */
     WP_RESTART,
-    /* Out of memory.  Nothing was changed. */
+    /* Out of memory.  Nothing was changed, except that an edit whose line
+       had reached the own log is applied by the next read (1.12). */
     WP_NO_MEMORY,
     /* An argument that no control or field can give (STYLE.md MEM-4):
        an enum value outside its enum, a `prio` outside 0..3, an icon that
@@ -103,8 +104,8 @@ typedef struct wp_random {
 typedef struct wp_folder {
     void *ctx;
     /* Call `each` once per file (not subfolder) in the folder (1.1). */
-    bool (*list)(void *ctx, const char *folder,
-                 void (*each)(void *arg, const char *name), void *arg);
+    bool (*list)(void *ctx, const char *folder, void (*each)(void *arg, const char *name),
+                 void *arg);
     /* Create the folder if it does not exist (1.1).  True when it exists
        afterwards, also when it existed before. */
     bool (*create)(void *ctx, const char *folder);
@@ -117,22 +118,22 @@ typedef struct wp_folder {
        pieces, but it applies none of its lines before it has read its
        bytes from `pos` to its end (1.7): when any read of them fails, the
        log is left for the next pass with none of those lines applied. */
-    bool (*read)(void *ctx, const char *folder, const char *name,
-                 uint64_t offset, uint8_t *out, size_t len, size_t *got);
+    bool (*read)(void *ctx, const char *folder, const char *name, uint64_t offset, uint8_t *out,
+                 size_t len, size_t *got);
     /* Append all `len` bytes in one write call, creating the file if it
        does not exist (1.8, 1.12 step 5; `len` 0 only creates).  False if
        fewer bytes were written. */
-    bool (*append)(void *ctx, const char *folder, const char *name,
-                   const uint8_t *data, size_t len);
+    bool (*append)(void *ctx, const char *folder, const char *name, const uint8_t *data,
+                   size_t len);
     /* Flush the file to disk (1.12 step 5, 3.10 step 2). */
     bool (*flush)(void *ctx, const char *folder, const char *name);
 } wp_folder;
 
 /* App-private storage (1.2).  Keys are the short ASCII names below;
    values are small byte strings. */
-#define WP_KEY_INSTALL_ID "install id"  /* 16 lowercase hex digits, ASCII */
-#define WP_KEY_FOLDER "folder"          /* the absolute path, UTF-8 */
-#define WP_KEY_SNOOZE "snooze"          /* 6.5; the format is the core's */
+#define WP_KEY_INSTALL_ID "install id" /* 16 lowercase hex digits, ASCII */
+#define WP_KEY_FOLDER "folder"         /* the absolute path, UTF-8 */
+#define WP_KEY_SNOOZE "snooze"         /* 6.5; the format is the core's */
 
 typedef struct wp_private {
     void *ctx;
@@ -147,8 +148,9 @@ typedef struct wp_private {
     /* Take the one-process lock (1.13).  False when another process
        holds it.  The shell releases it when the process ends. */
     bool (*take_lock)(void *ctx);
-    /* Delete the cache file at `cache_path` (1.9: also when SQLite cannot
-       open it).  True when there is no cache file afterwards. */
+    /* Delete the cache file at `cache_path` and SQLite's side files
+       (`<cache_path>-wal`, `-shm`, `-journal`) (1.9: also when SQLite
+       cannot open it).  True when there is no cache file afterwards. */
     bool (*delete_cache)(void *ctx);
     /* Absolute path of the default folder `logs` (1.1). */
     const char *default_folder;
@@ -168,7 +170,12 @@ typedef struct wp_host {
 typedef struct wp_core wp_core;
 
 /* Startup (1.8, 10.1).  The host is copied.  On WP_OK `*core` is ready and
-   shows the Day view on today.  On any other status `*core` is NULL. */
+   shows the Day view on today.  On any other status `*core` is NULL.
+   Text in the host (default_folder, cache_path) is copied.
+   WP_NO_MEMORY: the core is closed and frees all it made, but the lock
+   of `take_lock` stays with the shell, which releases it before it opens
+   again (the core has no call to release it); the install id may already
+   be stored, which is fine: a retry uses it. */
 wp_status wp_open(const wp_host *host, wp_core **core);
 
 /* The app closes (7.4, 0.7): undo slots and dirty fields are gone. */
@@ -197,8 +204,7 @@ typedef struct wp_day {
     char text[11];
 } wp_day;
 
-enum { WP_PART_ANYTIME = 0, WP_PART_MORNING, WP_PART_AFTERNOON, WP_PART_EVENING,
-       WP_PART_COUNT };
+enum { WP_PART_ANYTIME = 0, WP_PART_MORNING, WP_PART_AFTERNOON, WP_PART_EVENING, WP_PART_COUNT };
 
 /* ---- Fields (0.7) ---------------------------------------------------------- */
 
@@ -212,14 +218,14 @@ enum { WP_PART_ANYTIME = 0, WP_PART_MORNING, WP_PART_AFTERNOON, WP_PART_EVENING,
    commits or discards. */
 
 typedef enum wp_field_kind {
-    WP_FIELD_TITLE = 0,         /* of the open task (3.3) */
-    WP_FIELD_LENGTH,            /* of the open task (3.3) */
-    WP_FIELD_STEP_TITLE,        /* `item` is the step (3.8) */
-    WP_FIELD_BUDGET,            /* `index` is the weekday, 0 Monday (3.9) */
-    WP_FIELD_CREATE_TASK,       /* Day view; `index` is the part (3.2) */
-    WP_FIELD_CREATE_TODO,       /* the one input of the To-do view (3.2) */
-    WP_FIELD_CREATE_STEP,       /* of the open task (3.8) */
-    WP_FIELD_MINUTES_SPENT      /* 6.5 */
+    WP_FIELD_TITLE = 0,    /* of the open task (3.3) */
+    WP_FIELD_LENGTH,       /* of the open task (3.3) */
+    WP_FIELD_STEP_TITLE,   /* `item` is the step (3.8) */
+    WP_FIELD_BUDGET,       /* `index` is the weekday, 0 Monday (3.9) */
+    WP_FIELD_CREATE_TASK,  /* Day view; `index` is the part (3.2) */
+    WP_FIELD_CREATE_TODO,  /* the one input of the To-do view (3.2) */
+    WP_FIELD_CREATE_STEP,  /* of the open task (3.8) */
+    WP_FIELD_MINUTES_SPENT /* 6.5 */
 } wp_field_kind;
 
 /* WP_FIELD_TITLE, WP_FIELD_LENGTH and WP_FIELD_CREATE_STEP name the task
@@ -228,8 +234,8 @@ typedef enum wp_field_kind {
    field of another task. */
 typedef struct wp_field {
     wp_field_kind kind;
-    wp_id item;                 /* all zero unless the kind says otherwise */
-    int index;                  /* 0 unless the kind says otherwise */
+    wp_id item; /* all zero unless the kind says otherwise */
+    int index;  /* 0 unless the kind says otherwise */
 } wp_field;
 
 /* The user did something in the field that changes the text an ordinary
@@ -245,8 +251,7 @@ typedef struct wp_field {
    and JNI's modified UTF-8, give).  A high surrogate directly followed by
    a low one, each in three bytes (six in all), is the one character past
    U+FFFF they stand for; only an unpaired surrogate is dropped (0.3). */
-wp_status wp_field_changed(wp_core *core, wp_field field, const char *content,
-                           const char *before);
+wp_status wp_field_changed(wp_core *core, wp_field field, const char *content, const char *before);
 /* The user pressed Enter in the field (a user action; in the field of
    6.5 it does nothing). */
 wp_status wp_field_enter(wp_core *core, wp_field field);
@@ -279,10 +284,10 @@ wp_status wp_show_view(wp_core *core, wp_view view);
 wp_status wp_show_previous_day(wp_core *core);
 wp_status wp_show_next_day(wp_core *core);
 wp_status wp_show_today(wp_core *core);
-wp_status wp_open_task(wp_core *core, wp_id task);  /* 10.7: a tap on its card */
+wp_status wp_open_task(wp_core *core, wp_id task); /* 10.7: a tap on its card */
 /* 0.1: closes the task view only while it is the one of `task`. */
 wp_status wp_close_task(wp_core *core, wp_id task);
-wp_status wp_open_panel(wp_core *core);             /* 5.3: a tap on the day line */
+wp_status wp_open_panel(wp_core *core); /* 5.3: a tap on the day line */
 wp_status wp_close_panel(wp_core *core);
 /* 8.5: a tap on the text of the task's note.  `in_task_view` says where:
    false on the card in the view, true in the open task view (10.2: only
@@ -370,7 +375,7 @@ typedef struct wp_text {
 /* A field (0.7) as it is drawn. */
 typedef struct wp_input {
     const char *content;
-    bool enabled;               /* false in "Folder unavailable" mode (1.10) */
+    bool enabled; /* false in "Folder unavailable" mode (1.10) */
 } wp_input;
 
 /* Undo offers (7.5).  `text` is the whole line as the rule book writes
@@ -392,15 +397,15 @@ typedef enum wp_timer_control { WP_TIMER_NONE = 0, WP_TIMER_START, WP_TIMER_STOP
 
 typedef struct wp_card {
     wp_id task;
-    const char *icon;               /* a name of 10.6 */
+    const char *icon; /* a name of 10.6 */
     const char *title;
     bool ticked;
-    const char *priority;           /* "High", "Medium", "Low", or NULL */
+    const char *priority; /* "High", "Medium", "Low", or NULL */
     wp_text texts[4];
     size_t text_count;
-    wp_timer_control timer;         /* 10.3 */
-    const char *timer_display;      /* "M:SS" (10.4), or NULL */
-    wp_undo_offer length_undo;      /* 7.5 */
+    wp_timer_control timer;    /* 10.3 */
+    const char *timer_display; /* "M:SS" (10.4), or NULL */
+    wp_undo_offer length_undo; /* 7.5 */
 } wp_card;
 
 typedef struct wp_group {
@@ -411,15 +416,15 @@ typedef struct wp_group {
 
 /* A part of the Day view (10.2). */
 typedef struct wp_part {
-    const char *heading;            /* "Anytime", "Morning", ... */
-    const wp_card *cards;           /* 4.2 */
+    const char *heading;  /* "Anytime", "Morning", ... */
+    const wp_card *cards; /* 4.2 */
     size_t card_count;
-    wp_input create;                /* WP_FIELD_CREATE_TASK of this part */
+    wp_input create; /* WP_FIELD_CREATE_TASK of this part */
 } wp_part;
 
 typedef struct wp_step {
     wp_id step;
-    wp_input title;                 /* WP_FIELD_STEP_TITLE of this step */
+    wp_input title; /* WP_FIELD_STEP_TITLE of this step */
     bool ticked;
 } wp_step;
 
@@ -430,63 +435,63 @@ typedef struct wp_offer {
     const char *length;
     wp_text lines[2];
     size_t line_count;
-    bool primary;                   /* the Move button is blue */
+    bool primary; /* the Move button is blue */
 } wp_offer;
 
 typedef struct wp_screen {
     wp_view view;
-    const char *banner;             /* "Folder unavailable" (1.10), or NULL */
-    bool can_edit;                  /* false: every control that edits is disabled */
+    const char *banner; /* "Folder unavailable" (1.10), or NULL */
+    bool can_edit;      /* false: every control that edits is disabled */
 
     /* WP_VIEW_DAY (10.2); unset in the other views. */
-    wp_day day;                     /* the day shown, "2026-12-07" */
+    wp_day day; /* the day shown, "2026-12-07" */
     const char *weekday;
-    const char *date;               /* "7 December 2026" */
-    wp_text day_line;               /* 5.2; tappable opens the panel (5.3) */
-    wp_part parts[WP_PART_COUNT];   /* always all four, in order */
+    const char *date;             /* "7 December 2026" */
+    wp_text day_line;             /* 5.2; tappable opens the panel (5.3) */
+    wp_part parts[WP_PART_COUNT]; /* always all four, in order */
 
     /* WP_VIEW_TODO (4.1): only the groups that have a task. */
     const wp_group *groups;
     size_t group_count;
-    wp_input create_todo;           /* WP_FIELD_CREATE_TODO */
+    wp_input create_todo; /* WP_FIELD_CREATE_TODO */
 
     /* WP_VIEW_DAY and WP_VIEW_TODO: 7.5, the top of the day or of the
        To-do list. */
     wp_undo_offer move_undo;
 
     /* WP_VIEW_SETTINGS. */
-    wp_input budgets[7];            /* Monday first */
-    const char *folder;             /* absolute path */
-    const char *damaged_lines;      /* 1.9, or NULL */
-    const char *clock_warning;      /* 1.14, or NULL */
-    const char *folder_error;       /* "Cannot use this folder" (3.10), or NULL */
+    wp_input budgets[7];       /* Monday first */
+    const char *folder;        /* absolute path */
+    const char *damaged_lines; /* 1.9, or NULL */
+    const char *clock_warning; /* 1.14, or NULL */
+    const char *folder_error;  /* "Cannot use this folder" (3.10), or NULL */
 
-    wp_undo_offer delete_undo;      /* 7.5, bottom of the screen, every view */
+    wp_undo_offer delete_undo; /* 7.5, bottom of the screen, every view */
 
     /* The task view (10.7), when open. */
-    const wp_card *task;            /* NULL when closed */
+    const wp_card *task; /* NULL when closed */
     wp_input task_title;
     wp_input task_length;
     wp_input create_step;
-    bool task_has_start_control;    /* 3.7 */
-    int task_start;                 /* time of day, or -1 */
+    bool task_has_start_control; /* 3.7 */
+    int task_start;              /* time of day, or -1 */
     const wp_step *steps;
     size_t step_count;
 
     /* The panel (5.3). */
     bool panel_open;
-    const wp_offer *offers;         /* 5.5; at least one while open */
-    size_t offer_count;             /* 0 when closed */
+    const wp_offer *offers; /* 5.5; at least one while open */
+    size_t offer_count;     /* 0 when closed */
 
     /* The opened note (8.5), when open. */
-    const char *note_use;           /* "Use N", or NULL when closed */
-    const char *note_keep;          /* "Keep N'" */
-    wp_id note_task;                /* the task it belongs to */
-    int note_minutes;               /* the N of "Use N" (8.5), for wp_use_usual */
+    const char *note_use;  /* "Use N", or NULL when closed */
+    const char *note_keep; /* "Keep N'" */
+    wp_id note_task;       /* the task it belongs to */
+    int note_minutes;      /* the N of "Use N" (8.5), for wp_use_usual */
 
     /* 6.5: "Did you forget this timer?", or NULL when it is not shown. */
     const char *question;
-    wp_input minutes_spent;         /* WP_FIELD_MINUTES_SPENT */
+    wp_input minutes_spent; /* WP_FIELD_MINUTES_SPENT */
 
     /* The clock time (0.1, as the core reads the clock) at which this
        screen next changes with nothing but time passing, or INT64_MAX

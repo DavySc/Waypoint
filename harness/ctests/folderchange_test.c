@@ -534,6 +534,19 @@ static void test_failures(void)
               "after a failed put the copies stay, the positions too, nothing is forgotten");
     end_setup(&dev, &a);
 
+    /* Forgetting fails and the host cannot delete the cache either (1.9): the app ends with
+       "Cannot open local data", it does not restart. */
+    setup(&dev, &a, true);
+    app_set_faults(&a, 0, 1);
+    dev.fail_delete_cache = true;
+    e = run(&a, NEW, T);
+    vec_check(e == WP_ERR_OK && a.store.exit == WP_EXIT_NO_LOCAL_DATA, NULL, "1.9",
+              "forgetting and delete_cache failed: error %d, exit %d (want %d)", (int)e,
+              (int)a.store.exit, (int)WP_EXIT_NO_LOCAL_DATA);
+    a.store.cache = NULL; /* closed by the core */
+    dev.fail_delete_cache = false;
+    end_setup(&dev, &a);
+
     /* Forgetting the positions fails: the cache is closed and deleted, the app restarts all the same. */
     setup(&dev, &a, true);
     app_set_faults(&a, 0, 1);

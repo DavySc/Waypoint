@@ -1,0 +1,1120 @@
+// covers: 1.3, 1.5, 1.6, 1.9, 1.10, 1.11, 1.12, 1.14, 3.10, S1, S2, S3, S4, S5
+/* Checks of WO-2.14 (core/src/test_entries.c, core/include/waypoint_test.h):
+   the test entry points of the store, on the C fakes of H11.
+
+   Every scenario of harness/vectors storage.tsv (the areas readpass/, edits/,
+   store/ and folderchange/, so every scenario of WO-2.09 to WO-2.12) is
+   replayed again with the scenario runner of H11 (scenario.h), this time
+   through the public API (wp_open, wp_close, wp_folder_changed,
+   wp_thirty_seconds_passed, wp_change_folder) and the test entry points
+   (wp_test_edit for an edit, wp_test_store_shown for the mode, N and the
+   exit, wp_test_each_entry and wp_test_read_cache_file for the cache,
+   wp_test_newest_lc, wp_test_fail_cache).  Nothing of core/src is used.
+
+   One thing the public API cannot do: inject a cache fault into the first
+   transactions of a start (wp_test_fail_cache needs a core, and wp_open makes
+   the cache before it returns).  The scenarios that do that are skipped, and
+   counted: the check below requires that exactly those are.  The count of
+   cache transactions is not visible through the API either.
+
+   Direct checks follow: the arguments of wp_test_edit, the form of the values
+   it writes, the stamps, what wp_test_store_shown shows (1.9, 1.10, 1.14,
+   3.10), wp_test_apply_line, wp_test_value, wp_test_fail_cache, and
+   wp_test_clone (copies; no read of the logs, no lock).
+
+   test_entries_test VECTOR_DIR [CACHE_DIR]
+   The cache files of the scenarios go to CACHE_DIR (default: VECTOR_DIR). */
+#include "scenario.h"
+
+#include <sqlite3.h>
+
+#include "buf.h"
+#include "waypoint.h"
+#include "waypoint_test.h"
+
+#define ROOT "/private/logs"
+#define ME "00000000000000aa"
+#define OTHER "00000000000000bb"
+#define T ((int64_t)1800000000000)
+
+static const char *g_dir = "/tmp";
+
+/* ---- The driver: the public API and the test entry points ------------------- */
+
+typedef struct app {
+    wp_fake *device;
+    wp_core *core;
+    wp_status exit; /* the first status of an exit or restart the core gave */
+} app;
+
+static void note(app *a, wp_status s)
+{
+    if (s == WP_NO_MEMORY || s == WP_INVALID_ARGUMENT)
+        vec_die("the core answered status %d where the scenario has no such case", (int)s);
+    if (s != WP_OK && a->exit == WP_OK)
+        a->exit = s;
+}
+
+static bool live(const app *a)
+{
+    return a->core && a->exit == WP_OK;
+}
+
+static bool drv_start(void *ctx, wp_fake *device, size_t good, size_t failing)
+{
+    app *a = ctx;
+    if (good != 0 || failing != 0)
+        return false; /* no way to fail the first transactions of a start */
+    a->device = device;
+    a->core = NULL;
+    a->exit = WP_OK;
+    wp_status s = wp_open(wp_fake_host(device), &a->core);
+    note(a, s);
+    vec_check((s == WP_OK) == (a->core != NULL), NULL, "1.8", "wp_open gave status %d and core %p",
+              (int)s, (void *)a->core);
+    return true;
+}
+
+static void drv_stop(void *ctx)
+{
+    app *a = ctx;
+    wp_close(a->core); /* NULL after an exit at the start: accepted */
+    a->core = NULL;
+}
+
+static void drv_read_pass(void *ctx)
+{
+    app *a = ctx;
+    if (a->core)
+        note(a, wp_folder_changed(a->core));
+}
+
+static void drv_thirty(void *ctx)
+{
+    app *a = ctx;
+    if (a->core)
+        note(a, wp_thirty_seconds_passed(a->core));
+}
+
+static void drv_fail_cache(void *ctx, size_t good, size_t failing)
+{
+    app *a = ctx;
+    if (a->core)
+        wp_test_fail_cache(a->core, good, failing);
+}
+
+/* `text` as the bytes of a JSON string; false when it holds a NUL. */
+static void json_string(char **out, size_t *len, size_t *cap, const uint8_t *text, size_t n)
+{
+    size_t need = *len + n * 6 + 3;
+    if (need > *cap) {
+        *cap = need * 2;
+        *out = realloc(*out, *cap);
+        if (!*out)
+            vec_die("out of memory");
+    }
+    char *p = *out;
+    p[(*len)++] = '"';
+    for (size_t i = 0; i < n; i++) {
+        uint8_t b = text[i];
+        if (b == 0)
+            vec_die("a scenario item or field with a NUL cannot go through wp_test_edit");
+        if (b == '"' || b == '\\') {
+            p[(*len)++] = '\\';
+            p[(*len)++] = (char)b;
+        } else if (b < 0x20) {
+            *len += (size_t)snprintf(p + *len, 7, "\\u%04x", b);
+        } else {
+            p[(*len)++] = (char)b;
+        }
+    }
+    p[(*len)++] = '"';
+}
+
+static void append(char **out, size_t *len, size_t *cap, const void *data, size_t n)
+{
+    if (*len + n + 1 > *cap) {
+        *cap = (*len + n + 1) * 2;
+        *out = realloc(*out, *cap);
+        if (!*out)
+            vec_die("out of memory");
+    }
+    memcpy(*out + *len, data, n);
+    *len += n;
+}
+
+/* [[item, field, value], ...]: the values are JSON text already. */
+static char *writes_json(const scn_write *w, size_t count)
+{
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    append(&out, &len, &cap, "[", 1);
+    for (size_t i = 0; i < count; i++) {
+        if (i)
+            append(&out, &len, &cap, ",", 1);
+        append(&out, &len, &cap, "[", 1);
+        json_string(&out, &len, &cap, w[i].item, w[i].item_len);
+        append(&out, &len, &cap, ",", 1);
+        json_string(&out, &len, &cap, w[i].field, w[i].field_len);
+        append(&out, &len, &cap, ",", 1);
+        append(&out, &len, &cap, w[i].value, w[i].value_len);
+        append(&out, &len, &cap, "]", 1);
+    }
+    append(&out, &len, &cap, "]\0", 2);
+    return out;
+}
+
+static void drv_edit(void *ctx, int64_t now, const scn_write *writes, size_t count,
+                     const char **outcome, int64_t *l, int64_t *c)
+{
+    app *a = ctx;
+    if (!a->core)
+        return;
+    char *json = writes_json(writes, count);
+    int64_t before = a->device->now_ms;
+    a->device->now_ms = now; /* the edit's "now" is the clock's, read now */
+    const char *o = NULL;
+    wp_status s = wp_test_edit(a->core, json, &o);
+    a->device->now_ms = before;
+    free(json);
+    note(a, s);
+    *outcome = o;
+    if (o && strcmp(o, "written") == 0) {
+        wp_status n = wp_test_newest_lc(a->core, l, c);
+        vec_check(n == WP_OK && *l > 0, NULL, "1.11", "wp_test_newest_lc after an edit: %d",
+                  (int)n);
+    }
+}
+
+static void drv_change(void *ctx, const char *path, const char **result)
+{
+    app *a = ctx;
+    if (!a->core)
+        return;
+    wp_status s = wp_change_folder(a->core, path);
+    note(a, s);
+    if (s == WP_RESTART) {
+        *result = "restart";
+        return;
+    }
+    bool unavailable = false;
+    const char *damaged = NULL, *clock = NULL, *folder = NULL;
+    wp_status t = wp_test_store_shown(a->core, &unavailable, &damaged, &clock, &folder);
+    vec_check(t == WP_OK || t == s, NULL, "3.10", "wp_test_store_shown gave status %d", (int)t);
+    *result = folder ? "cannot_use" : "none";
+}
+
+static bool drv_exit(void *ctx, const char **word)
+{
+    app *a = ctx;
+    *word = a->exit == WP_OK                     ? "none"
+            : a->exit == WP_RESTART              ? "restart"
+            : a->exit == WP_EXIT_ALREADY_RUNNING ? "already_running"
+                                                 : "no_local_data";
+    return true;
+}
+
+static bool drv_mode(void *ctx, bool *unavailable)
+{
+    app *a = ctx;
+    const char *d, *c, *f;
+    return live(a) && wp_test_store_shown(a->core, unavailable, &d, &c, &f) == WP_OK;
+}
+
+static bool drv_damaged(void *ctx, int64_t *n)
+{
+    app *a = ctx;
+    bool unavailable;
+    const char *d = NULL, *c, *f;
+    if (!live(a) || wp_test_store_shown(a->core, &unavailable, &d, &c, &f) != WP_OK)
+        return false;
+    *n = 0;
+    if (d) {
+        long long k;
+        char tail[64];
+        vec_check(sscanf(d, "%lld %63[a-z ]", &k, tail) == 2 &&
+                      strcmp(tail, k == 1 ? "damaged line skipped" : "damaged lines skipped") == 0,
+                  NULL, "1.9", "the damaged-lines text is \"%s\"", d);
+        *n = k;
+    }
+    vec_check((d == NULL) == (*n == 0) && *n >= 0, NULL, "1.9",
+              "the damaged-lines text is shown for N = %lld", (long long)*n);
+    return true;
+}
+
+static void collect_entry(void *arg, const char *item, const char *field, int64_t l, int64_t c,
+                          const char d[17], const uint8_t *value, size_t value_len)
+{
+    scn_entry e = {(const uint8_t *)item,
+                   strlen(item),
+                   (const uint8_t *)field,
+                   strlen(field),
+                   l,
+                   c,
+                   d,
+                   value,
+                   value_len};
+    scn_each_entry(arg, &e);
+}
+
+static bool drv_entries(void *ctx, void (*each)(void *arg, const scn_entry *e), void *arg)
+{
+    (void)each; /* the runner's own list collector is what collect_entry feeds */
+    app *a = ctx;
+    return live(a) && wp_test_each_entry(a->core, collect_entry, arg) == WP_OK;
+}
+
+static bool drv_logs(void *ctx,
+                     void (*each)(void *arg, const char *name, uint64_t pos, uint32_t head),
+                     void *arg)
+{
+    app *a = ctx;
+    const char *path = a->device->cache_path;
+    bool exists = false;
+    uint64_t generation = 0;
+    if (!live(a) || strcmp(path, ":memory:") == 0)
+        return false;
+    return wp_test_read_cache_file(path, &exists, &generation, each, arg) == WP_OK && exists;
+}
+
+/* Scenarios that set cache faults before the process starts. */
+static long scenarios_with_early_faults(const char *path)
+{
+    vec_file v;
+    vec_open(&v, path);
+    long n = 0;
+    bool started = false, counted = false;
+    while (vec_next(&v)) {
+        const char *op = vec_str(&v, 0);
+        if (strcmp(op, "scenario") == 0)
+            started = counted = false;
+        else if (strcmp(op, "start") == 0)
+            started = true;
+        else if (strcmp(op, "stop") == 0 ||
+                 (strcmp(op, "x") == 0 && strcmp(vec_str(&v, 1), "died") == 0))
+            started = false;
+        else if (strcmp(op, "fail_cache") == 0 && !started && !counted &&
+                 (vec_int(&v, 1) != 0 || vec_int(&v, 2) != 0)) {
+            n++;
+            counted = true;
+        }
+    }
+    return n;
+}
+
+/* ---- Helpers of the direct checks -------------------------------------------- */
+
+static uint32_t crc32_of(const uint8_t *data, size_t len)
+{
+    uint32_t crc = 0xffffffffu;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int k = 0; k < 8; k++)
+            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    return ~crc;
+}
+
+/* A valid line (1.3) of one write. */
+static size_t make_line(uint8_t *out, size_t cap, int64_t l, int64_t c, const char *d,
+                        const char *item, const char *field, const char *value)
+{
+    char json[1024];
+    int n =
+        snprintf(json, sizeof json,
+                 "{\"l\":%" PRId64 ",\"c\":%" PRId64 ",\"d\":\"%s\",\"w\":[[\"%s\",\"%s\",%s]]}", l,
+                 c, d, item, field, value);
+    if (n < 0 || (size_t)n >= sizeof json)
+        vec_die("line too long");
+    int m = snprintf((char *)out, cap, "%08" PRIx32 " %s\n",
+                     crc32_of((const uint8_t *)json, (size_t)n), json);
+    if (m < 0 || (size_t)m >= cap)
+        vec_die("line too long");
+    return (size_t)m;
+}
+
+static void new_device(wp_fake *dev, const char *name)
+{
+    static const uint8_t id[8] = {0, 0, 0, 0, 0, 0, 0, 0xaa};
+    static char path[4096];
+    static int n;
+    snprintf(path, sizeof path, "%s/test_entries-%s-%d.sqlite", g_dir, name, n++);
+    wp_fake_init(dev, path, 7);
+    wp_fake_force(dev, id, sizeof id);
+    wp_fake_mkdir(dev, ROOT);
+}
+
+static void end_device(wp_fake *dev)
+{
+    wp_fake_cache_delete(dev);
+    wp_fake_free(dev);
+}
+
+static void deliver_line(wp_fake *dev, const char *log, int64_t l, int64_t c, const char *d,
+                         const char *item, const char *field, const char *value)
+{
+    uint8_t line[1200];
+    size_t n = make_line(line, sizeof line, l, c, d, item, field, value);
+    wp_fake_folder *f = wp_fake_folder_find(dev, ROOT);
+    wp_fake_file *old = wp_fake_file_find(f, log);
+    size_t have = old && old->exists ? old->len : 0;
+    uint8_t *all = malloc(have + n);
+    if (!all)
+        vec_die("out of memory");
+    if (have)
+        memcpy(all, old->data, have);
+    memcpy(all + have, line, n);
+    wp_fake_deliver(f, log, all, have + n);
+    free(all);
+}
+
+static wp_core *start(wp_fake *dev)
+{
+    wp_core *core = NULL;
+    wp_status s = wp_open(wp_fake_host(dev), &core);
+    if (s != WP_OK || !core)
+        vec_die("wp_open gave status %d", (int)s);
+    return core;
+}
+
+typedef struct shown {
+    wp_status status;
+    bool unavailable;
+    const char *damaged, *clock, *folder;
+} shown;
+
+static shown show(wp_core *core)
+{
+    shown s = {0};
+    s.status = wp_test_store_shown(core, &s.unavailable, &s.damaged, &s.clock, &s.folder);
+    return s;
+}
+
+/* The entry of (item, field) is (l, c, d) with this value text; false when
+   absent or different. */
+static bool entry_is(wp_core *core, const char *item, const char *field, int64_t l, int64_t c,
+                     const char *d, const char *value)
+{
+    bool found = false;
+    int64_t el = -1, ec = -1;
+    char ed[17] = "";
+    const uint8_t *v = NULL;
+    size_t vl = 0;
+    if (wp_test_entry(core, item, field, &found, &el, &ec, ed, &v, &vl) != WP_OK || !found)
+        return false;
+    return el == l && ec == c && strcmp(ed, d) == 0 && vl == strlen(value) &&
+           memcmp(v, value, vl) == 0;
+}
+
+static bool has_entry(wp_core *core, const char *item, const char *field)
+{
+    bool found = false;
+    int64_t l, c;
+    char d[17];
+    const uint8_t *v;
+    size_t vl;
+    return wp_test_entry(core, item, field, &found, &l, &c, d, &v, &vl) == WP_OK && found;
+}
+
+static bool value_is(wp_core *core, const char *item, const char *field, const char *json)
+{
+    const char *got = NULL;
+    return wp_test_value(core, item, field, &got) == WP_OK && got && strcmp(got, json) == 0;
+}
+
+static size_t count_entries_cb;
+static void count_cb(void *arg, const char *item, const char *field, int64_t l, int64_t c,
+                     const char d[17], const uint8_t *value, size_t value_len)
+{
+    (void)arg, (void)item, (void)field, (void)l, (void)c, (void)d, (void)value, (void)value_len;
+    count_entries_cb++;
+}
+
+static size_t entry_count(wp_core *core)
+{
+    count_entries_cb = 0;
+    if (wp_test_each_entry(core, count_cb, NULL) != WP_OK)
+        return (size_t)-1;
+    return count_entries_cb;
+}
+
+static const char *file_text(wp_fake *dev, const char *name, size_t *len)
+{
+    wp_fake_file *f = wp_fake_file_find(wp_fake_folder_find(dev, ROOT), name);
+    *len = f && f->exists ? f->len : 0;
+    return f && f->exists ? (const char *)f->data : "";
+}
+
+static bool file_has(wp_fake *dev, const char *name, const char *needle)
+{
+    size_t len;
+    const char *t = file_text(dev, name, &len);
+    size_t n = strlen(needle);
+    for (size_t i = 0; i + n <= len; i++)
+        if (memcmp(t + i, needle, n) == 0)
+            return true;
+    return false;
+}
+
+static size_t file_len(wp_fake *dev, const char *name)
+{
+    size_t len;
+    (void)file_text(dev, name, &len);
+    return len;
+}
+
+/* ---- wp_test_edit ---------------------------------------------------------------- */
+
+static void test_edit_arguments(void)
+{
+    static const char *const bad[] = {
+        "",                          /* not JSON */
+        "null",                      /* not an array */
+        "{}",                        /* an object */
+        "\"t\"",                     /* a string */
+        "[1]",                       /* an element that is not an array */
+        "[[]]",                      /* no members */
+        "[[\"t\",\"f\"]]",           /* two members */
+        "[[\"t\",\"f\",1,2]]",       /* four members */
+        "[[1,\"f\",1]]",             /* an item that is not a string */
+        "[[\"t\",null,1]]",          /* a field that is not a string */
+        "[[\"t\",\"f\",1],[\"t\"]]", /* the second element is wrong */
+        "[[\"t\",\"f\",1]] x",       /* text after the array */
+        "[[\"t\",\"f\",1],]",        /* a trailing comma */
+    };
+    wp_fake dev;
+    new_device(&dev, "edit-args");
+    wp_core *core = start(&dev);
+    size_t own_before = file_len(&dev, ME ".log");
+    size_t entries = entry_count(core);
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        const char *o = "stale";
+        wp_status s = wp_test_edit(core, bad[i], &o);
+        vec_check(s == WP_INVALID_ARGUMENT, NULL, "1.12", "wp_test_edit(\"%s\") gave status %d",
+                  bad[i], (int)s);
+    }
+    vec_check(file_len(&dev, ME ".log") == own_before && entry_count(core) == entries, NULL, "1.12",
+              "a refused argument wrote a line or an entry");
+    /* An empty array makes no edit (a line needs a write): no line either. */
+    const char *o = NULL;
+    wp_status s = wp_test_edit(core, "[]", &o);
+    vec_check((s == WP_OK || s == WP_INVALID_ARGUMENT) && file_len(&dev, ME ".log") == own_before,
+              NULL, "1.12", "wp_test_edit(\"[]\") gave status %d and wrote a line", (int)s);
+    /* The core still works. */
+    s = wp_test_edit(core, "[[\"t0000000000000001\",\"len\",30]]", &o);
+    vec_check(s == WP_OK && o && strcmp(o, "written") == 0, NULL, "1.12",
+              "an edit after refused arguments: status %d, outcome %s", (int)s, o ? o : "(null)");
+    wp_close(core);
+    end_device(&dev);
+}
+
+static void test_edit_values_are_written_in_form(void)
+{
+    /* 1.12 step 4: the value is written in the form of the line, not copied. */
+    wp_fake dev;
+    new_device(&dev, "edit-form");
+    wp_core *core = start(&dev);
+    const char *o = NULL;
+    wp_status s = wp_test_edit(core,
+                               "[ [ \"t0000000000000001\" , \"x\" , { \"a\" :  [ 1 , 2.50 , "
+                               "\"\\u00e9\" ] , \"b\" : null } ] ,"
+                               " [\"t0000000000000001\",\"title\",\"Caf\\u00e9\\\"q\\\"\"] ]",
+                               &o);
+    vec_check(s == WP_OK && o && strcmp(o, "written") == 0, NULL, "1.12", "status %d, outcome %s",
+              (int)s, o ? o : "(null)");
+    size_t len;
+    const char *log = file_text(&dev, ME ".log", &len);
+    vec_check(len > 0 && log[len - 1] == '\n', NULL, "1.12", "the line does not end in a newline");
+    vec_check(file_has(&dev, ME ".log",
+                       "[[\"t0000000000000001\",\"x\",{\"a\":[1,2.50,\"\xc3\xa9\"],"
+                       "\"b\":null}],[\"t0000000000000001\",\"title\","),
+              NULL, "1.12", "the writes are not in the form of 1.12 step 4: %.*s", (int)len, log);
+    size_t spaces = 0;
+    for (size_t i = 0; i < len; i++)
+        spaces += log[i] == ' ';
+    vec_check(spaces == 1, NULL, "1.12",
+              "%zu spaces in the line, expected the one after the checksum", spaces);
+    /* The same text is what a read pass reads back (the line is valid). */
+    wp_close(core);
+    dev.locked = false;
+    wp_fake_cache_delete(&dev);
+    core = start(&dev);
+    vec_check(has_entry(core, "t0000000000000001", "x") &&
+                  has_entry(core, "t0000000000000001", "title") && !show(core).damaged,
+              NULL, "1.12", "the line the edit wrote is not read back as valid");
+    wp_close(core);
+    end_device(&dev);
+}
+
+static void test_edit_stamps(void)
+{
+    wp_fake dev;
+    new_device(&dev, "edit-stamps");
+    deliver_line(&dev, OTHER ".log", T + 100000, 4, OTHER, "t0000000000000009", "len", "5");
+    wp_core *core = start(&dev);
+
+    /* 1.12 step 3: a clock behind L gives (L, C + 1); then ahead gives (now, 0). */
+    bool refused = true;
+    int64_t l = 0, c = 0;
+    vec_check(wp_test_next_stamp(core, &refused, &l, &c) == WP_OK && !refused && l == T + 100000 &&
+                  c == 5,
+              NULL, "1.12", "next stamp behind L: %" PRId64 " %" PRId64, l, c);
+    const char *o = NULL;
+    vec_check(wp_test_edit(core, "[[\"t0000000000000001\",\"len\",20]]", &o) == WP_OK && o &&
+                  strcmp(o, "written") == 0 &&
+                  entry_is(core, "t0000000000000001", "len", T + 100000, 5, ME, "20"),
+              NULL, "1.12", "an edit with the clock behind L has the stamp (L, C + 1)");
+    dev.now_ms = T + 200000;
+    vec_check(wp_test_next_stamp(core, &refused, &l, &c) == WP_OK && !refused && l == T + 200000 &&
+                  c == 0,
+              NULL, "1.12", "next stamp ahead of L: %" PRId64 " %" PRId64, l, c);
+    vec_check(wp_test_edit(core, "[[\"t0000000000000001\",\"len\",25]]", &o) == WP_OK &&
+                  entry_is(core, "t0000000000000001", "len", T + 200000, 0, ME, "25"),
+              NULL, "1.12", "an edit with the clock ahead of L has the stamp (now, 0)");
+    vec_check(wp_test_newest_lc(core, &l, &c) == WP_OK && l == T + 200000 && c == 0, NULL, "1.11",
+              "(L, C) after the edit: %" PRId64 " %" PRId64, l, c);
+    /* An edit that changes nothing is dropped (1.12 step 1): no stamp used. */
+    vec_check(wp_test_edit(core, "[[\"t0000000000000001\",\"len\",25]]", &o) == WP_OK && o &&
+                  strcmp(o, "dropped") == 0,
+              NULL, "1.12", "the same value again: outcome %s", o ? o : "(null)");
+    /* A clock reading below 0 is 0 (0.1). */
+    dev.now_ms = -5;
+    vec_check(wp_test_next_stamp(core, &refused, &l, &c) == WP_OK && !refused && l == T + 200000 &&
+                  c == 1,
+              NULL, "0.1", "next stamp with a clock below 0: %" PRId64 " %" PRId64, l, c);
+    wp_close(core);
+    end_device(&dev);
+
+    /* The limit: nothing is written and the action has no effect. */
+    new_device(&dev, "edit-limit");
+    deliver_line(&dev, OTHER ".log", 9007199254740991LL, 9007199254740991LL, OTHER,
+                 "t0000000000000009", "len", "5");
+    core = start(&dev);
+    size_t before = file_len(&dev, ME ".log");
+    vec_check(wp_test_next_stamp(core, &refused, &l, &c) == WP_OK && refused, NULL, "1.12",
+              "next stamp at the limit was not refused");
+    o = NULL;
+    wp_status s = wp_test_edit(core, "[[\"t0000000000000001\",\"len\",20]]", &o);
+    vec_check(s == WP_OK && o && strcmp(o, "refused") == 0 && file_len(&dev, ME ".log") == before &&
+                  !has_entry(core, "t0000000000000001", "len"),
+              NULL, "1.12", "an edit at the limit: status %d, outcome %s", (int)s,
+              o ? o : "(null)");
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* ---- wp_test_store_shown ----------------------------------------------------------- */
+
+static void test_store_shown(void)
+{
+    wp_fake dev;
+    new_device(&dev, "shown");
+    deliver_line(&dev, OTHER ".log", T - 5, 0, OTHER, "t0000000000000009", "len", "5");
+    wp_core *core = start(&dev);
+    shown s = show(core);
+    vec_check(s.status == WP_OK && !s.unavailable && !s.damaged && !s.clock && !s.folder, NULL,
+              "1.9", "a healthy start shows something: %d %d %s %s %s", (int)s.status,
+              (int)s.unavailable, s.damaged ? s.damaged : "-", s.clock ? s.clock : "-",
+              s.folder ? s.folder : "-");
+
+    /* 1.9: "1 damaged line skipped", "N damaged lines skipped"; N of the pass that started from
+       empty: later damaged lines do not change it. */
+    wp_close(core);
+    dev.locked = false;
+    wp_fake_cache_delete(&dev);
+    wp_fake_deliver(wp_fake_folder_find(&dev, ROOT), "00000000000000cc.log",
+                    (const uint8_t *)"junk\n", 5);
+    core = start(&dev);
+    s = show(core);
+    vec_check(s.damaged && strcmp(s.damaged, "1 damaged line skipped") == 0, NULL, "1.9",
+              "one damaged line: \"%s\"", s.damaged ? s.damaged : "(null)");
+    wp_fake_deliver(wp_fake_folder_find(&dev, ROOT), "00000000000000cc.log",
+                    (const uint8_t *)"junk\nmore junk\nand more\n", 24);
+    vec_check(wp_folder_changed(core) == WP_OK, NULL, "1.9", "read pass");
+    s = show(core);
+    vec_check(s.damaged && strcmp(s.damaged, "1 damaged line skipped") == 0, NULL, "1.9",
+              "N changed in a pass that did not start from an empty cache: \"%s\"",
+              s.damaged ? s.damaged : "(null)");
+    wp_close(core);
+    dev.locked = false;
+    wp_fake_cache_delete(&dev);
+    core = start(&dev);
+    s = show(core);
+    vec_check(s.damaged && strcmp(s.damaged, "3 damaged lines skipped") == 0, NULL, "1.9",
+              "three damaged lines: \"%s\"", s.damaged ? s.damaged : "(null)");
+
+    /* 1.14: more than 600000 ahead, at no other time. */
+    dev.now_ms = T - 5 - 600000;
+    s = show(core);
+    vec_check(!s.clock, NULL, "1.14", "L exactly 600000 ahead shows the line");
+    dev.now_ms = T - 5 - 600001;
+    s = show(core);
+    vec_check(s.clock && strcmp(s.clock, "A device clock looks wrong") == 0, NULL, "1.14",
+              "L 600001 ahead: \"%s\"", s.clock ? s.clock : "(null)");
+    dev.now_ms = -1; /* below 0 is 0 (0.1) */
+    vec_check(show(core).clock != NULL, NULL, "1.14", "a clock below 0 does not count as 0");
+    dev.now_ms = T;
+    vec_check(show(core).clock == NULL, NULL, "1.14", "the line stays when the clock is right");
+
+    /* 3.10: the line of a folder that cannot be used, until the next action. */
+    wp_status st = wp_change_folder(core, "/no/such/folder");
+    s = show(core);
+    vec_check(st == WP_OK && s.folder && strcmp(s.folder, "Cannot use this folder") == 0, NULL,
+              "3.10", "a folder that cannot be used: status %d, \"%s\"", (int)st,
+              s.folder ? s.folder : "(null)");
+    s = show(core);
+    vec_check(s.folder != NULL, NULL, "3.10", "looking at the line made it go");
+    vec_check(wp_change_folder_tapped(core) == WP_OK && show(core).folder == NULL, NULL, "3.10",
+              "the next action did not clear the line");
+    wp_close(core);
+    end_device(&dev);
+
+    /* 1.10: the banner while the folder cannot be used; gone when a pass completes. */
+    new_device(&dev, "shown-mode");
+    core = start(&dev);
+    wp_fake_folder_find(&dev, ROOT)->available = false;
+    vec_check(wp_thirty_seconds_passed(core) == WP_OK && show(core).unavailable, NULL, "1.10",
+              "no banner while the folder is unavailable");
+    wp_fake_folder_find(&dev, ROOT)->available = true;
+    vec_check(wp_thirty_seconds_passed(core) == WP_OK && !show(core).unavailable, NULL, "1.10",
+              "the banner stays after the folder came back");
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* ---- wp_test_apply_line, wp_test_value, wp_test_fail_cache --------------------------- */
+
+static void test_apply_line_and_values(void)
+{
+    wp_fake dev;
+    new_device(&dev, "apply");
+    wp_core *core = start(&dev);
+    uint8_t line[1200];
+    bool valid = false;
+    size_t n = make_line(line, sizeof line, T, 3, OTHER, "t0000000000000001", "len", "\"long\"");
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK && valid, NULL, "1.5",
+              "a valid line was not applied");
+    /* 1.6: a value that is not allowed stays in the cache as it is; the effective value is the
+       default. */
+    vec_check(entry_is(core, "t0000000000000001", "len", T, 3, OTHER, "\"long\""), NULL, "1.6",
+              "a value that is not allowed was not kept as it is");
+    vec_check(value_is(core, "t0000000000000001", "len", "0"), NULL, "1.6",
+              "the effective value of a field with a disallowed value is not its default");
+    /* Equal stamps: the greater bytes of the value's JSON text win (1.5): 45 over "long", not 1 over 45. */
+    n = make_line(line, sizeof line, T, 3, OTHER, "t0000000000000001", "len", "45");
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK && valid, NULL, "1.5",
+              "the second line was not valid");
+    vec_check(entry_is(core, "t0000000000000001", "len", T, 3, OTHER, "45") &&
+                  value_is(core, "t0000000000000001", "len", "45"),
+              NULL, "1.5", "an equal stamp with greater value bytes did not replace the entry");
+    n = make_line(line, sizeof line, T, 3, OTHER, "t0000000000000001", "len", "1");
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK && valid &&
+                  entry_is(core, "t0000000000000001", "len", T, 3, OTHER, "45"),
+              NULL, "1.5", "an equal stamp with smaller value bytes replaced the entry");
+    n = make_line(line, sizeof line, T, 3, "00000000000000cc", "t0000000000000001", "len", "40");
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK && valid &&
+                  entry_is(core, "t0000000000000001", "len", T, 3, "00000000000000cc", "40") &&
+                  value_is(core, "t0000000000000001", "len", "40"),
+              NULL, "1.5", "the larger install id did not win");
+    /* The defaults of section 2, as JSON text. */
+    vec_check(value_is(core, "t0000000000000001", "title", "\"\"") &&
+                  value_is(core, "t0000000000000001", "done", "null") &&
+                  value_is(core, "t0000000000000001", "deleted", "false") &&
+                  value_is(core, "settings", "budget", "[480,480,480,480,480,480,480]"),
+              NULL, "1.6", "a default value");
+    /* Unknown fields are kept like any other. */
+    n = make_line(line, sizeof line, T + 1, 0, OTHER, "t0000000000000002", "future",
+                  "{\"a\": [1]}");
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK && valid &&
+                  entry_is(core, "t0000000000000002", "future", T + 1, 0, OTHER, "{\"a\": [1]}"),
+              NULL, "1.6", "an unknown field was not stored");
+    /* Invalid lines: no entry, *valid false, status OK (1.3). */
+    uint8_t bad[1200];
+    memcpy(bad, line, n);
+    bad[2] ^= 1;
+    valid = true;
+    vec_check(wp_test_apply_line(core, bad, n, &valid) == WP_OK && !valid, NULL, "1.3",
+              "a line with a wrong checksum was valid");
+    valid = true;
+    vec_check(wp_test_apply_line(core, line, n - 1, &valid) == WP_OK && !valid, NULL, "1.3",
+              "a line without its newline was valid");
+    valid = true;
+    vec_check(wp_test_apply_line(core, (const uint8_t *)"\n", 1, &valid) == WP_OK && !valid, NULL,
+              "1.3", "an empty line was valid");
+    size_t count = entry_count(core);
+    vec_check(count == 2, NULL, "1.5", "%zu entries, expected 2", count);
+    int64_t l, c;
+    vec_check(wp_test_newest_lc(core, &l, &c) == WP_OK && l == T + 1 && c == 0, NULL, "1.11",
+              "(L, C): %" PRId64 " %" PRId64, l, c);
+    wp_close(core);
+    end_device(&dev);
+
+    /* An empty cache gives (0, 0) (1.11). */
+    new_device(&dev, "apply-empty");
+    core = start(&dev);
+    vec_check(wp_test_newest_lc(core, &l, &c) == WP_OK && l == 0 && c == 0 &&
+                  entry_count(core) == 0,
+              NULL, "1.11", "an empty cache: (%" PRId64 ", %" PRId64 ")", l, c);
+    vec_check(!has_entry(core, "t0000000000000001", "len"), NULL, "1.5", "an entry of nothing");
+    wp_close(core);
+    end_device(&dev);
+}
+
+static void test_cache_error_in_apply_line(void)
+{
+    /* 1.9: a cache transaction that fails deletes the cache and a read pass rebuilds it from the
+       logs; the line that met the error is not applied. */
+    wp_fake dev;
+    new_device(&dev, "apply-fail");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_core *core = start(&dev);
+    vec_check(entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"), NULL, "1.9",
+              "setup: the log was not read");
+    wp_test_fail_cache(core, 0, 1);
+    uint8_t line[1200];
+    size_t n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+    bool valid = false;
+    wp_status s = wp_test_apply_line(core, line, n, &valid);
+    vec_check(s == WP_OK, NULL, "1.9", "a cache error in apply_line: status %d", (int)s);
+    vec_check(entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"), NULL, "1.9",
+              "the cache was not rebuilt from the logs after a cache error");
+    vec_check(!has_entry(core, "t0000000000000008", "len"), NULL, "1.9",
+              "the line that met the cache error was applied");
+    vec_check(show(core).damaged == NULL && show(core).status == WP_OK, NULL, "1.9",
+              "the rebuilt cache shows damaged lines");
+    /* (0, 0) ends the faults: the next line is applied. */
+    n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK && valid &&
+                  has_entry(core, "t0000000000000008", "len"),
+              NULL, "1.5", "a line after the fault ran out");
+
+    /* good, failing: after `good` transactions the next `failing` fail; (0, 0) ends it. */
+    wp_test_fail_cache(core, 1, 1);
+    n = make_line(line, sizeof line, T + 5, 0, OTHER, "t0000000000000008", "len", "21");
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK && valid &&
+                  entry_is(core, "t0000000000000008", "len", T + 5, 0, OTHER, "21"),
+              NULL, "1.9", "the transaction before the failing one did not succeed");
+    n = make_line(line, sizeof line, T + 6, 0, OTHER, "t0000000000000008", "len", "22");
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK &&
+                  entry_is(core, "t0000000000000008", "len", T + 5, 0, OTHER, "21") == false,
+              NULL, "1.9", "the failing transaction changed the cache instead of rebuilding it");
+    wp_test_fail_cache(core, 0, 5);
+    wp_test_fail_cache(core, 0, 0);
+    n = make_line(line, sizeof line, T + 7, 0, OTHER, "t0000000000000008", "len", "23");
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK && valid &&
+                  entry_is(core, "t0000000000000008", "len", T + 7, 0, OTHER, "23"),
+              NULL, "1.9", "(0, 0) did not end the faults");
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* ---- wp_test_clone --------------------------------------------------------------------- */
+
+static void copy_folder(wp_fake *from, wp_fake *to)
+{
+    wp_fake_folder *src = wp_fake_folder_find(from, ROOT);
+    wp_fake_folder *dst = wp_fake_mkdir(to, ROOT);
+    for (size_t i = 0; i < src->count; i++)
+        if (src->files[i]->exists)
+            wp_fake_deliver(dst, src->files[i]->name, src->files[i]->data, src->files[i]->len);
+}
+
+static void test_clone(void)
+{
+    wp_fake dev, dev2;
+    new_device(&dev, "clone");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_core *core = start(&dev);
+    const char *o = NULL;
+    vec_check(wp_test_edit(core, "[[\"t0000000000000001\",\"title\",\"Mine\"]]", &o) == WP_OK &&
+                  o && strcmp(o, "written") == 0,
+              NULL, "1.12", "setup: the edit");
+
+    /* The copy has the host of `dev2`, a copy of the folder, no lock taken and no log read. */
+    new_device(&dev2, "clone2");
+    copy_folder(&dev, &dev2);
+    wp_core *copy = NULL;
+    wp_status s = wp_test_clone(core, wp_fake_host(&dev2), &copy);
+    vec_check(s == WP_OK && copy != NULL, NULL, "1.9", "wp_test_clone: status %d", (int)s);
+    vec_check(dev2.calls[WP_FAKE_CALL_TAKE_LOCK] == 0 && !dev2.locked, NULL, "1.13",
+              "the copy took the lock");
+    vec_check(dev2.calls[WP_FAKE_CALL_LIST] == 0 && dev2.calls[WP_FAKE_CALL_READ] == 0 &&
+                  dev2.calls[WP_FAKE_CALL_APPEND] == 0 && dev2.calls[WP_FAKE_CALL_GET] == 0,
+              NULL, "1.9", "the copy read the folder or private storage (%lu list, %lu read)",
+              dev2.calls[WP_FAKE_CALL_LIST], dev2.calls[WP_FAKE_CALL_READ]);
+    vec_check(wp_fake_cache_exists(&dev2) && entry_count(copy) == entry_count(core) &&
+                  entry_is(copy, "t0000000000000001", "title", T, 0, ME, "\"Mine\"") &&
+                  entry_is(copy, "t0000000000000007", "len", T - 9, 0, OTHER, "15"),
+              NULL, "1.5", "the copy's cache is not a copy of the cache");
+
+    /* Independent: an edit of the copy appends to the copy's folder, not the original's. */
+    size_t own = file_len(&dev, ME ".log");
+    vec_check(wp_test_edit(copy, "[[\"t0000000000000001\",\"len\",50]]", &o) == WP_OK && o &&
+                  strcmp(o, "written") == 0,
+              NULL, "1.12", "an edit on the copy");
+    vec_check(file_len(&dev, ME ".log") == own && file_len(&dev2, ME ".log") > own &&
+                  has_entry(copy, "t0000000000000001", "len") &&
+                  !has_entry(core, "t0000000000000001", "len"),
+              NULL, "1.12", "the copy and the original are not independent");
+    vec_check(wp_test_edit(core, "[[\"t0000000000000001\",\"prio\",2]]", &o) == WP_OK &&
+                  has_entry(core, "t0000000000000001", "prio") &&
+                  !has_entry(copy, "t0000000000000001", "prio"),
+              NULL, "1.12", "an edit on the original reached the copy");
+    /* The copy's edit has the stamp after what it had: the install id and the counters are copied. */
+    int64_t l, c;
+    vec_check(wp_test_newest_lc(copy, &l, &c) == WP_OK && l == T && c == 1, NULL, "1.12",
+              "the copy's stamps: %" PRId64 " %" PRId64, l, c);
+    wp_close(core);
+    wp_close(copy);
+    end_device(&dev);
+    end_device(&dev2);
+
+    /* Many copies from one core, as the replays make them (the clones config): no leak. */
+    new_device(&dev, "clones");
+    core = start(&dev);
+    for (int i = 0; i < 40; i++) {
+        new_device(&dev2, "clones-n");
+        copy_folder(&dev, &dev2);
+        copy = NULL;
+        s = wp_test_clone(core, wp_fake_host(&dev2), &copy);
+        vec_check(s == WP_OK && copy, NULL, "1.9", "clone %d: status %d", i, (int)s);
+        if (copy) {
+            char json[64];
+            snprintf(json, sizeof json, "[[\"t0000000000000001\",\"len\",%d]]", i + 1);
+            vec_check(wp_test_edit(copy, json, &o) == WP_OK, NULL, "1.12", "an edit on copy %d", i);
+            wp_close(copy);
+        }
+        end_device(&dev2);
+    }
+    vec_check(entry_count(core) == 0, NULL, "1.9", "a copy's edit reached the original");
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* ---- A rebuild that runs out of memory (1.9), the host's text, wp_test_entry ----------- */
+
+/* 1.9: out of memory while the cache is remade leaves no cache and the rebuild due: the next
+   call remakes it, it does not use a NULL cache. */
+static void test_rebuild_out_of_memory(void)
+{
+    bool hit = false;
+    for (long k = 0; k < 200; k++) {
+        wp_fake dev;
+        new_device(&dev, "rebuild-nomem");
+        deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+        wp_core *core = start(&dev);
+        wp_test_fail_cache(core, 0, 1);
+        uint8_t line[1200];
+        size_t n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+        bool valid = false;
+        wp_buf_fail_after(k);
+        wp_status s = wp_test_apply_line(core, line, n, &valid);
+        wp_buf_fail_after(-1);
+        if (s == WP_NO_MEMORY)
+            wp_test_fail_cache(core, 0, 0); /* a fault the failed rebuild left over */
+        if (s == WP_NO_MEMORY && !hit) {
+            hit = true;
+            /* Each kind of next call: a read pass, an entry, an edit. */
+            wp_status r = wp_folder_changed(core);
+            vec_check(r == WP_OK, NULL, "1.9", "k=%ld: the read pass after the failed rebuild: %d",
+                      k, (int)r);
+            vec_check(entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"), NULL,
+                      "1.9", "k=%ld: the rebuild was not made by the next call", k);
+        } else if (s == WP_NO_MEMORY) {
+            /* An entry call right away (the cache may be only partly rebuilt: no crash), then
+               a read pass, then the entry is there. */
+            bool found = true;
+            int64_t l, c;
+            char d[17];
+            const uint8_t *v;
+            size_t vl;
+            vec_check(wp_test_entry(core, "t0000000000000007", "len", &found, &l, &c, d, &v, &vl) ==
+                          WP_OK,
+                      NULL, "1.9", "k=%ld: wp_test_entry after the failed rebuild", k);
+            vec_check(wp_folder_changed(core) == WP_OK &&
+                          entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"),
+                      NULL, "1.9", "k=%ld: the entry is not there after a read pass", k);
+            const char *o = NULL;
+            wp_status es = wp_test_edit(core, "[[\"t0000000000000001\",\"len\",1]]", &o);
+            vec_check(es == WP_OK && o && (strcmp(o, "written") == 0 || strcmp(o, "rebuilt") == 0),
+                      NULL, "1.12",
+                      "k=%ld: an edit after the failed rebuild: status %d, outcome %s", k, (int)es,
+                      o ? o : "(none)");
+        }
+        wp_close(core);
+        end_device(&dev);
+    }
+    vec_check(hit, NULL, "1.9", "no allocation failure hit the rebuild of the cache");
+}
+
+/* 1.9, 1.10: in "Folder unavailable" mode a rebuild is not run at once. */
+static void test_rebuild_in_unavailable_mode(void)
+{
+    wp_fake dev;
+    new_device(&dev, "rebuild-mode");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_core *core = start(&dev);
+    wp_fake_folder *f = wp_fake_folder_find(&dev, ROOT);
+    f->available = false;
+    wp_thirty_seconds_passed(core);
+    vec_check(show(core).unavailable, NULL, "1.10", "setup: not in the mode");
+    f->available = true; /* back, but no attempt has run yet */
+    unsigned long lists = dev.calls[WP_FAKE_CALL_LIST];
+    wp_test_fail_cache(core, 0, 1);
+    uint8_t line[1200];
+    size_t n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+    bool valid = false;
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK, NULL, "1.9", "apply_line");
+    vec_check(dev.calls[WP_FAKE_CALL_LIST] == lists && show(core).unavailable, NULL, "1.9",
+              "the rebuild ran in the mode (%lu list calls)", dev.calls[WP_FAKE_CALL_LIST] - lists);
+    vec_check(!has_entry(core, "t0000000000000007", "len"), NULL, "1.9",
+              "the cache was rebuilt before the next attempt");
+    wp_thirty_seconds_passed(core); /* the attempt: its pass is the rebuild */
+    vec_check(!show(core).unavailable &&
+                  entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"),
+              NULL, "1.10", "the attempt did not rebuild the cache");
+    wp_close(core);
+    end_device(&dev);
+}
+
+static char *heap_copy(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *p = malloc(n);
+    if (!p)
+        vec_die("out of memory");
+    return memcpy(p, s, n);
+}
+
+/* waypoint.h: "The host is copied": strings the host frees after wp_open or wp_test_clone are
+   not used again (ASan sees it when they are). */
+static void test_host_text_is_copied(void)
+{
+    wp_fake dev;
+    new_device(&dev, "host-copy");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_host h = *wp_fake_host(&dev);
+    char *cache = heap_copy(h.private_storage.cache_path);
+    char *folder = heap_copy(h.private_storage.default_folder);
+    if (!cache || !folder)
+        vec_die("out of memory");
+    h.private_storage.cache_path = cache;
+    h.private_storage.default_folder = folder;
+    wp_core *core = NULL;
+    wp_status s = wp_open(&h, &core);
+    vec_check(s == WP_OK && core, NULL, "1.8", "wp_open: %d", (int)s);
+    char *cache2 = heap_copy(cache);
+    char *folder2 = heap_copy(folder);
+    if (!cache2 || !folder2)
+        vec_die("out of memory");
+    wp_host h2 = h;
+    h2.private_storage.cache_path = cache2;
+    h2.private_storage.default_folder = folder2;
+    wp_core *copy = NULL;
+    vec_check(wp_test_clone(core, &h2, &copy) == WP_OK && copy, NULL, "1.9", "wp_test_clone");
+    memset(cache2, 'x', strlen(cache2));
+    memset(folder2, 'x', strlen(folder2));
+    free(cache2);
+    free(folder2);
+    wp_close(copy);
+    memset(cache, 'x', strlen(cache));
+    memset(folder, 'x', strlen(folder));
+    free(cache);
+    free(folder);
+    /* Uses cache_path (the rebuild) and default_folder (the attempt of the mode). */
+    wp_test_fail_cache(core, 0, 1);
+    uint8_t line[1200];
+    size_t n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+    bool valid = false;
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK &&
+                  entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"),
+              NULL, "1.9", "the rebuild with the copied cache_path");
+    wp_fake_folder *f = wp_fake_folder_find(&dev, ROOT);
+    f->available = false;
+    wp_thirty_seconds_passed(core);
+    f->available = true;
+    wp_thirty_seconds_passed(core);
+    vec_check(!show(core).unavailable, NULL, "1.10", "the attempt with the copied default_folder");
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* A cache error met by wp_test_entry is not an answer: *found is false (never WP_OK with *found
+   unset) and the cache is remade.  The error comes from the cache file being spoiled under the open core. */
+static void test_entry_cache_error(void)
+{
+    wp_fake dev;
+    new_device(&dev, "entry-fail");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_core *core = start(&dev);
+    sqlite3 *db = NULL;
+    vec_check(sqlite3_open_v2(dev.cache_path, &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK &&
+                  sqlite3_exec(db, "DROP TABLE entries", NULL, NULL, NULL) == SQLITE_OK,
+              NULL, "H11", "setup: the table of the cache cannot be dropped");
+    sqlite3_close(db);
+    bool found = true;
+    int64_t l = -1, c = -1;
+    char d[17] = "";
+    const uint8_t *v = NULL;
+    size_t vl = 0;
+    wp_status s = wp_test_entry(core, "t0000000000000007", "len", &found, &l, &c, d, &v, &vl);
+    vec_check(s == WP_OK, NULL, "1.9", "wp_test_entry on a spoiled cache: %d", (int)s);
+    vec_check(!found, NULL, "1.9", "wp_test_entry on a spoiled cache: found %d", (int)found);
+    vec_check(entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"), NULL, "1.9",
+              "the spoiled cache was not rebuilt");
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* ---- main ---------------------------------------------------------------------------- */
+
+int main(int argc, char **argv)
+{
+    const char *vectors = vec_path(argc, argv, "storage.tsv");
+    g_dir = argc > 2 ? argv[2] : argv[1];
+    app a;
+    memset(&a, 0, sizeof a);
+    scn_driver driver = {
+        .ctx = &a,
+        .start = drv_start,
+        .stop = drv_stop,
+        .read_pass = drv_read_pass,
+        .thirty = drv_thirty,
+        .edit = drv_edit,
+        .change_folder = drv_change,
+        .fail_cache = drv_fail_cache,
+        .exit = drv_exit,
+        .mode = drv_mode,
+        .damaged = drv_damaged,
+        .transactions = NULL, /* not visible through the API */
+        .entries = drv_entries,
+        .logs = drv_logs,
+    };
+    static const struct {
+        const char *prefix, *rule;
+    } areas[] = {
+        {"readpass/", "1.7"}, {"edits/", "1.12"}, {"store/", "1.9"}, {"folderchange/", "3.10"}};
+    long skipped_before = scn_skipped;
+    for (size_t i = 0; i < sizeof areas / sizeof areas[0]; i++) {
+        long ran = scn_ran;
+        scn_run(vectors, areas[i].prefix, &driver, g_dir);
+        vec_check(scn_ran > ran, NULL, areas[i].rule, "no %s scenario ran", areas[i].prefix);
+    }
+    long early = scenarios_with_early_faults(vectors);
+    vec_check(scn_skipped - skipped_before == early, NULL, "H11",
+              "%ld scenarios were skipped; only the %ld that fail the cache before the start "
+              "may be",
+              scn_skipped - skipped_before, early);
+    test_edit_arguments();
+    test_edit_values_are_written_in_form();
+    test_edit_stamps();
+    test_store_shown();
+    test_apply_line_and_values();
+    test_cache_error_in_apply_line();
+    test_clone();
+    test_rebuild_out_of_memory();
+    test_rebuild_in_unavailable_mode();
+    test_host_text_is_copied();
+    test_entry_cache_error();
+    return vec_done("test_entries");
+}

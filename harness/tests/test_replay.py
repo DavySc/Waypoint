@@ -249,6 +249,33 @@ def test_store_with_a_shared_install_id(graphs):
     assert replay(graph, StoreAdapter(Merge)) == 1062028
 
 
+# The same two replays with the C core behind the adapter (WO-2.14): every
+# model device is a core (wp_open on fakes, its install id the model's) and
+# every model state a wp_test_clone.  Run when WAYPOINT_CORE_LIB names the
+# shared library built with waypoint_test.h.
+
+LIBRARY = os.environ.get("WAYPOINT_CORE_LIB")
+needs_core = pytest.mark.skipif(not LIBRARY, reason="WAYPOINT_CORE_LIB is not set")
+
+
+@needs_core
+def test_store_on_the_core(graphs):
+    # covers: 1.5, 1.11, 1.12, S1, S2, S3, S4
+    from harness.compare.core_adapter import core_store
+    config = os.path.join(ROOT, "harness", "tlc", "configs", "WaypointStore_replay")
+    graph = graphs("WaypointStore", config)
+    assert replay(graph, StoreAdapter(core_store(LIBRARY))) == 181966
+
+
+@needs_core
+@pytest.mark.slow
+def test_store_with_a_shared_install_id_on_the_core(graphs):
+    # covers: 1.5, 1.11, 1.12, S1, S2, S3, S4
+    from harness.compare.core_adapter import core_store
+    graph = graphs("WaypointStore", "WaypointStore_clones")
+    assert replay(graph, StoreAdapter(core_store(LIBRARY))) == 1062028
+
+
 class LastLineWins(Merge):
     def entry(self, item, field):
         for e in reversed(self.edits):
