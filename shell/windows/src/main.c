@@ -36,6 +36,7 @@
 #include "bridge.h"
 #include "core_thread.h"
 #include "desk.h"
+#include "drag.h"
 #include "host_win.h"
 #include "render.h"
 #include "resource.h"
@@ -46,6 +47,10 @@
 #define EDIT_ID 100
 #define SMOKE_TIMER 1
 #define WATCH_TIMER 2
+#define DRAG_TIMER 3 /* scrolls while a drag is held near an edge */
+#define DRAG_TIMER_MS 30
+#define DRAG_EDGE 48.0f /* DIPs from the top or bottom of a column */
+#define DRAG_SCROLL_MAX 18.0f
 #define WATCH_QUIET_MS 250 /* a burst of folder changes becomes one read pass */
 #define CLASS_NAME WPW_WINDOW_CLASS
 
@@ -487,6 +492,129 @@ static void click(float x, float y)
     }
 }
 
+/* ---- Drag and drop (drag.h) ---------------------------------------------- */
+
+static float dip(int pixels)
+{
+    return (float)pixels * 96.0f / g.dpi;
+}
+
+/* The drag distance of the system, in DIPs. */
+static float drag_distance(void)
+{
+    int cx = GetSystemMetrics(SM_CXDRAG);
+    float d = cx > 0 ? dip(cx) : WPW_DRAG_DISTANCE;
+    return d > 0 ? d : WPW_DRAG_DISTANCE;
+}
+
+static void drag_cursor(void)
+{
+    SetCursor(LoadCursorW(NULL, g.layout.drop_ok ? IDC_SIZEALL : IDC_NO));
+}
+
+/* Ends a drag without a drop: Esc, a lost capture, the item gone. */
+static void drag_stop(void)
+{
+    bool dragging = g.st.drag.phase == WPW_DRAG_DRAGGING;
+    wpw_drag_cancel(&g.st.drag);
+    KillTimer(g.hwnd, DRAG_TIMER);
+    wpw_drag_overlay(&g.layout, &g.st.drag);
+    if (GetCapture() == g.hwnd) {
+        ReleaseCapture();
+    }
+    if (dragging) {
+        InvalidateRect(g.hwnd, NULL, FALSE);
+    }
+}
+
+static void press(float x, float y)
+{
+    if (g.snap != NULL && wpw_drag_press(&g.st.drag, &g.layout, x, y)) {
+        SetCapture(g.hwnd); /* the release comes here even off the window */
+        return;
+    }
+    click(x, y);
+}
+
+static void drag_to(float x, float y)
+{
+    bool was = g.st.drag.phase == WPW_DRAG_DRAGGING;
+    if (!wpw_drag_move(&g.st.drag, x, y, drag_distance())) {
+        return;
+    }
+    if (!was) {
+        if (g.focus != FOCUS_NONE) {
+            unfocus();
+        }
+        SetTimer(g.hwnd, DRAG_TIMER, DRAG_TIMER_MS, NULL);
+    }
+    wpw_drag_overlay(&g.layout, &g.st.drag);
+    drag_cursor();
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+static void release(void)
+{
+    KillTimer(g.hwnd, DRAG_TIMER);
+    wpw_action a = g.layout.drop_action;
+    float x = g.st.drag.press_x, y = g.st.drag.press_y;
+    wpw_drag_end end = wpw_drag_release(&g.st.drag, &g.layout);
+    if (GetCapture() == g.hwnd) {
+        ReleaseCapture();
+    }
+    if (end == WPW_DRAG_END_NONE) {
+        return;
+    }
+    wpw_drag_overlay(&g.layout, &g.st.drag);
+    if (end == WPW_DRAG_END_CLICK) {
+        click(x, y);
+        return;
+    }
+    if (end == WPW_DRAG_END_DROP) {
+        a.text = NULL;
+        a.text2 = NULL;
+        post(&a);
+    }
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+/* Held near the top or the bottom of the main column or the pane: scroll
+   it, faster nearer the edge, so a card reaches a part out of view. */
+static void drag_scroll(void)
+{
+    if (g.st.drag.phase != WPW_DRAG_DRAGGING) {
+        KillTimer(g.hwnd, DRAG_TIMER);
+        return;
+    }
+    float x = g.st.drag.x, y = g.st.drag.y;
+    bool in_pane = g.layout.pane.w > 0 && x >= g.layout.pane.x;
+    float top = in_pane ? g.layout.pane.y : g.height - g.layout.view_height;
+    float d = 0;
+    if (y < top + DRAG_EDGE) {
+        d = -(top + DRAG_EDGE - y) / DRAG_EDGE * DRAG_SCROLL_MAX;
+    } else if (y > g.height - DRAG_EDGE) {
+        d = (y - (g.height - DRAG_EDGE)) / DRAG_EDGE * DRAG_SCROLL_MAX;
+    }
+    if (d < -DRAG_SCROLL_MAX) {
+        d = -DRAG_SCROLL_MAX;
+    }
+    if (d > DRAG_SCROLL_MAX) {
+        d = DRAG_SCROLL_MAX;
+    }
+    if (d == 0) {
+        return;
+    }
+    float *scroll = in_pane ? &g.st.pane_scroll : &g.st.scroll;
+    float before = *scroll;
+    *scroll += d;
+    relayout();
+    if (*scroll != before) {
+        place_edit();
+        drag_cursor();
+        InvalidateRect(g.hwnd, NULL, FALSE);
+    }
+}
+
 /* ---- Screens ------------------------------------------------------------- */
 
 static void take_screen(void)
@@ -531,6 +659,9 @@ static void take_screen(void)
     g.snap = s;
     wpw_watch_arm(&g.watch, s->watch_folder);
     relayout();
+    if (g.layout.drag_lost) {
+        drag_stop(); /* the dragged card or step left the screen */
+    }
     place_edit();
     InvalidateRect(g.hwnd, NULL, FALSE);
     /* Shown only now: a second process that the core sends away (1.13)
@@ -841,8 +972,35 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WPW_MSG_TEST_PASSES:
         return (LRESULT)g.watch_passes;
     case WM_LBUTTONDOWN:
-        click((float)GET_X_LPARAM(lp) * 96.0f / g.dpi, (float)GET_Y_LPARAM(lp) * 96.0f / g.dpi);
+        press(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
         return 0;
+    case WM_MOUSEMOVE:
+        if (g.st.drag.phase != WPW_DRAG_NONE && (wp & MK_LBUTTON)) {
+            drag_to(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        if (g.st.drag.phase != WPW_DRAG_NONE) {
+            drag_to(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
+            release();
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        if ((HWND)lp != hwnd && g.st.drag.phase != WPW_DRAG_NONE) {
+            drag_stop();
+        }
+        return 0;
+    case WM_CANCELMODE:
+        if (g.st.drag.phase != WPW_DRAG_NONE) {
+            drag_stop();
+        }
+        break;
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE && g.st.drag.phase != WPW_DRAG_NONE) {
+            drag_stop();
+            return 0;
+        }
+        break;
     case WM_MOUSEWHEEL: {
         POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(hwnd, &p);
@@ -855,10 +1013,17 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         relayout();
         place_edit();
+        if (g.st.drag.phase == WPW_DRAG_DRAGGING) {
+            drag_cursor();
+        }
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     }
     case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT && g.st.drag.phase == WPW_DRAG_DRAGGING) {
+            drag_cursor();
+            return TRUE;
+        }
         if (LOWORD(lp) == HTCLIENT) {
             POINT p;
             GetCursorPos(&p);
@@ -868,6 +1033,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             LPCWSTR c = IDC_ARROW;
             if (h != NULL) {
                 c = h->kind == WPW_HIT_FIELD || h->kind == WPW_HIT_START ? IDC_IBEAM : IDC_HAND;
+            } else {
+                /* A step's grip (drag.h): nothing to click, something to move. */
+                wpw_drag probe;
+                if (wpw_drag_press(&probe, &g.layout, (float)p.x * 96.0f / g.dpi,
+                                   (float)p.y * 96.0f / g.dpi)) {
+                    c = IDC_SIZEALL;
+                }
             }
             SetCursor(LoadCursorW(NULL, c));
             return TRUE;
@@ -896,6 +1068,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_TIMER:
+        if (wp == DRAG_TIMER) {
+            drag_scroll();
+            return 0;
+        }
         if (wp == WATCH_TIMER) {
             KillTimer(hwnd, WATCH_TIMER);
             g.watch_passes++;

@@ -8,6 +8,7 @@
      preview OUT_DIR [FONT_DIR]     writes OUT_DIR/01-day.png ...
 */
 #define _POSIX_C_SOURCE 200809L
+#include "drag.h"
 #include "icons.h"
 #include "ui.h"
 #include "waypoint.h"
@@ -464,6 +465,48 @@ int main(int argc, char **argv)
         snprintf(path, sizeof path, "%s/%02d-%s.png", argv[1], step + 1, names[step]);
         draw(&l, st.dark, path);
         printf("preview: wrote %s\n", path);
+    }
+    /* A drag in progress (drag.h): a card over another part, and a step
+       over its new place. */
+    wp_show_view(core, WP_VIEW_DAY);
+    for (int step = 0; step < 2; step++) {
+        const wp_screen *s = wp_screen_now(core);
+        st.dark = false;
+        wpw_layout_build(&l, s, &st, W, H, &m);
+        const wpw_drag_source *src = NULL;
+        for (size_t i = 0; i < l.source_count && src == NULL; i++) {
+            if (l.sources[i].step == (step == 1)) {
+                src = &l.sources[i];
+            }
+        }
+        if (src == NULL) {
+            break;
+        }
+        float x = src->r.x + src->r.w / 2, y = src->r.y + src->r.h / 2;
+        wpw_drag_press(&st.drag, &l, x, y);
+        if (step == 0) {
+            const wpw_drop *to = &l.drops[l.drop_count - 1];
+            wpw_drag_move(&st.drag, to->r.x + to->r.w / 2 + 30, to->r.y + 50, WPW_DRAG_DISTANCE);
+        } else {
+            wpw_drag_move(&st.drag, x - 40, y + 2.6f * (src->whole.h + 6), WPW_DRAG_DISTANCE);
+        }
+        wpw_drag_overlay(&l, &st.drag);
+        char path[512];
+        snprintf(path, sizeof path, "%s/%02d-drag-%s.png", argv[1], 7 + step,
+                 step == 0 ? "card" : "step");
+        draw(&l, false, path);
+        printf("preview: wrote %s\n", path);
+        wpw_drag_cancel(&st.drag);
+        /* Then the task view of a task with steps. */
+        for (int p = 0; step == 0 && p < WP_PART_COUNT; p++) {
+            for (size_t i = 0; i < s->parts[p].card_count; i++) {
+                wp_open_task(core, s->parts[p].cards[i].task);
+                if (wp_screen_now(core)->step_count > 1) {
+                    p = WP_PART_COUNT;
+                    break;
+                }
+            }
+        }
     }
     wpw_layout_free(&l);
     wp_close(core);
