@@ -865,8 +865,17 @@ class Checker:
         fold = b.fold
         today = d.today()
 
-        # Section 6.
+        # Section 6 (not in the runs without the timer: run kind m4).
         run = view.own_run(fold, d.id)
+        if self.kind.timers:
+            self._shown_timer(d, b, app, unavailable, run)
+        # Section 5.
+        self._section_5(d, app, fold, today)
+        # Section 7.
+        self._section_7(d, b, app, fold, today)
+        self._timer_state(d, b, unavailable, fold, run)
+
+    def _shown_timer(self, d, b, app, unavailable, run):
         if not equal(app.own_run(), run):
             raise Failure("T5", "device %d shows the timer %r; its run entry is %r"
                           % (d.index, app.own_run(), run))
@@ -877,7 +886,8 @@ class Checker:
                           "now %d, snooze %r"
                           % (d.index, "" if app.question_shown() else "not ", run,
                              d.now(), b.snooze))
-        # Section 5.
+
+    def _section_5(self, d, app, fold, today):
         tasks = view.task_ids(fold)
         todo = set(app.todo_list())
         for task in tasks:
@@ -904,8 +914,8 @@ class Checker:
                               % (d.index, day, sorted(t for t in got if got[t]),
                                  sorted(t for t in want if want[t])))
 
-        # Section 7.
-        for task in tasks:
+    def _section_7(self, d, b, app, fold, today):
+        for task in view.task_ids(fold):
             for field in view.UNDO_FIELDS:
                 key = (task, field)
                 change = b.changes.get(key)
@@ -931,6 +941,8 @@ class Checker:
                                   "field no longer holds exactly that write"
                                   % (d.index, task, field))
 
+    def _timer_state(self, d, b, unavailable, fold, run):
+        """What the books say of this install's timer (6.1-6.3, T1-T5)."""
         if self.exempt(d) or b.missing:
             return
         if not b.pending and not equal(run, b.timer):
@@ -997,6 +1009,9 @@ class Checker:
                 # 7.4: the slots are emptied when the local date changes,
                 # and stay empty if the clock then goes back.
                 b.day = d.today()
+                self.stats["9.1: the local date changes"] += 1
+                if any(change["day"] is not None for change in b.changes.values()):
+                    self.stats["7.4: a date change empties filled slots"] += 1
                 for change in b.changes.values():
                     change["day"] = None
             if d.app is not None:

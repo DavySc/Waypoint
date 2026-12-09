@@ -1,0 +1,85 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Which core the app links: "stub" until the core implements the public
+// API, then "core" (shell/android/CMakeLists.txt, WPA_CORE).
+val core = (project.findProperty("waypoint.core") as String?) ?: "stub"
+
+android {
+    namespace = "app.waypoint"
+    compileSdk = 35
+    // The NDK the harness builds the core with (.github/workflows/harness.yml: r27c).
+    ndkVersion = "27.2.12479018"
+
+    defaultConfig {
+        applicationId = "app.waypoint"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DWPA_CORE=$core", "-DANDROID_STL=none")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("../CMakeLists.txt")
+        }
+    }
+
+    sourceSets {
+        getByName("main") {
+            // Figtree and Fraunces, and their licences (spec/STACK.md: both
+            // apps bundle the two fonts), from the Windows shell's copy.
+            assets.srcDirs("../../windows/fonts")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+        allWarningsAsErrors = true
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+}
+
+dependencies {
+    val bom = platform("androidx.compose:compose-bom:2024.12.01")
+    implementation(bom)
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.ui:ui")
+
+    testImplementation("junit:junit:4.13.2")
+
+    androidTestImplementation(bom)
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}

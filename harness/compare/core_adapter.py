@@ -33,6 +33,7 @@ Open points for whoever builds the core:
 """
 
 import ctypes
+import json
 import os
 import tempfile
 from ctypes import (
@@ -660,6 +661,7 @@ class Core(Implementation):
         self.private = None
         self._keep = None
         self._trouble = Trouble()
+        self.calls = 0
 
     def start(self, clock, rng, private, disk):
         self.private = private
@@ -713,6 +715,7 @@ class Core(Implementation):
             self.exit = EXITS[status]
 
     def _call(self, name, *args):
+        self.calls += 1                 # what the core shows may change
         if self.exit is not None:
             return                      # the app has ended: it does nothing
         self._push_faults(self.core)
@@ -859,12 +862,54 @@ class Core(Implementation):
                    *[ctypes.byref(t) for t in texts])
         return (unavailable.value,) + tuple(from_c_text(t.value) for t in texts)
 
+    # ---- the M4 calls of waypoint_test.h (docs/PLAN.md H12b) --------------
+
+    def day(self, day):
+        """wp_test_day: (free minutes, the day line's text, amber) of any
+        day (5.1, 5.2)."""
+        free, line, amber = c_int64(), c_char_p(), c_bool()
+        self._test("wp_test_day", WpDay(day.encode("ascii")), ctypes.byref(free),
+                   ctypes.byref(line), ctypes.byref(amber))
+        return free.value, from_c_text(line.value), amber.value
+
+    def offers(self, day):
+        """wp_test_offers: [{"task": id, "blue": bool}] of any day, in the
+        order shown (5.3-5.5)."""
+        out = []
+
+        def each(_arg, task, blue):
+            out.append({"task": _id(task), "blue": bool(blue)})
+        callback = EACH_OFFER(each)
+        self._test("wp_test_offers", WpDay(day.encode("ascii")), callback, None)
+        return out
+
+    def undo_offered(self, task, field):
+        """wp_test_undo_offered: 7.2 for any task and field."""
+        offered = c_bool()
+        self._test("wp_test_undo_offered", id_to_c(task), c_int(UNDO_FIELDS.index(field)),
+                   ctypes.byref(offered))
+        return offered.value
+
+    def user_action(self, name, *args):
+        """wp_test_user_action: the rule of a user action of harness/sim/
+        adapter.py Install, without its control (D-M4-7).  Returns what the
+        method returns (the new id of create_task and create_step, else
+        None); None too when the app had ended.  Cache faults of the fakes
+        are passed on, as for any action."""
+        result = c_char_p()
+        self._call("wp_test_user_action", name.encode("ascii"),
+                   action_args_json(name, args).encode("ascii"), ctypes.byref(result))
+        if self.exit is not None or result.value is None:
+            return None
+        return json.loads(result.value.decode("utf-8"))
+
     def clone(self, clock, rng, private, disk):
         """wp_test_clone: an independent copy of this process on other fakes
         (their folder must hold copies of this one's files)."""
         other = Core.__new__(Core)
         other.lib, other.exit, other.private = self.lib, None, private
         other._trouble = Trouble()
+        other.calls = 0
         other.core = c_void_p()
         host, keep = make_host(clock, rng, private, disk, cache_file(private),
                                other._trouble)
@@ -875,6 +920,31 @@ class Core(Implementation):
             raise HarnessError("wp_test_clone returned %d" % status)
         other._after()
         return other
+
+
+EACH_OFFER = CFUNCTYPE(None, c_void_p, WpId, c_bool)
+
+
+def action_args_json(name, args):
+    """The arguments of a user action as the JSON array
+    wp_test_user_action takes: every argument of the method of
+    harness/sim/adapter.py Install, an optional one left out given as
+    null (create_task); ASCII, every other character escaped (a U+0000
+    in a title is kept, as \\u0000); integers as integers."""
+    import inspect
+    from harness.sim.adapter import Install
+    if name not in USER_ACTIONS:
+        raise HarnessError("not a user action: %r" % (name,))
+    wanted = len(inspect.signature(getattr(Install, name)).parameters) - 1
+    if len(args) > wanted:
+        raise HarnessError("%s takes %d arguments, not %d" % (name, wanted, len(args)))
+    args = tuple(args) + (None,) * (wanted - len(args))
+    for value in args:
+        if isinstance(value, bool) or not isinstance(value, (str, int, type(None))):
+            raise HarnessError("not an argument of a user action: %r" % (value,))
+        if isinstance(value, int) and not -2 ** 53 < value < 2 ** 53:
+            raise HarnessError("an integer the core does not take: %d" % value)
+    return json.dumps(list(args), ensure_ascii=True, separators=(",", ":"))
 
 
 EACH_ENTRY = CFUNCTYPE(None, c_void_p, c_char_p, c_char_p, c_int64, c_int64, c_char_p,
@@ -946,6 +1016,99 @@ class CoreStore:
         self.clock.now_ms = now
         got = self.core.next_stamp()
         return None if got is None else got + (install_id,)
+
+
+# The rules of the user actions (harness/sim/adapter.py Install), each
+# carried out through wp_test_user_action with its arguments as given.
+USER_ACTIONS = ("create_task", "set_title", "set_icon", "set_priority", "set_length",
+                "tick", "untick", "delete", "put_on_todo", "put_on_day", "set_start",
+                "change_budget", "create_step", "rename_step", "tick_step", "untick_step",
+                "delete_step", "move_step", "move", "start_timer", "stop_timer",
+                "still_working", "stop_now", "save_minutes", "undo")
+
+
+def _user_action(name):
+    def call(self, *args):
+        return self.core.user_action(name, *args)
+    call.__name__ = name
+    return call
+
+
+class CoreReplayInstall:
+    """The core as harness/replay/move.py and undo.py want an install
+    (the methods of harness.reference.install.Install they call), through
+    waypoint_test.h (docs/PLAN.md H12b): one process on fakes of its own,
+    with its install id forced as the first random draw.  `clock` is the
+    FakeClock the replay moves; a date change is noticed by the core at
+    its next call (D-M4-6), as the reference notices it.  `new_core`
+    makes the process (Core on the library, or a stand-in for the
+    harness's own tests)."""
+
+    def __init__(self, new_core, install_id, clock, rng, _from=None):
+        from harness.fakes.interfaces import FakeDisk, FakePrivateStorage
+        self.new_core = new_core
+        if _from is not None:
+            self.clock, self.rng, self.private, self.disk, self.core = _from
+            return
+        self.clock, self.rng = clock, rng
+        self.rng.force(bytes.fromhex(install_id))
+        self.private, self.disk = FakePrivateStorage(), FakeDisk()
+        self.core = new_core()
+        self.core.start(self.clock, self.rng, self.private, self.disk)
+        if self.core.exit is not None:
+            raise HarnessError("the core did not start: " + self.core.exit)
+
+    def clone(self):
+        from harness.fakes.interfaces import FakeDisk, FakeFolder
+        clock, rng, private = self.clock.clone(), self.rng.clone(), self.private.clone()
+        disk = FakeDisk()
+        for path, folder in self.disk.folders.items():
+            copy = FakeFolder()
+            for name, data in folder.files.items():
+                copy.deliver(name, bytes(data))
+            disk.folders[path] = copy
+        core = self.core.clone(clock, rng, private, disk)
+        return CoreReplayInstall(self.new_core, None, None, None, (clock, rng, private, disk, core))
+
+    # ---- what the replays ask ----------------------------------------------
+
+    def value(self, item, field):
+        """The effective value (1.6), as the reference gives it."""
+        return json.loads(self.core.value(item, field))
+
+    def free(self, day):
+        return self.core.day(day)[0]
+
+    def day_line(self, day):
+        return self.core.day(day)[1:]
+
+    def offers(self, day):
+        return self.core.offers(day)
+
+    def undo_offered(self, task, field):
+        return self.core.undo_offered(task, field)
+
+    def entry(self, item, field):
+        """(l, c, d) of the winning write, or None (reference Install.entry)."""
+        got = self.core.entry(item, field)
+        return None if got is None else got[:3]
+
+    def newest_lc(self):
+        return self.core.newest_lc()
+
+    def apply_line(self, line):
+        return self.core.apply_line(line)
+
+
+for _name in USER_ACTIONS:
+    setattr(CoreReplayInstall, _name, _user_action(_name))
+
+
+def core_install(library_path, new_core=None):
+    """`new_install(install_id, clock, rng)` for harness/replay/move.py
+    MoveAdapter and undo.py UndoAdapter, on the core."""
+    new_core = new_core or (lambda: Core(library_path))
+    return lambda install_id, clock, rng: CoreReplayInstall(new_core, install_id, clock, rng)
 
 
 def core_store(library_path):

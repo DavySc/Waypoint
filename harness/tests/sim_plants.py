@@ -643,6 +643,21 @@ class RepairWithoutFlush(App):
             del self._folder
 
 
+# ---- the card (4.4) ----------------------------------------------------------------
+
+class CardShowsNoStart(App):
+    """The card of a task with a start time shows none.  (Not in PLANTS:
+    the comparison of layer 3, which takes every plant of PLANTS, has its
+    own plants of 4.4; this one is for the simulator's M1 through the
+    core's Install, which reads start times off the screen.)"""
+
+    def card(self, task):
+        shown = super().card(task)
+        if shown is not None:
+            shown = dict(shown, start=None)
+        return shown
+
+
 # ---- the local date (2.1, 7.4) -------------------------------------------------
 
 class TimeZoneReadOnceAtStart(App):

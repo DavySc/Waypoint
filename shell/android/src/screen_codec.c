@@ -1,0 +1,219 @@
+#include "screen_codec.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct out {
+    uint8_t *p;
+    size_t len;
+    size_t cap;
+    bool failed;
+} out;
+
+static void put(out *o, const void *data, size_t n)
+{
+    if (o->failed) {
+        return;
+    }
+    if (o->len + n > o->cap) {
+        size_t cap = o->cap ? o->cap : 4096;
+        while (cap < o->len + n) {
+            cap *= 2;
+        }
+        uint8_t *p = realloc(o->p, cap);
+        if (p == NULL) {
+            o->failed = true;
+            return;
+        }
+        o->p = p;
+        o->cap = cap;
+    }
+    memcpy(o->p + o->len, data, n);
+    o->len += n;
+}
+
+static void u8(out *o, uint8_t v)
+{
+    put(o, &v, 1);
+}
+
+static void i64(out *o, int64_t v)
+{
+    uint8_t b[8];
+    uint64_t u = (uint64_t)v;
+    for (int i = 0; i < 8; i++) {
+        b[i] = (uint8_t)(u >> (8 * i));
+    }
+    put(o, b, 8);
+}
+
+static void i32(out *o, int64_t v)
+{
+    uint8_t b[4];
+    uint32_t u = (uint32_t)(int32_t)v;
+    for (int i = 0; i < 4; i++) {
+        b[i] = (uint8_t)(u >> (8 * i));
+    }
+    put(o, b, 4);
+}
+
+static void boolean(out *o, bool v)
+{
+    u8(o, v ? 1 : 0);
+}
+
+static void str(out *o, const char *s)
+{
+    if (s == NULL) {
+        i32(o, -1);
+        return;
+    }
+    size_t n = strlen(s);
+    if (n > INT32_MAX) {
+        o->failed = true;
+        return;
+    }
+    i32(o, (int64_t)n);
+    put(o, s, n);
+}
+
+static void text(out *o, const wp_text *t)
+{
+    str(o, t->text);
+    i32(o, t->colour);
+    boolean(o, t->tappable);
+}
+
+static void input(out *o, const wp_input *in)
+{
+    str(o, in->content);
+    boolean(o, in->enabled);
+}
+
+static void undo(out *o, const wp_undo_offer *u)
+{
+    str(o, u->text);
+    str(o, u->task.text);
+    i32(o, u->field);
+    i64(o, u->stamp.l);
+    i64(o, u->stamp.c);
+    str(o, u->stamp.d);
+}
+
+static void card(out *o, const wp_card *c)
+{
+    str(o, c->task.text);
+    str(o, c->icon);
+    str(o, c->title);
+    boolean(o, c->ticked);
+    str(o, c->priority);
+    size_t n = c->text_count < 4 ? c->text_count : 4;
+    i32(o, (int64_t)n);
+    for (size_t i = 0; i < n; i++) {
+        text(o, &c->texts[i]);
+    }
+    i32(o, c->timer);
+    str(o, c->timer_display);
+    undo(o, &c->length_undo);
+}
+
+static void cards(out *o, const wp_card *c, size_t n)
+{
+    i32(o, (int64_t)n);
+    for (size_t i = 0; i < n; i++) {
+        card(o, &c[i]);
+    }
+}
+
+static void encode_screen(out *o, const wp_screen *s)
+{
+    i32(o, s->view);
+    str(o, s->banner);
+    boolean(o, s->can_edit);
+
+    str(o, s->day.text);
+    str(o, s->weekday);
+    str(o, s->date);
+    text(o, &s->day_line);
+    for (size_t p = 0; p < WP_PART_COUNT; p++) {
+        str(o, s->parts[p].heading);
+        cards(o, s->parts[p].cards, s->parts[p].card_count);
+        input(o, &s->parts[p].create);
+    }
+
+    i32(o, (int64_t)s->group_count);
+    for (size_t g = 0; g < s->group_count; g++) {
+        str(o, s->groups[g].heading);
+        cards(o, s->groups[g].cards, s->groups[g].card_count);
+    }
+    input(o, &s->create_todo);
+    undo(o, &s->move_undo);
+
+    for (size_t b = 0; b < 7; b++) {
+        input(o, &s->budgets[b]);
+    }
+    str(o, s->folder);
+    str(o, s->damaged_lines);
+    str(o, s->clock_warning);
+    str(o, s->folder_error);
+    undo(o, &s->delete_undo);
+
+    boolean(o, s->task != NULL);
+    if (s->task != NULL) {
+        card(o, s->task);
+        input(o, &s->task_title);
+        input(o, &s->task_length);
+        input(o, &s->create_step);
+        boolean(o, s->task_has_start_control);
+        i32(o, s->task_start);
+        i32(o, (int64_t)s->step_count);
+        for (size_t i = 0; i < s->step_count; i++) {
+            str(o, s->steps[i].step.text);
+            input(o, &s->steps[i].title);
+            boolean(o, s->steps[i].ticked);
+        }
+    }
+
+    boolean(o, s->panel_open);
+    i32(o, (int64_t)s->offer_count);
+    for (size_t i = 0; i < s->offer_count; i++) {
+        const wp_offer *f = &s->offers[i];
+        str(o, f->task.text);
+        str(o, f->title);
+        str(o, f->length);
+        size_t n = f->line_count < 2 ? f->line_count : 2;
+        i32(o, (int64_t)n);
+        for (size_t l = 0; l < n; l++) {
+            text(o, &f->lines[l]);
+        }
+        boolean(o, f->primary);
+    }
+
+    str(o, s->note_use);
+    str(o, s->note_keep);
+    str(o, s->note_task.text);
+    i32(o, s->note_minutes);
+
+    str(o, s->question);
+    input(o, &s->minutes_spent);
+
+    i64(o, s->next_change);
+}
+
+uint8_t *wpa_encode_snapshot(const wpw_snapshot *snapshot, size_t *len)
+{
+    out o = {0};
+    u8(&o, WPA_CODEC_VERSION);
+    i64(&o, (int64_t)snapshot->seq);
+    i32(&o, snapshot->status);
+    str(&o, snapshot->exit_message);
+    if (snapshot->status == WP_OK) {
+        encode_screen(&o, &snapshot->screen);
+    }
+    if (o.failed) {
+        free(o.p);
+        return NULL;
+    }
+    *len = o.len;
+    return o.p;
+}

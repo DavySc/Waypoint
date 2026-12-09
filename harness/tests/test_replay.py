@@ -394,6 +394,93 @@ def test_store_with_a_shared_install_id_on_the_core(graphs):
     assert replay(graph, StoreAdapter(core_store(LIBRARY))) == 1062028
 
 
+# ---- WaypointMove and WaypointUndo on the core (docs/PLAN.md H12b) ----------
+#
+# The adapters drive the core through harness/compare/core_adapter.py
+# CoreReplayInstall: the rules by wp_test_user_action, free and the
+# offers by wp_test_day and wp_test_offers, Undo on offer by
+# wp_test_undo_offered, every model state a wp_test_clone.  Until the core
+# has M4 (WO-4.08), the same path runs on the reference behind the
+# adapter's Python face (harness/tests/core_standin.py), with and without
+# planted bugs, so that the path itself is known to work and to catch.
+
+@needs_core
+def test_move_3days_on_the_core(graphs):
+    # covers: 5.1, 5.3, 5.4, 5.6, M1b, M1c, M2, M3, M4
+    from harness.compare.core_adapter import core_install
+    graph = graphs("WaypointMove", "WaypointMove_3days")
+    assert replay(graph, MoveAdapter(core_install(LIBRARY), [1, 1, 2])) == 39008
+
+
+@needs_core
+def test_move_zero_on_the_core(graphs):
+    # covers: 5.1, 5.3, 5.6, M2, M3, M4
+    from harness.compare.core_adapter import core_install
+    graph = graphs("WaypointMove", "WaypointMove_zero")
+    assert replay(graph, MoveAdapter(core_install(LIBRARY), [1, 0, 1])) == 39076
+
+
+@needs_core
+def test_undo_on_the_core(graphs):
+    # covers: 7.1, 7.2, 7.3, 7.4, U1, U2, U3, U4
+    from harness.compare.core_adapter import core_install
+    graph = graphs("WaypointUndo", "WaypointUndo")
+    assert replay(graph, UndoAdapter(core_install(LIBRARY))) == 87525
+
+
+@needs_core
+@pytest.mark.slow
+def test_move_on_the_core(graphs):
+    # covers: 5.1, 5.3, 5.4, 5.6, M1b, M1c, M2, M3, M4
+    from harness.compare.core_adapter import core_install
+    graph = graphs("WaypointMove", "WaypointMove")
+    assert replay(graph, MoveAdapter(core_install(LIBRARY), [2, 3])) == len(graph["edges"])
+
+
+@needs_core
+@pytest.mark.slow
+def test_undo_2tasks_on_the_core(graphs):
+    # covers: 7.1, 7.2, 7.3, 7.4, U1, U2, U3, U4
+    from harness.compare.core_adapter import core_install
+    graph = graphs("WaypointUndo", "WaypointUndo_2tasks")
+    assert replay(graph, UndoAdapter(core_install(LIBRARY))) == 1376000
+
+
+def test_move_through_the_core_adapter(graphs):
+    # covers: 5.1, 5.3, 5.6, M2, M3, M4
+    from harness.tests.core_standin import standin_install
+    assert replay(graphs("WaypointMove", "WaypointMove_3days"),
+                  MoveAdapter(standin_install(), [1, 1, 2])) == 39008
+    assert replay(graphs("WaypointMove", "WaypointMove_zero"),
+                  MoveAdapter(standin_install(), [1, 0, 1])) == 39076
+
+
+def test_undo_through_the_core_adapter(graphs):
+    # covers: 7.1, 7.2, 7.3, 7.4, U1, U2, U3, U4
+    from harness.tests.core_standin import standin_install
+    assert replay(graphs("WaypointUndo", "WaypointUndo"),
+                  UndoAdapter(standin_install())) == 87525
+
+
+@pytest.mark.parametrize("planted", [LoadSkipsDone, BlueLooksAtSourceOnly, MovesTasksWithStart,
+                                     MoveKeepsStartDay, PutKeepsStart])
+def test_the_core_adapter_catches_planted_move_bugs(graphs, planted):
+    # covers: M1b, M1c, M2
+    from harness.tests.core_standin import standin_install
+    with pytest.raises(AssertionError):
+        replay(graphs("WaypointMove", "WaypointMove_3days"),
+               MoveAdapter(standin_install(planted), [1, 1, 2]))
+
+
+@pytest.mark.parametrize("planted", [OfferIgnoresStamp, OfferIgnoresValue, SlotSurvivesMidnight,
+                                     MoveWithinDayFillsSlot, UndoRestoresDefault])
+def test_the_core_adapter_catches_planted_undo_bugs(graphs, planted):
+    # covers: U1, U2, U3, U4
+    from harness.tests.core_standin import standin_install
+    with pytest.raises(AssertionError):
+        replay(graphs("WaypointUndo", "WaypointUndo"), UndoAdapter(standin_install(planted)))
+
+
 class LastLineWins(Merge):
     def entry(self, item, field):
         for e in reversed(self.edits):

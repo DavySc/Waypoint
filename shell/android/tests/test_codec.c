@@ -1,0 +1,183 @@
+/*
+ * The screen codec (screen_codec.c) against tests/golden/screen.bin, the
+ * file the Kotlin unit test decodes (app/src/test, ScreenCodecTest.kt).
+ * The screen below and the values that test expects change together.
+ *   test_codec DIR           check DIR/screen.bin and DIR/exit.bin
+ *   test_codec DIR --write   write them
+ */
+#include "check.h"
+#include "screen_codec.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static wp_id id(const char *s)
+{
+    wp_id i;
+    memset(&i, 0, sizeof i);
+    snprintf(i.text, sizeof i.text, "%s", s);
+    return i;
+}
+
+static wp_card card(const char *task, const char *icon, const char *title)
+{
+    wp_card c;
+    memset(&c, 0, sizeof c);
+    c.task = id(task);
+    c.icon = icon;
+    c.title = title;
+    return c;
+}
+
+static wp_input in(const char *content, bool enabled)
+{
+    return (wp_input){content, enabled};
+}
+
+/* A screen that uses every field, with text past U+FFFF. */
+static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group, wp_step *steps,
+                  wp_offer *offer)
+{
+    memset(s, 0, sizeof *s);
+    s->view = WP_VIEW_DAY;
+    s->banner = NULL;
+    s->can_edit = true;
+    snprintf(s->day.text, sizeof s->day.text, "2026-12-07");
+    s->weekday = "Monday";
+    s->date = "7 December 2026";
+    s->day_line = (wp_text){"40 min over", WP_COLOUR_AMBER, true};
+    static const char *const HEADINGS[WP_PART_COUNT] = {"Anytime", "Morning", "Afternoon",
+                                                        "Evening"};
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        s->parts[p].heading = HEADINGS[p];
+        s->parts[p].create = in(p == 1 ? "Ru" : "", true);
+    }
+    morning[0] = card("t00000000000000a1", "run", "Run \xF0\x9F\x8F\x83 caf\xC3\xA9");
+    morning[0].ticked = true;
+    morning[0].priority = "High";
+    morning[0].texts[0] = (wp_text){"09:00", WP_COLOUR_PLAIN, false};
+    morning[0].texts[1] = (wp_text){"45 min", WP_COLOUR_PLAIN, false};
+    morning[0].texts[2] = (wp_text){"usually 50", WP_COLOUR_AMBER, true};
+    morning[0].text_count = 3;
+    morning[0].timer = WP_TIMER_STOP;
+    morning[0].timer_display = "12:05";
+    morning[0].length_undo = (wp_undo_offer){"Changed from 30 min \xC2\xB7 Undo",
+                                             id("t00000000000000a1"),
+                                             WP_UNDO_LENGTH,
+                                             {1765100000000LL, 3, "0123456789abcdef"}};
+    morning[1] = card("t00000000000000a2", "task", "Day job");
+    morning[1].timer = WP_TIMER_START;
+    s->parts[1].cards = morning;
+    s->parts[1].card_count = 2;
+
+    todo[0] = card("t00000000000000b1", "code", "Renew the domain");
+    group[0] = (wp_group){"No priority", todo, 1};
+    s->groups = group;
+    s->group_count = 1;
+    s->create_todo = in("x", false);
+    s->move_undo = (wp_undo_offer){
+        "Moved \xC2\xB7 Undo", id("t00000000000000a2"), WP_UNDO_PLACE, {-5, 0, "fedcba9876543210"}};
+    for (int b = 0; b < 7; b++) {
+        s->budgets[b] = in(b == 6 ? "" : "480", true);
+    }
+    s->folder = "/storage/emulated/0/Waypoint";
+    s->damaged_lines = "2 damaged lines";
+    s->clock_warning = NULL;
+    s->folder_error = "Cannot use this folder";
+    s->delete_undo = (wp_undo_offer){NULL, id(""), WP_UNDO_PLACE, {0, 0, ""}};
+
+    s->task = &morning[0];
+    s->task_title = in("Run", true);
+    s->task_length = in("45", true);
+    s->create_step = in("", true);
+    s->task_has_start_control = true;
+    s->task_start = 540;
+    steps[0] = (wp_step){id("s00000000000000c1"), in("Warm up", true), true};
+    steps[1] = (wp_step){id("s00000000000000c2"), in("Intervals", true), false};
+    s->steps = steps;
+    s->step_count = 2;
+
+    s->panel_open = true;
+    offer[0].task = id("t00000000000000a2");
+    offer[0].title = "Day job";
+    offer[0].length = "3 h";
+    offer[0].lines[0] = (wp_text){"Fits on Tuesday", WP_COLOUR_PLAIN, false};
+    offer[0].line_count = 1;
+    offer[0].primary = true;
+    s->offers = offer;
+    s->offer_count = 1;
+
+    s->note_use = "Use 50";
+    s->note_keep = "Keep 45'";
+    s->note_task = id("t00000000000000a1");
+    s->note_minutes = 50;
+    s->question = "Did you forget this timer?";
+    s->minutes_spent = in("12", true);
+    s->next_change = INT64_MAX;
+}
+
+static bool same_file(const char *path, const uint8_t *bytes, size_t len, bool write)
+{
+    if (write) {
+        FILE *f = fopen(path, "wb");
+        bool ok = f != NULL && fwrite(bytes, 1, len, f) == len;
+        if (f != NULL) {
+            ok = fclose(f) == 0 && ok;
+        }
+        return ok;
+    }
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        fprintf(stderr, "%s: missing (run with --write)\n", path);
+        return false;
+    }
+    uint8_t *had = malloc(len + 1);
+    size_t n = had != NULL ? fread(had, 1, len + 1, f) : 0;
+    fclose(f);
+    bool same = n == len && memcmp(had, bytes, len) == 0;
+    free(had);
+    if (!same) {
+        fprintf(stderr, "%s: differs from the encoder (%zu bytes, file %zu)\n", path, len, n);
+    }
+    return same;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        fprintf(stderr, "usage: test_codec DIR [--write]\n");
+        return 2;
+    }
+    bool write = argc > 2 && strcmp(argv[2], "--write") == 0;
+    char path[1024];
+
+    wp_screen s;
+    wp_card morning[2], todo[1];
+    wp_group group[1];
+    wp_step steps[2];
+    wp_offer offer[1];
+    build(&s, morning, todo, group, steps, offer);
+
+    /* Through a snapshot, as the app does. */
+    wpw_snapshot *snap = wpw_snapshot_copy(&s, 42);
+    CHECK(snap != NULL);
+    size_t len = 0;
+    uint8_t *bytes = snap != NULL ? wpa_encode_snapshot(snap, &len) : NULL;
+    CHECK(bytes != NULL && len > 100);
+    CHECK(bytes != NULL && bytes[0] == WPA_CODEC_VERSION);
+    snprintf(path, sizeof path, "%s/screen.bin", argv[1]);
+    CHECK(bytes != NULL && same_file(path, bytes, len, write));
+    free(bytes);
+    wpw_snapshot_free(snap);
+
+    snap = wpw_snapshot_exit(WP_EXIT_NO_LOCAL_DATA, wp_exit_message(WP_EXIT_NO_LOCAL_DATA), 7);
+    CHECK(snap != NULL);
+    bytes = snap != NULL ? wpa_encode_snapshot(snap, &len) : NULL;
+    CHECK(bytes != NULL);
+    snprintf(path, sizeof path, "%s/exit.bin", argv[1]);
+    CHECK(bytes != NULL && same_file(path, bytes, len, write));
+    free(bytes);
+    wpw_snapshot_free(snap);
+    CHECK_DONE();
+}
