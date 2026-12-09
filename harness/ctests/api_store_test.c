@@ -580,6 +580,35 @@ static void test_out_of_memory_open(void)
     vec_check(reached_end, NULL, "1.8", "wp_open still failed for allocation %d", MAX_K);
 }
 
+/* waypoint.h: after WP_NO_MEMORY the core is gone; the shell releases the lock and opens again. */
+static void test_open_retry_after_no_memory(void)
+{
+    bool hit = false;
+    for (long k = 0; k < MAX_K && !hit; k++) {
+        wp_fake dev;
+        new_device(&dev, false);
+        deliver_other(&dev, ROOT);
+        wp_core *core = NULL;
+        wp_buf_fail_after(k);
+        wp_status s = wp_open(wp_fake_host(&dev), &core);
+        wp_buf_fail_after(-1);
+        if (s == WP_NO_MEMORY && dev.locked) {
+            hit = true;
+            vec_check(core == NULL, NULL, "1.13", "k=%ld: WP_NO_MEMORY and a core", k);
+            dev.locked = false; /* what the shell does */
+            wp_status t = wp_open(wp_fake_host(&dev), &core);
+            vec_check(t == WP_OK && core != NULL, NULL, "1.13",
+                      "k=%ld: the open after WP_NO_MEMORY and the lock released gave %d", k,
+                      (int)t);
+            wp_close(core);
+        } else {
+            wp_close(s == WP_OK ? core : NULL);
+        }
+        end_device(&dev);
+    }
+    vec_check(hit, NULL, "1.13", "no allocation failure of wp_open came after the lock");
+}
+
 typedef enum { OP_FOLDER_CHANGED, OP_THIRTY, OP_CHANGE, OP_TAPPED } op_kind;
 
 static wp_status run_op(wp_core *core, op_kind op)
@@ -657,6 +686,7 @@ int main(int argc, char **argv)
     test_change_folder_names();
     test_invalid_argument();
     test_out_of_memory_open();
+    test_open_retry_after_no_memory();
     test_out_of_memory_calls();
     return vec_done("api_store");
 }

@@ -53,11 +53,11 @@ static wp_err folderchange_copy(wp_store *store, const char *path, int64_t now,
                                 const char *const *there, size_t there_count, bool *failed)
 {
     const wp_folder *f = &store->host.folder;
-    const char *const *names = NULL;
+    const char **names = NULL;
     size_t count = 0;
     bool ok = false;
-    wp_err e = wp_files_list(f, (const char *)store->folder.data, store->arena, &ok,
-                             (const char ***)&names, &count);
+    wp_err e =
+        wp_files_list(f, (const char *)store->folder.data, store->arena, &ok, &names, &count);
     if (e != WP_ERR_OK || !ok)
         return e;
     const char **logs = wp_arena_alloc(store->arena, (count + 1) * sizeof *logs);
@@ -120,7 +120,10 @@ static wp_err folderchange_store(wp_store *store, const char *path)
     if (e == WP_ERR_CACHE) {
         wp_cache_close(store->cache);
         store->cache = NULL;
-        p->delete_cache(p->ctx);
+        if (!p->delete_cache(p->ctx)) {
+            store->exit = WP_EXIT_NO_LOCAL_DATA; /* 1.9 */
+            return WP_ERR_OK;
+        }
     } else if (e != WP_ERR_OK) {
         return e;
     }
@@ -132,14 +135,17 @@ wp_err wp_folderchange_run(wp_store *store, const char *path, int64_t now)
 {
     if (store->exit != WP_OK)
         return WP_ERR_OK;
+    wp_err e = wp_store_ensure_cache(store); /* step 3 needs the cache (1.9) */
+    if (e != WP_ERR_OK || store->exit != WP_OK)
+        return e;
     if (strlen(path) == store->folder.len &&
         memcmp(path, store->folder.data, store->folder.len) == 0)
         return WP_ERR_OK;
     const wp_folder *f = &store->host.folder;
-    const char *const *there = NULL;
+    const char **there = NULL;
     size_t there_count = 0;
     bool ok = false;
-    wp_err e = wp_files_list(f, path, store->arena, &ok, (const char ***)&there, &there_count);
+    e = wp_files_list(f, path, store->arena, &ok, &there, &there_count);
     if (e != WP_ERR_OK)
         return e;
     if (!ok || !f->can_write(f->ctx, path)) {

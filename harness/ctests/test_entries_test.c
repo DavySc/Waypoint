@@ -26,6 +26,9 @@
    The cache files of the scenarios go to CACHE_DIR (default: VECTOR_DIR). */
 #include "scenario.h"
 
+#include <sqlite3.h>
+
+#include "buf.h"
 #include "waypoint.h"
 #include "waypoint_test.h"
 
@@ -888,6 +891,181 @@ static void test_clone(void)
     end_device(&dev);
 }
 
+/* ---- A rebuild that runs out of memory (1.9), the host's text, wp_test_entry ----------- */
+
+/* 1.9: out of memory while the cache is remade leaves no cache and the rebuild due: the next
+   call remakes it, it does not use a NULL cache. */
+static void test_rebuild_out_of_memory(void)
+{
+    bool hit = false;
+    for (long k = 0; k < 200; k++) {
+        wp_fake dev;
+        new_device(&dev, "rebuild-nomem");
+        deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+        wp_core *core = start(&dev);
+        wp_test_fail_cache(core, 0, 1);
+        uint8_t line[1200];
+        size_t n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+        bool valid = false;
+        wp_buf_fail_after(k);
+        wp_status s = wp_test_apply_line(core, line, n, &valid);
+        wp_buf_fail_after(-1);
+        if (s == WP_NO_MEMORY)
+            wp_test_fail_cache(core, 0, 0); /* a fault the failed rebuild left over */
+        if (s == WP_NO_MEMORY && !hit) {
+            hit = true;
+            /* Each kind of next call: a read pass, an entry, an edit. */
+            wp_status r = wp_folder_changed(core);
+            vec_check(r == WP_OK, NULL, "1.9", "k=%ld: the read pass after the failed rebuild: %d",
+                      k, (int)r);
+            vec_check(entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"), NULL,
+                      "1.9", "k=%ld: the rebuild was not made by the next call", k);
+        } else if (s == WP_NO_MEMORY) {
+            /* An entry call right away (the cache may be only partly rebuilt: no crash), then
+               a read pass, then the entry is there. */
+            bool found = true;
+            int64_t l, c;
+            char d[17];
+            const uint8_t *v;
+            size_t vl;
+            vec_check(wp_test_entry(core, "t0000000000000007", "len", &found, &l, &c, d, &v, &vl) ==
+                          WP_OK,
+                      NULL, "1.9", "k=%ld: wp_test_entry after the failed rebuild", k);
+            vec_check(wp_folder_changed(core) == WP_OK &&
+                          entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"),
+                      NULL, "1.9", "k=%ld: the entry is not there after a read pass", k);
+            const char *o = NULL;
+            wp_status es = wp_test_edit(core, "[[\"t0000000000000001\",\"len\",1]]", &o);
+            vec_check(es == WP_OK && o && (strcmp(o, "written") == 0 || strcmp(o, "rebuilt") == 0),
+                      NULL, "1.12",
+                      "k=%ld: an edit after the failed rebuild: status %d, outcome %s", k, (int)es,
+                      o ? o : "(none)");
+        }
+        wp_close(core);
+        end_device(&dev);
+    }
+    vec_check(hit, NULL, "1.9", "no allocation failure hit the rebuild of the cache");
+}
+
+/* 1.9, 1.10: in "Folder unavailable" mode a rebuild is not run at once. */
+static void test_rebuild_in_unavailable_mode(void)
+{
+    wp_fake dev;
+    new_device(&dev, "rebuild-mode");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_core *core = start(&dev);
+    wp_fake_folder *f = wp_fake_folder_find(&dev, ROOT);
+    f->available = false;
+    wp_thirty_seconds_passed(core);
+    vec_check(show(core).unavailable, NULL, "1.10", "setup: not in the mode");
+    f->available = true; /* back, but no attempt has run yet */
+    unsigned long lists = dev.calls[WP_FAKE_CALL_LIST];
+    wp_test_fail_cache(core, 0, 1);
+    uint8_t line[1200];
+    size_t n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+    bool valid = false;
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK, NULL, "1.9", "apply_line");
+    vec_check(dev.calls[WP_FAKE_CALL_LIST] == lists && show(core).unavailable, NULL, "1.9",
+              "the rebuild ran in the mode (%lu list calls)", dev.calls[WP_FAKE_CALL_LIST] - lists);
+    vec_check(!has_entry(core, "t0000000000000007", "len"), NULL, "1.9",
+              "the cache was rebuilt before the next attempt");
+    wp_thirty_seconds_passed(core); /* the attempt: its pass is the rebuild */
+    vec_check(!show(core).unavailable &&
+                  entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"),
+              NULL, "1.10", "the attempt did not rebuild the cache");
+    wp_close(core);
+    end_device(&dev);
+}
+
+static char *heap_copy(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *p = malloc(n);
+    if (!p)
+        vec_die("out of memory");
+    return memcpy(p, s, n);
+}
+
+/* waypoint.h: "The host is copied": strings the host frees after wp_open or wp_test_clone are
+   not used again (ASan sees it when they are). */
+static void test_host_text_is_copied(void)
+{
+    wp_fake dev;
+    new_device(&dev, "host-copy");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_host h = *wp_fake_host(&dev);
+    char *cache = heap_copy(h.private_storage.cache_path);
+    char *folder = heap_copy(h.private_storage.default_folder);
+    if (!cache || !folder)
+        vec_die("out of memory");
+    h.private_storage.cache_path = cache;
+    h.private_storage.default_folder = folder;
+    wp_core *core = NULL;
+    wp_status s = wp_open(&h, &core);
+    vec_check(s == WP_OK && core, NULL, "1.8", "wp_open: %d", (int)s);
+    char *cache2 = heap_copy(cache);
+    char *folder2 = heap_copy(folder);
+    if (!cache2 || !folder2)
+        vec_die("out of memory");
+    wp_host h2 = h;
+    h2.private_storage.cache_path = cache2;
+    h2.private_storage.default_folder = folder2;
+    wp_core *copy = NULL;
+    vec_check(wp_test_clone(core, &h2, &copy) == WP_OK && copy, NULL, "1.9", "wp_test_clone");
+    memset(cache2, 'x', strlen(cache2));
+    memset(folder2, 'x', strlen(folder2));
+    free(cache2);
+    free(folder2);
+    wp_close(copy);
+    memset(cache, 'x', strlen(cache));
+    memset(folder, 'x', strlen(folder));
+    free(cache);
+    free(folder);
+    /* Uses cache_path (the rebuild) and default_folder (the attempt of the mode). */
+    wp_test_fail_cache(core, 0, 1);
+    uint8_t line[1200];
+    size_t n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+    bool valid = false;
+    vec_check(wp_test_apply_line(core, line, n, &valid) == WP_OK &&
+                  entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"),
+              NULL, "1.9", "the rebuild with the copied cache_path");
+    wp_fake_folder *f = wp_fake_folder_find(&dev, ROOT);
+    f->available = false;
+    wp_thirty_seconds_passed(core);
+    f->available = true;
+    wp_thirty_seconds_passed(core);
+    vec_check(!show(core).unavailable, NULL, "1.10", "the attempt with the copied default_folder");
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* A cache error met by wp_test_entry is not an answer: *found is false (never WP_OK with *found
+   unset) and the cache is remade.  The error comes from the cache file being spoiled under the open core. */
+static void test_entry_cache_error(void)
+{
+    wp_fake dev;
+    new_device(&dev, "entry-fail");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_core *core = start(&dev);
+    sqlite3 *db = NULL;
+    vec_check(sqlite3_open_v2(dev.cache_path, &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK &&
+                  sqlite3_exec(db, "DROP TABLE entries", NULL, NULL, NULL) == SQLITE_OK,
+              NULL, "H11", "setup: the table of the cache cannot be dropped");
+    sqlite3_close(db);
+    bool found = true;
+    int64_t l = -1, c = -1;
+    char d[17] = "";
+    const uint8_t *v = NULL;
+    size_t vl = 0;
+    wp_status s = wp_test_entry(core, "t0000000000000007", "len", &found, &l, &c, d, &v, &vl);
+    vec_check(s == WP_OK, NULL, "1.9", "wp_test_entry on a spoiled cache: %d", (int)s);
+    vec_check(!found, NULL, "1.9", "wp_test_entry on a spoiled cache: found %d", (int)found);
+    vec_check(entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"), NULL, "1.9",
+              "the spoiled cache was not rebuilt");
+    wp_close(core);
+    end_device(&dev);
+}
+
 /* ---- main ---------------------------------------------------------------------------- */
 
 int main(int argc, char **argv)
@@ -934,5 +1112,9 @@ int main(int argc, char **argv)
     test_apply_line_and_values();
     test_cache_error_in_apply_line();
     test_clone();
+    test_rebuild_out_of_memory();
+    test_rebuild_in_unavailable_mode();
+    test_host_text_is_copied();
+    test_entry_cache_error();
     return vec_done("test_entries");
 }

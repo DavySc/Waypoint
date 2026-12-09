@@ -31,6 +31,7 @@ typedef struct wp_store {
     void (*last_step)(void *ctx, int64_t now);
     void *last_step_ctx;
     wp_arena *arena; /* scratch: reset before each line and each call */
+    wp_arena *keep;  /* the host's text, copied; lives until wp_store_close */
     wp_buf bytes;    /* a log's bytes, reused (MEM-7) */
 } wp_store;
 
@@ -41,6 +42,11 @@ typedef struct wp_store {
    WP_EXIT_ALREADY_RUNNING, WP_EXIT_NO_LOCAL_DATA, or WP_OK (running,
    perhaps in "Folder unavailable" mode). */
 wp_err wp_store_open(wp_store *store, const wp_host *host);
+/* Sets store->host to a copy of `host` whose strings (default_folder,
+   cache_path) are copied into store->keep, which the core owns until
+   wp_store_close.  Replaces store->keep (the caller made it NULL or it is
+   not yet made).  WP_ERR_NO_MEMORY leaves store->keep for wp_store_close. */
+wp_err wp_store_copy_host(wp_store *store, const wp_host *host);
 /* Frees everything; closes the cache.  The lock is released by the shell. */
 void wp_store_close(wp_store *store);
 /* One read pass with its last step (1.7-1.10). */
@@ -49,6 +55,12 @@ wp_err wp_store_read_pass(wp_store *store);
 wp_err wp_store_folder_changed(wp_store *store);
 /* 30 seconds passed (1.8, 1.10): a read pass; in the mode an attempt. */
 wp_err wp_store_thirty_seconds(wp_store *store);
+/* store->cache is NULL after a rebuild ran out of memory (store->due is
+   then WP_DUE_REBUILD).  Every entry point that uses the cache calls this
+   first: it runs the due rebuild, so that on WP_ERR_OK either store->cache
+   is open or store->exit is not WP_OK; WP_ERR_NO_MEMORY keeps the rebuild
+   due.  Does nothing when the cache is open. */
+wp_err wp_store_ensure_cache(wp_store *store);
 /* The end of every user action: run store->due (1.9, 1.12 step 2) unless
    inside the last step of a read pass (then the pass runs it when it ends). */
 wp_err wp_store_after_action(wp_store *store);

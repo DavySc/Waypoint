@@ -45,6 +45,12 @@ static wp_err store_new_cache(wp_store *store)
         return WP_ERR_OK;
     }
     wp_err e = wp_cache_create(p->cache_path, store->install_id, &store->faults, &store->cache);
+    if (e == WP_ERR_NO_MEMORY) {
+        /* No cache now: the next action makes it (wp_store_ensure_cache). */
+        store->cache = NULL;
+        store->due = WP_DUE_REBUILD;
+        return e;
+    }
     if (e == WP_ERR_CACHE) {
         store->exit = WP_EXIT_NO_LOCAL_DATA;
         return WP_ERR_OK;
@@ -71,11 +77,20 @@ static wp_err store_run_due(wp_store *store)
     }
     if (due == WP_DUE_REBUILD) {
         wp_err e = store_new_cache(store);
-        if (e != WP_ERR_OK || store->exit != WP_OK)
+        /* 1.9, 1.10: in the mode the next attempt's read pass is the rebuild. */
+        if (e != WP_ERR_OK || store->exit != WP_OK || store->unavailable)
             return e;
         return store_pass(store);
     }
     return WP_ERR_OK;
+}
+
+wp_err wp_store_ensure_cache(wp_store *store)
+{
+    if (store->cache != NULL || store->exit != WP_OK)
+        return WP_ERR_OK;
+    store->due = WP_DUE_REBUILD;
+    return store_run_due(store);
 }
 
 static wp_err store_pass(wp_store *store)
@@ -176,15 +191,43 @@ static wp_err store_identity(wp_store *store, wp_buf *value)
     return e != WP_ERR_OK ? e : wp_buf_terminate(&store->folder);
 }
 
+/* A copy of `s` in the store's own arena; NULL when s is NULL or memory is out. */
+static const char *store_keep_str(wp_store *store, const char *s)
+{
+    if (s == NULL)
+        return NULL;
+    const size_t len = strlen(s) + 1;
+    char *copy = wp_arena_alloc(store->keep, len);
+    if (copy != NULL)
+        memcpy(copy, s, len);
+    return copy;
+}
+
+wp_err wp_store_copy_host(wp_store *store, const wp_host *host)
+{
+    store->host = *host;
+    wp_err e = wp_arena_new(&store->keep);
+    if (e != WP_ERR_OK)
+        return e;
+    wp_private *p = &store->host.private_storage;
+    p->default_folder = store_keep_str(store, host->private_storage.default_folder);
+    p->cache_path = store_keep_str(store, host->private_storage.cache_path);
+    if ((p->default_folder == NULL && host->private_storage.default_folder != NULL) ||
+        (p->cache_path == NULL && host->private_storage.cache_path != NULL))
+        return WP_ERR_NO_MEMORY;
+    return WP_ERR_OK;
+}
+
 wp_err wp_store_open(wp_store *store, const wp_host *host)
 {
     wp_buf value;
     wp_buf_init(&value);
     wp_buf_init(&store->folder);
     wp_buf_init(&store->bytes);
-    store->host = *host;
     const wp_private *p = &store->host.private_storage;
-    wp_err e = wp_arena_new(&store->arena);
+    wp_err e = wp_store_copy_host(store, host);
+    if (e == WP_ERR_OK)
+        e = wp_arena_new(&store->arena);
     if (e != WP_ERR_OK)
         goto done;
     if (!p->take_lock(p->ctx)) {
@@ -217,22 +260,33 @@ void wp_store_close(wp_store *store)
     wp_buf_free(&store->bytes);
     wp_arena_free(store->arena);
     store->arena = NULL;
+    wp_arena_free(store->keep);
+    store->keep = NULL;
 }
 
 wp_err wp_store_read_pass(wp_store *store)
 {
-    return store->exit == WP_OK ? store_pass(store) : WP_ERR_OK;
+    wp_err e = wp_store_ensure_cache(store);
+    if (e != WP_ERR_OK || store->exit != WP_OK)
+        return e;
+    return store_pass(store);
 }
 
 wp_err wp_store_folder_changed(wp_store *store)
 {
-    return store->exit == WP_OK && !store->unavailable ? store_pass(store) : WP_ERR_OK;
+    if (store->exit != WP_OK || store->unavailable)
+        return WP_ERR_OK;
+    wp_err e = wp_store_ensure_cache(store);
+    if (e != WP_ERR_OK || store->exit != WP_OK)
+        return e;
+    return store_pass(store);
 }
 
 wp_err wp_store_thirty_seconds(wp_store *store)
 {
-    if (store->exit != WP_OK)
-        return WP_ERR_OK;
+    wp_err e = wp_store_ensure_cache(store);
+    if (e != WP_ERR_OK || store->exit != WP_OK)
+        return e;
     return store->unavailable ? store_attempt(store) : store_pass(store);
 }
 

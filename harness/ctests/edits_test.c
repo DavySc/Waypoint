@@ -915,6 +915,10 @@ static void test_out_of_memory(void)
         bool in_log = own_len(&dev, &a) > len;
         vec_check(e == WP_ERR_OK || entries_of(&a) == entries || in_log, NULL, "S5",
                   "k=%ld: an edit out of memory changed the cache before its line was written", k);
+        /* A line that reached the log is never reported as "nothing changed" without the next
+           read being due to apply it (1.12 step 6). */
+        vec_check(e == WP_ERR_OK || !in_log || a.store.due == WP_DUE_CATCH_UP, NULL, "1.12",
+                  "k=%ld: WP_NO_MEMORY hid a written line (due %d)", k, (int)a.store.due);
         a.store.due = WP_DUE_CATCH_UP;
         app_after_action(&a);
         vec_check(a.store.exit == WP_OK && own_caught_up(&dev, &a), NULL, "1.12",

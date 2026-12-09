@@ -46,7 +46,8 @@ typedef enum wp_status {
     WP_EXIT_NO_LOCAL_DATA,   /* 1.9: "Cannot open local data" */
     /* 3.10 step 3: close this core and open a new one. */
     WP_RESTART,
-    /* Out of memory.  Nothing was changed. */
+    /* Out of memory.  Nothing was changed, except that an edit whose line
+       had reached the own log is applied by the next read (1.12). */
     WP_NO_MEMORY,
     /* An argument that no control or field can give (STYLE.md MEM-4):
        an enum value outside its enum, a `prio` outside 0..3, an icon that
@@ -169,7 +170,12 @@ typedef struct wp_host {
 typedef struct wp_core wp_core;
 
 /* Startup (1.8, 10.1).  The host is copied.  On WP_OK `*core` is ready and
-   shows the Day view on today.  On any other status `*core` is NULL. */
+   shows the Day view on today.  On any other status `*core` is NULL.
+   Text in the host (default_folder, cache_path) is copied.
+   WP_NO_MEMORY: the core is closed and frees all it made, but the lock
+   of `take_lock` stays with the shell, which releases it before it opens
+   again (the core has no call to release it); the install id may already
+   be stored, which is fine: a retry uses it. */
 wp_status wp_open(const wp_host *host, wp_core **core);
 
 /* The app closes (7.4, 0.7): undo slots and dirty fields are gone. */

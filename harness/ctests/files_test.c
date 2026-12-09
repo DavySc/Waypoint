@@ -391,7 +391,7 @@ static void check_read_sizes(void)
         uint64_t at = 0;
         for (size_t i = 0; pieces && i < g_tap.nreads; i++) {
             pieces = g_tap.reads[i].offset == at && g_tap.reads[i].len <= PIECE &&
-                     g_tap.reads[i].len > 0;
+                     (g_tap.reads[i].len > 0 || n == 0); /* 0 bytes: one read of 0 */
             at += g_tap.reads[i].len;
         }
         vec_check(pieces, NULL, "1.7", "read of %zu bytes made %zu reads, not in pieces of %d", n,
@@ -435,6 +435,55 @@ static void check_read_memory(void)
     vec_check(e == WP_ERR_OK && ok && out.len == 0 && out.cap == cap, NULL, "MEM-7",
               "empty file after a big one");
     wp_buf_free(&out);
+}
+
+/* 1.10: an empty file is still read once (of 0 bytes), so one that cannot be read
+   is found out; a log reserves its own size only, not its size on top of `out`. */
+static void check_read_empty_and_reserve(void)
+{
+    /* The read of an empty file: one call of 0 bytes, ok. */
+    reset();
+    put("e.log", NULL, 0);
+    wp_buf out;
+    junk_buf(&out);
+    bool ok = false;
+    wp_err e = wp_files_read_all(&g_tap.folder, DIR, "e.log", &out, &ok);
+    vec_check(e == WP_ERR_OK && ok && out.len == 0 && g_tap.nreads == 1 && g_tap.reads[0].len == 0,
+              NULL, "1.10", "empty file: %zu read calls, ok %d", g_tap.nreads, (int)ok);
+    wp_buf_free(&out);
+    /* ... and when that read fails the file cannot be read. */
+    reset();
+    put("e.log", NULL, 0);
+    g_tap.fail_at = 1; /* the size is call 0, the read call 1 */
+    junk_buf(&out);
+    ok = true;
+    e = wp_files_read_all(&g_tap.folder, DIR, "e.log", &out, &ok);
+    vec_check(e == WP_ERR_OK && !ok && out.len == 0, NULL, "1.10",
+              "empty file whose read fails: error %d, ok %d", (int)e, (int)ok);
+    wp_buf_free(&out);
+
+    /* A log reserves its own size: a buffer holding 100000 bytes does not grow for another
+       file of 100000. */
+    reset();
+    uint8_t *data = pattern(100000);
+    put("f.log", data, 100000);
+    wp_buf_init(&out);
+    if (wp_buf_append(&out, data, 100000) != WP_ERR_OK)
+        vec_die("out of memory");
+    const size_t cap = out.cap;
+    e = wp_files_read_all(&g_tap.folder, DIR, "f.log", &out, &ok);
+    vec_check(e == WP_ERR_OK && ok && buf_is_pattern(&out, 100000) && out.cap == cap, NULL, "MEM-7",
+              "a second log reserved on top of the first (cap %zu, was %zu)", out.cap, cap);
+    wp_buf_free(&out);
+    /* Out of memory leaves `out` as it was. */
+    junk_buf(&out);
+    wp_buf_fail_after(0);
+    e = wp_files_read_all(&g_tap.folder, DIR, "f.log", &out, &ok);
+    wp_buf_fail_after(-1);
+    vec_check(e == WP_ERR_NO_MEMORY && out.len == 4 && memcmp(out.data, "junk", 4) == 0, NULL,
+              "MEM-1", "out of memory changed `out` (error %d, %zu bytes)", (int)e, out.len);
+    wp_buf_free(&out);
+    free(data);
 }
 
 static void check_read_failures(void)
@@ -857,6 +906,7 @@ int main(void)
     check_read_sizes();
     check_read_memory();
     check_read_failures();
+    check_read_empty_and_reserve();
     check_read_changes();
     check_read_huge();
     check_append();

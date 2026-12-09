@@ -29,6 +29,9 @@ static wp_status test_begin(wp_store *store)
 {
     if (store->exit != WP_OK)
         return store->exit;
+    wp_err e = wp_store_ensure_cache(store); /* a rebuild that ran out of memory (1.9) */
+    if (e != WP_ERR_OK || store->exit != WP_OK)
+        return test_status(store, e);
     wp_arena_reset(store->arena);
     return WP_OK;
 }
@@ -81,7 +84,12 @@ wp_status wp_test_entry(wp_core *core, const char *item, const char *field, bool
     wp_err e =
         wp_entries_get(store->cache, (const uint8_t *)item, strlen(item), (const uint8_t *)field,
                        strlen(field), store->arena, found, &stamp, value, value_len);
-    if (e == WP_ERR_OK && *found) {
+    if (e == WP_ERR_CACHE) {
+        /* 1.9: the cache is remade; what was asked is not answered. */
+        *found = false;
+        store->due = WP_DUE_REBUILD;
+        e = wp_store_after_action(store);
+    } else if (e == WP_ERR_OK && *found) {
         *l = stamp.l;
         *c = stamp.c;
         memcpy(d, stamp.d, sizeof stamp.d);
@@ -138,13 +146,14 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
         goto done;
     *c = (struct wp_core){.self = arena};
     c->store = core->store;
-    c->store.host = *host;
+    c->store.keep = NULL;
     c->store.cache = NULL;
     c->store.arena = NULL;
     /* The buffers are the copy's own; the scratch one starts empty (MEM-7). */
     wp_buf_init(&c->store.folder);
     wp_buf_init(&c->store.bytes);
-    if (wp_arena_new(&c->store.arena) != WP_ERR_OK ||
+    if (wp_store_copy_host(&c->store, host) != WP_ERR_OK ||
+        wp_arena_new(&c->store.arena) != WP_ERR_OK ||
         wp_buf_append(&c->store.folder, core->store.folder.data, core->store.folder.len) !=
             WP_ERR_OK ||
         wp_buf_terminate(&c->store.folder) != WP_ERR_OK)
