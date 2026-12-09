@@ -90,11 +90,13 @@ fun TaskSheet(s: Screen, t: TaskView) {
                     card.title, Theme.type.heading, p.text,
                     decoration = if (card.ticked) TextDecoration.LineThrough else null,
                 )
-                CardTexts(card, inTaskView = true)
+                CardTexts(card, s, inTaskView = true, plain = p.muted)
             }
             TimerControl(card, edit)
             Tick(card, edit)
         }
+        stepsOf(card)?.let { StepsBar(it.first, it.second, Modifier.padding(start = 48.dp, top = 4.dp)) }
+        if (s.noteUse != null && s.noteTask == id) NoteButtons(s, Modifier.padding(start = 48.dp, top = 8.dp))
         if (card.timerDisplay != null) {
             T(card.timerDisplay, Theme.type.title, p.accent, Modifier.padding(top = 8.dp))
         }
@@ -119,7 +121,7 @@ fun TaskSheet(s: Screen, t: TaskView) {
                         }
                         .testTag("icon:$name")
                         .padding(4.dp),
-                ) { IconDot(name) }
+                ) { IconDot(name, ring = if (on) p.accent else null) }
             }
         }
 
@@ -227,51 +229,6 @@ private fun StartTime(id: String, start: Int, edit: Boolean) {
     }
 }
 
-/** The panel (5.3): the offers of 5.5, each with its Move (5.6). */
-@Composable
-fun PanelSheet(s: Screen) {
-    val p = Theme.colours
-    Sheet("panel", { CoreBridge.post(Act.CLOSE_PANEL) }) {
-        T(s.dayLine.text, Theme.type.heading, colourOf(s.dayLine.colour, p.text))
-        Gap()
-        for (o in s.offers) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(Size.cardRadius))
-                    .background(p.card)
-                    .padding(12.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    T(o.title, Theme.type.bodyBold, p.text)
-                    T(o.length, Theme.type.small, p.muted)
-                    for (l in o.lines) T(l.text, Theme.type.small, colourOf(l.colour))
-                }
-                Button(Labels.MOVE, { CoreBridge.post(Act.MOVE_TO_NEXT_DAY, o.task) },
-                    enabled = s.canEdit, filled = o.primary, tag = "move:${o.task}")
-            }
-            Gap(8.dp)
-        }
-    }
-}
-
-/** An opened note (8.5). */
-@Composable
-fun NoteSheet(s: Screen) {
-    val task = s.noteTask
-    Sheet("note", { CoreBridge.post(Act.CLOSE_NOTE, task) }, tall = false) {
-        ButtonRow {
-            Button(s.noteUse ?: "", {
-                CoreBridge.post(Action(Act.USE_USUAL, id = task, n = s.noteMinutes))
-            }, enabled = s.canEdit, filled = true, tag = "note:use")
-            Button(s.noteKeep ?: "", { CoreBridge.post(Act.KEEP_LENGTH, task) },
-                enabled = s.canEdit, tag = "note:keep")
-        }
-        Gap(24.dp)
-    }
-}
-
 /** The question of 6.5. */
 @Composable
 fun QuestionSheet(s: Screen) {
@@ -291,3 +248,21 @@ fun QuestionSheet(s: Screen) {
     }
 }
 
+
+/** "+" of the Day view: the create input of 3.2 for the part the user picks. */
+@Composable
+fun AddSheet(s: Screen, onClose: () -> Unit) {
+    var part by remember { mutableStateOf(0) }
+    Sheet("addsheet", onClose, tall = false) {
+        T(Labels.ADD_TASK, Theme.type.heading, Theme.colours.text)
+        Gap()
+        ButtonRow {
+            s.parts.forEachIndexed { i, pt ->
+                Button(pt.heading, { part = i }, selected = part == i, tag = "add:part:$i")
+            }
+        }
+        Gap()
+        CoreField(Field(FieldKind.CREATE_TASK, index = part), s.parts[part].create, Labels.ADD_TASK, tag = "add:field")
+        Gap(24.dp)
+    }
+}

@@ -1,113 +1,304 @@
 package app.waypoint.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import app.waypoint.Act
+import app.waypoint.Action
+import app.waypoint.Card
 import app.waypoint.CoreBridge
 import app.waypoint.Field
 import app.waypoint.FieldKind
 import app.waypoint.Screen
+import app.waypoint.TaskView
+import java.time.LocalDate
 
 private val PART_ICONS = listOf("clock", "sunrise", "sun", "moon")
+private val WEEK = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
-/** The Day view (10.2). */
+fun dayOf(s: Screen): LocalDate = runCatching { LocalDate.parse(s.day) }.getOrNull() ?: LocalDate.now()
+
+/** Moves the Day view `delta` days with the core's previous and next controls (10.2). */
+fun stepDays(delta: Long) {
+    repeat(kotlin.math.abs(delta).toInt()) {
+        CoreBridge.post(if (delta > 0) Act.NEXT_DAY else Act.PREVIOUS_DAY)
+    }
+}
+
+/** The Day view (10.2), as the canvas's "Phone: Today". */
 @Composable
-fun DayView(s: Screen) {
+fun DayView(s: Screen, onAdd: () -> Unit) {
     val p = Theme.colours
+    val cards = s.parts.flatMap { it.cards }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        T(s.weekday ?: "", Theme.type.title, p.text, Modifier.weight(1f).testTag("weekday"))
-        IconButton("left", { CoreBridge.post(Act.PREVIOUS_DAY) }, tag = "prev")
-        Button(Labels.TODAY, { CoreBridge.post(Act.TODAY) }, tag = "today")
-        IconButton("right", { CoreBridge.post(Act.NEXT_DAY) }, tag = "next")
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        T(s.date ?: "", Theme.type.small, p.muted)
-        if (s.dayLine.text.isNotEmpty()) {
-            T(SEPARATOR, Theme.type.small, p.muted)
-            val line = s.dayLine
-            T(
-                line.text, Theme.type.small, colourOf(line.colour),
-                Modifier
-                    .testTag("dayline")
-                    .let { if (line.tappable) it.clickable { CoreBridge.post(Act.OPEN_PANEL) } else it },
-                decoration = if (line.tappable) TextDecoration.Underline else null,
-            )
-        }
-    }
-    UndoLine(s.moveUndo, tag = "undo:move")
-    Gap()
-    s.parts.forEachIndexed { i, part ->
-        CardList(
-            part.cards, s.canEdit,
-            header = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(p.parts[i])
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Icon(PART_ICONS[i], p.text, size = 16.dp)
-                    Spacer(Modifier.width(10.dp))
-                    T(part.heading.uppercase(), Theme.type.caps, p.text)
+        Column(Modifier.weight(1f)) {
+            T(s.weekday ?: "", Theme.type.title, p.text, Modifier.testTag("weekday"))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                T(s.date ?: "", Theme.type.body, p.muted)
+                if (cards.isNotEmpty()) {
+                    T(SEPARATOR + "${cards.count { it.ticked }} of ${cards.size} done", Theme.type.body, p.muted)
                 }
-            },
-            footer = {
-                CoreField(
-                    Field(FieldKind.CREATE_TASK, index = i), part.create, Labels.ADD_TASK,
-                    Modifier.padding(10.dp), tag = "create:$i",
+                if (s.dayLine.text.isNotEmpty()) {
+                    T(SEPARATOR, Theme.type.body, p.muted)
+                    val line = s.dayLine
+                    T(
+                        line.text, Theme.type.bodyBold, colourOf(line.colour),
+                        Modifier
+                            .testTag("dayline")
+                            .let { if (line.tappable) it.clickable { CoreBridge.post(Act.OPEN_PANEL) } else it }
+                            .padding(vertical = 4.dp),
+                        decoration = if (line.tappable) TextDecoration.Underline else null,
+                    )
+                }
+            }
+        }
+        IconButton("settings", { CoreBridge.post(Action(Act.SHOW_VIEW, n = app.waypoint.View.SETTINGS)) },
+            tag = "settings", tint = p.muted)
+        Spacer(Modifier.width(8.dp))
+        IconButton("plus", onAdd, enabled = s.canEdit, tag = "add", boxed = true)
+    }
+    Gap(16.dp)
+    WeekStrip(s)
+    Gap(16.dp)
+    if (s.panelOpen) {
+        Panel(s)
+        Gap()
+    }
+    UndoLine(s.moveUndo, Modifier.padding(horizontal = 2.dp), tag = "undo:move")
+    s.parts.forEachIndexed { i, part ->
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Size.partRadius))
+                .background(p.card)
+                .border(1.dp, p.edge, RoundedCornerShape(Size.partRadius)),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().background(p.parts[i]).padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Icon(PART_ICONS[i], p.text, size = 16.dp)
+                Spacer(Modifier.width(8.dp))
+                T("${part.heading.uppercase()} (${part.cards.size})", Theme.type.caps, p.text)
+            }
+            for (c in part.cards) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 1.dp).background(p.edge).padding(top = 1.dp))
+                CardRow(c, s)
+            }
+            if (part.cards.isEmpty()) {
+                Box(Modifier.fillMaxWidth().background(p.edge).padding(top = 1.dp))
+                T(
+                    Labels.NOTHING_PLANNED, Theme.type.small, p.muted,
+                    Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 12.dp),
+                    align = TextAlign.Center,
                 )
-            },
-        )
+            }
+        }
         Gap()
     }
 }
 
-/** The To-do view (4.1). */
+/** The week of the day shown; a tap goes to a day, a swipe a week on or back. */
+@Composable
+private fun WeekStrip(s: Screen) {
+    val p = Theme.colours
+    val shown = dayOf(s)
+    val monday = shown.minusDays((shown.dayOfWeek.value - 1).toLong())
+    var drag = 0f
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("week")
+            .pointerInput(s.day) {
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onDragEnd = {
+                        if (drag < -80f) stepDays(7) else if (drag > 80f) stepDays(-7)
+                    },
+                ) { _, dx -> drag += dx }
+            },
+    ) {
+        for (i in 0 until 7) {
+            val d = monday.plusDays(i.toLong())
+            val on = d == shown
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (on) p.card else Color.Transparent)
+                    .border(1.dp, if (on) p.edge else Color.Transparent, RoundedCornerShape(12.dp))
+                    .clickable { stepDays(d.toEpochDay() - shown.toEpochDay()) }
+                    .testTag("week:$i")
+                    .padding(vertical = 5.dp),
+            ) {
+                T(WEEK[i], Theme.type.caps.copy(letterSpacing = Theme.type.caps.letterSpacing * 0.75f), if (on) p.text else p.muted)
+                T("%02d".format(d.dayOfMonth), Theme.type.heading, p.text)
+            }
+        }
+    }
+}
+
+/** The panel (5.3) where the canvas draws it: on top of the day, edged in amber. */
+@Composable
+private fun Panel(s: Screen) {
+    val p = Theme.colours
+    val next = Labels.WEEKDAYS[dayOf(s).plusDays(1).dayOfWeek.value - 1]
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Size.cardRadius))
+            .background(p.card)
+            .border(1.dp, p.warn, RoundedCornerShape(Size.cardRadius))
+            .testTag("panel")
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                T("${s.weekday ?: ""} is ${s.dayLine.text}", Theme.type.bodyBold, p.text)
+                T(Labels.MOVE_HELP, Theme.type.small, p.muted)
+            }
+            IconButton("x", { CoreBridge.post(Act.CLOSE_PANEL) }, tag = "panel:close", tint = p.muted)
+        }
+        for (o in s.offers) {
+            Gap(8.dp)
+            Box(Modifier.fillMaxWidth().background(p.edge).padding(top = 1.dp))
+            Gap(8.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    T(o.title, Theme.type.bodyBold, p.text)
+                    T(o.length + SEPARATOR + "to $next", Theme.type.small, p.muted)
+                    for (l in o.lines) T(l.text, Theme.type.tiny.copy(fontWeight = Theme.type.bodyBold.fontWeight), colourOf(l.colour))
+                }
+                Spacer(Modifier.width(10.dp))
+                Button(Labels.MOVE, { CoreBridge.post(Act.MOVE_TO_NEXT_DAY, o.task) },
+                    enabled = s.canEdit, filled = o.primary, tag = "move:${o.task}")
+            }
+        }
+    }
+}
+
+private fun groupMark(heading: String): String? = when (heading) {
+    "High" -> "▲"
+    "Medium" -> "●"
+    "Low" -> "▼"
+    else -> null
+}
+
+/** The To-do view (4.1), as the canvas's "Phone: To-do". */
 @Composable
 fun TodoView(s: Screen) {
     val p = Theme.colours
+    val n = s.groups.sumOf { it.cards.size }
     T(Labels.TODO, Theme.type.title, p.text)
-    Gap()
-    CoreField(Field(FieldKind.CREATE_TODO), s.createTodo, Labels.ADD_TODO, tag = "create:todo")
-    UndoLine(s.moveUndo, tag = "undo:move")
-    Gap()
-    for (g in s.groups) {
+    T(if (n == 1) "1 thing without a day" else "$n things without a day", Theme.type.body, p.muted)
+    Gap(16.dp)
+    val field = Field(FieldKind.CREATE_TODO)
+    CoreField(field, s.createTodo, Labels.ADD_TODO, tag = "create:todo", dashed = true, trailing = {
         Box(
-            Modifier
-                .clip(RoundedCornerShape(Size.pillRadius))
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
                 .background(p.well)
-                .padding(horizontal = 12.dp, vertical = 2.dp),
-        ) {
-            T(g.heading.uppercase(), Theme.type.caps, p.text)
+                .clickable(enabled = s.createTodo.enabled) { CoreBridge.post(Action(Act.FIELD_ENTER, field)) },
+        ) { Icon("plus", p.muted, size = 16.dp) }
+    })
+    UndoLine(s.moveUndo, Modifier.padding(horizontal = 2.dp, vertical = 4.dp), tag = "undo:move")
+    Gap(8.dp)
+    val today = LocalDate.now().toString()
+    for (g in s.groups) {
+        val tint = when (g.heading) {
+            "High" -> p.parts[1]
+            "Medium" -> p.parts[3]
+            "Low" -> p.parts[2]
+            else -> p.parts[0]
         }
-        Gap(8.dp)
-        CardList(g.cards, s.canEdit)
-        Gap()
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(tint).padding(horizontal = 12.dp, vertical = 2.dp),
+        ) {
+            groupMark(g.heading)?.let { T(it + " ", Theme.type.tiny, p.text) }
+            T("${g.heading.uppercase()} (${g.cards.size})", Theme.type.caps, p.text)
+        }
+        Gap(6.dp)
+        for (c in g.cards) {
+            TodoRow(c, s, today)
+            Gap(6.dp)
+        }
+        Gap(10.dp)
     }
 }
 
-/** Settings (10.2): the budgets of 3.9, the folder of 3.10, the lines of 1.9 and 1.14. */
+/** A card on the To-do list: its own rounded row, with "Today" (3.6) at the end. */
+@Composable
+private fun TodoRow(card: Card, s: Screen, today: String) {
+    val p = Theme.colours
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Size.cardRadius))
+            .background(p.card)
+            .border(1.dp, p.edge, RoundedCornerShape(Size.cardRadius))
+            .clickable { CoreBridge.post(Act.OPEN_TASK, card.task) }
+            .testTag("card:${card.task}")
+            .padding(start = 8.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconDot(if (card.ticked) "check" else card.icon, card.icon)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                T(
+                    card.title, Theme.type.bodyBold, if (card.ticked) p.muted else p.text, maxLines = 2,
+                    decoration = if (card.ticked) TextDecoration.LineThrough else null,
+                )
+                CardTexts(card, s, inTaskView = false, plain = p.muted)
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(Labels.TODAY, {
+                CoreBridge.post(Action(Act.PUT_ON_DAY, id = card.task, day = today, n = 0))
+            }, enabled = s.canEdit, tag = "today:${card.task}")
+        }
+        val inset = Modifier.padding(start = 48.dp, top = 4.dp)
+        stepsOf(card)?.let { StepsBar(it.first, it.second, inset) }
+        if (s.noteUse != null && s.noteTask == card.task && s.task == null) NoteButtons(s, inset)
+        UndoLine(card.lengthUndo, inset, tag = "undo:${card.task}")
+    }
+}
+
+/** Settings (10.2): the budgets of 3.9, the folder of 3.10, the lines of 1.9 and 1.14, and the theme. */
 @Composable
 fun SettingsView(s: Screen, onChangeFolder: () -> Unit) {
     val p = Theme.colours
-    T(Labels.VIEWS[2], Theme.type.title, p.text)
+    T(Labels.SETTINGS, Theme.type.title, p.text)
     Label(Labels.BUDGETS)
     s.budgets.forEachIndexed { i, b ->
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
@@ -129,35 +320,116 @@ fun SettingsView(s: Screen, onChangeFolder: () -> Unit) {
         Gap(8.dp)
         T(line, Theme.type.small, p.warn)
     }
+    Label(Labels.THEME)
+    ButtonRow {
+        Labels.THEMES.forEachIndexed { i, name ->
+            Button(name, { ThemeChoice.set(i == 1) }, selected = ThemeChoice.dark == (i == 1), tag = "theme:$i")
+        }
+    }
 }
 
-/** The bar of the three views. */
+/**
+ * Focus, as the canvas's "Phone: Focus": the running task's view drawn
+ * whole-screen, its large timer display (10.4) in a ring, its steps, and
+ * Done (3.4) and Stop (6.2).  `t` is null when no timer runs.
+ */
 @Composable
-fun ViewBar(view: Int, modifier: Modifier = Modifier) {
+fun FocusView(s: Screen, t: TaskView?) {
     val p = Theme.colours
-    // To-do, Day, Settings, as the phone canvas orders To-do and Today.
-    val order = listOf(app.waypoint.View.TODO, app.waypoint.View.DAY, app.waypoint.View.SETTINGS)
+    if (t == null) {
+        Gap(80.dp)
+        T(Labels.NOTHING_RUNNING, Theme.type.heading, p.text, Modifier.fillMaxWidth(), align = TextAlign.Center)
+        Gap(8.dp)
+        T(Labels.START_ONE, Theme.type.body, p.muted, Modifier.fillMaxWidth(), align = TextAlign.Center)
+        return
+    }
+    val card = t.card
+    CardTexts(card, s, inTaskView = true, plain = p.muted)
+    T(card.title, Theme.type.heading, p.text, Modifier.testTag("focus:title"))
+    Gap(8.dp)
+    // The ring: the share of the length still left while the display counts down.
+    val display = card.timerDisplay ?: ""
+    val secs = Regex("""^(\d+):(\d\d)$""").find(display)?.let { it.groupValues[1].toLong() * 60 + it.groupValues[2].toLong() }
+    val len = t.length.content.toLongOrNull() ?: 0L
+    val down = len > 0 && secs != null && secs <= len * 60 && card.texts.any { it.text.endsWith("left") }
+    val frac = if (down) secs!!.toFloat() / (len * 60) else 1f
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Canvas(Modifier.size(240.dp).testTag("focus:ring")) {
+            val w = 16.dp.toPx()
+            val inset = w / 2 + 6.dp.toPx()
+            val arcSize = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset)
+            val tl = androidx.compose.ui.geometry.Offset(inset, inset)
+            drawArc(p.card, 0f, 360f, false, tl, arcSize, style = Stroke(w))
+            drawArc(p.accent, -90f, 360f * frac, false, tl, arcSize, style = Stroke(w, cap = StrokeCap.Round))
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            T(display, Theme.type.title.copy(fontSize = Theme.type.title.fontSize * 1.45f, fontFamily = Theme.type.bodyBold.fontFamily, fontWeight = Theme.type.bodyBold.fontWeight), p.text)
+            if (down) T(Labels.MINUTES_LEFT, Theme.type.body, p.muted)
+        }
+    }
+    UndoLine(card.lengthUndo, tag = "undo:${card.task}")
+    Gap()
+    for (step in t.steps) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Size.cardRadius))
+                .background(p.card)
+                .clickable(enabled = s.canEdit) {
+                    CoreBridge.post(if (step.ticked) Act.UNTICK_STEP else Act.TICK_STEP, step.step)
+                }
+                .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        ) {
+            T(
+                step.title.content, Theme.type.body, if (step.ticked) p.muted else p.text, Modifier.weight(1f),
+                decoration = if (step.ticked) TextDecoration.LineThrough else null,
+            )
+            Box(
+                Modifier
+                    .size(Size.tick)
+                    .clip(CircleShape)
+                    .background(if (step.ticked) p.muted else Color.Transparent)
+                    .border(2.dp, if (step.ticked) p.muted else p.text, CircleShape),
+            )
+        }
+        Gap(8.dp)
+    }
+    Gap(4.dp)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(Labels.DONE, { CoreBridge.post(Act.TICK, card.task) }, Modifier.weight(2f),
+            enabled = s.canEdit && !card.ticked, filled = true, tag = "focus:done")
+        Button(Labels.STOP, { CoreBridge.post(Act.STOP_TIMER, card.task) }, Modifier.weight(1f),
+            enabled = s.canEdit, tag = "focus:stop")
+    }
+}
+
+/** The bar of the phone canvas: To-do, Today, Focus. */
+@Composable
+fun ViewBar(selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val p = Theme.colours
+    val names = listOf(Labels.TODO, Labels.TODAY, Labels.FOCUS)
     Row(
-        horizontalArrangement = Arrangement.SpaceEvenly,
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Size.pillRadius + 4.dp))
+            .clip(RoundedCornerShape(26.dp))
             .background(p.well)
             .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        for (v in order) {
-            val on = v == view
+        names.forEachIndexed { i, name ->
+            val on = i == selected
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(Size.pillRadius))
                     .background(if (on) p.card else p.well)
-                    .clickable { CoreBridge.post(app.waypoint.Action(Act.SHOW_VIEW, n = v)) }
-                    .testTag("view:$v")
-                    .padding(vertical = 12.dp),
+                    .clickable { onPick(i) }
+                    .testTag("tab:$i")
+                    .padding(vertical = 11.dp),
             ) {
-                T(Labels.VIEWS[v], if (on) Theme.type.bodyBold else Theme.type.body, if (on) p.text else p.muted)
+                T(name, if (on) Theme.type.bodyBold else Theme.type.body, if (on) p.text else p.muted)
             }
         }
     }
