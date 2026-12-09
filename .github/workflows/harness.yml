@@ -15,6 +15,8 @@ on:
   workflow_dispatch:
 
 # One run per branch or PR: a newer push cancels the older run.
+# Every job has a timeout-minutes, about twice its usual time: a hung job
+# otherwise holds the run (and the PR waiting on all-green) for 6 hours.
 concurrency:
   group: harness-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -26,6 +28,7 @@ jobs:
     # spec, the public headers (test_compare_core) and this workflow.
     # Anything else - core/src, docs, tools - cannot change its result.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       selftest: ${{ steps.decide.outputs.selftest }}
     steps:
@@ -55,6 +58,7 @@ jobs:
     # The C core: format, gcc and clang with sanitizers, its checks, the
     # symbol check, and rule coverage.  Minutes.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +95,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.selftest == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -124,6 +129,7 @@ jobs:
   windows-wine:
     # docs/PLAN.md section 3, level 1: MinGW cross-build, checks under Wine.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -144,6 +150,7 @@ jobs:
   windows-msvc:
     # STYLE.md WIN-2: every Windows file compiles on every check; MSVC, run natively.
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -160,6 +167,7 @@ jobs:
     # run on an x86_64 emulator (STYLE.md D10: the NDK compiles the core
     # unchanged).  The vectors are written on the runner and pushed.
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -199,7 +207,16 @@ jobs:
     # its shared library (WAYPOINT_CORE_LIB), built without sanitizers.
     # Which ones: harness/build_checks/core_pytests.txt, grown by the work
     # orders that make them pass.  Runs on every PR: they depend on core/.
+    # The replays on the core (test_replay.py ids) took 77 minutes on one
+    # runner (1.06M steps, each a wp_test_clone); they are split over six
+    # runners by WAYPOINT_REPLAY_SPLIT (harness/replay/replay.py), which
+    # together take every step; the other ids run in part `checks`.
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, replay-0/6, replay-1/6, replay-2/6, replay-3/6, replay-4/6, replay-5/6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -218,15 +235,22 @@ jobs:
         run: |
           cmake -S . -B build/shared -DWAYPOINT_SHARED=ON
           cmake --build build/shared -j 4
-      - name: Python checks with the core
+      - name: Python checks with the core (${{ matrix.part }})
         env:
           TLA_JAR: ${{ github.workspace }}/tla2tools.jar
+          PART: ${{ matrix.part }}
         run: |
-          ids=$(sed -e 's/#.*//' harness/build_checks/core_pytests.txt | xargs)
-          if [ -z "$ids" ]; then echo "no Python check runs against the core yet"; exit 0; fi
+          all=$(sed -e 's/#.*//' harness/build_checks/core_pytests.txt | xargs -n1)
+          if [ "$PART" = checks ]; then
+            ids=$(echo "$all" | grep -v 'test_replay\.py' | xargs)
+          else
+            ids=$(echo "$all" | grep 'test_replay\.py' | xargs)
+            export WAYPOINT_REPLAY_SPLIT="${PART#replay-}"
+          fi
+          if [ -z "$ids" ]; then echo "no Python check of this part runs against the core yet"; exit 0; fi
           test -f build/shared/core/libwaypoint.so
           WAYPOINT_CORE_LIB=$PWD/build/shared/core/libwaypoint.so \
-            python -m pytest -q -n auto --dist worksteal $ids
+            python -m pytest -q -n auto --dist worksteal --durations=10 $ids
 
   all-green:
     # One status to merge on: every job passed, and the self-test either
@@ -234,6 +258,7 @@ jobs:
     if: always()
     needs: [changes, core, selftest, windows-wine, windows-msvc, android, core-python]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - env:
           RESULTS: ${{ toJSON(needs) }}
