@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   native:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -59,7 +59,7 @@ jobs:
           for i in 1 2 3; do ctest --test-dir build/tsan --output-on-failure -R native; done
 
   app:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
       run:
@@ -114,7 +114,7 @@ jobs:
   android-green:
     if: always()
     needs: [native, app]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env:

@@ -20,6 +20,7 @@ on:
       - "third_party/**"
       - "cmake/**"
       - ".github/workflows/windows-shell.yml"
+      - ".github/actions/mingw-wine/**"
   pull_request:
     paths:
       - "shell/windows/**"
@@ -28,6 +29,7 @@ on:
       - "third_party/**"
       - "cmake/**"
       - ".github/workflows/windows-shell.yml"
+      - ".github/actions/mingw-wine/**"
   workflow_dispatch:
 
 concurrency:
@@ -36,7 +38,7 @@ concurrency:
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -70,14 +72,17 @@ jobs:
           TLA_JAR=$PWD/tla2tools.jar shell/windows/model/check.sh
 
   mingw:
-    runs-on: ubuntu-latest
+    # Pinned: the packages of .github/actions/mingw-wine are Ubuntu 24.04's;
+    # ubuntu-latest started landing on a 26.04 image without them.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Get MinGW-w64, Wine and a virtual display
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q mingw-w64 wine64 xvfb
+        timeout-minutes: 15
+        uses: ./.github/actions/mingw-wine
+        with:
+          extra: xvfb
       - name: Build
         run: |
           # RelWithDebInfo: a smoke crash's stack (smoke.log) maps to lines.
@@ -191,7 +196,7 @@ jobs:
     # build's on real Windows.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [linux, mingw, msvc]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
