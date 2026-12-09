@@ -1213,6 +1213,891 @@ wp_err wp_usually_note_text(wp_buf *out, wp_usually_note_kind kind, int usual);"
    traps="m + 2 then round down to a multiple of 5: 3 -> 5 (by the max), 7 -> 5, 8 -> 10. The note for len = 0 is no note, not \"guess\".")
 
 
+# ==== M3: items, actions, lists, fields, views (docs/PLAN.md "M3 decomposition") ====
+# Ownership is stated in every interface (M2 lesson): which arena a pointer
+# lives in and which call ends it.  The arenas of M3 (D-M3-3):
+#   store->arena  scratch of M2; reset by every entry point, by wp_edits_make
+#                 and by every read pass.  M3 code keeps nothing there across
+#                 a call into edits.c or store.c.
+#   core->act     one user action's writes; reset at the start of each user
+#                 action (the commit of 0.7 is a user action of its own).
+#   items arenas  the snapshot (items.c); replaced by wp_items_get when the
+#                 cache changed.
+#   core->shown   the last wp_screen; reset only by wp_screen_now.
+#   wp_fields     each dirty field's content is a wp_buf owned by its slot.
+
+M3_ARENAS = ("Arenas (docs/PLAN.md D-M3-3): store->arena is reset by every entry point, by "
+             "wp_edits_make and by every read pass; core->act holds one user action's writes; "
+             "the snapshot (items.c) is replaced by wp_items_get when the cache changed; "
+             "core->shown holds the screen and is reset only by wp_screen_now; each dirty "
+             "field's content is a wp_buf owned by wp_fields.")
+
+M3_DIFF = ("harness/tests/test_compare_core.py::test_m3_on_the_core: the layer 3 comparison "
+           "(harness/compare) of the core against the reference under the M3 scope (H13b: "
+           "harness/compare/scope.py), on the first sequences of the corpus, every file of "
+           "harness/tests/regressions the scope admits, and a Hypothesis budget.")
+
+wo(id="WO-3.01", ms="M3", title="Public header: the M3 freeze candidate", builder="haiku",
+   deps=[],
+   files=["core/include/waypoint.h", "core/include/waypoint_test.h"],
+   extra_checks=["harness/tests/test_header_freeze.py",
+                 "harness/tests/test_compare_core.py::test_structs_are_laid_out_as_the_header_says",
+                 "harness/tests/test_compare_core.py::test_every_event_has_a_function_in_the_header"],
+   goal="waypoint.h says what M3 decided about ownership, exits, out of memory and invalid arguments; no declaration changes, so the ABI and the Windows shell stay as they are.",
+   iface="""/* Comment changes only.  Replace each comment named below with the text
+   given, word for word; keep every declaration, type, member, enum value
+   and their order exactly as they are; run clang-format. */
+
+/* (A) The comment at the top of waypoint.h becomes: */
+/*
+ * Waypoint core API.  Frozen at the end of M3 (docs/PLAN.md, "M3
+ * decomposition"): from then on only the architect changes it, and the
+ * shell threads are told.
+ *
+ * The core holds every rule of spec/SPEC.md.  The app shell gives it the
+ * four interfaces below, passes user actions in, and draws the screen the
+ * core returns.  No rule of SPEC.md is implemented in a shell.
+ * Rule numbers in comments refer to spec/SPEC.md.
+ *
+ * Conventions (docs/STYLE.md CONV-1 to CONV-12):
+ *   - C11.  Names: functions and types wp_lower_case, constants WP_UPPER.
+ *   - A function that can fail returns wp_status; results come back
+ *     through out-parameters.  An action that the rule book says "does
+ *     nothing" returns WP_OK.
+ *   - Times are int64_t milliseconds since 1970 UTC (0.1).  Minutes and
+ *     times of day are int (0.2).  A day is "YYYY-MM-DD" (0.1).
+ *   - One thread: every call on a wp_core comes from the same thread, and
+ *     calls do not nest (STYLE.md ARCH-3).  The interfaces are called
+ *     back on that thread, inside the call that needs them.  Folder and
+ *     cache calls may block it (the Waypoint exception under ARCH-4).
+ *
+ * Memory: who owns what.
+ *   - In.  Everything a shell passes (wp_host and its strings, a field's
+ *     content, a folder path, an icon name, ids and days) is read during
+ *     the call and copied if the core keeps it; the shell may change or
+ *     free it as soon as the call returns.  Text is UTF-8 and
+ *     NUL-terminated (wp_field_changed also accepts the forms it lists).
+ *   - Out.  The screen of wp_screen_now and everything it points to
+ *     belong to the core and stay valid until the next call on the same
+ *     wp_core (any call, wp_screen_now included) or wp_close.  A shell
+ *     that draws on another thread draws its own copy.  The text of
+ *     wp_exit_message is static and stays valid for ever.
+ *   - Callbacks.  The texts and buffers the core passes to an interface
+ *     (`folder`, `name`, `key`, `out`, `data`) are valid during that
+ *     callback only.
+ */
+
+/* (B) The comment inside wp_status before WP_EXIT_ALREADY_RUNNING becomes: */
+    /* The shell must end the process: at once and without showing
+       anything when wp_exit_message() is NULL, otherwise after showing
+       that text.  After a WP_EXIT_* or WP_RESTART status the core does
+       nothing more: every later call returns that same status, a call
+       that returns no status does nothing, and wp_screen_now returns
+       NULL, until wp_close(), which the shell still calls. */
+
+/* (C) The comment before WP_NO_MEMORY becomes: */
+    /* Out of memory.  The call stopped where memory ran out; the core
+       stays usable and the shell may go on calling it.  What the call
+       had finished stays done: an edit that was written stays written,
+       and a field it committed is no longer dirty (0.7); an edit whose
+       line reached the own log but was not applied is applied by the
+       next read pass (1.12).  What it had not begun is not done.  What
+       is shown (view, day, open task view, panel, note, the content of
+       the fields) is never left half changed. */
+
+/* (D) The comment before WP_INVALID_ARGUMENT becomes: */
+    /* An argument that no control or field can give (STYLE.md MEM-4):
+       an enum value outside its enum, a `prio` outside 0..3, an icon
+       that is not a name of 10.6, a part outside 0..3, a `wp_day` that
+       is not a day of 1970-01-01..9999-12-31, a `start` outside
+       0..1439, a NULL text where text is asked for; a `wp_id` with no
+       NUL in its array, or that is not an id of the kind asked for (`t`
+       and 16 lowercase hex digits for a task, `s` and 16 for a step,
+       `before` of wp_move_step included); a `wp_stamp` whose `d` is not
+       16 lowercase hex digits and a NUL; in a wp_field, a weekday
+       outside 0..6 (WP_FIELD_BUDGET), a part outside 0..3
+       (WP_FIELD_CREATE_TASK), an `item` that is not a step id
+       (WP_FIELD_STEP_TITLE), or neither all zero nor a task id
+       (WP_FIELD_TITLE, WP_FIELD_LENGTH, WP_FIELD_CREATE_STEP).  A
+       field's `item` and `index` are not looked at where its kind uses
+       none.  Nothing was done, not even the commit of 0.7.  (A task,
+       step or stamp the screen does not show is not invalid: see "Every
+       call below".) */
+
+/* (E) The comment of wp_screen_now becomes: */
+/* Everything shown, now (the clock is read at this moment, 0.1), after
+   what happens by itself has been applied (as wp_time_passed does).  The
+   screen and every pointer in it stay valid until the next call on this
+   core (see "Memory" at the top).  NULL when memory ran out (the screen
+   of an earlier call is not valid either: a shell keeps its own copy),
+   and after an exit status. */
+
+/* (F) In the comment before `typedef struct wp_screen`, after its first
+   sentence ("The shell draws exactly this."), insert: */
+/* Members that belong to a view that is not shown, or to a task view,
+   panel, note or question that is not open, are zero: NULL pointers,
+   counts 0, false, all-zero ids. */
+
+/* (G) The comment at the top of waypoint_test.h becomes: */
+/*
+ * Entry points for the harness only (HARNESS.md layers 2 to 6).  Compiled
+ * into every build until the shells exist; leaving them out of app builds
+ * is an M8 work item (docs/PLAN.md D-M2-8).  Not frozen: each milestone
+ * adds what its checks need.  Ownership is as in waypoint.h: text and
+ * value bytes returned stay valid until the next call on the same core;
+ * after an exit status every entry point returns that status.
+ */""",
+   spec=[], reqs=[
+       "Replace the comments (A) to (G) with the text given, word for word. Nothing else in either file changes.",
+       "No declaration, type, member, enum value, macro or their order changes: the comment-stripped token stream of both headers is identical before and after (the freeze check compares it).",
+       "Both headers still compile on their own as C11 and as C++ (harness/build_checks/headers_compile.c).",
+       "clang-format leaves both files unchanged after your edit.",
+   ], notin="Any code. Any declaration change (the planner found none needed for M3; a builder who thinks one is needed stops and reports).",
+   style=["ARCH-2"],
+   checks="harness/tests/test_header_freeze.py (new, by the test author): the comment-stripped, whitespace-normalised token stream of waypoint.h equals harness/build_checks/waypoint_h.frozen (a checked-in copy of today's tokens, marked -text in .gitattributes); from the M3 gate on this is the freeze guard. The struct layout and event tests of harness/tests/test_compare_core.py, and the headers_compile build check, still pass.",
+   traps="Do not 'fix' anything you notice in the declarations: report it instead. Keep the comments inside the enum indented as the enum's members are, or clang-format moves them.")
+
+wo(id="WO-3.02", ms="M3", title="The store's change token", builder="sonnet",
+   deps=[],
+   files=["core/src/cache.c", "core/src/cache.h", "core/src/store.c", "core/src/store.h",
+          "core/src/folderchange.c"],
+   extra_checks=["cache", "store", "readpass", "edits", "folderchange", "test_entries", "golden"],
+   goal="A cheap way to know that nothing in the cache changed since an earlier look, so the item snapshot of WO-3.05 can be kept between calls.",
+   iface="""/* cache.h, added: */
+/* Transactions committed on this cache since wp_cache_open, wp_cache_create
+   or wp_cache_copy made it: wp_cache_commit that returned WP_ERR_OK, and
+   the transactions inside wp_cache_create and wp_cache_forget_positions
+   that committed.  Never goes down.  A failed or rolled-back transaction
+   does not count. */
+uint64_t wp_cache_commits(const wp_cache *cache);
+
+/* store.h, added to struct wp_store directly after `cache`: */
+    uint64_t cache_serial; /* +1 at every assignment to `cache` (open,
+                              1.9 remake, close, 3.10 step 3) */
+
+/* store.h, added after struct wp_store: */
+/* The cache holds what it held when an earlier call gave an equal token:
+   (cache_serial, wp_cache_commits of the open cache; 0 when cache is
+   NULL).  Owned by value; no pointer. */
+typedef struct wp_store_token {
+    uint64_t serial;
+    uint64_t commits;
+} wp_store_token;
+wp_store_token wp_store_token_now(const wp_store *store);
+bool wp_store_token_equal(wp_store_token a, wp_store_token b);""",
+   spec=[], reqs=[
+       "wp_cache keeps a uint64_t count, 0 when made; +1 only after a COMMIT that succeeded (inside wp_cache_commit, and wherever cache.c commits on its own).",
+       "Every statement in core/src that assigns store->cache (store.c: open, store_new_cache, wp_store_close; folderchange.c: the forget-failure path) also does store->cache_serial++. Add no other change to those functions.",
+       "wp_store_token_now: {store->cache_serial, store->cache ? wp_cache_commits(store->cache) : 0}. wp_store_token_equal compares both members.",
+       "wp_test_clone (test_entries.c) copies the store struct as it does now; the copy's token may equal the original's: that is fine, a clone starts with no snapshot (WO-3.11). Do not touch test_entries.c here.",
+       "Every M2 check stays green (the extra checks list them).",
+   ], notin="The snapshot itself (WO-3.05). Any change of behaviour of the store.",
+   style=["ARCH-2", "ARCH-1"],
+   checks="harness/ctests/cache_test.c, added cases: commits is 1 after wp_cache_create, +1 per successful begin/commit, +0 for a begin refused by an injected fault, a commit that fails, a rollback; +1 for wp_cache_forget_positions. harness/ctests/store_test.c, added cases: the token changes after a read pass that applied a line, after a damaged line (its pos moves: a commit), after a rebuild (serial), and stays equal across a read pass that found nothing new and across wp_store_after_action with nothing due. All M2 ctests and golden as extra checks.",
+   traps="A remade cache starts at 1 commit again, which can equal the old cache's count: that is what cache_serial is for; never compare commits alone. Count after COMMIT returns SQLITE_OK, not after BEGIN.")
+
+wo(id="WO-3.03", ms="M3", title="Records: one task, step or the settings, decoded", builder="haiku",
+   deps=[],
+   files=["core/src/record.c", "core/src/record.h", "core/src/values.c", "core/src/values.h"],
+   extra_checks=["values"],
+   goal="Typed records of the effective values of section 2, set one field at a time from an allowed JSON value; the icon list and the integer reader of values.c made public so there is one owner of each.",
+   iface="""/* core/src/record.h: the effective values (1.6) of one task, step or the
+   settings, decoded.  items.c (WO-3.05) fills them from the cache. */
+#include "waypoint.h" /* wp_id */
+#include "buf.h"
+#include "day.h"      /* wp_date */
+#include "json.h"
+
+/* A task's `place` (2.1). */
+typedef struct wp_place {
+    bool on_day;  /* false: `place` is null (the To-do list); then the rest is 0 */
+    wp_date day;
+    int part;     /* 0 anytime, 1 morning, 2 afternoon, 3 evening */
+    int start;    /* time of day 0..1439, or -1 for null */
+    int64_t at;
+} wp_place;
+
+typedef struct wp_task_rec {
+    wp_id id;              /* "t" + 16 lowercase hex, NUL-terminated */
+    const uint8_t *title;  /* UTF-8, not NUL-terminated, title_len bytes; points
+                              into the arena given to wp_record_task_set, or to
+                              a static "" */
+    size_t title_len;
+    int64_t created;
+    const char *icon;      /* static: wp_values_icon_name */
+    int prio;              /* 0..3 */
+    wp_place place;
+    int len;               /* 0..1440 */
+    bool done;             /* `done` is not null */
+    int64_t done_at;       /* its time when done, else 0 */
+    int kept;              /* 0..1440 */
+    bool deleted;
+    /* Set by items.c (WO-3.05), not here; init sets them to false and 0. */
+    bool visible;          /* 2.6 */
+    size_t steps_visible;  /* its visible steps (2.6) */
+    size_t steps_done;     /* of those, the ones whose `done` is true */
+} wp_task_rec;
+
+typedef struct wp_step_rec {
+    wp_id id;              /* "s" + 16 lowercase hex, NUL-terminated */
+    const uint8_t *task;   /* any string (2.2), not NUL-terminated; arena or static "" */
+    size_t task_len;
+    const uint8_t *title;  /* as for a task */
+    size_t title_len;
+    int64_t pos;           /* 0 <= pos < 2^53 */
+    bool done;
+    bool deleted;
+    /* Set by items.c; init sets SIZE_MAX and false. */
+    size_t task_index;     /* index in the snapshot's tasks of the task whose
+                              id equals `task`, or SIZE_MAX */
+    bool visible;          /* 2.6 */
+} wp_step_rec;
+
+/* Every field at its default (2.1, 2.2, 2.5).  `id` is copied (17
+   characters and its NUL). */
+void wp_record_task_init(wp_task_rec *task, const char id[18]);
+void wp_record_step_init(wp_step_rec *step, const char id[18]);
+void wp_record_budget_init(int budget[7]); /* 480 each */
+
+/* Set one field from its value `node` of `doc`.  The caller has checked
+   the value with wp_values_allowed for this kind, so nothing is checked
+   again.  Strings are copied into `arena`; the record points there, and
+   `doc` may be freed afterwards.  A field name the kind does not have
+   changes nothing and returns WP_ERR_OK.  WP_ERR_NO_MEMORY: the record is
+   as it was. */
+wp_err wp_record_task_set(wp_task_rec *task, const uint8_t *field, size_t field_len,
+                          const wp_json_doc *doc, size_t node, wp_arena *arena);
+wp_err wp_record_step_set(wp_step_rec *step, const uint8_t *field, size_t field_len,
+                          const wp_json_doc *doc, size_t node, wp_arena *arena);
+/* 2.5: `node` is an allowed budget (7 integers 0..1440). */
+void wp_record_budget_set(int budget[7], const wp_json_doc *doc, size_t node);
+
+/* values.h, added (values.c stays the one owner of the icon list and of
+   reading an integer of 0.6): */
+#define WP_ICON_COUNT 12
+/* The icon names of 10.6 in their order there: 0 "task" ... 11 "people".
+   Static strings. */
+const char *wp_values_icon_name(int index); /* 0 <= index < WP_ICON_COUNT */
+/* The index of the icon name of `len` bytes, or -1 when it is not one. */
+int wp_values_icon_index(const uint8_t *name, size_t len);
+/* The value of `node` when it is an integer of 0.6 with 0 <= v < 2^53:
+   true and *v; otherwise false and *v untouched. */
+bool wp_values_int(const wp_json_doc *doc, size_t node, int64_t *v);""",
+   spec=["@The kind of an item", "@In this section", "2.1", "2.2", "2.5", "1.6", "10.6"], reqs=[
+       "(values.c) Make the existing static icon list and the existing static number reader public as wp_values_icon_name, wp_values_icon_index and wp_values_int (rename, do not duplicate; wp_values_allowed keeps its behaviour exactly).",
+       "(2.1) Task defaults: title \"\" (len 0), created 0, icon \"task\", prio 0, place null (on_day false, part 0, start -1, at 0), len 0, done false with done_at 0, kept 0, deleted false.",
+       "(2.2) Step defaults: task \"\", title \"\", pos 0, done false, deleted false.",
+       "(2.1) place: null gives on_day false; an object gives on_day true, day by wp_day_parse of the decoded string, part, start (-1 for null), at. The members can be in any order in the value: find them by name.",
+       "Strings (title, a step's task) are the decoded text of the node (doc->strings), copied into `arena`; an empty string points to a static \"\" and allocates nothing.",
+       "done: null gives done false, done_at 0; a time gives done true, done_at = that time. deleted and a step's done: true/false.",
+       "Integers through wp_values_int (ARCH-1): never strtol, never a second digit loop.",
+       "(CONV-4) On WP_ERR_NO_MEMORY the record is unchanged: allocate first, then assign.",
+   ], notin="Deciding whether a value is allowed (wp_values_allowed, M1); reading the cache; visibility, step counts and task_index (WO-3.05).",
+   style=["ARCH-1", "MEM-4", "MEM-6"],
+   checks="harness/ctests/record_test.c with harness/vectors record.tsv (from harness/reference/items.py: for every field of a task, step and the settings, each candidate value of gen_values that items.allowed accepts, with the expected decoded members); defaults after init; icon name/index round trip for all 12 and refusal of \"Task\", \"\", \"task \"; wp_values_int on 0, 9007199254740991, 9007199254740992, -1, 1.0, -0; every allocation failing in turn leaves the record unchanged. values_test.c still passes. Covers 1.6, 2.1, 2.2, 2.5, 10.6.",
+   traps="\"\\u0074ask\" is the allowed icon \"task\": compare the decoded string, never the raw bytes. A title can hold U+0000 written as \\u0000 (it is not white space): keep title_len, never strlen. A place's `day` 2028-02-29 is a day; the allowed check already refused 2026-02-29.")
+
+wo(id="WO-3.04", ms="M3", title="Views: what is shown and what is open", builder="haiku",
+   deps=[],
+   files=["core/src/views.c", "core/src/views.h"],
+   goal="The state of 10.2 as plain data and its changes: which view and day, the task view, the panel and the note, opening and closing each other.",
+   iface="""/* core/src/views.h: which view and day are shown and what is open on top
+   of them (10.1 last sentence, 10.2; the opening and closing of 5.3, 8.5
+   and 10.7).  Plain state owned by value: no pointers, no allocation.
+   Whether a control is shown, and what is inside a view, is not here. */
+#include "waypoint.h" /* wp_view, wp_id */
+#include "day.h"      /* wp_date */
+
+typedef struct wp_ui {
+    wp_view view;
+    wp_date day;       /* the day of the Day view; kept while another view is shown (10.2) */
+    bool task_open;    /* a task view is open ... */
+    wp_id task;        /* ... of this task; all zero when none */
+    bool panel;        /* the panel (5.3) is open */
+    bool note_open;    /* a note (8.5) is open ... */
+    wp_id note_task;   /* ... of this task; all zero when none */
+    int note_minutes;  /* ... with this N of "Use N" (8.5); 0 when none */
+} wp_ui;
+
+/* 10.1: the Day view on `today`, nothing open. */
+void wp_views_init(wp_ui *ui, wp_date today);
+
+/* Each function below is one change of 10.2.  It returns true when it
+   closed a task view: the caller then discards that view's fields (0.7). */
+
+/* Go to `view` with the Day view's day `day`.  When view and day are the
+   ones shown, nothing.  Otherwise the task view, the panel and an opened
+   note close, then view and day are set. */
+bool wp_views_go(wp_ui *ui, wp_view view, wp_date day);
+/* wp_views_go(WP_VIEW_DAY, the day before / after ui->day); on
+   1970-01-01 / 9999-12-31 the same day, so nothing happens. */
+bool wp_views_previous_day(wp_ui *ui);
+bool wp_views_next_day(wp_ui *ui);
+/* The task view of `task`: nothing when it is the one open; otherwise
+   any other task view closes, the panel and an opened note close, and
+   this one opens. */
+bool wp_views_open_task(wp_ui *ui, const wp_id *task);
+/* Close the task view; an opened note closes with it.  None open:
+   nothing, false. */
+bool wp_views_close_task(wp_ui *ui);
+/* Open the panel: nothing when it is open; otherwise the task view and
+   an opened note close. */
+bool wp_views_open_panel(wp_ui *ui);
+void wp_views_close_panel(wp_ui *ui);
+/* Open the note of `task` with N `minutes`: nothing when the note of
+   that task is open (its N stays); otherwise the panel and any other
+   note close, the task view closes unless `in_task_view`, and the note
+   opens. */
+bool wp_views_open_note(wp_ui *ui, const wp_id *task, bool in_task_view, int minutes);
+void wp_views_close_note(wp_ui *ui);""",
+   spec=["10.2", "@10.1"], reqs=[
+       "(10.2) Mirror harness/reference/views.py: _go, _open_task, _close_task, _open_panel, _open_note and the close_panel / close_note branches of _perform, each exactly. The reference's \"discard the task view's fields\" is the caller's: return true instead.",
+       "(10.2) A note open while a task view is open was opened in it, so closing the task view always closes the note (the reference does the same).",
+       "Ids compare by their 17 characters (memcmp of the arrays after both are all-zero padded: a closed task or note has an all-zero id). Days compare with wp_day_compare.",
+       "Previous and next day through wp_day_prev and wp_day_next (ARCH-1).",
+       "No allocation, no failure: every function returns at most a bool.",
+   ], notin="Whether a control is shown (WO-3.12); refreshing (a task view closing because its task stopped being visible, WO-3.11); discarding fields (WO-3.09).",
+   style=["ARCH-1", "ARCH-2", "PROOF-1"],
+   checks="harness/ctests/views_test.c with harness/vectors views.tsv: 2,000 random sequences of 40 transitions run on a bare reference Ui through the reference's private transitions (a small driver in harness/vectors/gen.py over views.Views with refresh switched off), with the expected wp_ui and the returned flag after every transition; the edges 1970-01-01 and 9999-12-31; reopening the same note keeps its N. Covers 10.1, 10.2.",
+   traps="Going to the same view and day closes nothing (not even the panel). Opening a note in the task view keeps the task view; on a card it closes it. wp_views_go with another view but the same day still closes everything.")
+
+wo(id="WO-3.05", ms="M3", title="The item snapshot", builder="sonnet",
+   deps=["WO-3.02", "WO-3.03"],
+   files=["core/src/items.c", "core/src/items.h"],
+   goal="The effective values of every task and step and the budget, read from the cache in one pass, decoded, and kept until the cache changes.",
+   iface="""/* core/src/items.h: the effective values (1.6) of every task and step and
+   the budget, decoded once and kept while the cache is unchanged
+   (docs/PLAN.md D-M3-2). */
+#include "record.h"
+#include "store.h"
+
+typedef struct wp_items {
+    /* For the callers.  Valid until the next wp_items_get on this
+       wp_items (which may reload) or wp_items_free. */
+    const wp_task_rec *tasks; /* every task item (kind t, section 2) the cache has
+                                 an entry for, by id ascending (bytes) */
+    size_t task_count;
+    const wp_step_rec *steps; /* every step item (kind s), by id ascending */
+    size_t step_count;
+    int budget[7];            /* 2.5, Monday first */
+    /* Private to items.c. */
+    wp_arena *arena;          /* records and their strings */
+    wp_arena *scratch;        /* one value's parse; reset per value */
+    bool loaded;
+    wp_store_token token;     /* the store's token when loaded */
+} wp_items;
+
+void wp_items_init(wp_items *items); /* empty, not loaded; allocates nothing */
+void wp_items_free(wp_items *items); /* accepts an initialised wp_items */
+
+/* Make `items` hold the cache's effective values now.  When it is loaded
+   and wp_store_token_now(store) equals the token it was loaded at, it is
+   kept as it is (no cache read, no allocation).  Otherwise it is reloaded
+   from store->cache, which must be open (WP_ASSERT).  Never touches
+   store->arena.  WP_ERR_CACHE: reading the cache failed (the caller
+   applies 1.9).  WP_ERR_NO_MEMORY.  On any error `items` is empty (no
+   tasks, no steps, the default budget) and not loaded.  After a reload
+   every pointer an earlier call gave is invalid: hold ids, not record
+   pointers, across a call that can reload. */
+wp_err wp_items_get(wp_items *items, wp_store *store);
+
+/* Binary search by id (bytes, `len` of them): the index in items->tasks
+   or items->steps, or SIZE_MAX. */
+size_t wp_items_task(const wp_items *items, const uint8_t *id, size_t len);
+size_t wp_items_step(const wp_items *items, const uint8_t *id, size_t len);""",
+   spec=["1.6", "2.6", "@The kind of an item"], reqs=[
+       "One pass over the entries with wp_entries_each (no query per item: PERF-2). In the callback keep only items whose wp_id_kind is TASK, STEP or SETTINGS and copy item, field and value bytes into `arena` (the callback's pointers are valid only during it). The callback cannot return an error: remember the first one in the context and skip the rest.",
+       "Sort the kept entries by item id (an array of small structs with the id; qsort; no qsort_r, it is not in C11 or MSVC), then walk each group: wp_record_task_init / wp_record_step_init, and for each field parse the value (wp_json_parse in `scratch`, reset per value) and, when wp_values_allowed for the kind, wp_record_*_set. A value not allowed, or not valid JSON, leaves the default (1.6).",
+       "(2.5) budget: wp_record_budget_init, then the settings item's allowed budget if any.",
+       "(2.6) task.visible = title_len > 0 and not deleted. step.task_index = wp_items_task(step.task) (SIZE_MAX when none); step.visible = title_len > 0, not deleted, task_index != SIZE_MAX and that task visible.",
+       "For each visible step add 1 to its task's steps_visible and, when done, steps_done (one pass over the steps; never a loop over all steps per task).",
+       "Keep (do not reload) while loaded and the token is equal; reload otherwise. A reload resets `arena` first.",
+       "On error: reset to empty and not loaded, then return the error.",
+   ], notin="Ordering for display (WO-3.06). What to do on a cache error (1.9: the caller, WO-3.11). Undo, timer and 'usually' values (later milestones add fields to the records when they need them).",
+   style=["PERF-2", "MEM-1", "MEM-7", "ARCH-1"],
+   checks="harness/ctests/items_test.c on a cache made with wp_cache_create in a temp file, filled through wp_entries_apply with lines from harness/vectors items.tsv (reference: random tasks, steps and settings, allowed and not-allowed values, unknown fields, other kinds and ids, steps of invisible, deleted or missing tasks, a step whose task is not a task id): after loading, every record field equals reference Install.value, visible equals visible/step_visible, steps_visible/steps_done equal the reference's 4.3 counts. Reuse: with wp_buf_fail_after(0) a second wp_items_get with nothing changed succeeds (no allocation); after one more applied line it reloads. Every allocation failing in turn: WP_ERR_NO_MEMORY, items empty, next call loads. Covers 1.6, 2.1, 2.2, 2.5, 2.6.",
+   traps="A step's `task` may be any string, also one longer than an id or with a NUL inside: search with its length, never strlen. Ids sort as bytes; \"settings\" is not a task. The records point into `arena`: a reload invalidates every pointer anyone kept, so callers hold wp_id values.")
+
+wo(id="WO-3.06", ms="M3", title="Lists and fixed texts", builder="haiku",
+   deps=["WO-3.03"],
+   files=["core/src/lists.c", "core/src/lists.h", "core/src/labels.c", "core/src/labels.h"],
+   goal="The orders of section 4 over the records, and the fixed texts of what is shown.",
+   iface="""/* core/src/lists.h: the orders of section 4.  Results are indices into
+   the record arrays given, allocated in `arena`; they are valid as long as
+   the arena and the records are. */
+#include "record.h"
+
+/* 4.1: one group of the To-do list. */
+typedef struct wp_lists_group {
+    int prio;            /* 3, 2, 1, 0 */
+    const size_t *task;  /* indices into `tasks` */
+    size_t count;        /* may be 0: the caller does not show the group */
+} wp_lists_group;
+/* 4.1: the visible tasks (task.visible) whose place is null, in groups[0]
+   prio 3, groups[1] prio 2, groups[2] prio 1, groups[3] prio 0; inside a
+   group by created ascending, then id. */
+wp_err wp_lists_todo(const wp_task_rec *tasks, size_t n, wp_arena *arena, wp_lists_group groups[4]);
+
+/* 4.2: one part of a day. */
+typedef struct wp_lists_part {
+    const size_t *task;
+    size_t count;
+} wp_lists_part;
+/* 4.2: the visible tasks on `day`, in parts[place.part]: first those with
+   a start, by start, then at, then id; then those without, by at, then
+   id. */
+wp_err wp_lists_day(const wp_task_rec *tasks, size_t n, wp_date day, wp_arena *arena,
+                    wp_lists_part parts[4]);
+
+/* 4.3: the visible steps (step.visible) with step.task_index == task, by
+   pos ascending, then id.  *order NULL when *count is 0. */
+wp_err wp_lists_steps(const wp_step_rec *steps, size_t n, size_t task, wp_arena *arena,
+                      const size_t **order, size_t *count);
+
+/* core/src/labels.h: fixed texts of what is shown.  Every pointer is
+   static. */
+const char *wp_labels_part(int part);     /* 10.2: "Anytime", "Morning", "Afternoon", "Evening" */
+const char *wp_labels_group(int prio);    /* 4.1: 3 "High", 2 "Medium", 1 "Low", 0 "No priority" */
+const char *wp_labels_priority(int prio); /* 10.7: 3 "High", 2 "Medium", 1 "Low", 0 NULL */
+#define WP_LABEL_UNAVAILABLE "Folder unavailable"         /* 1.10 */
+#define WP_LABEL_CLOCK_WRONG "A device clock looks wrong" /* 1.14 */
+#define WP_LABEL_FOLDER_ERROR "Cannot use this folder"    /* 3.10 */
+/* 10.7 text 4: append "k/n", both in plain decimal digits. */
+wp_err wp_labels_steps(wp_buf *out, size_t done, size_t total);""",
+   spec=["0.3", "4.1", "4.2", "4.3", "@The task view shows"], reqs=[
+       "(0.3) \"then id\": ids in ascending byte order (memcmp of the id texts), whatever the direction of the keys before it.",
+       "(4.1) Only tasks with visible true and place.on_day false; four groups always returned, in the order 3, 2, 1, 0.",
+       "(4.2) Only visible tasks with place.on_day and wp_day_compare(place.day, day) == 0. Done tasks keep their position: done is not a key.",
+       "(4.3) Only steps with visible true and task_index == task.",
+       "Sort an array of key structs (the keys and the index) with qsort; no qsort_r (not C11, not MSVC), no global state.",
+       "One pass to collect, one sort per list: no loop over all tasks per task (PERF-2).",
+       "wp_labels_steps: decimal digits of size_t values, \"/\" between; on WP_ERR_NO_MEMORY `out` is as it was.",
+   ], notin="Visibility (set by WO-3.05). The day line, offers and undo lines (M4). Building cards (WO-3.10).",
+   style=["PERF-2", "ARCH-1", "PROOF-1"],
+   checks="harness/ctests/lists_test.c with harness/vectors lists.tsv (reference lists.py todo_list and day_parts, steps.py steps, on random task and step sets with equal created, at, start and pos values so that every tie-break is reached, invisible and done tasks mixed in); labels for every part and prio; steps text for 0/1, 3/12, large counts. Every allocation failing in turn. Covers 0.3, 4.1, 4.2, 4.3, 10.2 (headings), 10.7 (priority, step text).",
+   traps="A task with a start in part 1 has start < 720, but the list uses place.part, not partOf(start): use the stored part. at can be equal for two tasks: the id decides. The To-do groups are by prio 3 first; an empty group is still returned with count 0.")
+
+wo(id="WO-3.07", ms="M3", title="The values section 3 writes", builder="haiku",
+   deps=["WO-3.03"],
+   files=["core/src/newvalue.c", "core/src/newvalue.h"],
+   goal="The arithmetic of section 3 (clamps, where a put or a start time puts a task, step positions) and the JSON of a place and a budget in the form of 1.12 step 4.",
+   iface="""/* core/src/newvalue.h: what the actions of section 3 write.  Pure. */
+#include "record.h"
+
+/* 3.3, 3.9: below 0 gives 0, above 1440 gives 1440. */
+int wp_newvalue_minutes(int64_t minutes);
+
+/* 3.6, onto part `part` (0..3) of `day`, at `now`.  *same true: the task
+   is already on `day` in `part` and the action does nothing (*out not
+   written).  Otherwise *same false and *out = {on_day, day, part, start,
+   at = now}, where start is the current start when it is not -1 and
+   partOf(start) == part, else -1. */
+void wp_newvalue_put_on_day(const wp_place *place, wp_date day, int part, int64_t now, bool *same,
+                            wp_place *out);
+
+/* 3.7, for a place with on_day true: `start` 0..1439 sets start and part =
+   partOf(start); `start` -1 clears start and keeps part.  day and at
+   unchanged. */
+wp_place wp_newvalue_start(const wp_place *place, int start);
+
+/* Append the JSON of a place in the form of 1.12 step 4: null, or
+   {"day":"YYYY-MM-DD","part":p,"start":s,"at":t} with s an integer or
+   null. */
+wp_err wp_newvalue_place_json(wp_buf *out, const wp_place *place);
+/* Append [b0,b1,b2,b3,b4,b5,b6]. */
+wp_err wp_newvalue_budget_json(wp_buf *out, const int budget[7]);
+
+/* 3.8, create: 1 + the largest of pos[0..n), at most 2^53 - 1; 1 when n
+   is 0.  pos may be NULL when n is 0. */
+int64_t wp_newvalue_step_pos(const int64_t *pos, size_t n);
+/* 3.8, move: n steps in the order of 4.3 (indices 0..n-1); step `from`
+   (< n) goes before step `before` (< n), or to the end when `before` ==
+   n.  Writes the new order to order[0..n) (a permutation of 0..n-1) and
+   returns true, or returns false when the new order is the old one (also
+   when before == from, or before == from + 1); then order[] is
+   unspecified. */
+bool wp_newvalue_step_order(size_t n, size_t from, size_t before, size_t *order);""",
+   spec=["2.1", "3.3", "3.6", "3.7", "3.8", "3.9", "1.12#4"], reqs=[
+       "partOf through wp_values_part_of (ARCH-1).",
+       "(3.6) Same day and part means place.on_day and wp_day_compare == 0 and place.part == part; a place that is null is never the same.",
+       "(1.12 step 4) No white space; members in the order day, part, start, at; integers by wp_json_write_int; the day by wp_day_format, written as a JSON string with wp_json_write_string.",
+       "(3.8) The cap: min(1 + max, 2^53 - 1) computed without overflow (max can be 2^53 - 1).",
+       "(3.8) step_order mirrors harness/reference/steps.py move_step after its checks: remove `from`, insert before `before` (or at the end), compare with the old order.",
+       "(CONV-4) On WP_ERR_NO_MEMORY `out` is as it was on entry.",
+   ], notin="Reading values or making edits (WO-3.08). Whether the step and the step it was dropped before are visible (WO-3.08, WO-3.12).",
+   style=["ARCH-1", "PROOF-1", "MEM-2"],
+   checks="harness/ctests/newvalue_test.c with harness/vectors newvalue.tsv: minutes at -10^12, -1, 0, 1440, 1441, 10^12; put_on_day for null and for every (part, start in {-1, 0, 719, 720, 1079, 1080, 1439}) against every target part on the same and another day (expected from reference install.put_on_day's rule); start set and cleared; place and budget JSON byte-equal to the value bytes of reference line.write_line; step pos at n = 0, a gap, a tie, 2^53 - 2 and 2^53 - 1; step_order exhaustive for n <= 6 against reference steps.move_step. Every allocation failing in turn. Covers 1.12, 3.3, 3.6, 3.7, 3.8, 3.9.",
+   traps="3.6 keeps `start` only when its part is the target part: a 09:30 task put into the afternoon loses its start; put into the morning of another day keeps it. 3.7 keeps `at`; 3.6 sets it to now. Moving a step before the step right after it changes nothing.")
+
+wo(id="WO-3.08", ms="M3", title="User actions of section 3", builder="sonnet",
+   deps=["WO-3.05", "WO-3.06", "WO-3.07"],
+   files=["core/src/actions.c", "core/src/actions.h"],
+   goal="Each rule of 3.2 to 3.9 as one edit, the rule alone (the caller has made the commit of 0.7 and the test of 0.1).",
+   iface="""/* core/src/actions.h: the rules of 3.2-3.9.  Each makes at most one edit
+   (1.12), whatever is on the screen. */
+#include "edits.h"
+#include "items.h"
+
+/* What an action works with.  Owned by the caller (core.h); the action
+   reads and writes through the pointers during the call only. */
+typedef struct wp_act {
+    wp_store *store;
+    wp_items *items;  /* the actions call wp_items_get themselves */
+    wp_arena *arena;  /* this action's writes and values: NOT store->arena,
+                         which wp_edits_make resets.  The caller resets it
+                         before each user action. */
+    int64_t now;      /* the action's "now" (0.1): wp_hlc_now of one reading */
+} wp_act;
+
+/* How an action ended.  edited false: it made no edit (the rule says it
+   does nothing, or a cleaned title is empty, or 1.9 ran on a cache read
+   error); `outcome` is then WP_EDITS_DROPPED and means nothing.  edited
+   true: `outcome` is its edit's. */
+typedef struct wp_act_result {
+    bool edited;
+    wp_edits_outcome outcome;
+} wp_act_result;
+
+/* Every function: WP_ERR_OK with *result set, or WP_ERR_NO_MEMORY.
+   WP_ERR_NO_MEMORY before the edit: nothing was done (an id may have been
+   drawn).  When memory runs out after the edit was made (in
+   wp_store_after_action), *result IS set and WP_ERR_NO_MEMORY returned:
+   the edit stands (waypoint.h, WP_NO_MEMORY).  Texts are a field's
+   content: valid UTF-8 with 0.3 applied, `len` bytes, owned by the caller
+   and only read. */
+
+/* 3.2.  `part` -1: created in the To-do view, no place; else on `day` in
+   `part` (0..3). */
+wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, wp_date day,
+                              int part, wp_act_result *result);
+/* 3.3. */
+wp_err wp_actions_set_title(const wp_act *a, const wp_id *task, const uint8_t *text, size_t len,
+                            wp_act_result *result);
+wp_err wp_actions_set_icon(const wp_act *a, const wp_id *task, int icon, wp_act_result *result);
+wp_err wp_actions_set_priority(const wp_act *a, const wp_id *task, int prio, wp_act_result *result);
+wp_err wp_actions_set_length(const wp_act *a, const wp_id *task, int64_t minutes,
+                             wp_act_result *result);
+/* 3.4, 3.5.  The timer rule is M5's: it adds its writes here. */
+wp_err wp_actions_tick(const wp_act *a, const wp_id *task, wp_act_result *result);
+wp_err wp_actions_untick(const wp_act *a, const wp_id *task, wp_act_result *result);
+wp_err wp_actions_delete_task(const wp_act *a, const wp_id *task, wp_act_result *result);
+/* 3.6. */
+wp_err wp_actions_put_on_todo(const wp_act *a, const wp_id *task, wp_act_result *result);
+wp_err wp_actions_put_on_day(const wp_act *a, const wp_id *task, wp_date day, int part,
+                             wp_act_result *result);
+/* 3.7.  `start` 0..1439, or -1 to clear. */
+wp_err wp_actions_set_start(const wp_act *a, const wp_id *task, int start, wp_act_result *result);
+/* 3.8.  `before` NULL: at the end. */
+wp_err wp_actions_create_step(const wp_act *a, const wp_id *task, const uint8_t *text, size_t len,
+                              wp_act_result *result);
+wp_err wp_actions_rename_step(const wp_act *a, const wp_id *step, const uint8_t *text, size_t len,
+                              wp_act_result *result);
+wp_err wp_actions_tick_step(const wp_act *a, const wp_id *step, wp_act_result *result);
+wp_err wp_actions_untick_step(const wp_act *a, const wp_id *step, wp_act_result *result);
+wp_err wp_actions_delete_step(const wp_act *a, const wp_id *step, wp_act_result *result);
+wp_err wp_actions_move_step(const wp_act *a, const wp_id *step, const wp_id *before,
+                            wp_act_result *result);
+/* 3.9.  `weekday` 0 Monday .. 6. */
+wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
+                                wp_act_result *result);""",
+   spec=["@Each action is one edit", "3.1", "3.2", "3.3", "3.4", "3.5", "3.6", "3.7", "3.8", "3.9",
+         "1.12#1", "1.12#4"], reqs=[
+       "One static helper makes every edit: writes (item, field, value) in a->arena; wp_edits_make(a->store, a->now, writes, n, kept, &outcome, &stamp) with `kept` in a->arena; then always wp_store_after_action(a->store) (the reference runs what is due as soon as the edit returns: storage.py _after_this). M4 adds the undo slots of 7.1 to this helper and M5 the timer rule's writes: keep it the one place.",
+       "Values in the form of 1.12 step 4: strings by wp_json_write_string, integers by wp_json_write_int, places and budgets by wp_newvalue_*_json, true, false, null as those bytes. Writes in the order the rule names them: create task: created, title, place (only when part >= 0); create step: task, title, pos.",
+       "Read current values with wp_items_get at the start of the action (the rule's reads are of effective values, 1.6). A task or step the snapshot does not have reads as all defaults (wp_record_*_init): the rule still applies (the reference does the same). After the helper returned, do not touch any record pointer: the snapshot may have been reloaded.",
+       "wp_items_get returning WP_ERR_CACHE: 1.9, as for an edit: store->due = WP_DUE_REBUILD, wp_store_after_action, result {edited false}.",
+       "(3.1, 3.2, 3.3, 3.8) Titles: wp_title_clean of the text; empty: nothing (no id drawn).",
+       "(3.2, 3.8, waypoint.h wp_random) A new id: one call of host random.bytes for 8 bytes, wp_id_generate with 't' or 's', after the title is known not to be empty and before the edit.",
+       "(3.2) created = now; place {day, part, start -1, at now}.",
+       "(3.3) set_length writes len = wp_newvalue_minutes(minutes). set_icon writes wp_values_icon_name(icon). set_priority writes prio.",
+       "(3.4, 3.5) tick: done = now. untick: done = null. delete: deleted = true.",
+       "(3.6) put_on_todo: place = null. put_on_day: wp_newvalue_put_on_day; same: nothing.",
+       "(3.7) The place is null: nothing. Else place = wp_newvalue_start(place, start).",
+       "(3.8) create_step: pos = wp_newvalue_step_pos over the pos of wp_lists_steps of the task (a task not in the snapshot or not visible has none: pos 1). rename: title. tick/untick: done true/false. delete: deleted true. move: the order of 4.3 of the step's task (task_index of the step; SIZE_MAX: nothing); the step not in it, `before` given and not in it, or before == step: nothing; wp_newvalue_step_order false: nothing; else one edit writing pos = 1, 2, ... to every step in the new order (1.12 step 1 drops the unchanged ones).",
+       "(3.9) The budget of the snapshot with [weekday] = wp_newvalue_minutes(minutes), written whole.",
+   ], notin="Which control was used and whether it is shown (WO-3.12); the commit of 0.7 (WO-3.11); undo slots (M4); the timer rule (M5); 3.10 (M2, folderchange.c).",
+   style=["ARCH-1", "MEM-1", "TIME-5", "CONV-5"],
+   checks="harness/ctests/actions_test.c on the H11 fakes with harness/vectors actions.tsv: for each action, a setup (lines applied first), the action with its arguments, now and forced random bytes, run on reference/storage.py App's rule method (create_task, set_title, set_icon, set_priority, set_length, tick, untick, delete, put_on_todo, put_on_day, set_start, create_step, rename_step, tick_step, untick_step, delete_step, move_step, change_budget); expected: the bytes appended to the own log (byte for byte), edited and outcome, the random calls made. Every 'does nothing' case of the spec; behind (own log changed behind the app), refused (a planted line with c = 2^53 - 1), failed (append fails), rebuilt (cache transaction fails); a cache read error during wp_items_get; every allocation failing in turn (no leak; the edit is made or not, never half). Covers 1.12, 3.1-3.9.",
+   traps="wp_edits_make resets store->arena: writes, values and the kept array must live in a->arena. The snapshot can be reloaded by wp_store_after_action (a read pass): copy what you need (ids by value) before the helper. A move writes pos to every step of the new order, not only to the moved one; step 1 of 1.12 drops the unchanged writes (hint MoveStepWritesTheMovedStepOnly in harness/compare/hints.json is a planted bug).")
+
+wo(id="WO-3.09", ms="M3", title="Fields: dirty content, what a field shows, the input test",
+   builder="sonnet", deps=["WO-3.04", "WO-3.05", "WO-3.06"],
+   files=["core/src/fields.c", "core/src/fields.h"],
+   goal="The state of 0.7 and its pure parts: which fields are dirty with what content, what a field shows, whether a change is input, and the discards; committing is WO-3.11's.",
+   iface="""/* core/src/fields.h: the fields of 0.7. */
+#include "views.h"
+#include "items.h"
+
+/* One dirty field.  `content` is owned by the slot: valid UTF-8 with 0.3
+   applied, and for a number field 0 to 4 ASCII digits; not NUL-terminated. */
+typedef struct wp_fields_slot {
+    bool dirty;
+    wp_field field;  /* the field, as wp_fields_plain gives it */
+    wp_buf content;
+} wp_fields_slot;
+
+/* One slot per create input and for the field of 6.5, and one for the
+   field that edits an existing value (TITLE, LENGTH, STEP_TITLE, BUDGET):
+   0.7 allows at most one of those to be dirty at a time. */
+typedef struct wp_fields {
+    wp_fields_slot existing;
+    wp_fields_slot create_task[WP_PART_COUNT];
+    wp_fields_slot create_todo;
+    wp_fields_slot create_step;
+    wp_fields_slot minutes_spent;
+} wp_fields;
+
+void wp_fields_init(wp_fields *fields);       /* nothing dirty; allocates nothing */
+void wp_fields_free(wp_fields *fields);       /* frees every slot's buffer */
+/* A deep copy (wp_test_clone).  `copy` is uninitialised memory; on
+   WP_ERR_NO_MEMORY it is left initialised and empty. */
+wp_err wp_fields_copy(wp_fields *copy, const wp_fields *fields);
+
+bool wp_fields_existing(wp_field_kind kind); /* TITLE, LENGTH, STEP_TITLE, BUDGET */
+bool wp_fields_number(wp_field_kind kind);   /* LENGTH, BUDGET, MINUTES_SPENT */
+/* The field as the core keys it: `item` and `index` zeroed where the kind
+   uses none; TITLE, LENGTH and CREATE_STEP named with the task of the
+   open task view get an all-zero item.  One named with another task keeps
+   it, and is then never shown. */
+wp_field wp_fields_plain(wp_field field, const wp_ui *ui);
+bool wp_fields_equal(wp_field a, wp_field b); /* kind, item bytes, index */
+
+/* The (plain) field is on the screen: CREATE_TASK in the Day view,
+   CREATE_TODO in the To-do view, BUDGET in Settings; TITLE, LENGTH,
+   CREATE_STEP with an all-zero item while a task view is open; STEP_TITLE
+   when its step is a visible step of the open task's view (visible, and
+   its task_index is the open task's index); MINUTES_SPENT when `question`
+   (6.5; M3 passes false). */
+bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, bool question);
+
+/* Append what the (plain) field shows (0.7): its dirty content; else, for
+   a field that edits an existing value, that value (a title as it is; a
+   length or budget in plain decimal digits, "0" for 0; a task or step not
+   in the snapshot reads as its defaults); else nothing (the create inputs
+   and 6.5's field are empty when not dirty). */
+wp_err wp_fields_content(wp_buf *out, const wp_fields *fields, wp_field field, const wp_ui *ui,
+                         const wp_items *items);
+
+/* Append what the field holds when an ordinary text field would hold
+   `text` (`len` bytes, as the shell passed it): wp_input_clean (0.3),
+   then for a number field the filter of 0.7 (wp_numfield_filter). */
+wp_err wp_fields_entered(wp_buf *out, wp_field_kind kind, const uint8_t *text, size_t len);
+
+/* 0.7, the test, for the (plain) field: `content` cleaned by 0.3 (not
+   filtered) differs from `was`.  `was`: with `before` (has_before true)
+   wp_fields_entered(before); without, wp_fields_content when the field is
+   shown (`shown`), else "".  `scratch` holds the texts compared. */
+wp_err wp_fields_is_input(const wp_fields *fields, wp_field field, const uint8_t *content,
+                          size_t len, bool has_before, const uint8_t *before, size_t before_len,
+                          bool shown, const wp_ui *ui, const wp_items *items, wp_arena *scratch,
+                          bool *input);
+
+/* Input in the (plain, shown) field, after the 0.7 commit of another
+   field: the new content is wp_fields_entered(content); `was` is
+   wp_fields_entered(before) with `before`, else wp_fields_content.  The
+   field becomes dirty with the new content when it is dirty already or
+   the new content differs from `was`; otherwise nothing.  The new content
+   is built first and swapped in: on WP_ERR_NO_MEMORY nothing changed. */
+wp_err wp_fields_input(wp_fields *fields, wp_field field, const uint8_t *content, size_t len,
+                       bool has_before, const uint8_t *before, size_t before_len,
+                       const wp_ui *ui, const wp_items *items, wp_arena *scratch);
+
+/* The slot of a dirty (plain) field, or NULL when it is not dirty.  The
+   pointer is valid until the next call that changes `fields`. */
+const wp_fields_slot *wp_fields_dirty(const wp_fields *fields, wp_field field);
+/* The dirty field that edits an existing value: true and *field, or false. */
+bool wp_fields_existing_dirty(const wp_fields *fields, wp_field *field);
+/* The field is no longer dirty (its buffer keeps its memory, MEM-7). */
+void wp_fields_clean(wp_fields *fields, wp_field field);
+
+/* 0.7 discards. */
+void wp_fields_discard_task_view(wp_fields *fields); /* TITLE, LENGTH, STEP_TITLE, CREATE_STEP */
+void wp_fields_discard_all(wp_fields *fields);       /* entering "Folder unavailable" (1.10) */
+/* A dirty STEP_TITLE whose step is no longer a visible step of the open
+   task's view, and MINUTES_SPENT when not `question`. */
+void wp_fields_discard_gone(wp_fields *fields, const wp_ui *ui, const wp_items *items, bool question);""",
+   spec=["0.7", "0.3"], reqs=[
+       "Mirror harness/reference/fields.py: field_shown, _plain, field_content, _entered, is_input, and steps 7 to 9 of field_changed, exactly. Its comments name the clauses of 0.7 each line implements.",
+       "(0.7) A number field's content after input is the filtered text; input whose characters are all dropped is still input (the test compares the cleaned, unfiltered text with `was`), though the content stays as it was and the field is not made dirty by it.",
+       "(0.7) Input that had to wait: `was` is the entered form of `before`, whatever the field shows now.",
+       "The existing slot holds at most one field: wp_fields_input on a field that edits an existing value while another one is dirty is a programmer error (WP_ASSERT; the caller commits it first).",
+       "(MEM-2) Contents have no length limit (a title is cut only when committed, 3.1); they grow through wp_buf.",
+       "(CONV-4) Every function that can fail leaves `fields` as it was: build the new content in a fresh buffer, then swap buffers and free the old one.",
+       "wp_fields_plain: for CREATE_TODO, CREATE_STEP (with all-zero or open item), TITLE, LENGTH, MINUTES_SPENT index is 0; for kinds without an item the item is all zero.",
+   ], notin="Committing a field and the commit before another action (WO-3.11). Checking the arguments the shell passed (WO-3.11). The field of 6.5 being shown (M5 passes `question`).",
+   style=["ARCH-1", "MEM-1", "MEM-2", "MEM-7", "CONV-5"],
+   checks="harness/ctests/fields_test.c with harness/vectors fields.tsv: from reference fields.py on random states (lines for the snapshot, a wp_ui, dirty fields) and events: is_input, the dirty content after input, wp_fields_content for every field kind, shown, plain; the 0.7 edge cases (a number field input of only letters, input equal to the content, input that waited with a stale `before`, a field named with another task, a step title of an invisible step); discards; copy; every allocation failing in turn leaves the fields unchanged (compare a deep dump before and after). Covers 0.3, 0.7.",
+   traps="Compare the cleaned but unfiltered content with `was` in the input test, and the filtered content with `was` when deciding dirty: they differ for a number field (hint InputThatChangesNothingMakesDirty). A field that is dirty stays dirty whatever its new content, even the old value. A pointer from wp_fields_dirty dies at the next change of `fields`: copy the content (or use it before) when a commit may clean the slot.")
+
+wo(id="WO-3.10", ms="M3", title="The screen of what M3 shows", builder="sonnet",
+   deps=["WO-3.04", "WO-3.05", "WO-3.06", "WO-3.09"],
+   files=["core/src/screen.c", "core/src/screen.h"],
+   goal="A wp_screen built from the store, the views, the fields and the snapshot: views, days, lists, cards, the task view with its steps and fields, Settings.",
+   iface="""/* core/src/screen.h: the wp_screen of waypoint.h built from the state.
+   Later milestones add their parts here (M4: day line, panel, undo lines;
+   M5: timer controls, timer display, the question, next_change of 6.5;
+   M6: notes). */
+#include "fields.h"
+
+/* What a screen is built from; every pointer is the caller's and is only
+   read during the call (store: its cache is read). */
+typedef struct wp_screen_in {
+    wp_store *store;
+    const wp_ui *ui;
+    const wp_fields *fields;
+    const wp_items *items;   /* loaded by the caller (wp_items_get) */
+    int64_t now;             /* wp_hlc_now of the clock reading of this screen */
+    bool clock_in_range;     /* that reading was 0 <= t < 2^53 (0.1) */
+} wp_screen_in;
+
+/* Fill *out with what is shown.  Every text and array is allocated in
+   `arena` (the caller's, reset by the caller before; wp_screen_now uses
+   core->shown): the screen points into no other memory, so it stays valid
+   when the snapshot is reloaded or store->arena reset.  WP_ERR_CACHE:
+   reading N (1.9) or (L, C) (1.11) failed; WP_ERR_NO_MEMORY.  On error
+   *out is unspecified. */
+wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out);""",
+   spec=["10.2", "10.6", "10.7", "4.4", "1.14", "@\"Cannot use this folder\" is shown"], reqs=[
+       "Start from an all-zero wp_screen (waypoint.h: members of what is not shown or not open are zero).",
+       "view = ui->view. banner = WP_LABEL_UNAVAILABLE when store->unavailable, else NULL. can_edit = !store->unavailable. Every wp_input: content NUL-terminated (wp_fields_content), enabled = can_edit.",
+       "(10.2) Day view: day = wp_day_format(ui->day); weekday = wp_day_weekday_name(wp_day_weekday); date = wp_day_long_text; day_line = {\"\", plain, false} (M4 fills 5.2 and 5.3); four parts always, heading wp_labels_part, cards of wp_lists_day, create = the CREATE_TASK field of that part.",
+       "(4.1) To-do view: only the groups with count > 0, heading wp_labels_group, cards; create_todo = the CREATE_TODO field.",
+       "Settings: budgets[i] = the BUDGET field i; folder = store->folder; damaged_lines = wp_fmt_damaged(N) when N (wp_cache_damaged) >= 1; clock_warning = WP_LABEL_CLOCK_WRONG when wp_hlc_clock_wrong(L of wp_entries_newest, now); folder_error = WP_LABEL_FOLDER_ERROR when store->folder_error. These are read only in Settings.",
+       "(10.7, 4.4, 10.6) A card: task id, icon (the record's static name), title (NUL-terminated copy), ticked = done, priority = wp_labels_priority, texts in order: start text (wp_fmt_time_of_day) when start >= 0; length text (wp_fmt_minutes) when len > 0; step text (wp_labels_steps of steps_done, steps_visible) when steps_visible > 0; each {text, WP_COLOUR_PLAIN, false}. timer WP_TIMER_NONE, timer_display NULL, length_undo zero (later milestones).",
+       "(10.7) Task view, when ui->task_open and the task is a visible task of the snapshot: task = its card; task_title, task_length, create_step = those fields; task_has_start_control = place.on_day; task_start = start (or -1); steps = wp_lists_steps of the task: {step id, title = its STEP_TITLE field, ticked = done}. If ui->task_open but the task is not visible (the caller refreshes before, so this is a programmer error): WP_ASSERT.",
+       "next_change: INT64_MAX, except in Settings while the clock warning is shown and clock_in_range: L - 600000.",
+       "Card arrays and texts are allocated once per screen (no growth while pointers are handed out: MEM-1).",
+   ], notin="Reading the clock, refreshing, loading the snapshot (the caller, WO-3.12). The day line, offers, undo lines (M4); timer controls, the question (M5); notes (M6).",
+   style=["MEM-1", "ARCH-1", "PERF-2"],
+   checks="harness/ctests/screen_test.c with harness/vectors screen.tsv: states from the reference (setup lines, the view state, dirty fields, unavailable and folder error flags, N, a planted far-ahead line for 1.14) and the expected screen() of the reference under the M3 projection of H13b, as canonical JSON; the test serialises the wp_screen with harness/ctests/screen_json.h (by the test author) and compares the text. Every allocation failing in turn. Covers 1.14 (shown), 4.1, 4.2, 4.4, 10.2, 10.6, 10.7 (cards and task view without timer, note and undo).",
+   traps="A title may hold U+0000 (a line from another writer with \\u0000): copy title_len bytes and add the NUL; the shell then sees the text cut there, which the M3 projection expects (docs/PLAN.md, M3 ambiguities). Never strlen a record's title. The step text counts visible steps only. wp_fmt_minutes takes int64_t.")
+
+wo(id="WO-3.11", ms="M3", title="The frame of a user action, and field events", builder="sonnet",
+   deps=["WO-3.04", "WO-3.06", "WO-3.08", "WO-3.09"],
+   files=["core/src/core.h", "core/src/ui.c", "core/src/ui.h", "core/src/api_fields.c",
+          "core/src/api_store.c", "core/src/test_entries.c"],
+   extra_checks=["api_store", "test_entries", "golden",
+                 "harness/tests/test_sim_core.py",
+                 "harness/tests/test_replay.py::test_store_on_the_core"],
+   goal="What every user action does around its rule (0.1, 0.7): checks, refresh, folder error, the commit before it, the commit itself; wp_field_changed and wp_field_enter; the core's new state made, copied and freed.",
+   iface="""/* core/src/core.h (replaces the M2 text) */
+#include "store.h"
+#include "items.h"
+#include "views.h"
+#include "fields.h"
+
+struct wp_core {
+    wp_arena *self;     /* the arena this struct was allocated from */
+    wp_store store;
+    wp_items items;     /* the snapshot (items.c), with its own arenas */
+    wp_ui ui;           /* views.c */
+    wp_fields fields;   /* fields.c; each dirty content owns its buffer */
+    wp_arena *act;      /* one user action's writes (wp_act.arena); reset at
+                           the start of each user action, the commit of 0.7
+                           being one of its own */
+    wp_arena *shown;    /* the last screen's memory; reset only by wp_screen_now */
+    wp_screen screen;   /* the last screen; points into `shown` */
+};
+
+/* core/src/ui.h: the frame of every user action (0.1, 0.7).  Every
+   function: WP_ERR_OK or WP_ERR_NO_MEMORY (cache errors are handled
+   inside by 1.9); after any of them look at store.exit. */
+#include "core.h"
+#include "actions.h"
+
+/* The start of every entry point: store.exit when the app has ended;
+   wp_store_ensure_cache; reset store->arena; then wp_ui_refresh.  Returns
+   WP_OK to go on, else the status to return. */
+wp_status wp_ui_begin(wp_core *core);
+/* The status an entry point returns after `e`: store.exit if the app has
+   ended, WP_NO_MEMORY for WP_ERR_NO_MEMORY, else WP_OK. */
+wp_status wp_ui_status(const wp_core *core, wp_err e);
+/* The snapshot, now: wp_items_get; on WP_ERR_CACHE 1.9 (store->due =
+   WP_DUE_REBUILD, wp_store_after_action) and one more wp_items_get.
+   *ok false when the caller must stop: the second load failed too, or
+   the app ended. */
+wp_err wp_ui_items(wp_core *core, bool *ok);
+/* A wp_act for a new user action: resets core->act, reads the clock once
+   (wp_hlc_now). */
+wp_act wp_ui_act(wp_core *core);
+/* What happens by itself, M3's part (reference views.py refresh): see the
+   requirements.  Later milestones add theirs here. */
+wp_err wp_ui_refresh(wp_core *core);
+/* 0.7: commit the (plain) field: its action once, with its content, as a
+   user action of its own.  Not dirty: nothing.  *stopped true when 1.12
+   stopped at step 2 or 3 (the field stays dirty); else the field is
+   clean afterwards. */
+wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped);
+/* The start of a user action, after wp_ui_begin and the argument checks:
+   store->folder_error = false (3.10: "until the user's next action");
+   commit the dirty field that edits an existing value unless it is
+   `field` (NULL: none), then refresh.  *go_on false when the action must
+   not be carried out: that commit stopped at step 2 or 3, or the app
+   ended. */
+wp_err wp_ui_action(wp_core *core, const wp_field *field, bool *go_on);
+/* Checks of a wp_field (waypoint.h WP_INVALID_ARGUMENT): true when valid. */
+bool wp_ui_field_valid(const wp_field *field);
+
+/* api_fields.c implements, from waypoint.h exactly as declared there:
+   wp_field_changed, wp_field_enter.
+   api_store.c: wp_open and wp_close make and free the new state;
+   wp_change_folder_tapped and wp_change_folder go through the frame.
+   test_entries.c: wp_test_clone copies the new state. */""",
+   spec=["0.1", "0.7", "@10.1"], reqs=[
+       "Order in every entry point that is a user action: (1) store.exit set: return it; (2) argument checks: WP_INVALID_ARGUMENT, nothing done (not even a refresh); (3) wp_ui_begin; (4) the entry point's own test that it is input (wp_field_changed only); (5) wp_ui_action; (6) the control test; (7) the rule; (8) wp_ui_refresh; (9) wp_ui_status.",
+       "wp_ui_refresh (reference views.py refresh, M3's part): store.exit set: nothing. wp_ui_items (not ok: stop here). store->unavailable: wp_fields_discard_all. A task view open whose task is not a visible task of the snapshot: wp_views_close_task and wp_fields_discard_task_view. wp_fields_discard_gone(question false). M4, M5, M6 add the panel, the note, the question and the undo slots.",
+       "wp_ui_commit by kind (reference fields.py _commit), each through actions.h with wp_ui_act: TITLE set_title(ui.task); STEP_TITLE rename_step(item); CREATE_TODO create_task(part -1); CREATE_TASK create_task(ui.day, index); CREATE_STEP create_step(ui.task); LENGTH, BUDGET: wp_numfield_value of the content, empty: no action, else set_length(ui.task) / change_budget(index); MINUTES_SPENT: never dirty in M3 (WP_ASSERT; M5 adds 6.5). stopped = edited and outcome BEHIND or REFUSED; not stopped: wp_fields_clean. The content is read from the slot before the action and the slot is not changed during it.",
+       "wp_field_changed: content NULL or !wp_ui_field_valid: WP_INVALID_ARGUMENT. Then wp_ui_begin; plain = wp_fields_plain; wp_fields_is_input (shown = wp_fields_shown(plain, question false)); not input: WP_OK, nothing more (it is not a user action: folder_error stays). wp_ui_action(&plain) (go_on false: stop); usable = !store->unavailable and wp_fields_shown(plain); not usable: nothing more; else wp_fields_input. `before` NULL: has_before false.",
+       "wp_field_enter: !wp_ui_field_valid: WP_INVALID_ARGUMENT. wp_ui_begin; plain; wp_ui_action(&plain) (go_on false: stop); not usable (as above): stop; kind != MINUTES_SPENT: wp_ui_commit(plain); wp_ui_refresh.",
+       "wp_ui_field_valid: kind inside the enum; BUDGET index 0..6; CREATE_TASK index 0..3; STEP_TITLE item a step id (wp_api_values_step_id); TITLE, LENGTH, CREATE_STEP item all zero or a task id; other kinds: item and index not looked at.",
+       "wp_open: after wp_store_open succeeded: wp_items_init, wp_fields_init, two new arenas (act, shown), wp_views_init(ui, today) with today = wp_day_today(local_date) (10.1). Any failure: free all, WP_NO_MEMORY, *core NULL. wp_close: wp_fields_free, wp_items_free, free both arenas, then what M2 frees.",
+       "wp_change_folder_tapped and wp_change_folder: exit; folder NULL: WP_INVALID_ARGUMENT; wp_ui_begin; wp_ui_action(NULL) (go_on false: stop); no control test yet (WO-3.12 adds it with wp_show_view, so the M2 checks that call these without going to Settings keep passing here); then as in M2 (tapped: nothing more; change: wp_folderchange_run with the action's now, then wp_store_after_action); wp_ui_refresh unless the app ended; status.",
+       "wp_folder_changed and wp_thirty_seconds_passed: wp_ui_begin replaces the M2 prologue; then as in M2; then wp_ui_refresh when the app has not ended.",
+       "wp_test_clone: the copy gets wp_items_init (no snapshot: it loads its own), the same ui by value, wp_fields_copy, new act and shown arenas; on failure free all. The section-1 texts of wp_test_store_shown come from labels.h (ARCH-1).",
+       "WP_NO_MEMORY (waypoint.h): an edit made stays made and its field is clean; the view state is changed only by wp_views_* calls, which cannot fail, after the step that can fail.",
+   ], notin="The controls of section 3 and 10.2 and wp_screen_now (WO-3.12). The panel, notes, the question, undo (later milestones).",
+   style=["ARCH-1", "ARCH-2", "CONV-5", "MEM-4", "TIME-2"],
+   checks="harness/ctests/ui_test.c on the H11 fakes with harness/vectors ui.tsv: field event sequences from reference fields.py (field_changed with and without before, field_enter) interleaved with read passes and the faults that stop a commit (own log changed behind the app, a planted stamp-limit line, append failing): after each event the own log's bytes, every dirty content (through fields.h) and folder_error equal the reference's; WP_INVALID_ARGUMENT for every bad field and NULL content with nothing done; every allocation failing in turn (an edit is either made with its field clean, or not made; no leak). api_store_test.c, test_entries_test.c and golden still pass; the store simulator and the WaypointStore replay still pass. Covers 0.1, 0.7, 10.1.",
+   traps=M3_ARENAS + " The commit of 0.7 is a user action of its own: its own now, its own act arena reset, its own wp_store_after_action (inside the actions). After any commit or action re-get the snapshot (wp_ui_items) before reading a record. wp_field_changed that is not input must not clear folder_error. Validation comes before wp_ui_begin: an invalid call changes nothing, not even by refreshing.")
+
+wo(id="WO-3.12", ms="M3", title="Controls, wp_time_passed and wp_screen_now", builder="sonnet",
+   deps=["WO-3.10", "WO-3.11"],
+   files=["core/src/api_ui.c", "core/src/api_store.c"],
+   extra_checks=["api_store", "test_entries", "golden",
+                 "harness/tests/test_compare_core.py::test_m3_on_the_core",
+                 "harness/tests/test_compare_core.py::test_every_function_of_the_header_is_in_the_library",
+                 "harness/tests/test_sim_core.py"],
+   goal="Every remaining entry point of waypoint.h, so a shell links against the real core: navigation and the actions of section 3 through the frame of WO-3.11, the controls of later milestones as controls not shown yet, wp_time_passed and wp_screen_now.",
+   iface="""/* core/src/api_ui.c implements, from waypoint.h exactly as declared
+   there:
+     10.2:  wp_show_view, wp_show_previous_day, wp_show_next_day,
+            wp_show_today, wp_open_task, wp_close_task, wp_open_panel,
+            wp_close_panel, wp_open_note, wp_close_note;
+     3:     wp_set_icon, wp_set_priority, wp_tick, wp_untick,
+            wp_delete_task, wp_put_on_todo, wp_put_on_day, wp_set_start,
+            wp_clear_start, wp_tick_step, wp_untick_step, wp_delete_step,
+            wp_move_step;
+     later: wp_move_to_next_day, wp_start_timer, wp_stop_timer,
+            wp_still_working, wp_stop_now, wp_save_minutes_spent, wp_undo,
+            wp_use_usual, wp_keep_length;
+     10:    wp_time_passed, wp_screen_now. */""",
+   spec=["0.1", "10.2", "10.7", "3.6", "3.7"], reqs=[
+       "Every control: the order of WO-3.11 (exit; argument checks; wp_ui_begin; wp_ui_action(NULL); control test; rule; wp_ui_refresh; status). After wp_views_* returned true (a task view closed): wp_fields_discard_task_view.",
+       "Argument checks (waypoint.h WP_INVALID_ARGUMENT): view in the enum; task ids by wp_api_values_task_id, step ids (and a non-NULL `before`) by wp_api_values_step_id; day by wp_api_values_day; part 0..3; start 0..1439; prio 0..3; icon non-NULL and wp_values_icon_index >= 0 (by strlen); undo field in its enum and stamp.d 16 lowercase hex and a NUL.",
+       "Control tests (reference views.py _control). 'Card shown' = the task is the open task view's, or a visible task the view shows: in the Day view on ui.day (place.on_day, same day), in the To-do view with no place; none in Settings. Editing controls (all of section 3 and every later control) are not shown in 'Folder unavailable' mode.",
+       "show_view: always (wp_views_go(view, ui.day)). previous/next day, today: ui.view == DAY (today: wp_views_go(DAY, wp_day_today of local_date)). open_task: card shown. close_task: the open task view is `task`'s. open_panel: shown only when the day shown has offers (5.3, M4): not in M3, so nothing after the frame. close_panel: ui.panel. open_note: shown only for a tappable note (8.4, M6): not in M3. close_note: the opened note is `task`'s.",
+       "set_icon, set_priority, delete_task: the open task view is `task`'s. tick / untick: card shown and done is null / not null. put_on_todo, put_on_day: card shown. set_start, clear_start: the open task view is `task`'s and its place is on a day. tick_step / untick_step: a task view is open, the step is a visible step of its task, and its done is false / true. delete_step: a visible step of the open task. move_step: the step and (if given) `before` are visible steps of the open task.",
+       "Rules through actions.h with wp_ui_act (icon by wp_values_icon_index; clear_start is set_start(-1)).",
+       "Later controls (wp_move_to_next_day, wp_start_timer, wp_stop_timer, wp_still_working, wp_stop_now, wp_save_minutes_spent, wp_undo, wp_use_usual, wp_keep_length): after the frame, their control is not shown (M3's screen shows no offers, timer controls, question, undo offers or notes): nothing more. Their milestones replace the control test and add the rule.",
+       "wp_change_folder_tapped and wp_change_folder (api_store.c, made by WO-3.11): add their control test, ui.view == WP_VIEW_SETTINGS, after wp_ui_action. This one change in api_store.c is allowed here (the file is in this work order's list).",
+       "wp_time_passed: exit; wp_ui_begin (it refreshes); status. (M4 adds 7.4 and 9.1.)",
+       "wp_screen_now: store.exit set: NULL. wp_ui_begin not WP_OK: NULL. wp_ui_items (not ok: NULL). One clock reading r; now = wp_hlc_now(r); in range = (r == now). wp_arena_reset(core->shown); wp_screen_build into core->screen; WP_ERR_CACHE: 1.9 (due rebuild, wp_store_after_action), then wp_ui_refresh and one more build; exit or any error: NULL. Else &core->screen.",
+   ], notin="The rules of the later controls (M4: 5.6, 7.3; M5: section 6; M6: 8.5). Anything about the shell.",
+   style=["ARCH-1", "ARCH-2", "MEM-4"],
+   checks="harness/ctests/api_ui_test.c on the H11 fakes: every entry point with each invalid argument (WP_INVALID_ARGUMENT, nothing done: the own log, the dirty fields and the view unchanged); after an exit status every entry point returns it and wp_screen_now returns NULL; every allocation failing in turn across a scripted session (no leak; WP_NO_MEMORY keeps the core usable); wp_change_folder outside Settings does nothing. api_store_test.c and test_entries_test.c go to Settings (wp_show_view) before wp_change_folder, and so does the store simulator's adapter (harness/sim/core.py). Through H5b and H12: " + M3_DIFF + " test_every_function_of_the_header_is_in_the_library: every function declared in waypoint.h is defined in libwaypoint (nm). Covers 0.1, 0.7, 2.6, 3.2-3.9, 4.1-4.4, 10.1, 10.2, 10.6, 10.7.",
+   traps=M3_ARENAS + " The task view of a task closes by itself only in refresh, after the action: a control test reads the state as it is after the commit of 0.7 and its refresh. 'Card shown' includes the open task view's card. wp_screen_now is not a user action: it never clears folder_error. The step of tick_step must be a visible step of the OPEN task view's task, not just any visible step.")
+
+
 def render(w, spec_text):
     deps = ", ".join(w["deps"]) or "none"
     files = "\n".join(f"  - {f}" for f in w["files"])
