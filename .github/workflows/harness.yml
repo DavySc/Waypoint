@@ -15,6 +15,9 @@ on:
   workflow_dispatch:
 
 # One run per branch or PR: a newer push cancels the older run.
+# Linux jobs run on ubuntu-24.04, not ubuntu-latest: on 2026-12-09
+# ubuntu-latest began landing on a 26.04 image without the packages
+# these jobs install (MinGW, Wine, clang-format, ...).
 # Every job has a timeout-minutes, about twice its usual time: a hung job
 # otherwise holds the run (and the PR waiting on all-green) for 6 hours.
 concurrency:
@@ -27,7 +30,7 @@ jobs:
     # C checks and their vector generator, which the core job runs), the
     # spec, the public headers (test_compare_core) and this workflow.
     # Anything else - core/src, docs, tools - cannot change its result.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       selftest: ${{ steps.decide.outputs.selftest }}
@@ -57,7 +60,7 @@ jobs:
   core:
     # The C core: format, gcc and clang with sanitizers, its checks, the
     # symbol check, and rule coverage.  Minutes.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -94,7 +97,7 @@ jobs:
     # by WAYPOINT_SHARD, balanced by harness/tests/durations.json; pytest-xdist uses every core of each.
     needs: changes
     if: needs.changes.outputs.selftest == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -167,7 +170,7 @@ jobs:
     # docs/PLAN.md H10b: the core and every C check built by the NDK and
     # run on an x86_64 emulator (STYLE.md D10: the NDK compiles the core
     # unchanged).  The vectors are written on the runner and pushed.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -212,7 +215,7 @@ jobs:
     # runner (1.06M steps, each a wp_test_clone); they are split over six
     # runners by WAYPOINT_REPLAY_SPLIT (harness/replay/replay.py), which
     # together take every step; the other ids run in part `checks`.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -258,7 +261,7 @@ jobs:
     # passed or could not have changed (it was skipped by `changes`).
     if: always()
     needs: [changes, core, selftest, windows-wine, windows-msvc, android, core-python]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - env:
