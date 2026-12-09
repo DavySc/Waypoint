@@ -316,7 +316,9 @@ wp_status wp_show_previous_day(wp_core *core);
 wp_status wp_show_next_day(wp_core *core);
 wp_status wp_show_today(wp_core *core);
 wp_status wp_open_task(wp_core *core, wp_id task); /* 10.7: a tap on its card */
-/* 0.1: closes the task view only while it is the one of `task`. */
+/* 0.1: closes the task view only while it is the one of `task`.  An
+   all-zero `task` is a close control pressed when none was shown: only
+   the commit of 0.7 is made (also wp_close_note, wp_stop_timer). */
 wp_status wp_close_task(wp_core *core, wp_id task);
 wp_status wp_open_panel(wp_core *core); /* 5.3: a tap on the day line */
 wp_status wp_close_panel(wp_core *core);
@@ -324,7 +326,8 @@ wp_status wp_close_panel(wp_core *core);
    false on the card in the view, true in the open task view (10.2: only
    then the task view stays open). */
 wp_status wp_open_note(wp_core *core, wp_id task, bool in_task_view);
-/* 0.1: closes the opened note only while it is the one of `task`. */
+/* 0.1: closes the opened note only while it is the one of `task`
+   (all zero: as wp_close_task). */
 wp_status wp_close_note(wp_core *core, wp_id task);
 
 /* ---- User actions --------------------------------------------------------- */

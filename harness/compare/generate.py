@@ -19,12 +19,14 @@ KINDS = tuple(kind for kind, (weight, _) in VOCABULARY.items() for _ in range(we
 SHORTEST, LONGEST = 30, 80              # steps in a sequence of the corpus
 
 
-def one_step(index, title, number):
+def one_step(index, title, number, scope=None):
     """A random step.  `index(n)` draws an integer 0..n-1, `title()` and
-    `number()` a text for a text field and for a number field."""
-    kind = KINDS[index(len(KINDS))]
+    `number()` a text for a text field and for a number field.  A scope
+    (scope.py) has a vocabulary of its own."""
+    kinds, vocabulary = (KINDS, VOCABULARY) if scope is None else (scope.kinds, scope.vocabulary)
+    kind = kinds[index(len(kinds))]
     step = [kind]
-    for spec in VOCABULARY[kind][1]:
+    for spec in vocabulary[kind][1]:
         if spec == "d":
             step.append(1 if index(4) == 3 else 0)   # mostly the first device
         elif spec == "t":
@@ -36,7 +38,7 @@ def one_step(index, title, number):
     return tuple(step)
 
 
-def sequence(seed):
+def sequence(seed, scope=None):
     """The sequence of this seed."""
     rng = random.Random(seed)
 
@@ -45,15 +47,15 @@ def sequence(seed):
 
     length = SHORTEST + index(LONGEST - SHORTEST + 1)
     return [one_step(index, lambda: TITLES[index(len(TITLES))],
-                     lambda: NUMBERS[index(len(NUMBERS))]) for _ in range(length)]
+                     lambda: NUMBERS[index(len(NUMBERS))], scope) for _ in range(length)]
 
 
-def corpus(count, first=0):
+def corpus(count, first=0, scope=None):
     """Sequences number `first` to `first + count - 1`."""
-    return [sequence(seed) for seed in range(first, first + count)]
+    return [sequence(seed, scope) for seed in range(first, first + count)]
 
 
-def sequences(longest=40):
+def sequences(longest=40, scope=None):
     """The Hypothesis strategy: lists of steps."""
     from hypothesis import strategies as st
 
@@ -63,16 +65,17 @@ def sequences(longest=40):
     @st.composite
     def steps(draw):
         return one_step(lambda n: draw(st.integers(0, n - 1)),
-                        lambda: draw(titles), lambda: draw(numbers))
+                        lambda: draw(titles), lambda: draw(numbers), scope)
 
     return st.lists(steps(), min_size=1, max_size=longest)
 
 
-def well_formed(step):
-    """True when the step is one the vocabulary can make."""
-    if not step or step[0] not in VOCABULARY:
+def well_formed(step, scope=None):
+    """True when the step is one the vocabulary (of the scope) can make."""
+    vocabulary = VOCABULARY if scope is None else scope.vocabulary
+    if not step or step[0] not in vocabulary:
         return False
-    specs = VOCABULARY[step[0]][1]
+    specs = vocabulary[step[0]][1]
     if len(step) != 1 + len(specs):
         return False
     for value, spec in zip(step[1:], specs):

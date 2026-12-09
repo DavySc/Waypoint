@@ -1,0 +1,484 @@
+#include <string.h>
+
+#include "api_values.h"
+#include "hlc.h"
+#include "id.h"
+#include "screen.h"
+#include "ui.h"
+#include "values.h"
+
+typedef bool (*ui_shown_fn)(const wp_core *core, const wp_id *id);
+typedef wp_err (*ui_rule_fn)(const wp_act *a, const wp_id *id, wp_act_result *result);
+
+/* The start of every control: exit; `valid` (the argument checks); wp_ui_begin; wp_ui_action.
+   *go false: return the status at once. */
+static wp_status ui_start(wp_core *core, bool valid, bool *go)
+{
+    *go = false;
+    if (core->store.exit != WP_OK)
+        return core->store.exit;
+    if (!valid)
+        return WP_INVALID_ARGUMENT;
+    wp_status status = wp_ui_begin(core);
+    if (status != WP_OK)
+        return status;
+    wp_err e = wp_ui_action(core, NULL, go);
+    if (e != WP_ERR_OK || !*go) {
+        *go = false;
+        return wp_ui_status(core, e);
+    }
+    return WP_OK;
+}
+
+/* The end of every control: the refresh, then the status of the rule's `e`. */
+static wp_status ui_leave(wp_core *core, wp_err e)
+{
+    wp_err r = wp_ui_refresh(core);
+    return wp_ui_status(core, e != WP_ERR_OK ? e : r);
+}
+
+/* A control that did a change of 10.2: the fields of a task view it closed go (0.7). */
+static wp_status ui_leave_views(wp_core *core, bool closed_task_view)
+{
+    if (closed_task_view)
+        wp_fields_discard_task_view(&core->fields);
+    return ui_leave(core, WP_ERR_OK);
+}
+
+static bool ui_same_id(const wp_id *a, const wp_id *b)
+{
+    return strcmp(a->text, b->text) == 0;
+}
+
+static bool ui_open_task_is(const wp_core *core, const wp_id *task)
+{
+    return core->ui.task_open && ui_same_id(&core->ui.task, task);
+}
+
+static const wp_task_rec *ui_task(const wp_core *core, const wp_id *task)
+{
+    size_t t = wp_items_task(&core->items, (const uint8_t *)task->text, strlen(task->text));
+    return t == SIZE_MAX ? NULL : &core->items.tasks[t];
+}
+
+/* 'Card shown' (the reference views.py card_shown). */
+static bool ui_card_shown(const wp_core *core, const wp_id *task)
+{
+    if (ui_open_task_is(core, task))
+        return true;
+    const wp_task_rec *t = ui_task(core, task);
+    if (t == NULL || !t->visible)
+        return false;
+    switch (core->ui.view) {
+    case WP_VIEW_DAY:
+        return t->place.on_day && wp_day_compare(t->place.day, core->ui.day) == 0;
+    case WP_VIEW_TODO:
+        return !t->place.on_day;
+    default:
+        return false;
+    }
+}
+
+static bool ui_card_undone(const wp_core *core, const wp_id *task)
+{
+    return ui_card_shown(core, task) && !ui_task(core, task)->done;
+}
+
+static bool ui_card_done(const wp_core *core, const wp_id *task)
+{
+    return ui_card_shown(core, task) && ui_task(core, task)->done;
+}
+
+static bool ui_open_task_on_day(const wp_core *core, const wp_id *task)
+{
+    return ui_open_task_is(core, task) && ui_task(core, task)->place.on_day;
+}
+
+/* The step is a visible step of the open task view's task. */
+static const wp_step_rec *ui_open_step(const wp_core *core, const wp_id *step)
+{
+    const wp_ui *ui = &core->ui;
+    if (!ui->task_open)
+        return NULL;
+    size_t t = wp_items_task(&core->items, (const uint8_t *)ui->task.text, strlen(ui->task.text));
+    size_t s = wp_items_step(&core->items, (const uint8_t *)step->text, strlen(step->text));
+    if (t == SIZE_MAX || s == SIZE_MAX)
+        return NULL;
+    const wp_step_rec *rec = &core->items.steps[s];
+    return rec->visible && rec->task_index == t ? rec : NULL;
+}
+
+static bool ui_step_shown(const wp_core *core, const wp_id *step)
+{
+    return ui_open_step(core, step) != NULL;
+}
+
+static bool ui_step_undone(const wp_core *core, const wp_id *step)
+{
+    const wp_step_rec *rec = ui_open_step(core, step);
+    return rec != NULL && !rec->done;
+}
+
+static bool ui_step_done(const wp_core *core, const wp_id *step)
+{
+    const wp_step_rec *rec = ui_open_step(core, step);
+    return rec != NULL && rec->done;
+}
+
+/* A control of section 3 that names one id: `shown` is its control test, `rule` its rule. */
+static wp_status ui_run(wp_core *core, const wp_id *id, bool valid, ui_shown_fn shown,
+                        ui_rule_fn rule)
+{
+    bool go;
+    wp_status status = ui_start(core, valid, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && shown(core, id)) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = rule(&act, id, &result);
+    }
+    return ui_leave(core, e);
+}
+
+/* A control that is not shown in M3: nothing more than the frame. */
+static wp_status ui_later(wp_core *core, bool valid)
+{
+    bool go;
+    wp_status status = ui_start(core, valid, &go);
+    return go ? ui_leave(core, WP_ERR_OK) : status;
+}
+
+/* ---- 10.2 --------------------------------------------------------------- */
+
+wp_status wp_show_view(wp_core *core, wp_view view)
+{
+    bool go;
+    wp_status status = ui_start(core, (unsigned)view <= (unsigned)WP_VIEW_SETTINGS, &go);
+    if (!go)
+        return status;
+    return ui_leave_views(core, wp_views_go(&core->ui, view, core->ui.day));
+}
+
+wp_status wp_show_previous_day(wp_core *core)
+{
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    return ui_leave_views(core, core->ui.view == WP_VIEW_DAY && wp_views_previous_day(&core->ui));
+}
+
+wp_status wp_show_next_day(wp_core *core)
+{
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    return ui_leave_views(core, core->ui.view == WP_VIEW_DAY && wp_views_next_day(&core->ui));
+}
+
+wp_status wp_show_today(wp_core *core)
+{
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    bool closed = false;
+    if (core->ui.view == WP_VIEW_DAY) {
+        const wp_clock *clock = &core->store.host.clock;
+        int year, month, day;
+        clock->local_date(clock->ctx, &year, &month, &day);
+        closed = wp_views_go(&core->ui, WP_VIEW_DAY, wp_day_today(year, month, day));
+    }
+    return ui_leave_views(core, closed);
+}
+
+wp_status wp_open_task(wp_core *core, wp_id task)
+{
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_task_id(&task), &go);
+    if (!go)
+        return status;
+    return ui_leave_views(core, ui_card_shown(core, &task) && wp_views_open_task(&core->ui, &task));
+}
+
+/* A close or stop control's task: a task id, or all zero when the
+   control was pressed while none was shown (waypoint.h wp_close_task). */
+static bool ui_task_or_zero(const wp_id *task)
+{
+    static const wp_id zero = {0};
+    return memcmp(task, &zero, sizeof zero) == 0 || wp_api_values_task_id(task);
+}
+
+wp_status wp_close_task(wp_core *core, wp_id task)
+{
+    bool go;
+    wp_status status = ui_start(core, ui_task_or_zero(&task), &go);
+    if (!go)
+        return status;
+    return ui_leave_views(core, ui_open_task_is(core, &task) && wp_views_close_task(&core->ui));
+}
+
+wp_status wp_open_panel(wp_core *core)
+{
+    return ui_later(core, true); /* 5.3: no offers in M3 */
+}
+
+wp_status wp_close_panel(wp_core *core)
+{
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    if (core->ui.panel)
+        wp_views_close_panel(&core->ui);
+    return ui_leave(core, WP_ERR_OK);
+}
+
+wp_status wp_open_note(wp_core *core, wp_id task, bool in_task_view)
+{
+    (void)in_task_view; /* 8.4: no tappable note in M3 */
+    return ui_later(core, wp_api_values_task_id(&task));
+}
+
+wp_status wp_close_note(wp_core *core, wp_id task)
+{
+    bool go;
+    wp_status status = ui_start(core, ui_task_or_zero(&task), &go);
+    if (!go)
+        return status;
+    if (core->ui.note_open && ui_same_id(&core->ui.note_task, &task))
+        wp_views_close_note(&core->ui);
+    return ui_leave(core, WP_ERR_OK);
+}
+
+/* ---- 3 ------------------------------------------------------------------ */
+
+wp_status wp_set_icon(wp_core *core, wp_id task, const char *icon)
+{
+    int index = icon ? wp_values_icon_index((const uint8_t *)icon, strlen(icon)) : -1;
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_task_id(&task) && index >= 0, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && ui_open_task_is(core, &task)) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_set_icon(&act, &task, index, &result);
+    }
+    return ui_leave(core, e);
+}
+
+wp_status wp_set_priority(wp_core *core, wp_id task, int prio)
+{
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_task_id(&task) && prio >= 0 && prio <= 3, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && ui_open_task_is(core, &task)) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_set_priority(&act, &task, prio, &result);
+    }
+    return ui_leave(core, e);
+}
+
+wp_status wp_tick(wp_core *core, wp_id task)
+{
+    return ui_run(core, &task, wp_api_values_task_id(&task), ui_card_undone, wp_actions_tick);
+}
+
+wp_status wp_untick(wp_core *core, wp_id task)
+{
+    return ui_run(core, &task, wp_api_values_task_id(&task), ui_card_done, wp_actions_untick);
+}
+
+wp_status wp_delete_task(wp_core *core, wp_id task)
+{
+    return ui_run(core, &task, wp_api_values_task_id(&task), ui_open_task_is,
+                  wp_actions_delete_task);
+}
+
+wp_status wp_put_on_todo(wp_core *core, wp_id task)
+{
+    return ui_run(core, &task, wp_api_values_task_id(&task), ui_card_shown, wp_actions_put_on_todo);
+}
+
+wp_status wp_put_on_day(wp_core *core, wp_id task, wp_day day, int part)
+{
+    wp_date date;
+    bool go;
+    wp_status status = ui_start(core,
+                                wp_api_values_task_id(&task) && wp_api_values_day(&day, &date) &&
+                                    part >= 0 && part <= 3,
+                                &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && ui_card_shown(core, &task)) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_put_on_day(&act, &task, date, part, &result);
+    }
+    return ui_leave(core, e);
+}
+
+/* 3.7: `start` 0..1439, or -1 to clear. */
+static wp_status ui_set_start(wp_core *core, const wp_id *task, int start, bool valid)
+{
+    bool go;
+    wp_status status = ui_start(core, valid, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && ui_open_task_on_day(core, task)) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_set_start(&act, task, start, &result);
+    }
+    return ui_leave(core, e);
+}
+
+wp_status wp_set_start(wp_core *core, wp_id task, int start)
+{
+    return ui_set_start(core, &task, start,
+                        wp_api_values_task_id(&task) && start >= 0 && start <= 1439);
+}
+
+wp_status wp_clear_start(wp_core *core, wp_id task)
+{
+    return ui_set_start(core, &task, -1, wp_api_values_task_id(&task));
+}
+
+wp_status wp_tick_step(wp_core *core, wp_id step)
+{
+    return ui_run(core, &step, wp_api_values_step_id(&step), ui_step_undone, wp_actions_tick_step);
+}
+
+wp_status wp_untick_step(wp_core *core, wp_id step)
+{
+    return ui_run(core, &step, wp_api_values_step_id(&step), ui_step_done, wp_actions_untick_step);
+}
+
+wp_status wp_delete_step(wp_core *core, wp_id step)
+{
+    return ui_run(core, &step, wp_api_values_step_id(&step), ui_step_shown, wp_actions_delete_step);
+}
+
+wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before)
+{
+    bool go;
+    wp_status status = ui_start(
+        core, wp_api_values_step_id(&step) && (before == NULL || wp_api_values_step_id(before)),
+        &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && ui_step_shown(core, &step) &&
+        (before == NULL || ui_step_shown(core, before))) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_move_step(&act, &step, before, &result);
+    }
+    return ui_leave(core, e);
+}
+
+/* ---- Later milestones: not shown in M3 ----------------------------------- */
+
+wp_status wp_move_to_next_day(wp_core *core, wp_id task)
+{
+    return ui_later(core, wp_api_values_task_id(&task));
+}
+
+wp_status wp_start_timer(wp_core *core, wp_id task)
+{
+    return ui_later(core, wp_api_values_task_id(&task));
+}
+
+wp_status wp_stop_timer(wp_core *core, wp_id task)
+{
+    return ui_later(core, ui_task_or_zero(&task));
+}
+
+wp_status wp_still_working(wp_core *core)
+{
+    return ui_later(core, true);
+}
+
+wp_status wp_stop_now(wp_core *core)
+{
+    return ui_later(core, true);
+}
+
+wp_status wp_save_minutes_spent(wp_core *core)
+{
+    return ui_later(core, true);
+}
+
+wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp)
+{
+    const bool valid = wp_api_values_task_id(&task) &&
+                       (unsigned)field <= (unsigned)WP_UNDO_DELETED &&
+                       wp_id_is_hex16((const uint8_t *)stamp.d, 16) && stamp.d[16] == '\0';
+    return ui_later(core, valid);
+}
+
+wp_status wp_use_usual(wp_core *core, wp_id task, int minutes)
+{
+    (void)minutes;
+    return ui_later(core, wp_api_values_task_id(&task));
+}
+
+wp_status wp_keep_length(wp_core *core, wp_id task)
+{
+    return ui_later(core, wp_api_values_task_id(&task));
+}
+
+/* ---- 10 ------------------------------------------------------------------ */
+
+wp_status wp_time_passed(wp_core *core)
+{
+    return wp_ui_begin(core); /* M4 adds 7.4 and 9.1 */
+}
+
+/* True when the screen could not be built: exit or an error. */
+static bool ui_screen_failed(const wp_core *core, wp_err e)
+{
+    return e != WP_ERR_OK || core->store.exit != WP_OK;
+}
+
+const wp_screen *wp_screen_now(wp_core *core)
+{
+    wp_store *store = &core->store;
+    if (store->exit != WP_OK || wp_ui_begin(core) != WP_OK)
+        return NULL;
+    bool ok;
+    wp_err e = wp_ui_items(core, &ok);
+    if (e != WP_ERR_OK || !ok)
+        return NULL;
+    const int64_t reading = store->host.clock.now_ms(store->host.clock.ctx);
+    const int64_t now = wp_hlc_now(reading);
+    const wp_screen_in in = {.store = store,
+                             .ui = &core->ui,
+                             .fields = &core->fields,
+                             .items = &core->items,
+                             .now = now,
+                             .clock_in_range = reading == now};
+    wp_arena_reset(core->shown);
+    e = wp_screen_build(&in, core->shown, &core->screen);
+    if (e == WP_ERR_CACHE) {
+        store->due = WP_DUE_REBUILD; /* 1.9 */
+        e = wp_store_after_action(store);
+        if (!ui_screen_failed(core, e))
+            e = wp_ui_refresh(core);
+        if (ui_screen_failed(core, e))
+            return NULL;
+        wp_arena_reset(core->shown);
+        e = wp_screen_build(&in, core->shown, &core->screen);
+    }
+    return ui_screen_failed(core, e) ? NULL : &core->screen;
+}

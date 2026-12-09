@@ -9,3 +9,5 @@ harness/tests/test_golden_lines.py
 harness/tests/test_sim_core.py
 harness/tests/test_replay.py::test_store_on_the_core
 harness/tests/test_replay.py::test_store_with_a_shared_install_id_on_the_core
+harness/tests/test_compare_core.py::test_m3_on_the_core
+harness/tests/test_compare_core.py::test_every_function_of_the_header_is_in_the_library

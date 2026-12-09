@@ -18,12 +18,13 @@ import re
 import pytest
 from hypothesis import HealthCheck, given, settings
 
-from harness.compare import generate, measure, plants
+from harness.compare import generate, measure, plants, scope
 from harness.compare.adapter import Implementation, Reference, reference
 from harness.compare.compare import (
     Difference, Reach, check, compare, first_difference, record, regression_source)
 from harness.compare.steps import VOCABULARY
 from harness.compare.world import World
+from harness.compare.core_adapter import PRESSES
 from harness.reference import views
 from harness.reference.storage import App
 
@@ -352,3 +353,273 @@ def test_regressions(path):
     assert check(recording, reference()) is None
     if scope.get("FOUND"):
         assert check(recording, reference(BY_NAME[scope["FOUND"]])) is not None
+
+
+# ---- the M3 scope (scope.py, docs/PLAN.md D-M3-13) -----------------------------------
+
+M3 = scope.M3
+M3_CORPUS = measure.Corpus(scope=M3)
+M3_HINTS = measure.load_hints(M3)
+M3_PLANTS = [(n, cls) for n, cls in EVERY
+             if M3.has_plant(n, cls) and n not in plants.KNOWN_MISSES]
+M3_MISSES = scope.KNOWN_MISSES
+
+SCOPED = Reach()
+for _n in range(400):
+    record(generate.sequence(_n, M3), reach=SCOPED, scope=M3)
+
+LATER_KEYS = ("deleted", "panel", "note", "question")
+LATER_CARD_KEYS = ("timer", "timer_display", "len_undo", "len_undo_stamp")
+
+
+def test_the_scope_names_controls_and_steps_that_exist():
+    assert M3.presses <= set(PRESSES) and len(M3.presses) == 13
+    assert M3.fields == {"minutes_spent"}
+    assert M3.left_out < set(VOCABULARY)
+    assert set(M3.vocabulary) == set(VOCABULARY) - M3.left_out
+    assert M3.rules >= {"0.7", "2.1", "3.9", "4.4", "10.2"}
+
+
+def test_a_step_left_out_makes_only_operations_of_later_milestones():
+    # Each step of the left-out kinds, with every argument at 0, on an
+    # app that has a task shown and open, makes operations the scope does
+    # not allow; every other kind of the vocabulary makes one that it does
+    # allow somewhere in the corpus.
+    for kind in sorted(M3.left_out):
+        spec = VOCABULARY[kind][1]
+        step = (kind,) + tuple("x" if a in ("t", "u") else 0 for a in spec)
+        steps = [("create", 0, 0, "x"), ("open_task", 0, 0), step]
+        made = [op for number, op, _ in record(steps) if number == 2]
+        assert not any(M3.allows(op) for op in made), (kind, made)
+    allowed = set()
+    for seed in range(100):
+        steps = generate.sequence(seed, M3)
+        for number, op, _ in record(steps, scope=M3):
+            if op is not None:
+                allowed.add(steps[number][0])
+    assert allowed == set(M3.vocabulary)
+
+
+def test_the_filter_keeps_every_operation_of_the_milestone():
+    assert M3.allows(("press", 0, "tick", "t" + "0" * 16))
+    assert M3.allows(("field_changed", 0, ("length", "t" + "0" * 16), "5"))
+    assert M3.allows(("field_enter", 0, ("budget", 2)))
+    assert M3.allows(("advance", 5)) and M3.allows(("fault", 0, "fail_append"))
+    assert not M3.allows(("press", 0, "undo", "t" + "0" * 16, "len", [0, 0, "x"]))
+    assert not M3.allows(("press", 1, "open_panel"))
+    assert not M3.allows(("field_changed", 0, ("minutes_spent", None), "5"))
+    assert not M3.allows(("field_enter", 1, ("minutes_spent", None)))
+
+
+def test_the_projection_drops_what_later_milestones_own_and_cuts_texts():
+    screen = record([("create", 0, 0, "x")])[-1][2][0][0]
+    full = record([("create", 0, 0, "x")])[-1][2][0][0]
+    shown = M3.project(screen)
+    assert screen == full                           # the projection is a copy
+    assert not set(LATER_KEYS) & set(shown)
+    assert "line" not in shown["day"] and "moved" not in shown["day"]
+    card = shown["day"]["parts"][0]["cards"][0]
+    assert not set(LATER_CARD_KEYS) & set(card) and card["title"] == "x"
+    assert "line" in screen["day"] and "timer" in screen["day"]["parts"][0]["cards"][0]
+    todo = M3.project(dict(screen, view="todo", day=None,
+                           todo={"moved": None, "groups": [{"heading": "High", "cards": [
+                               dict(card, timer="start", len_undo="u")]}], "create": {}}))
+    assert "moved" not in todo["todo"] and "timer" not in todo["todo"]["groups"][0]["cards"][0]
+    # Texts up to the first U+0000, in every part and in the second process's.
+    assert M3.project({"exit": "a\x00b"}) == {"exit": "a"}
+    cut = M3.project(dict(screen, banner="x\x00y", task=None))
+    assert cut["banner"] == "x"
+    assert M3.project(None) is None
+    assert M3.observe((screen, None, {"f": b"a\x00b"}))[1:] == (None, {"f": b"a\x00b"})
+
+
+def test_every_screen_under_the_scope_has_nothing_of_later_milestones():
+    for number in range(8):
+        for _, _, seen in M3_CORPUS.recording(number):
+            for screen, second, _ in seen.values():
+                for shown in (screen, second):
+                    if shown is None or "exit" in shown:
+                        continue
+                    assert not set(LATER_KEYS) & set(shown)
+                    for card in scope._cards(shown):
+                        assert not set(LATER_CARD_KEYS) & set(card)
+
+
+def test_the_scope_is_a_corpus_of_its_own_and_the_same_every_time():
+    assert generate.sequence(7, M3) == generate.sequence(7, M3) != generate.sequence(7)
+    assert generate.corpus(3, first=5, scope=M3) == [generate.sequence(n, M3) for n in (5, 6, 7)]
+    for steps in generate.corpus(30, scope=M3):
+        assert all(generate.well_formed(step, M3) for step in steps)
+        assert not {step[0] for step in steps} & M3.left_out
+    assert generate.well_formed(("open_panel", 0)) and not generate.well_formed(("open_panel", 0), M3)
+    assert generate.well_formed(("tick", 0, 3), M3)
+
+
+def test_the_reference_equals_itself_under_the_scope():
+    for number in range(12):
+        assert check(M3_CORPUS.recording(number), reference(M3.app(App)), scope=M3) is None
+    assert M3.app(App) is M3.app(App)
+    app = M3.app(App)(*(lambda d: (d.clock, d.rng, d.private, d.disk))(
+        __import__("harness.compare.world", fromlist=["Device"]).Device(0)))
+    assert app.note("t" + "0" * 16) is None and app.running_card() is None
+    assert app.took_text("t" + "0" * 16) is None and app.timer_control("t" + "0" * 16) is None
+    assert app.timer_display("t" + "0" * 16) is None and app.offers("2026-12-07") == []
+    assert app.question() is False
+
+
+def test_what_is_dropped_or_cut_is_not_compared_but_the_rest_is():
+    class Junk(App):
+        """Shows later milestones' parts, and a text with U+0000 and more."""
+        def screen(self):
+            screen = super().screen()
+            if "exit" in screen:
+                return screen
+            screen["note"] = {"task": "t" + "1" * 16, "use": "Use 5 min", "keep": "Keep 1 h",
+                              "minutes": 5}
+            screen["panel"] = []
+            screen["deleted"] = {"task": "x", "text": "y", "stamp": [0, 0, "z"]}
+            for card in scope._cards(screen):
+                card["timer"], card["len_undo"] = "start", "Changed"
+                card["title"] += "\x00more"
+            return screen
+    steps = [("create", 0, 0, "x"), ("open_task", 0, 0), ("view", 0, 1)]
+    recording = record(steps, scope=M3)
+    assert check(recording, reference(M3.app(Junk)), steps, M3) is None
+    assert check(record(steps), reference(Junk), steps) is not None
+    # A bug that shows is still found.
+    plant = BY_NAME["compare.LengthNotClamped"]
+    steps = [("create", 0, 0, "x"), ("length", 0, 0, "9999")]
+    assert check(record(steps, scope=M3), reference(M3.app(plant)), steps, M3) is not None
+    with pytest.raises(Difference):
+        compare(steps, reference(M3.app(plant)), scope=M3)
+    compare(steps, reference(M3.app(App)), scope=M3)
+
+
+def test_an_implementation_never_gets_an_operation_of_a_later_milestone():
+    seen = []
+
+    class Watching(App):
+        def press(self, name, *args):
+            seen.append(name)
+            super().press(name, *args)
+
+        def field_changed(self, field, content, before=None):
+            seen.append(field[0])
+            super().field_changed(field, content, before)
+
+        def field_enter(self, field):
+            seen.append(field[0])
+            super().field_enter(field)
+    for number in range(20):
+        assert check(M3_CORPUS.recording(number), reference(M3.app(Watching)), scope=M3) is None
+    assert seen and not set(seen) & (M3.presses | M3.fields)
+
+
+# What the scope's corpus reaches (the first 400 sequences).
+
+def test_the_scope_reaches_every_event_of_the_milestone():
+    pressed = {name[len("press "):] for name in SCOPED.events if name.startswith("press ")}
+    assert pressed == set(PRESSES) - M3.presses
+    assert len(pressed) == 21
+    for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
+                  "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
+                  "put", "unreadable", "fault_at", "power",
+                  "fault fail_append", "fault fail_flush", "fault tear_append",
+                  "fault fail_cache", "fault delete_cache", "fault available",
+                  "fault read_only", "fault unreadable_own", "fault gone", "fault back"):
+        assert SCOPED.events[event] > 0, event
+    assert set(SCOPED.steps) == set(M3.vocabulary)
+
+
+def test_the_scope_reaches_every_kind_of_field():
+    kinds = ("create_task", "title", "length", "create_step", "step_title", "budget")
+    for kind in kinds:
+        assert SCOPED.events["field_changed " + kind] > 0, kind
+        assert SCOPED.events["field_enter " + kind] > 0, kind
+    assert not [e for e in SCOPED.events if "minutes_spent" in e]
+    assert {e.split()[1] for e in SCOPED.events if e.startswith("field_") and " " in e} == set(kinds)
+
+
+def test_the_scope_reaches_every_way_an_edit_ends():
+    # covers: 1.10, 1.12
+    # Behind, refused, failed and rebuilt, in the last step of a pass too
+    # where that can be (see OUTCOMES above).
+    got = {name for name in SCOPED.outcomes if not name.startswith("user action")}
+    assert got == OUTCOMES
+    assert {"behind", "refused", "failed", "rebuilt"} <= got
+
+
+def test_the_scope_reaches_every_view_and_what_is_open_on_it():
+    # covers: 1.8, 1.10, 4.1, 4.2, 10.2
+    states = set(SCOPED.states)
+    for view in ("day", "todo", "settings"):
+        assert view in states and view + " + banner" in states, view
+    for view in ("day", "todo"):
+        assert view + " + task" in states and view + " + task + banner" in states, view
+    assert "exit: Cannot open local data" in states
+    # What later milestones own is never open, and a settings view has no task.
+    assert not any(w in s for s in states for w in ("panel", "note", "question"))
+    assert not any("settings + task" in s for s in states)
+
+
+def test_the_scope_reaches_every_part_of_the_screen_it_compares():
+    # covers: 1.9, 1.10, 1.14, 3.10, 10.2
+    keys = set(SCOPED.keys)
+    for key in ("banner", "can_edit = True", "can_edit = False", "day.parts.cards.title",
+                "day.parts.cards.texts.text", "day.parts.cards.ticked = True",
+                "day.parts.create.enabled = False", "todo.groups.cards.title",
+                "todo.create.content", "task.title.content", "task.length.content",
+                "task.create_step.content", "task.steps.title.content", "task.steps.ticked = True",
+                "task.start", "settings.budgets.content", "settings.damaged",
+                "settings.clock_warning", "settings.folder_error", "settings.folder"):
+        assert any(k == key or k.startswith(key + " ") or k.startswith(key + ".")
+                   for k in keys), key
+
+
+# The plants on the rules of M3.
+
+def test_there_are_plants_on_the_rules_of_m3():
+    assert len(M3_PLANTS) > 400
+    assert {n.split(".")[0] for n, _ in M3_PLANTS} >= {"compare", "test_fields", "test_views",
+                                                      "test_lists", "test_steps", "test_tasks"}
+    assert set(M3_MISSES) <= {n for n, _ in M3_PLANTS}
+    assert all(len(reason) > 20 for reason in M3_MISSES.values())
+    assert set(M3_HINTS) <= {n for n, _ in M3_PLANTS}
+
+
+def test_every_plant_on_the_rules_of_m3_is_found_under_the_scope_within_the_budget():
+    # Hints only say where to look first (see the test of the whole
+    # comparison).
+    missed = [name for name, cls in M3_PLANTS if name not in M3_MISSES
+              and M3_CORPUS.found_at(cls, measure.BUDGET, M3_HINTS.get(name))[0] is None]
+    assert missed == []
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", sorted(M3_MISSES))
+def test_the_misses_under_the_scope_are_still_missed(name):
+    assert M3_CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] is None, name
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", [n for n, _ in M3_PLANTS if n not in M3_MISSES])
+def test_the_hints_under_the_scope_are_the_first_sequence_that_finds(name):
+    assert M3_CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] == M3_HINTS.get(name), name
+
+
+@settings(max_examples=25, deadline=None, database=None, derandomize=True,
+          suppress_health_check=list(HealthCheck))
+@given(generate.sequences(scope=M3))
+def test_the_reference_equals_itself_under_the_scope_on_hypothesis_sequences(steps):
+    assert all(generate.well_formed(step, M3) for step in steps)
+    compare(steps, reference(M3.app(App)), scope=M3)
+
+
+def test_the_regressions_the_scope_admits_hold_under_it():
+    admitted = 0
+    for path in REGRESSIONS:
+        steps = load(path)["SEQUENCE"]
+        if all(generate.well_formed(step, M3) for step in steps):
+            admitted += 1
+            compare(steps, reference(M3.app(App)), scope=M3)
+    assert admitted > 0

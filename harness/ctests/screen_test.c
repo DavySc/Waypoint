@@ -191,7 +191,6 @@ static wp_fields_slot *slot_of(wp_fields *f, wp_field field)
         return &f->minutes_spent;
     }
     vec_die("bad field kind");
-    return NULL;
 }
 
 static wp_field parse_field(const char *text)

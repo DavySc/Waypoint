@@ -1,0 +1,339 @@
+"""A scope for the comparison (docs/PLAN.md D-M3-13, H13b).
+
+The core of a milestone has only some of the app: M3 has no timer, no
+undo, no panel, no note, no "Did you forget" question.  Layer 3 for that
+milestone runs under a **scope**, which is four things:
+
+(a) an operations filter: the presses and field events of later
+    milestones are not made, on either side, and a step that makes only
+    such operations is left out of the scope's vocabulary;
+(b) a reference with the features of later milestones switched off
+    (`Scope.app`), so that what it shows and writes is what the core of
+    that milestone can show and write;
+(c) a projection, applied to what each side shows: the parts of the
+    screen later milestones own are dropped;
+(d) texts compared up to their first U+0000, as a C string reaches the
+    shell.
+
+`record`, `check` and `compare` of compare.py, `generate`, and
+`measure.Corpus` take a scope; none given, nothing is left out.  Each
+later milestone widens the scope; at M6 it is the whole comparison.
+"""
+
+import functools
+import re
+
+from harness.compare.steps import VOCABULARY
+
+
+class Scope:
+    def __init__(self, name, presses, fields, steps, app_off, drop, card_drop,
+                 rules, plant_files):
+        self.name = name
+        self.rules = frozenset(rules)           # the rules of the milestone (SPEC.md)
+        self.plant_files = frozenset(plant_files)   # test files whose plants are of its rules
+        self.presses = frozenset(presses)       # controls that are not pressed
+        self.fields = frozenset(fields)         # kinds of field with no events
+        self.left_out = frozenset(steps)        # steps that make only such operations
+        self._app_off = app_off
+        self.drop = tuple(drop)                 # paths of the screen: ("day", "line")
+        self.card_drop = tuple(card_drop)       # keys of every card
+        self.vocabulary = {k: v for k, v in VOCABULARY.items() if k not in self.left_out}
+        self.kinds = tuple(k for k, (weight, _) in self.vocabulary.items()
+                           for _ in range(weight))
+        assert self.left_out <= set(VOCABULARY)
+
+    # (a) the operations
+    def allows(self, op):
+        """False for an operation of a later milestone."""
+        if op[0] == "press":
+            return op[2] not in self.presses
+        if op[0] in ("field_changed", "field_enter"):
+            return op[2][0] not in self.fields
+        return True
+
+    # (b) the reference
+    def app(self, new_app):
+        """`new_app` (the reference or a plant) with the features of
+        later milestones off."""
+        return self._app_off(new_app)
+
+    def has_plant(self, name, cls):
+        """True when a planted bug (plants.everything()) is on the rules
+        of this scope: a plant of `compare.py` whose docstring names one
+        of them before its first colon ("3.8, 0.7: ..."), or any plant of a
+        test file written for them."""
+        module = name.split(".")[0]
+        if module == "compare":
+            named = re.findall(r"\b\d+\.\d+\b", (cls.__doc__ or "").split(":")[0])
+            return bool(self.rules.intersection(named))
+        return module in self.plant_files
+
+    # (c) and (d) what is compared
+    def project(self, screen):
+        """A copy of a screen (or of the second process's, which may be
+        None) as the scope compares it: the parts of later milestones
+        dropped, every text cut at its first U+0000."""
+        if screen is None:
+            return None
+        screen = _cut(screen)
+        if "exit" in screen:
+            return screen
+        for path in self.drop:
+            holder = screen
+            for key in path[:-1]:
+                holder = holder.get(key) if isinstance(holder, dict) else None
+            if isinstance(holder, dict):
+                holder.pop(path[-1], None)
+        for card in _cards(screen):
+            for key in self.card_drop:
+                card.pop(key, None)
+        return screen
+
+    def observe(self, observation):
+        """(screen, second, files) of World.observe, projected."""
+        screen, second, files = observation
+        return self.project(screen), self.project(second), files
+
+
+def _cut(value):
+    """Every text of plain data up to its first U+0000."""
+    if isinstance(value, str):
+        return value.split("\x00", 1)[0]
+    if isinstance(value, dict):
+        return {k: _cut(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_cut(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_cut(v) for v in value)
+    return value
+
+
+def _cards(screen):
+    parts = (screen.get("day") or {}).get("parts") or []
+    for part in parts:
+        yield from part["cards"]
+    for group in (screen.get("todo") or {}).get("groups") or []:
+        yield from group["cards"]
+    if screen.get("task") and screen["task"]["card"] is not None:
+        yield screen["task"]["card"]
+
+
+@functools.lru_cache(maxsize=None)
+def _m3_app(new_app):
+    class WithoutLaterFeatures(new_app):
+        """The features of M4 to M6 off (D-M3-13)."""
+        def note(self, task):
+            return None
+
+        def took_text(self, task):
+            return None
+
+        def running_card(self):
+            return None
+
+        def timer_control(self, task):
+            return None
+
+        def timer_display(self, task):
+            return None
+
+        def offers(self, day):
+            return []
+
+        def question(self):
+            return False
+    WithoutLaterFeatures.__name__ = new_app.__name__
+    return WithoutLaterFeatures
+
+
+M3 = Scope(
+    "m3",
+    presses=("move_to_next_day", "start_timer", "stop_timer", "still_working", "stop_now",
+             "save_minutes_spent", "undo", "use_usual", "keep_length", "open_panel",
+             "close_panel", "open_note", "close_note"),
+    fields=("minutes_spent",),
+    steps=("minutes", "open_panel", "close_panel", "open_note", "close_note", "move",
+           "start", "stop", "still", "stop_now", "save", "undo", "use", "keep"),
+    app_off=_m3_app,
+    drop=(("day", "line"), ("day", "moved"), ("todo", "moved"), ("deleted",), ("panel",),
+          ("note",), ("question",)),
+    card_drop=("timer", "timer_display", "len_undo", "len_undo_stamp"),
+    # 0.7, 2.1-2.6, 3.1-3.9, 4.1-4.4, 10.2: the rules of M3 (docs/PLAN.md, gate after wave 5)
+    rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 7)]
+    + ["3.%d" % i for i in range(1, 10)] + ["4.%d" % i for i in range(1, 5)],
+    plant_files=("test_fields", "test_views", "test_screen", "test_lists", "test_steps",
+                 "test_tasks", "test_values"),
+)
+
+
+# Plants on the rules of M3 (`Scope.has_plant`) that the scope's corpus does
+# not tell from the reference, and why: each differs only in a part of the
+# app that a later milestone owns, which the scope leaves out (D-M3-13).
+# test_compare.py holds the list to account: a plant that is not on it must
+# be found within measure.BUDGET sequences, one on it must still be missed.
+_QUESTION = ("differs only in the question of 6.5 (its text, its field, its Save, Stop now "
+             "and Still working, the snooze): the timer is M4, so no timer runs, the "
+             "question is projected away and `minutes_spent` has no events")
+_UNDO = ("differs only in what an Undo slot holds or in the moved, deleted and "
+         "\"Changed from\" lines of 7.5: Undo and the controls that fill a slot are M4, "
+         "and the lines are projected away")
+_PANEL = ("differs only in the panel of 5.3-5.5, in the day line (5.2) that opens it, or in "
+          "Move to next day: M4, left out of the operations and projected away")
+_NOTE = ("differs only in a note (8.5, 10.2) or in what it offers (Use, Keep, the usual "
+         "length, 'took' texts): M5, the note is projected away and its controls are not pressed")
+_TIMER = ("differs only in the timer (6.1-6.2, 10.3, 10.4): M4, no timer runs, and the "
+          "control and display of a card are projected away")
+KNOWN_MISSES = {
+    "compare.EnterSavesTheMinutesSpent": _QUESTION,
+    "test_fields.EnterInTheMinutesFieldIsNoAction": _QUESTION,
+    "test_fields.EnterSavesMinutesSpent": _QUESTION,
+    "test_fields.MinutesSpentDroppedWhenTheEditStops": _QUESTION,
+    "test_fields.MinutesSpentKeptAfterARefusedSave": _QUESTION,
+    "test_fields.MinutesSpentKeptAfterTheQuestion": _QUESTION,
+    "test_fields.QuestionShownInFolderUnavailableMode": _QUESTION,
+    "test_fields.SaveAcceptsMoreThanElapsed": _QUESTION,
+    "test_fields.SaveWithoutTheCommitBefore": _QUESTION,
+    "test_lists.LenLineInPlainMinutes": _QUESTION,
+    "test_lists.LenLineZeroAsMinutes": _QUESTION,
+    "test_screen.QuestionInOtherWords": _QUESTION,
+    "test_screen.QuestionWithoutItsField": _QUESTION,
+    "test_views.NextChangeIgnoresTheSnooze": _QUESTION,
+    "test_views.StopNowWithoutTheQuestion": _QUESTION,
+    "test_fields.UndoAfterTheCommitWhateverItOffers": _UNDO,
+    "test_fields.UndoNeverAfterACommit": _UNDO,
+    "test_lists.DayShowsDeleted": _UNDO,
+    "test_lists.DeletedLineByTheGreatestId": _UNDO,
+    "test_lists.DeletedLineLowercase": _UNDO,
+    "test_lists.DeletedLineNotForAnUntitledTask": _UNDO,
+    "test_lists.DeletedLineOnlyForAVisibleTask": _UNDO,
+    "test_lists.DeletedLineOnlyWhenTheNewestIsOnOffer": _UNDO,
+    "test_lists.DeletedLineWhileTheSlotIsFull": _UNDO,
+    "test_lists.DeletedLineWithTheRawTitle": _UNDO,
+    "test_lists.DeletedLineWithoutUndo": _UNDO,
+    "test_lists.LenLineAfterMidnight": _UNDO,
+    "test_lists.LenLineShowsTheNewLength": _UNDO,
+    "test_lists.LenLineWhileTheSlotIsFull": _UNDO,
+    "test_lists.LenLineWithoutUndo": _UNDO,
+    "test_lists.MovedLineAfterMidnight": _UNDO,
+    "test_lists.MovedLineByTheGreatestId": _UNDO,
+    "test_lists.MovedLineForAHiddenTask": _UNDO,
+    "test_lists.MovedLineKeepsTheOldTitle": _UNDO,
+    "test_lists.MovedLineNamesTheDayLeft": _UNDO,
+    "test_lists.MovedLineNotOnTheTodoList": _UNDO,
+    "test_lists.MovedLineOnEveryList": _UNDO,
+    "test_lists.MovedLineOnTheNewDay": _UNDO,
+    "test_lists.MovedLineShowsTheOldestOffer": _UNDO,
+    "test_lists.MovedLineTodoLowercase": _UNDO,
+    "test_lists.MovedLineTodoOneWord": _UNDO,
+    "test_lists.MovedLineWithoutUndo": _UNDO,
+    "test_lists.TodoShowsDeleted": _UNDO,
+    "test_lists.TodoShowsUntitled": _UNDO,
+    "test_screen.DeletedLineOnlyInTheDay": _UNDO,
+    "test_screen.NoDeletedLine": _UNDO,
+    "test_screen.NoMovedLine": _UNDO,
+    "test_screen.TaskViewWithoutTheLenUndo": _UNDO,
+    "test_steps.StepDeleteHasUndo": _UNDO,
+    "test_tasks.CreateFillsAnUndoSlot": _UNDO,
+    "test_tasks.DeletedTaskStillCounts": _UNDO,
+    "test_views.DeletedLineOnlyInTheDayView": _UNDO,
+    "test_views.MovedLineOfTheDayInTheTodoView": _UNDO,
+    "test_views.NoMovedLineInTheTodoView": _UNDO,
+    "test_views.OnlyTheLenSlotsEmptiedAtMidnight": _UNDO,
+    "test_views.SlotsBackWhenTheClockGoesBack": _UNDO,
+    "test_views.SlotsKeptOverMidnight": _UNDO,
+    "test_views.UndoOfALineThatIsNotShown": _UNDO,
+    "compare.OpeningATaskViewKeepsThePanel": _PANEL,
+    "test_screen.DayLineNeverAmber": _PANEL,
+    "test_screen.EveryOfferPrimary": _PANEL,
+    "test_screen.NoOfferPrimary": _PANEL,
+    "test_screen.PanelInReverse": _PANEL,
+    "test_screen.PanelLinesAllPlain": _PANEL,
+    "test_views.AnotherDayKeepsThePanel": _PANEL,
+    "test_views.ClosePanelKeepsIt": _PANEL,
+    "test_views.DayTotalNeverTappable": _PANEL,
+    "test_views.DayTotalTappableWheneverOver": _PANEL,
+    "test_views.MoveInFolderUnavailableMode": _PANEL,
+    "test_views.MoveOfATaskThatIsNotOffered": _PANEL,
+    "test_views.MoveWithoutThePanel": _PANEL,
+    "test_views.OpeningANoteKeepsThePanel": _PANEL,
+    "test_views.OpeningATaskViewKeepsThePanel": _PANEL,
+    "test_views.OpeningThePanelKeepsTheTaskView": _PANEL,
+    "test_views.PanelClosesWhenAnOfferChanges": _PANEL,
+    "test_views.PanelOpensWheneverTheDayIsOver": _PANEL,
+    "test_views.PanelOpensWithoutAnOffer": _PANEL,
+    "test_views.PanelStaysOpenOverMidnight": _PANEL,
+    "test_views.PanelStaysOpenWithoutAnOffer": _PANEL,
+    "test_views.TheDayTotalClosesAnOpenPanel": _PANEL,
+    "compare.ANoteTappedOnACardKeepsTheTaskView": _NOTE,
+    "test_screen.KeepShowsTheUsualLength": _NOTE,
+    "test_screen.NoTookText": _NOTE,
+    "test_screen.NoteNotTappable": _NOTE,
+    "test_screen.NoteOnTheRunningCard": _NOTE,
+    "test_screen.NoteWithItsLeadingDot": _NOTE,
+    "test_screen.StepTextBeforeTheNote": _NOTE,
+    "test_screen.UseShowsTheLengthOfTheTask": _NOTE,
+    "test_views.ANoteInTheTaskViewClosesIt": _NOTE,
+    "test_views.ANoteOnTheCardOfTheOpenTaskKeepsItsTaskView": _NOTE,
+    "test_views.ANoteStaysWhenTheAppClosesItsTaskView": _NOTE,
+    "test_views.AnotherDayKeepsTheNote": _NOTE,
+    "test_views.AnotherViewKeepsTheNote": _NOTE,
+    "test_views.CloseNoteKeepsIt": _NOTE,
+    "test_views.CloseOfAnyNote": _NOTE,
+    "test_views.ClosingANoteClosesTheTaskView": _NOTE,
+    "test_views.ClosingTheTaskViewKeepsItsNote": _NOTE,
+    "test_views.OnlyTheNoteOfTheTaskViewClosesWithTheView": _NOTE,
+    "test_views.TheOpenNoteClosesWhenTappedOnTheCard": _NOTE,
+    "test_views.UseOfAnyN": _NOTE,
+    "compare.DeleteLeavesTheTimerRunning": _TIMER,
+    "test_screen.NoTextOnARunningCardWithoutLength": _TIMER,
+    "test_screen.RunningTextAlwaysAmber": _TIMER,
+    "test_screen.RunningTextNeverAmber": _TIMER,
+    "test_screen.TimerControlOnADoneCard": _TIMER,
+    "test_screen.TimerDisplayOnEveryCard": _TIMER,
+    "test_views.NoTimerControlInTheTaskView": _TIMER,
+    "test_views.StartOnACardThatIsNotShown": _TIMER,
+    "test_views.StopOfAnyRunningCard": _TIMER,
+    "test_views.StopWithoutTheRunningCard": _TIMER,
+    "test_fields.MinutesSpentTypedWithoutTheQuestion": _QUESTION,
+    "test_fields.MinutesSpentIsATextField": _QUESTION,
+    "test_fields.MinutesSpentCommittedByOtherActions": _QUESTION,
+    "test_screen.QuestionOnlyInTheDayView": _QUESTION,
+    "test_views.StillWorkingWithoutTheQuestion": _QUESTION,
+    "test_lists.DayShowsUntitled": _UNDO,
+    "test_lists.LenLineWithAHyphen": _UNDO,
+    "test_lists.LenLineWhileTheValueIsTheSame": _UNDO,
+    "test_lists.MovedLineNamesTheDate": _UNDO,
+    "test_lists.MovedLineWithQuotes": _UNDO,
+    "test_lists.MovedLineForAChangeInsideTheDay": _UNDO,
+    "test_lists.DeletedLineShowsTheOldest": _UNDO,
+    "test_lists.MovedLineWhileTheSlotIsFull": _UNDO,
+    "test_lists.DeletedLineWithTheTitleAtTheDelete": _UNDO,
+    "test_lists.DeletedLineAfterMidnight": _UNDO,
+    "test_screen.NoLenUndoOnTheCard": _UNDO,
+    "test_views.UndoOfAnyStamp": _UNDO,
+    "test_views.MovedLineOnEveryDay": _UNDO,
+    "test_views.DeletedUndoOnlyInTheDayView": _UNDO,
+    "test_views.UndoLinesHiddenInFolderUnavailableMode": _UNDO,
+    "test_screen.TextsAsObjects": _PANEL,
+    "test_screen.PanelLinesAllAmber": _PANEL,
+    "test_screen.PanelWithoutTheLength": _PANEL,
+    "test_screen.DayLineNotTappable": _PANEL,
+    "test_views.AnotherViewKeepsThePanel": _PANEL,
+    "test_views.PanelOpensAgainByItself": _PANEL,
+    "test_views.PanelInEveryView": _PANEL,
+    "test_views.OffersOnADayInThePast": _PANEL,
+    "compare.GoingToAnotherDayKeepsTheNote": _NOTE,
+    "test_screen.NoteInPlainColour": _NOTE,
+    "test_screen.TookAsASeparateText": _NOTE,
+    "test_screen.NoteWithoutItsTask": _NOTE,
+    "test_values.KeptWithAFraction": _NOTE,
+    "test_views.OpeningATaskViewKeepsTheNote": _NOTE,
+    "test_views.TheOpenCardClosesTheNote": _NOTE,
+    "test_views.OpeningThePanelKeepsTheNote": _NOTE,
+    "test_views.ANoteOnACardKeepsTheTaskView": _NOTE,
+    "test_views.TheOpenNoteClosesWhenTappedAgain": _NOTE,
+    "test_views.NoteTapOfAnyNote": _NOTE,
+    "test_screen.LengthTextOnTheRunningCard": _TIMER,
+    "test_screen.TaskViewWithoutTheTimer": _TIMER,
+}

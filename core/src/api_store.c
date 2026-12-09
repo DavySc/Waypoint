@@ -119,6 +119,8 @@ wp_status wp_change_folder(wp_core *core, const char *folder)
     wp_err e = wp_ui_action(core, NULL, &go_on);
     if (e != WP_ERR_OK || !go_on)
         return wp_ui_status(core, e);
+    if (core->ui.view != WP_VIEW_SETTINGS) /* 10.2: the control is in Settings */
+        return api_finish(core, WP_ERR_OK);
     e = wp_folderchange_run(store, folder, wp_ui_act(core).now);
     if (e == WP_ERR_OK)
         e = wp_store_after_action(store);

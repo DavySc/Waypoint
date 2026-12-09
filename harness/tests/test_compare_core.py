@@ -5,17 +5,21 @@ place for everything `screen()` of the reference holds.
 """
 
 import ctypes
+import ctypes.util
 import datetime
 import os
 import re
+import glob
 import shutil
 import subprocess
 
 import pytest
+from hypothesis import HealthCheck, given, settings
 
 from harness.compare import core_adapter as ca
-from harness.compare import generate
-from harness.compare.compare import record
+from harness.compare import generate, plants, scope
+from harness.compare.adapter import reference
+from harness.compare.compare import check, compare, record
 from harness.fakes.interfaces import (
     Died, FakeClock, FakeDisk, FakePrivateStorage, FakeRandom)
 from harness.reference import views
@@ -458,3 +462,120 @@ def test_the_keys_of_private_storage_are_the_headers():
     text = header()
     assert '#define WP_KEY_INSTALL_ID "%s"' % ca.Core.INSTALL_ID_KEY in text
     assert '#define WP_KEY_FOLDER "%s"' % ca.Core.FOLDER_KEY in text
+
+
+# ---- layer 3 under the M3 scope, on the core --------------------------------------
+
+LIBRARY = os.environ.get("WAYPOINT_CORE_LIB")
+REGRESSIONS = sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                            "regressions", "*.py")))
+CORPUS_SIZE = 200               # sequences of the corpus (generate.sequence(n, scope.M3))
+HYPOTHESIS_BUDGET = 100         # sequences Hypothesis draws
+
+
+def entry_points_of(a_scope):
+    """The functions of the core a comparison under the scope calls: the
+    control of every press the scope makes, the two field events, the read
+    pass, the clocks, the screen, and the faults of the fakes."""
+    names = {function for press, (function, _) in ca.PRESSES.items()
+             if press not in a_scope.presses}
+    return names | {"wp_open", "wp_close", "wp_field_changed", "wp_field_enter",
+                    "wp_folder_changed", "wp_thirty_seconds_passed", "wp_time_passed",
+                    "wp_screen_now", "wp_test_fail_cache", "wp_test_cache_faults_left"}
+
+
+def lacking(library_path, names):
+    """The names the shared library has no symbol for (what the core of
+    an earlier work order leaves out: WO-3.12 adds the controls)."""
+    lib = ctypes.CDLL(library_path)
+    return sorted(name for name in names if not hasattr(lib, name))
+
+
+def test_the_m3_scope_calls_only_what_the_header_declares():
+    # The skip of test_m3_on_the_core must not hide a name the header
+    # never had: every entry point it waits for is declared, and none of
+    # a later milestone's controls is among them.
+    names = entry_points_of(scope.M3)
+    declared = header() + open(os.path.join(HEADERS, "waypoint_test.h"), encoding="utf-8").read()
+    assert [n for n in sorted(names) if not re.search(r"\b%s\(" % n, declared)] == []
+    for later in ("wp_undo", "wp_start_timer", "wp_open_panel", "wp_open_note", "wp_use_usual",
+                  "wp_move_to_next_day"):
+        assert later not in names
+    assert {"wp_tick", "wp_put_on_day", "wp_show_view", "wp_screen_now"} <= names
+
+
+def test_a_core_without_the_entry_points_is_noticed():
+    # `lacking` is what makes test_m3_on_the_core skip: a library with
+    # only some of the functions is told from one with all of them.
+    libc = ctypes.util.find_library("c") or "libc.so.6"
+    assert lacking(libc, ["strlen"]) == []
+    assert lacking(libc, ["strlen", "wp_screen_now", "wp_tick"]) == ["wp_screen_now", "wp_tick"]
+
+
+def compare_m3(new_process, corpus_size=CORPUS_SIZE, budget=HYPOTHESIS_BUDGET):
+    """Layer 3 under the M3 scope on `new_process`: the corpus, the
+    regressions the scope admits, then Hypothesis.  Raises the first
+    `Difference`."""
+    for number in range(corpus_size):
+        steps = generate.sequence(number, scope.M3)
+        difference = check(record(steps, scope=scope.M3), new_process, steps, scope.M3)
+        if difference is not None:
+            raise difference
+
+    admitted = 0
+    for path in REGRESSIONS:
+        loaded = {}
+        with open(path, encoding="utf-8") as f:
+            exec(compile(f.read(), path, "exec"), loaded)
+        steps = loaded["SEQUENCE"]
+        if all(generate.well_formed(step, scope.M3) for step in steps):
+            admitted += 1
+            compare(steps, new_process, scope=scope.M3)
+    assert admitted > 0
+
+    @settings(max_examples=budget, deadline=None, database=None, derandomize=True,
+              suppress_health_check=list(HealthCheck))
+    @given(generate.sequences(scope=scope.M3))
+    def run(steps):
+        compare(steps, new_process, scope=scope.M3)
+    run()
+
+
+def test_the_m3_comparison_runs_and_finds_a_bug():
+    # What test_m3_on_the_core runs, on the reference with the later
+    # features off (it passes) and on a plant (it fails).
+    compare_m3(reference(scope.M3.app(App)), corpus_size=6, budget=5)
+    plant = scope.M3.app(dict(plants.everything())["compare.LengthNotClamped"])
+    with pytest.raises(AssertionError):
+        compare_m3(reference(plant), corpus_size=20, budget=5)
+
+
+@pytest.mark.skipif(not LIBRARY, reason="WAYPOINT_CORE_LIB is not set")
+def test_m3_on_the_core():
+    # covers: 0.7, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9
+    # covers: 4.1, 4.2, 4.3, 4.4, 10.2
+    # Layer 3 under the M3 scope (scope.py, D-M3-13) on the core.  Until
+    # WO-3.12 gives the core its controls the library has not got every
+    # function a comparison calls; that is found from the library's
+    # symbols (`lacking`, a ctypes lookup that fails for a missing one),
+    # and the test is skipped, as test_replay.py skips without a library.
+    missing = lacking(LIBRARY, entry_points_of(scope.M3))
+    if missing:
+        pytest.skip("the core has not got %s%s yet (WO-3.12)"
+                    % (", ".join(missing[:4]), " and %d more" % (len(missing) - 4)
+                       if len(missing) > 4 else ""))
+    compare_m3(ca.core(LIBRARY))
+
+
+def test_every_function_of_the_header_is_in_the_library():
+    # covers: 0.1
+    # Every function waypoint.h declares is defined in the shared library
+    # (PLAN M3 harness item 6; the symbol table, as nm shows it).
+    if not LIBRARY:
+        pytest.skip("WAYPOINT_CORE_LIB is not set")
+    # A declaration, not a mention in a comment: the return type, then the name.
+    code = re.sub(r"/\*.*?\*/", " ", header(), flags=re.S)
+    declared = sorted(set(re.findall(r"^\s*[a-z_][a-z0-9_ ]*[ *]\s*(wp_[a-z0-9_]+)\s*\(", code,
+                                     re.M)))
+    assert declared, "no function found in waypoint.h"
+    assert lacking(LIBRARY, declared) == []
