@@ -87,6 +87,13 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
   `hints.json` says in which sequence each plant is found, and the tests
   only use it to look there first.
 - `core/include/waypoint.h` is the draft of the core's API.
+- `harness/fakes/c/` is the C version of `harness/fakes/interfaces.py`
+  (docs/PLAN.md H11): the four host interfaces with the same faults, for
+  the C checks.  `harness/ctests/scenario.h` replays the storage scenarios
+  of `harness/vectors/storage_scenarios.py` (written to `storage.tsv` by
+  `gen.py` from `reference/storage.py`) on those fakes through a driver
+  each check file brings, and checks what the reference held after every
+  operation.
 
 Not built yet, because each needs the core: the layer 1 build check that
 the core calls no file, clock, random or platform API but through its

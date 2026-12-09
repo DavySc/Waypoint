@@ -30,13 +30,13 @@ void wp_id_generate(char kind_letter, const uint8_t bytes[8], char out[18])
     out[17] = '\0';
 }
 
-void wp_install_id_generate(const uint8_t bytes[8], char out[17])
+void wp_id_generate_install(const uint8_t bytes[8], char out[17])
 {
     wp_id_hex(bytes, out);
     out[16] = '\0';
 }
 
-bool wp_is_hex16(const uint8_t *s, size_t len)
+bool wp_id_is_hex16(const uint8_t *s, size_t len)
 {
     size_t i;
     if (len != 16) {
@@ -55,7 +55,7 @@ wp_kind wp_id_kind(const uint8_t *id, size_t len)
     if (len == 8 && memcmp(id, "settings", 8) == 0) {
         return WP_KIND_SETTINGS;
     }
-    if (len == 17 && wp_is_hex16(id + 1, 16)) {
+    if (len == 17 && wp_id_is_hex16(id + 1, 16)) {
         switch (id[0]) {
         case 't':
             return WP_KIND_TASK;

@@ -7,11 +7,10 @@
 
 #include "buf.h"
 #include "json.h"
+#include "stamp.h"
 
-typedef struct wp_stamp {
-    int64_t l, c;
-    char d[17];
-} wp_stamp; /* d: 16 hex + NUL */
+/* line.h: the longest valid line, its final '\n' included (SPEC 1.3 (h)). */
+#define WP_LINE_MAX 65536
 
 typedef struct wp_write {
     size_t item, field, value; /* nodes of edit->doc: item and field are STRING nodes */

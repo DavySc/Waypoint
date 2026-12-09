@@ -399,9 +399,12 @@ already follows them.
    `tools/workorders/gen.py`); Opus reviews them once the harness lands; Sonnet writes their checks and
    proves them against planted bugs.
 4. M1 runs in five waves, with the cost calibration of section 2.
-5. Fable decomposes M2 while M1 runs.
+5. Fable decomposes M2 while M1 runs (done: "M2 decomposition" below).
+6. Opus decomposes M3 (done: "M3 decomposition" below).
 
 ## M1 review follow-ups (for the M2 architect)
+
+Decided in "M2 decomposition" below (D-M2-1 to D-M2-3; item 1 waits on Q1).
 
 The Opus milestone review of M1 (2026-12-08) found these; the quick ones were fixed in the same PR, these are left for M2 to decide:
 
@@ -409,3 +412,310 @@ The Opus milestone review of M1 (2026-12-08) found these; the quick ones were fi
 2. Naming and shape: out-parameters come first in fmt, day, json_write, line_build and last in input, title, key, json, line; several names break `wp_<module>_<verb>` (wp_key, wp_is_hex16, wp_entry_cmp, wp_part_of, wp_value_*, wp_api_*). Settle one rule before M2 adds callers.
 3. wp_stamp, wp_edit and wp_write live in line.h though stamp.h uses them; ids and days use char, values and line use uint8_t.
 4. buf.c's WP_ALIGN is the union's size, not max_align_t's alignment (fine on all targets, wrong on i386).
+
+## Early Windows build after M4 (Davy, 2026-12-08)
+
+Davy chose a usable Windows build on his work device before the full
+release: tasks, lists and day planning, without the timer (M5) or
+"usually" (8.3). It changes the order, not the scope:
+
+1. The Windows shell (M8) starts against the public header as soon as M3
+   freezes it, in its own thread, with the stub core of the dependency graph.
+2. The parts of M6 the early build needs (the screen model of section 10 for
+   lists, the day and fields; not the timer bar or "usually") are pulled
+   forward and built right after M4.
+3. "M8a" is the first shell release: the M8 checks (MSVC and MinGW builds,
+   Wine smoke test, a look on TheAlien) on the core as of M4, shipped as the
+   H10c pre-release zip. Timer and "usually" controls are hidden, not stubbed.
+4. M5, the rest of M6, and M7 continue as planned; the full M8 release follows M7.
+
+Parallel threads (see "Parallel work" below) make this possible without
+slowing the critical path.
+
+## M2 decomposition
+
+Architect's plan for M2 (store: SPEC 1.1–1.14 and 3.10), 2026-12-08.
+The work orders are `WO-2.01` to `WO-2.14` in `tools/workorders/gen.py`
+(regenerate `docs/workorders/` with `python3 tools/workorders/gen.py`).
+
+### Shape
+
+Section 1 becomes one stateful struct, `wp_store` (`core/src/store.h`,
+its text fixed in WO-2.09), and modules that act on it. Leaves first,
+glue last; nothing below the line calls anything above it.
+
+| Layer | Module (work order) | What |
+|---|---|---|
+| API | `api_store.c`, `core.h` (2.13); `test_entries.c` (2.14) | `wp_open`, `wp_close`, the two read-pass triggers, the folder change; the store parts of `waypoint_test.h` |
+| Life | `store.c` (2.11), `folderchange.c` (2.12) | Startup, read pass with its last step, rebuild, exits, "Folder unavailable" and attempts; 3.10 |
+| Steps | `readpass.c` (2.09), `edits.c` (2.10) | The logs of one pass; the six steps of an edit |
+| Cache | `cache.c` (2.05), `entries.c` (2.07), `effective.c` (2.08) | SQLite file, schema, positions, N, counted transactions; the merge, (L, C); 1.6 and 1.12 step 1 |
+| Leaves | `logname.c` (2.03), `hlc.c` (2.04), `files.c` (2.06) | Log names and order; clock clamp, new stamp, clock warning; the host folder calls |
+
+An edit never runs a read pass itself: it sets `store->due` (catch up or
+rebuild) and the action layer calls `wp_store_after_action` when the
+action ends; inside the last step of a pass the pass runs it when it
+ends (1.9, 1.12 step 2). The last step of a read pass is a function
+pointer in the store that M5 sets (6.3); in M2 it is NULL.
+
+### Decisions
+
+| # | Decision |
+|---|---|
+| D-M2-1 | M1 follow-up 2, naming and parameter order. One rule, now in STYLE CONV-2 and CONV-4: `wp_<module>_<verb>` with `<module>` the file name, or `wp_<module>` alone for a module's one function (`wp_crc32`, `wp_key`); a `wp_buf` appended to comes first, other out-parameters last. That leaves three signatures (`wp_input_clean`, `wp_title_clean`, `wp_key`) and nine names to change (WO-2.01). The M1 work order files keep their old interface text as a record. |
+| D-M2-2 | M1 follow-up 3. `wp_stamp` is defined once, in `waypoint.h` (it already is, identically); `stamp.h` includes it, `line.h` includes `stamp.h`. Without this no file can include both `waypoint.h` and `line.h`, which the API layer must. `uint8_t` for byte strings of any content, `char` for fixed NUL-terminated ASCII (ids, days, a stamp's `d`) and host paths: the M1 code already does this; written into CONV-2. The three private copies of 2^53 become `WP_INT_LIMIT` (ARCH-1). |
+| D-M2-3 | M1 follow-up 4. `WP_ALIGN` becomes `_Alignof` of the scalar union (WO-2.01; MSVC has no `max_align_t` in C). |
+| D-M2-4 | M1 follow-up 1, parser memory: see Q1. No parser rewrite in M2. The read pass resets its arena before every line (MEM-7), so peak memory is one line's parse (about 80 times the line), not the pass's. With the proposed limit that is about 5 MB at most. |
+| D-M2-5 | Cache file: SQLite with `journal_mode=WAL`, `synchronous=NORMAL`. Per-line transactions are what 1.7 and the fault counts of `waypoint_test.h` need, and NORMAL in WAL mode does not sync on every commit, so a rebuild of thousands of lines is not thousands of fsyncs. Safe because the logs are the truth: step 5 flushes the line before step 6 commits, so a power cut that loses the newest commits is the "died between steps 5 and 6" case the design already covers. Measured in M7 (PERF-3). Consequence: `wp_private.delete_cache` must delete SQLite's side files too (`-wal`, `-shm`, `-journal`), or a new cache can pick up a stale log of the old one; WO-2.13 changes that comment in `waypoint.h`, H11 and the shells implement it. |
+| D-M2-6 | Objects that outlive a call (`wp_core`, `wp_cache`) are allocated from an arena of their own and freed with it, so all allocation still goes through `buf.c` (CONV-5, ARCH-1). |
+| D-M2-7 | The cache's generation (for `wp_test_read_cache_file`) is SQLite's `randomblob(8)`: it is used only to tell caches apart in tests, so it may not draw on the host's random interface (whose draws are fixed by the header for the comparison). |
+| D-M2-8 | `waypoint_test.h` gets two entry points (WO-2.14): `wp_test_edit` (one edit of raw writes, so layers 4 and 6 can make edits before M3 has actions; mirrors `App.edit` of the reference) and `wp_test_store_shown` (banner, damaged lines, clock warning, folder error, before M6 has the screen). The test entry points are compiled into every build until the shells exist; leaving them out of app builds is an M8 work item. |
+| D-M2-9 | Private storage is outside input (MEM-4): a stored install id that is not 16 lowercase hex digits counts as none (a first run); a folder path that is empty or holds a NUL counts as none. See Q2 for failing calls. |
+
+### Harness items, in the order they are needed
+
+| Order | Item | Needed before | What M2 needs of it |
+|---|---|---|---|
+| 1 | H3 (SQLite part) | Wave 1 (WO-2.05) | Pinned SQLite amalgamation in `third_party/sqlite`, built without our warning flags with `SQLITE_THREADSAFE=0` and `SQLITE_OMIT_LOAD_EXTENSION`, for gcc, clang, MinGW, MSVC and the NDK; `sqlite3_*` added to the layer 1 symbol allowlist |
+| 2 | H11 | Wave 1 (WO-2.06) for the fakes; wave 3 (WO-2.09) for the scenario runner | C fakes of the four interfaces in `harness/fakes/c/`, the same faults as `harness/fakes/interfaces.py` (folder away, read-only, unreadable files and from-offset, fail append, short write, fail flush, die at a point: every later callback fails and touches nothing, lock held, clock set and jumped, forced random bytes; `delete_cache` removes the side files). Plus `harness/ctests/scenario.h`: reads scenarios from `storage.tsv` and replays them on the fakes, and a `storage` generator in `harness/vectors/gen.py` that runs the same scripts on `reference/storage.py App` and records the expected state |
+| 3 | H10b | The M2 gate; best as soon as WO-2.05 merges, so SQLite under the NDK is seen early | NDK build of the core and every C check, run on the emulator, including `golden_test.c` |
+| 4 | H5b (new: extend `wo-check`) | Wave 6 (WO-2.14) | A work order may name extra checks (ctest names and pytest node ids) that `wo-check` runs; the pytest ones against the shared library of H12, built without sanitizers |
+| 5 | H12 | Wave 6 (WO-2.14) | Shared library target with the test entry points; `harness/compare/core_adapter.Core` loads symbols lazily (M2 has no `wp_screen_now`) and gains the store calls of `waypoint_test.h`; an adapter for `harness/replay/store.py` (`clone`, `apply_line`, `entry`, `next_stamp`, the install id forced per model device); a CI job that sets `WAYPOINT_CORE_LIB` |
+| 6 | H15 (subset) | The M2 gate | Store-only runs of `harness/sim`: user ops are raw edits only (`App.edit` on the reference, `wp_test_edit` on the core); faults: die before, during and after the append, append fails, short write, flush fails, cache transaction fails, cache deleted or unreadable, folder away or read-only, log unreadable, vanish and come back, damaged line, power cut, shrink, replace, folder change; checks S1–S5 only. A `CoreHost`/`CoreInstall` pair over H12 |
+
+### Waves
+
+A wave starts when the work orders it depends on are merged and the
+test author has written and planted its checks.
+
+| Wave | Work orders | Builders |
+|---|---|---|
+| 1 | 2.01 M1 conventions; 2.03 log names; 2.05 cache file; 2.06 folder calls | Sonnet, Haiku, Sonnet, Haiku |
+| 2 | 2.04 clock and stamps; 2.07 entries and merge; 2.02 line limit (Q1 answered yes) | Haiku, Sonnet, Haiku |
+| 3 | 2.08 effective value; 2.09 read pass | Haiku, Sonnet |
+| 4 | 2.10 edits; 2.11 startup and life; 2.12 folder change | Sonnet ×3 |
+| 5 | 2.13 public API | Sonnet |
+| 6 | 2.14 test entry points | Sonnet |
+
+Gate after wave 6: layer 2 `WaypointStore` replay on the core (both
+configs), the golden lines and golden files on Linux, Wine, MSVC and the
+emulator, the H15 subset over many seeds, `rule_coverage.py --strict` for
+1.1–1.14 and 3.10, Mull on the M2 files, the Opus milestone review.
+
+### Checks the test author writes, per work order
+
+All C checks are `harness/ctests/<module>_test.c` (what `wo-check` runs);
+vector files are `harness/vectors/<name>.tsv` written by
+`harness/vectors/gen.py` from the reference. "Scenarios" means the H11
+runner over `storage.tsv`.
+
+| Work order | Check to write | Rules |
+|---|---|---|
+| 2.01 | None new: the M1 checks with the renames applied (the builder renames identifiers in the tests; the first reviewer rejects any other test change) | |
+| 2.02 | Three vectors in `line.tsv` at WP_LINE_MAX − 1, WP_LINE_MAX, WP_LINE_MAX + 1 bytes, after the reference's `parse_line` has rule (h); an allocation-hook check that the long line takes no memory | 1.3 |
+| 2.03 | `logname_test.c`, `logname.tsv`: `is_log`, `by_name`, the order of `_read_logs`, `_copy_name`'s format | 1.1, 1.7, 3.10 |
+| 2.04 | `hlc_test.c`, `hlc.tsv`: `next_stamp`, `Install.now`, `clock_warning` at their boundaries | 0.1, 1.11, 1.12, 1.14 |
+| 2.05 | `cache_test.c` (no vectors): open/usable cases, create, reopen, positions, N, faults `{good, failing}`, commit failure, copy, peek; ASan and the allocation hook | 1.7, 1.9, S5 |
+| 2.06 | `files_test.c` on the H11 folder: list sizes and failure, read in pieces, shrink during read, append as one call, repair cases, every allocation failing in turn | 1.8, 1.12 |
+| 2.07 | `entries_test.c`, `entries.tsv`: line sequences in two orders against `merge.fold` and `greatest_lc` (shared stamps, value-byte ties, prefixes, escapes, NUL in names) | 1.5, 1.6, 1.11, S1, S2 |
+| 2.08 | `effective_test.c`, `effective.tsv`: `Install.value` and `Install._kept` for every field and kind, no entry / allowed / not allowed, unknown fields, 0.6-equal but byte-different values | 1.6, 1.12 |
+| 2.09 | `readpass_test.c`, scenarios: damaged and torn lines, partial last line, growth, resume test failing (shrunk, replaced, first line changed), unreadable own-id and other logs, list failing, counting N, transaction *n* failing for every *n* | 1.7, 1.9, 1.10, S1 |
+| 2.10 | `edits_test.c`, scenarios: every outcome; own log missing, grown, shrunk, unreadable, replaced at equal length; stamp limit; append, short write, flush failing; step 6 failing in and out of a rebuilding last step; bytes equal `write_line` | 1.10, 1.12, S3, S5 |
+| 2.11 | `store_test.c`, scenarios: first run, id without folder, non-hex id, lock held, cache missing/junk/other id, default folder missing or not creatable, torn own log, read-only folder, transaction *n* failing in a pass, a rebuild and an attempt, `due` after an action and after a last step | 1.1, 1.2, 1.8, 1.9, 1.10, 1.13 |
+| 2.12 | `folderchange_test.c`, scenarios: same path, new folder not listable or not writable, same-name equal/different/unreadable, taken `.from-` names, unreadable source log, unlistable source, copy failing half-way, forget failing | 3.10 |
+| 2.13 | `api_store_test.c` on the H11 fakes: open/close cycles, every exit status, lock held, change folder through the API, `WP_INVALID_ARGUMENT`, allocation failures without leaks | 1.8, 1.13, 3.10 |
+| 2.14 | `test_entries_test.c`: every scenario of 2.09–2.12 through the public and test API. `golden_test.c` with `harness/golden/` (log folders and their expected caches, from the reference; runs without Python, so also on Wine and the emulator). Through H5b and H12: `test_golden_lines.py` with the core, the `WaypointStore` replays with the core | 1.3, 1.5, 1.6, 1.9, 1.11, 1.12, 1.14, S1–S5 |
+
+### Questions for Davy (behaviour)
+
+- **Q1. A line-length limit.** Decided yes by Davy (2026-12-08); now SPEC 1.3 (h). Proposal was: add to 1.3 "(h) the line,
+  with its final `\n`, is at most 65,536 bytes". The app's own lines
+  are under 2 KB (a title is at most 200 characters), so nothing it
+  writes is affected; without a limit one huge line with a good CRC
+  (damage, or a buggy other version) makes every read pass fail for
+  lack of memory on a small phone, which the rule book does not
+  describe at all. Being a validity rule, it is the same on every
+  install, so S1 still holds. WO-2.02 implements it once the rule is in
+  the spec and the reference. If no: we shrink the parser's memory
+  instead, but a big enough line still needs a rule for what a pass
+  does when memory runs out.
+- **Q2. App-private storage that fails.** Decided by Davy (2026-12-08) as proposed; now SPEC 1.2. The rule book does not say
+  what happens when reading or writing the install id or the folder
+  path fails (the reference's fake cannot fail). Proposal, as WO-2.11
+  and WO-2.12 now say: at start, "Cannot open local data" and exit;
+  when storing the new folder in 3.10, "Cannot use this folder" (the
+  copies stay, as for a failed copy). Also D-M2-9: a stored id that is
+  not 16 hex digits counts as no id (a first run with a new id).
+## Leaves of M4–M6 (pulled forward during M2)
+
+Built by their own thread while M2 runs (Davy, 2026-12-08: parallel
+threads on isolated features). Pure functions, no store, new files only:
+
+| Work order | Module | Rules | Builder |
+|---|---|---|---|
+| WO-4.01 | `fit.c`: day line, offer lines and button, offer order | 5.2, 5.4, 5.5 | Haiku |
+| WO-5.01 | `measured.c`: union of intervals, measured minutes | 6.4 | Haiku |
+| WO-5.02 | `timertext.c`: elapsed minutes, running card text, large timer display, "took N" | 6.5 (elapsed), 10.4, 10.5 | Haiku |
+| WO-6.01 | `usually.c`: U from three samples, which note and its text | 8.3, 8.4 | Haiku |
+
+The M4, M5 and M6 planners number their work orders after these and
+call them instead of writing the formulas again (ARCH-1). Their callers
+compute the inputs: free (5.1), which tasks are offered (5.3), a task's
+segments, the samples (8.2).
+
+Decided with them: `wp_fmt_minutes` takes `int64_t` (0.4 has no upper
+limit; a day's free time, an elapsed timer and measured minutes can
+pass 2^31 in theory, and the old `int` clamped them silently, MEM-2).
+Free values and minutes counts are `int64_t` in these modules for the
+same reason; lengths stay `int` (0–1440, section 2).
+
+## M3 decomposition
+
+Architect's plan for M3 (items, actions, lists, fields, views: SPEC 0.7,
+sections 2, 3 without timer parts, 4, 10.2), 2026-12-09, Opus. The work
+orders are `WO-3.01` to `WO-3.12` in `tools/workorders/gen.py`
+(regenerate with `python3 tools/workorders/gen.py`). Template: "M2
+decomposition" above.
+
+### Shape
+
+M2 made the store. M3 puts the state of the screen next to it in
+`wp_core` and adds the modules that read the cache as items and turn user
+events into edits. Nothing below the line calls anything above it.
+
+| Layer | Module (work order) | What |
+|---|---|---|
+| API | `api_ui.c` (3.12); `api_fields.c`, `api_store.c` changes, `test_entries.c` clone (3.11) | Every entry point of `waypoint.h` that M2 did not make, `wp_screen_now`, `wp_time_passed` |
+| Frame | `ui.c`, `core.h` (3.11) | What every user action does around its rule: checks, refresh, folder error, the commit of 0.7 before it, the commit itself |
+| Screen | `screen.c` (3.10) | `wp_screen` from store, views, fields and snapshot |
+| Rules | `actions.c` (3.08), `fields.c` (3.09) | 3.2–3.9 as one edit each; dirty contents, what a field shows, the input test, discards |
+| Model | `items.c` (3.05), `lists.c` and `labels.c` (3.06) | The snapshot of effective values; the orders of section 4; fixed texts |
+| Leaves | `record.c` (3.03), `newvalue.c` (3.07), `views.c` (3.04), the store's change token (3.02) | Decoding one value; the arithmetic and JSON of section 3; the 10.2 state machine |
+
+`wp_core` gains: `items` (the snapshot), `ui` (view, day, task view,
+panel, note), `fields` (dirty contents), `act` (an action's arena),
+`shown` and `screen` (the last screen). Views and fields are plain state;
+rules about whether a control is shown live in `api_ui.c` (one table,
+after `views.py _control`).
+
+### Decisions
+
+| # | Decision |
+|---|---|
+| D-M3-1 | **M3 builds the screen of what its rules show** (views, days, lists, cards with start, length and step texts, the task view with fields and steps, Settings, the banner), not M6. Layer 3 compares screens, so M3 cannot be checked without one, and it gives the Windows shell a real core to link at the end of M3. Later milestones add their parts to `screen.c` (M4 day line, panel, undo lines; M5 timer control and display, question, its `next_change`; M6 notes). This shrinks item 2 of "Early Windows build after M4" to what M4 itself adds. |
+| D-M3-2 | **Item snapshot.** Every task's and step's effective values and the budget are read in one pass over the entries (`wp_entries_each`), decoded into records, and kept until the cache changes (`items.c`). A query per field per card would make every keystroke cost a scan of the cache after a year of use (PERF-2). The cache changes only by committed transactions or by being replaced, so a token (`cache_serial`, commits of the open cache: WO-3.02) tells when to reload. M7 measures it on a large folder. |
+| D-M3-3 | **Arenas and ownership** (M2 lesson). `store->arena` is scratch reset by every entry point, by `wp_edits_make` and by every read pass: M3 keeps nothing there across a call into `edits.c` or `store.c`. `core->act` holds one user action's writes (reset at each user action; the commit of 0.7 is one). The snapshot owns two arenas of its own; a reload invalidates record pointers, so code holds `wp_id` values across any call that can reload (an edit, a read pass). `core->shown` holds the screen and is reset only by `wp_screen_now`; the screen copies every text, so it never points into the snapshot. Each dirty field owns its content in a `wp_buf`. Every interface in the work orders says which of these a pointer lives in. |
+| D-M3-4 | Every edit is followed at once by `wp_store_after_action` inside the one edit helper of `actions.c`, as the reference runs what is due as soon as `edit` returns (`storage.py _after_this`). So a commit of 0.7 that leaves a rebuild or catch-up due has it run before the action after it. M4 adds undo slots and M5 the timer rule to that same helper. |
+| D-M3-5 | **Out of memory after a side effect** (M2 lesson). What a call finished stays done: an edit written stays written and its field is clean; an action that ran out of memory in `wp_store_after_action` after its edit reports its result and `WP_ERR_NO_MEMORY`. The view state changes only through `views.c`, which cannot fail, after the step that can; a dirty content is replaced by building the new one first and swapping. `waypoint.h` says this (H-3 below). |
+| D-M3-6 | **After an exit status** (M2 lesson) every entry point returns the same status and does nothing; `wp_screen_now` returns NULL. M2 already did this for its entry points; the header now promises it (H-2). |
+| D-M3-7 | **Every entry point exists from M3 on.** The controls of M4–M6 (`wp_move_to_next_day`, the timer controls, the question, `wp_undo`, `wp_use_usual`, `wp_keep_length`, `wp_open_panel`, `wp_open_note`) run the frame (checks, commit of 0.7, folder error) and then find their control not shown, which is true of the M3 screen. Their milestones replace the control test and add the rule. `wp_time_passed` refreshes. So the shell can link and run the real core at the end of M3. |
+| D-M3-8 | A cache error met while reading for a call (snapshot, screen) is 1.9 as for an edit (M2 took the same line for reads in steps 1–3 of 1.12): a rebuild is due and runs at once; the user action in progress is not carried out; the call returns `WP_OK` or the exit status. |
+| D-M3-9 | Arguments are checked before anything, also before the refresh, so an invalid call changes nothing. The checks for ids, fields and stamps that the header did not list are written into `WP_INVALID_ARGUMENT` (H-4). |
+| D-M3-10 | The timer rule of 3.4 and 3.5 (M5) and the undo slots of 7.1 (M4) are not in M3. Nothing in M3's vocabulary for layer 3 starts a timer, so no M3 check depends on them. |
+| D-M3-11 | `values.c` stays the one owner of the icon list and of reading an integer of 0.6; it exports them (WO-3.03). The fixed texts of section 1 move to `labels.h` and `test_entries.c` uses them (ARCH-1). |
+| D-M3-12 | **Data files** (M2 lesson, CRLF on Windows). Vector files are generated at build time and never committed. Any committed test data (regressions, `waypoint_h.frozen`, golden screens if any) is listed with `-text` in `.gitattributes`, and C readers open in binary mode and reject `\r`. |
+| D-M3-13 | Layer 3 for a milestone runs under a **scope** (H13b): the operations of later milestones are left out, the reference has the features of later milestones switched off, and the parts of the screen they own are projected away on both sides. Each later milestone widens the scope; at M6 it is the whole comparison. |
+
+### Changes to `waypoint.h`, all in one place
+
+All of them are comment changes, made by WO-3.01 in wave 1. No
+declaration, type, member, enum value or macro changes, so the ABI, the
+shell's `stub_core.c` and `snapshot.c` stay as they are.
+
+| # | Where | Change |
+|---|---|---|
+| H-1 | Top comment | "DRAFT" and "proposals until confirmed" go; conventions point at STYLE CONV-1–12; a new "Memory: who owns what" paragraph: what a shell passes is copied if kept; the screen and its pointers are valid until the next call on the same core or `wp_close` (a shell drawing on another thread draws a copy, as `shell/windows/src/snapshot.c` does); callback arguments are valid during the callback only; `wp_exit_message` text is static |
+| H-2 | `WP_EXIT_*`, `WP_RESTART` | After an exit status every later call returns the same status and does nothing, `wp_screen_now` returns NULL, until `wp_close` (was: "the only call allowed is `wp_close`") |
+| H-3 | `WP_NO_MEMORY` | Rewritten (D-M3-5): what the call finished stays, including an edit and the clean field it committed; what it had not begun is not done; what is shown is never half changed; the core stays usable (was: "Nothing was changed, except …", untrue once a commit of 0.7 precedes an action) |
+| H-4 | `WP_INVALID_ARGUMENT` | Adds: an id with no NUL or of the wrong kind (task, step, `before`); a stamp whose `d` is not 16 hex and a NUL; a field's index out of range or an `item` of the wrong kind; `item` and `index` are not looked at where the kind uses none |
+| H-5 | `wp_screen_now` | Says it applies what happens by itself first, how long the screen lives, and that it is NULL also after an exit status (and that a NULL leaves no earlier screen valid) |
+| H-6 | `wp_screen` | Members of what is not shown or not open are zero |
+| H-7 | `waypoint_test.h` top | Not "DRAFT, not compiled into the apps" but: compiled into every build until the shells exist (D-M2-8), not frozen, ownership and exit rule as in `waypoint.h` |
+
+**When it is frozen.** The text lands with WO-3.01 in wave 1; the shell
+threads build against it from then on (it is the freeze candidate). It is
+frozen at the M3 gate, when the Opus milestone review signs it off. From
+WO-3.01 on, `harness/tests/test_header_freeze.py` compares the header's
+comment-stripped tokens with `harness/build_checks/waypoint_h.frozen`:
+any declaration change fails CI unless that file changes in the same PR,
+which only the architect approves, and the shell threads are told.
+
+### Harness items, in the order they are needed
+
+| Order | Item | Needed before | What M3 needs of it |
+|---|---|---|---|
+| 1 | Freeze guard | WO-3.01 | `harness/tests/test_header_freeze.py` and `harness/build_checks/waypoint_h.frozen` (-text) |
+| 2 | Vector generators | Each wave | New generators in `harness/vectors/gen.py`: record, views, items, lists, newvalue, actions, fields, ui, screen (the test author's normal work, named in the table below) |
+| 3 | `screen_json.h` | Wave 4 (WO-3.10) | A C serialiser of `wp_screen` to the canonical JSON of the M3 projection, so C checks compare screens with the reference |
+| 4 | **H13b: the M3 scope for layer 3** | Wave 5 (WO-3.12) | `harness/compare/scope.py`: (a) operations filter: no press of `move_to_next_day`, `start_timer`, `stop_timer`, `still_working`, `stop_now`, `save_minutes_spent`, `undo`, `use_usual`, `keep_length`, `open_panel`, `close_panel`, `open_note`, `close_note`, no field event of `minutes_spent`; steps that make only such operations are left out of the scope's vocabulary; (b) a reference `App` subclass with later features off: `note` gives None, `took_text`, `running_card`, `timer_control`, `timer_display` give None, `offers` gives [], `question` False; (c) the projection, on both sides: drop `day.line`, `day.moved`, `todo.moved`, `deleted`, `panel`, `note`, `question`, and in every card `timer`, `timer_display`, `len_undo`, `len_undo_stamp`; (d) texts compared up to their first U+0000, as a C string reaches the shell. `record`, `check` and `compare` take a scope. Self-tests in `harness/tests/test_compare.py`: the scope's corpus reaches every M3 event, field kind, edit outcome (behind, refused, failed, rebuilt included) and view state; the plants of `plants.py` on M3 rules are found under the scope within the budget. Then `test_m3_on_the_core` in `harness/tests/test_compare_core.py` (corpus, regressions the scope admits, Hypothesis budget) and its line in `harness/build_checks/core_pytests.txt` |
+| 5 | Settings before a folder change | Wave 5 (WO-3.12) | WO-3.12 gives `wp_change_folder` its control test (Settings shown, 0.1). `harness/sim/core.py change_folder` presses `show_view("settings")` first, and the test author makes `api_store_test.c` and `test_entries_test.c` call `wp_show_view(WP_VIEW_SETTINGS)` first |
+| 6 | Symbol completeness | Wave 5 | `test_every_function_of_the_header_is_in_the_library`: every function declared in `waypoint.h` is defined in the shared library (nm) |
+
+H11, H12 and H5b from M2 are used as they are. The store simulator (H15
+subset) keeps running raw edits; giving it the actions of section 3 is an
+M4 item, together with `wp_test_user_action`, whose first users are the
+`WaypointMove` and `WaypointUndo` replays.
+
+### Waves
+
+| Wave | Work orders | Builders |
+|---|---|---|
+| 1 | 3.01 header; 3.02 change token; 3.03 records; 3.04 views | Haiku, Sonnet, Haiku, Haiku |
+| 2 | 3.05 item snapshot; 3.06 lists and fixed texts; 3.07 values of section 3 | Sonnet, Haiku, Haiku |
+| 3 | 3.08 user actions; 3.09 fields | Sonnet, Sonnet |
+| 4 | 3.10 screen; 3.11 frame and field events | Sonnet, Sonnet |
+| 5 | 3.12 controls, `wp_time_passed`, `wp_screen_now` | Sonnet |
+
+Gate after wave 5: `test_m3_on_the_core` (layer 3 under the M3 scope),
+every M1 and M2 check still green, `rule_coverage.py --strict` for 0.7,
+2.1–2.6, 3.1–3.9, 4.1–4.4, 10.2, the C checks on Linux (gcc, clang),
+Wine, MSVC and the emulator, Mull on the M3 files, the Opus milestone
+review, which also signs off the header freeze.
+
+### Checks the test author writes, per work order
+
+C checks are `harness/ctests/<module>_test.c`; vectors are
+`harness/vectors/<name>.tsv` written at build time by
+`harness/vectors/gen.py` from the reference. "H11 fakes" are the C fakes
+of the four interfaces. Every check that can run out of memory makes
+every allocation fail in turn (`wp_buf_fail_after`) and checks for leaks
+under ASan.
+
+| Work order | Check to write | Rules |
+|---|---|---|
+| 3.01 | `test_header_freeze.py` with `waypoint_h.frozen` (tokens of today's header); the existing struct layout and event tests of `test_compare_core.py` | |
+| 3.02 | Added cases in `cache_test.c` (commit count: +1 per commit, +0 for refused, failed, rolled back) and `store_test.c` (token after a pass that applied or counted a line, after a rebuild, unchanged after a pass that found nothing) | 1.7, 1.9 |
+| 3.03 | `record_test.c`, `record.tsv`: every allowed candidate value of every field from `items.py`, decoded; defaults; icon index and name; `wp_values_int` boundaries | 1.6, 2.1, 2.2, 2.5, 10.6 |
+| 3.04 | `views_test.c`, `views.tsv`: random transition sequences on the reference's `Ui` (refresh off), expected state and "task view closed" after each | 10.1, 10.2 |
+| 3.05 | `items_test.c`, `items.tsv`: lines into a real cache; every record against `Install.value`, visibility, step counts; reuse without allocation; reload after a commit and after a remade cache | 1.6, 2.1, 2.2, 2.5, 2.6 |
+| 3.06 | `lists_test.c`, `lists.tsv`: `todo_list`, `day_parts`, `steps` on task sets full of ties; labels; step text | 0.3, 4.1, 4.2, 4.3, 10.7 |
+| 3.07 | `newvalue_test.c`, `newvalue.tsv`: clamps, put on day for every part and start, start set and cleared, place and budget JSON byte-equal to `write_line`, step pos at the 2^53 cap, step order exhaustive for n ≤ 6 | 1.12, 3.3, 3.6–3.9 |
+| 3.08 | `actions_test.c`, `actions.tsv` on the H11 fakes: each rule method of `storage.py App` on the same setup, now and random bytes; own-log bytes, outcome and random calls equal; every "does nothing"; behind, refused, failed, rebuilt; a cache read error | 1.12, 3.1–3.9 |
+| 3.09 | `fields_test.c`, `fields.tsv`: input test, dirty content, shown content, plain, discards from `fields.py` on random states; the 0.7 edge cases | 0.3, 0.7 |
+| 3.10 | `screen_test.c`, `screen.tsv` with `screen_json.h`: reference states and their `screen()` under the M3 projection | 1.14, 4.1, 4.2, 4.4, 10.2, 10.6, 10.7 |
+| 3.11 | `ui_test.c`, `ui.tsv` on the H11 fakes: field event sequences with read passes and the faults that stop a commit, against `fields.py`; every invalid field; the M2 API, store simulator and replay checks again | 0.1, 0.7, 10.1 |
+| 3.12 | `api_ui_test.c`: every invalid argument of every entry point; every entry point after each exit status; allocation failures across a session. Through H12: `test_m3_on_the_core`, symbol completeness, the store simulator | 0.1, 0.7, 2.6, 3.2–3.9, 4.1–4.4, 10.1, 10.2, 10.6, 10.7 |
+
+### Ambiguities named for builders and the test author (M2 lessons)
+
+- **Memory across arena resets:** D-M3-3; each interface names its arena.
+  The two traps: `wp_edits_make` resets `store->arena`, and an edit or a
+  read pass may reload the snapshot.
+- **Out of memory after a side effect:** D-M3-5; `wp_act_result` is set
+  even when `WP_ERR_NO_MEMORY` comes after the edit.
+- **Entry points after an exit status:** D-M3-6.
+- **CRLF:** D-M3-12.
+- **A title holding U+0000** (`\u0000` is allowed in a title): the
+  snapshot keeps lengths; the screen gives a NUL-terminated copy, so a
+  shell draws it cut there. The reference shows it whole; the M3
+  projection compares the text up to the first NUL. Not a rule question:
+  the header's text convention (NUL-terminated) decides it.
+
+### Questions for Davy (behaviour)
+
+- **Q3. A pre-release at the end of M3?** With D-M3-1 the core can run
+  the Windows shell at the end of M3: tasks, To-do, days, steps, fields
+  and Settings work; there is no "N free" day line, no panel, no undo and
+  no timer yet. Plan: wait for M4 as decided on 2026-12-08 (the first
+  build for the work device has the day line and undo). Say if you want
+  the M3 build earlier anyway.

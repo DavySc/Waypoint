@@ -16,7 +16,7 @@
    space replaced by one U+0020, and every code point replaced by its
    simple lowercase mapping.  The Unicode data is the pinned utf8proc's
    (STACK.md), never the operating system's. */
-wp_err wp_key(const uint8_t *in, size_t len, wp_buf *out)
+wp_err wp_key(wp_buf *out, const uint8_t *in, size_t len)
 {
     wp_err err = WP_ERR_OK;
     wp_buf tmp;

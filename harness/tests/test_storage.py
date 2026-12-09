@@ -85,6 +85,24 @@ def test_a_start_without_an_install_id_is_a_first_run(new_app=App):
     assert d.private.get("folder") == b"/shared/waypoint"
 
 
+def test_a_stored_id_that_is_not_hex_is_a_first_run(new_app=App):
+    # covers: 1.2, 10.1
+    # "A stored install id that is not 16 lowercase hex digits counts as
+    # none": a new id, and the default folder in place of the stored one.
+    for stored in (b"", b"00000000000000AB", b"00000000000000a", b"000000000000000ab",
+                   b"000000000000000g", b"00000000000000ab\n"):
+        d = Device(new_app, install_id=None, seed=5)
+        d.private.put("install id", stored)
+        d.private.put("folder", b"/shared/waypoint")
+        d.disk.create("/shared/waypoint")
+        app = d.start()
+        assert app.exit is None and not app.unavailable, stored
+        assert app.id == FakeRandom(5).bytes(8).hex(), stored
+        assert d.private.get("install id") == app.id.encode("ascii"), stored
+        assert app.folder_path == "/private/logs", stored
+        assert d.private.get("folder") == b"/private/logs", stored
+
+
 def test_later_start(new_app=App):
     # covers: 1.2, 1.8
     d = Device(watched(new_app))

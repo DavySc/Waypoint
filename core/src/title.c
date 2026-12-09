@@ -14,7 +14,7 @@ static size_t title_step(const uint8_t *in, size_t len, size_t p, uint32_t *cp)
     return n == 0 ? 1 : n;
 }
 
-wp_err wp_title_clean(const uint8_t *in, size_t len, wp_buf *out)
+wp_err wp_title_clean(wp_buf *out, const uint8_t *in, size_t len)
 {
     size_t start = 0;
     size_t end;

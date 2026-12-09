@@ -5,9 +5,6 @@
 #include "crc32.h"
 #include "err.h"
 
-/* 2^53 (SPEC 0.6): an integer must be below it. */
-#define WP_LINE_INT_LIMIT INT64_C(9007199254740992)
-
 /* Value of a lowercase hex digit, or -1. */
 static int line_hex_value(uint8_t c)
 {
@@ -46,7 +43,7 @@ static bool line_small_integer(const uint8_t *s, size_t len, int64_t *value)
             return false;
         v = v * 10 + (s[i] - '0');
     }
-    if (v >= WP_LINE_INT_LIMIT)
+    if (v >= WP_INT_LIMIT)
         return false;
     *value = v;
     return true;
@@ -126,6 +123,10 @@ static void line_sort(const wp_json_doc *doc, const wp_write *w, size_t *ord, si
 static wp_err line_read(const uint8_t *line, size_t len, wp_arena *arena, bool *ok, wp_edit *edit)
 {
     *ok = false;
+
+    /* 1.3 h: the length test comes first, before any CRC, parse or allocation (MEM-2). */
+    if (len > WP_LINE_MAX)
+        return WP_ERR_OK;
 
     /* 1.3: a line ends with its '\n'; a line without one is invalid. */
     if (len == 0 || line[len - 1] != '\n')

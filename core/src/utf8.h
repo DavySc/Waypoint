@@ -15,6 +15,6 @@ bool wp_utf8_valid(const uint8_t *s, size_t len);
 size_t wp_utf8_encode(uint32_t cp, uint8_t out[4]);
 /* Like wp_utf8_decode, but also accepts the 3-byte encodings of
    U+D800..U+DFFF (WTF-8, CONV-11); returns them as is. */
-size_t wp_wtf8_decode(const uint8_t *s, size_t len, uint32_t *cp);
+size_t wp_utf8_decode_wtf8(const uint8_t *s, size_t len, uint32_t *cp);
 
 #endif

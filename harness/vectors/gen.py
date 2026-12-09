@@ -23,7 +23,12 @@ sys.path.insert(0, REPO)
 from harness.reference import fields, items  # noqa: E402
 from harness.reference import line as ref_line  # noqa: E402
 from harness.reference import usually  # noqa: E402
+from harness.reference.line import Edit as RefEdit  # noqa: E402
+from harness.reference.line import Write as RefWrite  # noqa: E402
 from harness.reference.line import crc32  # noqa: E402
+from harness.reference.merge import fold, greatest_lc, next_stamp  # noqa: E402
+from harness.reference.storage import App  # noqa: E402
+from harness.fakes.interfaces import FakeClock  # noqa: E402
 
 GENERATORS = {}
 
@@ -247,6 +252,10 @@ def gen_fmt(rows):
     for n in (1, 2, 9, 10, 1000, 2 ** 53):
         rows.append(("damaged", str(n), "1 damaged line skipped" if n == 1
                      else "%d damaged lines skipped" % n))
+    # Minutes past 2^31 (a free value of many tasks, a timer whose clock
+    # jumped): 0.4 has no upper limit (MEM-2).
+    for n in (2 ** 31, 2 ** 31 + 1, 2 ** 32 * 60, 2 ** 53 // 60000 + 59, 2 ** 53):
+        rows.append(("minutes", str(n), items.minutes_text(n)))
 
 
 # ---- unicode (H3): 0.5 --------------------------------------------------------
@@ -602,6 +611,14 @@ def break_line(rng, ln):
     return ln[:i] + bytes([byte]) + ln[i + 1:]
 
 
+def ref_valid(ln):
+    try:
+        ref_line.parse_line(ln)
+    except ref_line.Invalid:
+        return False
+    return True
+
+
 @generator("line")
 def gen_line(rows):
     rng = random.Random(109)
@@ -631,6 +648,18 @@ def gen_line(rows):
               framed(b'[1]'), b"", b"\n", b"0000000 {}\n",
               framed(b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}').replace(b" ", b"  ", 1)]
     line_rows(rows, lines)
+
+    # 1.3 (h), WO-2.02: lines of WP_LINE_MAX - 1, WP_LINE_MAX and WP_LINE_MAX + 1
+    # bytes, '\n' included, each with a correct CRC.  Only the last is invalid.
+    def sized(total):
+        head, tail = b'{"l":1,"c":0,"d":"0123456789abcdef","w":[["a","b","', b'"]]}'
+        pad = total - 10 - len(head) - len(tail)
+        ln = framed(head + b"x" * pad + tail)
+        assert len(ln) == total
+        return ln
+    long_lines = [sized(ref_line.LINE_MAX - 1), sized(ref_line.LINE_MAX), sized(ref_line.LINE_MAX + 1)]
+    assert [ref_valid(ln) for ln in long_lines] == [True, True, False]
+    line_rows(rows, long_lines)
 
 
 # ---- stamp (WO-1.11): 1.5, 0.5 -------------------------------------------------------
@@ -741,6 +770,591 @@ def gen_line_build(rows):
         w = ";".join("%s:%s:%s" % (i.encode().hex(), f.encode().hex(),
                                    ref_line.value_text(v).encode().hex()) for i, f, v in writes)
         rows.append(("build", str(l), str(c), d, w, hx(ref_line.write_line(l, c, d, writes))))
+
+
+# ---- Leaves of M4-M6 pulled forward (WO-4.01, WO-5.01, WO-5.02, WO-6.01) -----
+# The texts below are the formulas of Install.day_line and Install.offers
+# (install.py), Timer.running_text, timer_display and took_text (timer.py)
+# and Usually.note (usually.py), taken out of their methods so that they
+# can be fed numbers; every piece of text comes from the reference's own
+# helpers (items.minutes_text, items.WEEKDAYS, timer.minutes_seconds,
+# usually.round_usual, timer.union_ms).
+
+def flag(b):
+    return "1" if b else "0"
+
+
+@generator("fit")
+def gen_fit(rows):
+    mt = items.minutes_text
+    big = [-(2 ** 53), -(2 ** 40), -(2 ** 31) - 1, -(2 ** 31), 2 ** 31, 2 ** 40]
+    for free in list(range(-3000, 3001)) + big:
+        if free > 0:
+            text, amber = mt(free) + " free", False
+        elif free == 0:
+            text, amber = "Fits exactly", False
+        else:
+            text, amber = mt(-free) + " over", True
+        rows.append(("day", str(free), text, flag(amber)))
+
+    def offer(free_day, free_next, length, wd):
+        src, dst = free_day + length, free_next - length
+        name, after = items.WEEKDAYS[wd], items.WEEKDAYS[(wd + 1) % 7]
+        if src > 0:
+            first = "%s then has %s free" % (name, mt(src))
+        elif src == 0:
+            first = "%s then fits exactly" % name
+        else:
+            first = "%s is still %s over" % (name, mt(-src))
+        second = "%s would be %s over" % (after, mt(-dst)) if dst < 0 else "-"
+        rows.append(("offer", str(free_day), str(free_next), str(length), str(wd), first,
+                     flag(src < 0), second, flag(src >= 0 and dst >= 0)))
+
+    for wd in range(7):
+        for length in (1, 30, 59, 60, 61, 90, 1440):
+            for d in (-1, 0, 1, -59, 61):
+                for e in (-1, 0, 1, 59, -61):
+                    # free_day just below, at and above -length; free_next at length +- 1.
+                    offer(-length + d, length + e, length, wd)
+    rng = random.Random(401)
+    for _ in range(3000):
+        offer(rng.randrange(-10000, 0), rng.randrange(-3000, 3000), rng.randrange(1, 1441),
+              rng.randrange(7))
+    for fd in (-(2 ** 53), -(2 ** 40), -(2 ** 31) - 1441):
+        offer(fd, fd, 1440, 6)
+
+    ids = ["t" + "".join(rng.choice("0123456789abcdef") for _ in range(16)) for _ in range(6)]
+    ids += ["t00000000000000000", "tffffffffffffffff"]
+    keys = [(b, n, i) for b in (True, False) for n in (1, 30, 1440) for i in ids[:3]]
+    keys += [(rng.random() < 0.5, rng.choice((1, 30, 1440)), rng.choice(ids)) for _ in range(30)]
+
+    def sort_key(k):
+        return (not k[0], -k[1], k[2].encode())
+    for a in keys:
+        for b in keys:
+            sign = (sort_key(a) > sort_key(b)) - (sort_key(a) < sort_key(b))
+            rows.append(("order", flag(a[0]), str(a[1]), a[2], flag(b[0]), str(b[1]), b[2],
+                         str(sign)))
+
+
+@generator("measured")
+def gen_measured(rows):
+    from harness.reference.timer import MINUTE, union_ms
+
+    def add(iv):
+        total = union_ms([(s, e) for s, e in iv if e > s])
+        text = ";".join("%d:%d" % p for p in iv) or "-"
+        rows.append(("set", text, str(total), str(total // MINUTE)))
+    M, L = MINUTE, 2 ** 53
+    fixed = [
+        [], [(0, 1)], [(0, M)], [(0, M - 1)], [(0, M), (M, 2 * M)], [(M, 2 * M), (0, M)],
+        [(0, 10 * M), (2 * M, 3 * M)], [(5, 10), (5, 10)], [(5, 10), (5, 20)], [(5, 20), (5, 10)],
+        [(0, 5), (3, 8), (7, 12), (11, 20)], [(30, 40), (10, 20), (0, 5)],
+        [(0, L - 1)], [(L - 2, L - 1), (0, 1)], [(0, L // 2), (L // 4, L - 1)],
+        [(10, 10)], [(10, 5)], [(10, 5), (0, 3)], [(0, 3), (2, 2), (2, 9)],
+    ]
+    for iv in fixed:
+        add(iv)
+        add(list(reversed(iv)))
+    rng = random.Random(501)
+    for i in range(2000):
+        span = rng.choice((100, 10 * M, 1000 * M, L - 1))
+        iv = []
+        for _ in range(rng.randrange(0, 41)):
+            s = rng.randrange(0, span - 1)
+            iv.append((s, min(span, s + 1 + rng.randrange(max(1, span // rng.choice((2, 10, 100)))))))
+        add(iv)
+        add(list(reversed(iv)))
+
+
+@generator("timertext")
+def gen_timertext(rows):
+    from harness.reference.timer import MINUTE, minutes_seconds
+    mt = items.minutes_text
+    L = 2 ** 53
+    for now, start in [(0, 0), (60000, 0), (59999, 0), (119999, 0), (0, 1), (5, 60005),
+                       (L - 1, 0), (0, L - 1), (L - 1, L - 1), (L - 1, L - 60001)]:
+        rows.append(("elapsed", str(now), str(start), str(max(0, (now - start) // MINUTE))))
+    rng = random.Random(502)
+    for _ in range(500):
+        now, start = rng.randrange(L), rng.randrange(L)
+        rows.append(("elapsed", str(now), str(start), str(max(0, (now - start) // MINUTE))))
+
+    def now_text(length, e):
+        if length == 0:
+            return "Now · " + mt(e), False
+        if e < length:
+            return "Now · " + mt(length - e) + " left", False
+        if e == length:
+            return "Now · time is up", False
+        return "Now · " + mt(e - length) + " over", True
+    for length in range(1441):
+        for e in sorted({0, max(0, length - 1), length, length + 1, length + 60, 2 * length + 7}):
+            text, amber = now_text(length, e)
+            rows.append(("now", str(length), str(e), text, flag(amber)))
+    for e in (0, 1, 59, 60, 1440, 100000, 2 ** 31, L // MINUTE):
+        for length in (0, 1440):
+            text, amber = now_text(length, e)
+            rows.append(("now", str(length), str(e), text, flag(amber)))
+
+    def display(length, now, start):
+        gone = now - start
+        left = length * MINUTE - gone
+        text = minutes_seconds(left) if length > 0 and left > 0 else minutes_seconds(max(0, gone))
+        rows.append(("display", str(length), str(now), str(start), text))
+    start = 1_700_000_000_000
+    for length in (0, 1, 2, 25, 60, 1440):
+        for gone in sorted({0, 1, 999, 1000, 1001, 59999, 60000, 60001,
+                            length * MINUTE - 1001, length * MINUTE - 1000, length * MINUTE - 999,
+                            length * MINUTE - 1, length * MINUTE, length * MINUTE + 1,
+                            length * MINUTE + 1000, 3 * length * MINUTE + 12345, -1, -60000}):
+            display(length, start + gone, start)
+    for _ in range(1000):
+        display(rng.randrange(1441), rng.randrange(L), rng.randrange(L))
+    display(1440, L - 1, 0)
+    display(0, 0, L - 1)
+
+    for length in (0, 1, 59, 60, 61, 1440):
+        for n in (1, 2, 59, 60, 61, 1440, 1441, 100000, 2 ** 31, L // MINUTE):
+            text = (mt(length) + " · took " + mt(n)) if length > 0 else "took " + mt(n)
+            rows.append(("took", str(length), str(n), text))
+
+
+@generator("usually")
+def gen_usually(rows):
+    import itertools
+    mt = items.minutes_text
+    big = 2 ** 53 // 60000
+    values = sorted({1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 1434, 1435, 1437, 1438, 1440,
+                     1442, 1443, 1500, 2 ** 31, big})
+    rng = random.Random(601)
+    triples = [(a, a, a) for a in values]
+    triples += [(1, m, big) for m in values] + [(m, m + 1, 1) for m in values]
+    triples += [tuple(rng.choice(values) for _ in range(3)) for _ in range(200)]
+    triples += [tuple(rng.randrange(1, 2000) for _ in range(3)) for _ in range(300)]
+    for t in triples:
+        for p in sorted(set(itertools.permutations(t))):
+            rows.append(("round", str(p[0]), str(p[1]), str(p[2]),
+                         str(usually.round_usual(sorted(p)[1]))))
+
+    def note(length, kept, u):
+        # The branches of Usually.note for a visible task with done null.
+        if length == 0:
+            return "none", "-"
+        if u is None:
+            return "guess", "guess"
+        if abs(u - length) < 10:
+            return "none", "-"
+        return ("grey" if kept == u else "amber"), "usually " + mt(u)
+    for length in range(1441):
+        for u in sorted({None, 5, 1440} | {x for x in (length - 10, length - 9, length + 9,
+                                                       length + 10) if 5 <= x <= 1440},
+                        key=lambda x: -1 if x is None else x):
+            for kept in sorted({0, length, 1440} | ({u} if u is not None else set())):
+                kind, text = note(length, kept, u)
+                rows.append(("note", str(length), str(kept), flag(u is not None),
+                             str(u if u is not None else 0), kind, text))
+
+
+# ---- logname (WO-2.03): 1.1, 1.7, 3.10 -------------------------------------
+
+LOG_ID = "0123456789abcdef"
+
+
+class _There:
+    """A folder as `App._copy_name` reads it: one file, different bytes."""
+    def size(self, name):
+        return 1
+
+    def read(self, name, off, length):
+        return b"x"
+
+
+def ref_copy_name(name, now, k):
+    """The reference's 3.10 copy name for the k-th free try: the names
+    `from-now-0` to `from-now-(k-1)` are taken."""
+    from harness.reference import storage
+    there = {name} | {"%s.from-%d-%d.log" % (name[:16], now, j) for j in range(k)}
+    return storage.App._copy_name(None, _There(), there, name, b"y", now)
+
+
+def ref_order(names, install_id):
+    """The order of `App._read_logs` (1.7) for these log names."""
+    from harness.reference import storage
+    own = install_id + ".log"
+    own_id = [n for n in names if n.startswith(install_id) and n != own]
+    rest = [n for n in names if not n.startswith(install_id)]
+    return [n for n in names if n == own] + storage.by_name(own_id) + storage.by_name(rest)
+
+
+def name_hex(name):
+    return name.encode("utf-8").hex()
+
+
+@generator("logname")
+def gen_logname(rows):
+    from harness.reference import storage
+    rng = random.Random(203)
+    hexd = "0123456789abcdef"
+    h16 = "0123456789abcdef"
+    names = [
+        h16 + ".log", h16 + ".LOG", h16 + ".Log", h16 + ".log.tmp", h16 + ".logx", h16 + "log",
+        h16 + "xlog", h16 + ".lo", h16, ".log", "", "a", "0123456789abcdeF.log",
+        "0123456789ABCDEF.log", "0123456789abcde.log", "0123456789abcdeg.log",
+        "0123456789abcde.log.log", "0123456789abcdef0.log", h16 + "0.log",
+        "0123456789abcdef.sync-conflict-20240101-120000-ABCDEFG.log", h16 + ".sync-conflict-x.log",
+        h16 + ".from-1700000000000-0.log", h16 + ".log.log", " " + h16 + ".log", h16 + " .log",
+        h16 + "\n.log", h16 + "\t.log", h16 + "\u00e9.log", h16 + "\u20ac.log",
+        h16 + "\U0001f600.log", "\u00e90123456789abcde.log", "0123456789abcde\u00e9.log",
+        "\u00e9" * 10 + ".log", "0123456789abcdef.log\u00e9", h16 + "\u00e9",
+        "0123456789abcdef" + "." * 5 + "log", "g123456789abcdef.log", "0123456789abcdex.log",
+        "0123456789abcde\x7f.log", "0123456789abcde/.log", "x" * 100 + ".log",
+        "0" * 16 + ".log", "f" * 16 + ".log", "0" * 15 + ".log", "0" * 17 + ".log",
+        "0" * 19 + ".log", "0" * 20 + ".log", "0" * 4 + ".log", "0" * 3 + ".log" + "0" * 13,
+    ]
+    for n in names:
+        rows.append(("is", name_hex(n), "1" if storage.is_log(n) else "0"))
+    for _ in range(500):
+        n = "".join(rng.choice(hexd + "ABCDEFxg.-_\u00e9") for _ in range(rng.randrange(0, 30)))
+        n = rng.choice(("", h16, "0123456789abcdef")) + n + rng.choice((".log", ".log", ".LOG", ""))
+        rows.append(("is", name_hex(n), "1" if storage.is_log(n) else "0"))
+
+    def sort_row(install_id, ns):
+        ns = list(ns)
+        rng.shuffle(ns)
+        order = ref_order(ns, install_id)
+        assert sorted(order) == sorted(ns) and all(storage.is_log(n) for n in ns)
+        rows.append(("sort", install_id, ",".join(name_hex(n) for n in ns) or "-",
+                     ",".join(name_hex(n) for n in order) or "-"))
+
+    own = h16 + ".log"
+    mine = [own, h16 + "0.log", h16 + "a.log", h16 + "a.log.log", h16 + ".sync-conflict-1.log",
+            h16 + ".sync-conflict-2.log", h16 + ".from-5-0.log", h16 + ".from-5-1.log",
+            h16 + ".from-10-0.log", h16 + "\u00e9.log", h16 + "z.log", h16 + "Z.log",
+            h16 + "\U0001f600.log", h16 + "\x7f.log", h16 + "-.log", h16 + "..log",
+            h16 + "\U00010000.log"]
+    others = ["0000000000000000.log", "0123456789abcde0.log", "0123456789abcdee.log",
+              "0123456789abcdf0.log", "0123456789abcdee.sync-conflict-1.log", "ffffffffffffffff.log",
+              "0123456789abcdee.log.log", "00000000000000000.log", "0123456789abcdee\u00e9.log",
+              "0123456789abcdef".replace("f", "e") + ".log"]
+    sort_row(h16, [])
+    sort_row(h16, [own])
+    sort_row(h16, mine[1:2])
+    sort_row(h16, mine[1:])               # the own log absent
+    sort_row(h16, others)                 # no own-id log
+    sort_row(h16, mine)
+    sort_row(h16, mine + others)
+    sort_row(h16, mine[1:] + others)
+    sort_row("0000000000000000", mine + others)
+    sort_row("0123456789abcdee", mine + others)
+    sort_row("ffffffffffffffff", mine + others)
+    for _ in range(40):
+        install_id = "".join(rng.choice("01") for _ in range(16))
+        pool = set()
+        for _ in range(rng.randrange(0, 40)):
+            head = rng.choice((install_id, install_id, "".join(rng.choice("01") for _ in range(16))))
+            mid = "".join(rng.choice(".-a\u00e9\u20ac0z") for _ in range(rng.randrange(0, 4)))
+            pool.add(head + mid + ".log")
+        sort_row(install_id, pool)
+    # many names in random order (2,000)
+    install_id = "7f3a9c0e1b2d4f68"
+    pool = {install_id + ".log"}
+    while len(pool) < 2000:
+        kind = rng.randrange(4)
+        if kind == 0:
+            head = install_id
+        elif kind == 1:
+            head = install_id[:rng.randrange(8, 16)] + "".join(rng.choice(hexd) for _ in range(16))
+            head = head[:16]
+        else:
+            head = "".join(rng.choice(hexd) for _ in range(16))
+        mid = "".join(rng.choice(".-a0z\u00e9\u20ac~") for _ in range(rng.randrange(0, 5)))
+        pool.add(head + mid + ".log")
+    sort_row(install_id, pool)
+
+    for now, k in ((0, 0), (0, 1), (1, 0), (1700000000000, 0), (1700000000000, 9),
+                   (1700000000000, 10), (1700000000000, 11), (9, 100), (10, 99),
+                   (2 ** 63 - 1, 0), (0, 25)):
+        for name in (h16 + ".log", h16 + ".sync-conflict-1.log", "ffffffffffffffff.log",
+                     h16 + "\u00e9.log", h16 + ".from-1-2.log", "0000000000000000.log"):
+            rows.append(("copy", name_hex(name), str(now), str(k),
+                         name_hex(ref_copy_name(name, now, k))))
+    for _ in range(100):
+        name = "".join(rng.choice(hexd) for _ in range(16)) + rng.choice(("", ".x", "0", ".from-3-1"))
+        name += ".log"
+        now = rng.choice((rng.randrange(0, 10), rng.randrange(0, 2 ** 40), rng.randrange(0, 2 ** 63)))
+        k = rng.randrange(0, 30)
+        rows.append(("copy", name_hex(name), str(now), str(k), name_hex(ref_copy_name(name, now, k))))
+
+
+# ---- hlc (WO-2.04): 0.1, 1.11, 1.12 step 3, 1.14 ----------------------------------------
+
+LIM = 2 ** 53
+INSTALL_IDS = ("0123456789abcdef", "ffffffffffffffff", "0000000000000000")
+
+
+class ClockProbe(App):
+    """The reference's own Install.now, App.clock_warning and merge.next_stamp,
+    on a cache holding one entry at (L, C) (or none)."""
+
+    def __init__(self, reading, big_l=None, big_c=0):
+        self.clock = FakeClock(reading)
+        self.edits = [] if big_l is None else [
+            RefEdit(big_l, big_c, INSTALL_IDS[0], [RefWrite("x", "y", 1, b"1")])]
+        self._folded = (-1, None)
+
+    def cache_now(self, install_id):
+        return next_stamp(self.cache(), self.now(), install_id)
+
+
+def hlc_cases(rng):
+    edge = [0, 1, 2, 3, 600000, 600001, 1765000000000, LIM - 3, LIM - 2, LIM - 1]
+    readings = [-1, 0, 1, LIM - 1, LIM, LIM + 1, -2 ** 63, 2 ** 63 - 1, 2 ** 31, -2 ** 31]
+    cases = []
+    for big_l in edge:
+        for big_c in (0, 1, LIM - 2, LIM - 1):
+            for now in (big_l, big_l - 1, big_l + 1, big_l - 600000, big_l - 600001,
+                        big_l + 600000):
+                cases.append((big_l, big_c, now))
+    for r in readings:
+        for big_l in edge:
+            cases.append((big_l, 0, r))
+            cases.append((big_l, LIM - 1, r))
+    for _ in range(3000):
+        big_l = rng.choice(edge + [rng.randrange(LIM)])
+        now = rng.choice([big_l, big_l - 1, big_l + 1, rng.randrange(-5, LIM + 5)])
+        cases.append((big_l, rng.choice([0, 1, LIM - 2, LIM - 1, rng.randrange(LIM)]), now))
+    return cases
+
+
+@generator("hlc")
+def gen_hlc(rows):
+    rng = random.Random(204)
+    for r in (-1, 0, 1, 599999, 1765000000000, LIM - 2, LIM - 1, LIM, LIM + 1, 2 ** 62,
+              2 ** 63 - 1, -2 ** 63, -2 ** 31, 2 ** 31):
+        rows.append(("now", str(r), str(ClockProbe(r).now())))
+    for big_l, big_c, reading in hlc_cases(rng):
+        # 0.1: the reading is clamped first; the C functions take what now() gave.
+        install_id = rng.choice(INSTALL_IDS)
+        probe = ClockProbe(reading, big_l, big_c)
+        got = probe.cache_now(install_id)
+        want = ("-", "-", "-") if got is None else (str(got[0]), str(got[1]), got[2])
+        rows.append(("next", str(big_l), str(big_c), str(reading), install_id) + want)
+        rows.append(("warn", str(big_l), str(reading), "1" if probe.clock_warning() else "0"))
+    # An empty cache is (0, 0) (1.11).
+    for reading in (0, 1, -1, LIM - 1, LIM):
+        got = ClockProbe(reading).cache_now(INSTALL_IDS[0])
+        rows.append(("next", "0", "0", str(reading), INSTALL_IDS[0], str(got[0]), str(got[1]),
+                     got[2]))
+
+
+# ---- entries (WO-2.07): 1.5, 1.6, 1.11, S1, S2 -------------------------------------------
+
+# JSON text of item and field names: decoded strings with escapes, NUL, and prefixes of each other.
+NAME_JSON = [b'""', b'"a"', b'"\\u0061"', b'"a\\u0000"', b'"a\\u0000b"', b'"\\u0000"', b'"ab"',
+             b'"\\ud83d\\ude00"', b'"\xc3\xa9"', b'"\\u00e9"', b'"t0123456789abcdef"', b'"title"',
+             b'"x\\ny"', b'"q\\"r"', b'"\\\\"']
+# Values: the same number in different bytes, prefixes of each other, escapes.
+VALUE_JSON = [b'1', b'10', b'1.0', b'1e0', b'100', b'"a"', b'"a\\u0000"', b'"\xc3\xa9"',
+              b'"\\u00e9"', b'null', b'true', b'{"a":1}', b'{"a":1,"b":2}', b'[1,2]', b'[1, 2]',
+              b'0', b'-1', b'"x"', b'"xy"']
+
+
+def framed_line(j):
+    return b"%08x %s\n" % (ref_line.crc32(j), j)
+
+
+def entries_lines(rng, count):
+    lines = []
+    while len(lines) < count:
+        ws = []
+        for _ in range(rng.randrange(1, 4)):
+            ws.append(b"[" + rng.choice(NAME_JSON) + b"," + rng.choice(NAME_JSON) + b"," +
+                      rng.choice(VALUE_JSON) + b"]")
+        # Few distinct stamps, so that stamps are shared and the value bytes decide.
+        l = rng.choice([0, 1, 2, 2 ** 53 - 1])
+        c = rng.choice([0, 1, 2 ** 53 - 1])
+        d = rng.choice(["0123456789abcdef", "0123456789abcdee", "ffffffffffffffff"])
+        j = ('{"l":%d,"c":%d,"d":"%s","w":[' % (l, c, d)).encode() + b",".join(ws) + b"]}"
+        ln = framed_line(j)
+        if ref_valid(ln):   # a repeated (item, field) in one line makes it invalid
+            lines.append(ln)
+    return lines
+
+
+def entry_text(edit, write):
+    return ":".join((write.item.encode().hex(), write.field.encode().hex(), str(edit.l),
+                     str(edit.c), edit.d, write.value_bytes.hex()))
+
+
+def entries_row(lines, order):
+    cache = fold([ref_line.parse_line(ln) for ln in lines])
+    want = ";".join(sorted(entry_text(e, w) for e, w in cache.values())) or "-"
+    big_l, big_c = greatest_lc(cache)
+    return ("seq", ";".join(ln.hex() for ln in lines) or "-", ",".join(map(str, order)) or "-",
+            want, str(big_l), str(big_c))
+
+
+@generator("entries")
+def gen_entries(rows):
+    rng = random.Random(207)
+    pool = entries_lines(rng, 400)
+    rows.append(entries_row([], []))
+    for _ in range(600):
+        count = rng.choice([1, 2, 2, 3, 4, 6, 8, 12])
+        lines = [rng.choice(pool) for _ in range(count)]    # a line may repeat
+        order = list(range(count))
+        rng.shuffle(order)
+        rows.append(entries_row(lines, order))
+    # Same stamp, same field, values that differ only in their bytes (1.5, 0.5).
+    stamp = b'{"l":5,"c":1,"d":"0123456789abcdef","w":[["a","b",%s]]}'
+    for pair in ((b"1", b"1.0"), (b"1", b"10"), (b'"a"', b'"a\\u0000"'), (b"1.0", b"1e0"),
+                 (b'{"a":1}', b'{"a":1,"b":2}')):
+        lines = [framed_line(stamp % v) for v in pair]
+        rows.append(entries_row(lines, [0, 1]))
+        rows.append(entries_row(lines, [1, 0]))
+    # (L, C) is taken over all entries, whichever write wins (1.11): the greatest is not the last.
+    lines = [framed_line(j) for j in (
+        b'{"l":9,"c":0,"d":"0123456789abcdef","w":[["a","b",1]]}',
+        b'{"l":9,"c":3,"d":"0123456789abcdef","w":[["a","c",1]]}',
+        b'{"l":4,"c":99,"d":"0123456789abcdef","w":[["a","d",1]]}')]
+    rows.append(entries_row(lines, [2, 1, 0]))
+    rows.append(entries_row(lines, [0, 2, 1]))
+
+
+# ---- effective (WO-2.08): 1.6, 1.12 step 1 -------------------------------------------------
+
+EFF_ID = "0123456789abcdef"
+EFF_ITEMS = {"t": "t0123456789abcdef", "s": "s0123456789abcdef", "g": "g0123456789abcdef",
+             "r": "r0123456789abcdef", "settings": "settings"}
+# Items of no kind: wrong letter, short, upper case, a NUL after a valid id, "settings" plus a byte.
+EFF_OTHER = ["x0123456789abcdef", "t0123", "t0123456789ABCDEF", "t0123456789abcdef\u0000",
+             "settings\u0000", "Settings", ""]
+EFF_VALUES = [
+    b'null', b'true', b'false', b'0', b'1', b'2', b'3', b'4', b'5', b'-1', b'7', b'719', b'720',
+    b'1080', b'1439', b'1440', b'1441', b'1700000000000', b'9007199254740991',
+    b'9007199254740992', b'1.5', b'1.0', b'1e0', b'', b'"task"', b'"code"', b'"nothing"',
+    b'"a"', b'"\\u0061"', b'""', b'" a"', b'"a "', b'"0123456789abcdef"', b'"2026-12-08"',
+    b'"\xc3\xa9"', b'"\\u00e9"', b'"' + b"x" * 200 + b'"', b'"' + b"x" * 201 + b'"',
+    b'"t0123456789abcdef"', b'[]', b'[1,2]', b'[480,480,480,480,480,480,480]',
+    b'[480,480,480,480,480,480,1441]', b'[480,480,480,480,480,480]',
+    b'{"day":"2026-12-08","part":1,"start":null,"at":5}',
+    b'{"at":5,"start":null,"part":1,"day":"2026-12-08"}',
+    b'{"day":"2026-12-08","part":2,"start":800,"at":5}',
+    b'{"day":"2026-12-08","part":1,"start":800,"at":5}',
+    b'{"day":"2026-02-30","part":1,"start":null,"at":5}',
+    b'{"task":"t0123456789abcdef","by":"0123456789abcdef","start":10,"end":20}',
+    b'{"end":20,"start":10,"by":"0123456789abcdef","task":"t0123456789abcdef"}',
+    b'{"task":"t0123456789abcdef","by":"0123456789abcdef","start":20,"end":20}',
+    b'{"task":"t0123456789abcdef","start":10}', b'{"start":10,"task":"t0123456789abcdef"}',
+    b'{"a":1,"b":2}', b'{"b":2,"a":1}',
+]
+EFF_VALUES = [v for v in EFF_VALUES if v]
+# Other bytes of a value that is equal to it by 0.6 (0.5, 0.6).
+EFF_ALT = {
+    b'1': [b'1.0', b'1e0', b' 1', b'10e-1'], b'0': [b'-0', b'0.0', b'0e5'],
+    b'"a"': [b'"\\u0061"'], b'"\xc3\xa9"': [b'"\\u00e9"'], b'"task"': [b'"\\u0074ask"'],
+    b'[1,2]': [b'[1, 2]', b'[1.0,2]'],
+    b'{"a":1,"b":2}': [b'{"b":2,"a":1}', b'{ "a" : 1.0, "b":2 }'],
+    b'[480,480,480,480,480,480,480]': [b'[480.0,480,480,480,480,480,4.8e2]'],
+    b'{"day":"2026-12-08","part":1,"start":null,"at":5}': [
+        b'{"at":5,"start":null,"part":1,"day":"2026-12-08"}'],
+    b'null': [b' null '], b'true': [b'true '],
+}
+
+
+def json_dump_ref(value):
+    import json as pyjson
+    return pyjson.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def eff_line(item, field, value):
+    import json as pyjson
+    j = (b'{"l":5,"c":1,"d":"0123456789abcdef","w":[[%s,%s,%s]]}'
+         % (pyjson.dumps(item).encode(), pyjson.dumps(field).encode(), value))
+    return framed_line(j)
+
+
+def eff_rows(rows, item, field, value, candidates):
+    """Rows for one (item, field) and its entry (None: no entry)."""
+    from harness.reference.install import Install
+    inst = Install(EFF_ID, FakeClock(), None)
+    ln = None
+    if value is not None:
+        ln = eff_line(item, field, value)
+        if not inst.apply_line(ln):     # a value or name no valid line can carry
+            return
+    try:
+        got = inst.value(item, field)
+        want = hx(json_dump_ref(got))
+    except KeyError:
+        want = "-"
+    base = (hx(item.encode()), hx(field.encode()), hx(ln) if ln else "-")
+    rows.append(("value",) + base + (want,))
+    for cand in candidates:
+        try:
+            parsed = ref_parse(cand)
+        except ref_line.Invalid:
+            continue
+        try:
+            same = "0" if inst._kept(inst.cache(), [(item, field, parsed)]) else "1"
+        except KeyError:
+            same = "0"      # no entry and no default: never the same
+        rows.append(("same",) + base + (hx(cand), same))
+
+
+@generator("effective")
+def gen_effective(rows):
+    rng = random.Random(208)
+    from harness.reference import items as ref_items
+    all_fields = sorted({f for fs in ref_items.FIELDS.values() for f in fs})
+    for kind, item in EFF_ITEMS.items():
+        own = list(ref_items.FIELDS[kind])
+        for field in all_fields + ["zzz", "Title", "title\u0000", ""]:
+            if field in own:
+                pool = EFF_VALUES
+            else:
+                pool = rng.sample(EFF_VALUES, 5) + [b'""', b'0']      # an unknown field
+            entries = [None] + pool
+            for value in entries:
+                cands = []
+                if value is not None:
+                    cands = [value] + EFF_ALT.get(value, [])
+                dflt = ref_items.FIELDS[kind].get(field)
+                if dflt is not None:
+                    cands.append(json_dump_ref(dflt[1]))
+                cands += rng.sample(EFF_VALUES, 3)
+                eff_rows(rows, item, field, value, cands)
+    for item in EFF_OTHER:
+        for field in ("title", "budget", "zzz", "seg"):
+            for value in (None, b'"a"', b'1', b'null'):
+                eff_rows(rows, item, field, value, [b'"a"', b'1', b'null', b'""'])
+    # The trap of WO-2.08: "" is not an allowed title, and a write of "" to a task with no entry
+    # is dropped, for it equals the default.
+    eff_rows(rows, EFF_ITEMS["t"], "title", None, [b'""', b'"x"'])
+    eff_rows(rows, EFF_ITEMS["t"], "title", b'""', [b'""', b'"x"'])
+
+
+# ---- storage (H11): the scenarios of harness/ctests/scenario.h ----------------
+
+@generator("storage")
+def gen_storage(rows):
+    from harness.vectors import storage_scenarios
+    storage_scenarios.generate(rows)
+
+
+# ---- golden (WO-2.14): the committed golden folders of harness/golden ---------------
+
+@generator("golden")
+def gen_golden(rows):
+    """harness/golden/golden.tsv is written by harness/golden/make.py and
+    committed; it goes next to the other vectors so that the checks that
+    run without Python (Wine, the emulator) find it."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "golden", "golden.tsv")
+    with open(path, encoding="utf-8", newline="") as f:
+        for text in f.read().split("\n"):
+            if text and not text.startswith("#"):
+                rows.append(tuple(text.split("\t")))
 
 
 def main(argv):

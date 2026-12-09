@@ -7,6 +7,6 @@
 #include "buf.h"
 
 /* Append the key of title `in` (valid UTF-8) to `out`. */
-wp_err wp_key(const uint8_t *in, size_t len, wp_buf *out);
+wp_err wp_key(wp_buf *out, const uint8_t *in, size_t len);
 
 #endif

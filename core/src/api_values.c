@@ -16,7 +16,7 @@ static bool wp_api_text_length(const char *text, size_t cap, size_t *len)
     return true;
 }
 
-bool wp_api_task_id(const wp_id *id)
+bool wp_api_values_task_id(const wp_id *id)
 {
     size_t len = 0;
     if (!wp_api_text_length(id->text, sizeof id->text, &len)) {
@@ -25,7 +25,7 @@ bool wp_api_task_id(const wp_id *id)
     return wp_id_kind((const uint8_t *)id->text, len) == WP_KIND_TASK;
 }
 
-bool wp_api_step_id(const wp_id *id)
+bool wp_api_values_step_id(const wp_id *id)
 {
     size_t len = 0;
     if (!wp_api_text_length(id->text, sizeof id->text, &len)) {
@@ -34,7 +34,7 @@ bool wp_api_step_id(const wp_id *id)
     return wp_id_kind((const uint8_t *)id->text, len) == WP_KIND_STEP;
 }
 
-bool wp_api_day(const wp_day *day, wp_date *out)
+bool wp_api_values_day(const wp_day *day, wp_date *out)
 {
     size_t len = 0;
     wp_date parsed;

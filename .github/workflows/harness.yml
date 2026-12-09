@@ -15,6 +15,8 @@ on:
   workflow_dispatch:
 
 # One run per branch or PR: a newer push cancels the older run.
+# Every job has a timeout-minutes, about twice its usual time: a hung job
+# otherwise holds the run (and the PR waiting on all-green) for 6 hours.
 concurrency:
   group: harness-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -26,6 +28,7 @@ jobs:
     # spec, the public headers (test_compare_core) and this workflow.
     # Anything else - core/src, docs, tools - cannot change its result.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       selftest: ${{ steps.decide.outputs.selftest }}
     steps:
@@ -45,7 +48,7 @@ jobs:
           changed=$(git diff --name-only "$BASE"...HEAD)
           echo "$changed"
           if echo "$changed" | grep -E '^(spec/|core/include/|\.github/workflows/|harness/)' |
-               grep -Ev '^harness/(ctests|vectors|build_checks)/' | grep -q .; then
+               grep -Ev '^harness/(ctests|vectors|build_checks|fakes/c)/' | grep -q .; then
             echo "selftest=true" >> "$GITHUB_OUTPUT"
           else
             echo "selftest=false" >> "$GITHUB_OUTPUT"
@@ -55,6 +58,7 @@ jobs:
     # The C core: format, gcc and clang with sanitizers, its checks, the
     # symbol check, and rule coverage.  Minutes.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -86,15 +90,16 @@ jobs:
 
   selftest:
     # The harness's own tests, with the model replays.  The fast tests on
-    # one runner; the slow ones (marked `slow`) split over six runners
-    # by WAYPOINT_SHARD; pytest-xdist uses every core of each.
+    # one runner; the slow ones (marked `slow`) split over four runners
+    # by WAYPOINT_SHARD, balanced by harness/tests/durations.json; pytest-xdist uses every core of each.
     needs: changes
     if: needs.changes.outputs.selftest == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        part: [fast, slow-0/6, slow-1/6, slow-2/6, slow-3/6, slow-4/6, slow-5/6]
+        part: [fast, slow-0/4, slow-1/4, slow-2/4, slow-3/4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -119,11 +124,12 @@ jobs:
         run: |
           if [ "$PART" = fast ]; then sel="not slow"
           else sel="slow"; export WAYPOINT_SHARD="${PART#slow-}"; fi
-          python -m pytest -q -n auto --dist worksteal --durations=15 -m "$sel" harness/tests
+          python -m pytest -q -n auto --dist worksteal --durations=40 -m "$sel" harness/tests
 
   windows-wine:
     # docs/PLAN.md section 3, level 1: MinGW cross-build, checks under Wine.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -144,6 +150,7 @@ jobs:
   windows-msvc:
     # STYLE.md WIN-2: every Windows file compiles on every check; MSVC, run natively.
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -155,12 +162,103 @@ jobs:
           cmake --build build/msvc --config Debug
           ctest --test-dir build/msvc -C Debug --output-on-failure
 
+  android:
+    # docs/PLAN.md H10b: the core and every C check built by the NDK and
+    # run on an x86_64 emulator (STYLE.md D10: the NDK compiles the core
+    # unchanged).  The vectors are written on the runner and pushed.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Get the NDK (r27c, pinned)
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: false
+      - name: Build with the NDK for x86_64, API 26
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          cmake -S . -B build/android \
+            -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-26
+          cmake --build build/android -j 4
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the C checks on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: python3 harness/build_checks/android_ctest.py build/android
+
+  core-python:
+    # H12: the harness's Python checks that run against the C core through
+    # its shared library (WAYPOINT_CORE_LIB), built without sanitizers.
+    # Which ones: harness/build_checks/core_pytests.txt, grown by the work
+    # orders that make them pass.  Runs on every PR: they depend on core/.
+    # The replays on the core (test_replay.py ids) took 77 minutes on one
+    # runner (1.06M steps, each a wp_test_clone); they are split over six
+    # runners by WAYPOINT_REPLAY_SPLIT (harness/replay/replay.py), which
+    # together take every step; the other ids run in part `checks`.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, replay-0/6, replay-1/6, replay-2/6, replay-3/6, replay-4/6, replay-5/6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: pip install pytest==9.1.1 hypothesis==6.170.33 pytest-xdist==3.8.0
+      - name: Get the TLA+ tools
+        run: |
+          curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          echo "28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b  tla2tools.jar" | sha256sum -c -
+      - name: Build the core as a shared library
+        run: |
+          cmake -S . -B build/shared -DWAYPOINT_SHARED=ON
+          cmake --build build/shared -j 4
+      - name: Python checks with the core (${{ matrix.part }})
+        env:
+          TLA_JAR: ${{ github.workspace }}/tla2tools.jar
+          PART: ${{ matrix.part }}
+        run: |
+          all=$(sed -e 's/#.*//' harness/build_checks/core_pytests.txt | xargs -n1)
+          if [ "$PART" = checks ]; then
+            ids=$(echo "$all" | grep -v 'test_replay\.py' | xargs)
+          else
+            ids=$(echo "$all" | grep 'test_replay\.py' | xargs)
+            export WAYPOINT_REPLAY_SPLIT="${PART#replay-}"
+          fi
+          if [ -z "$ids" ]; then echo "no Python check of this part runs against the core yet"; exit 0; fi
+          test -f build/shared/core/libwaypoint.so
+          WAYPOINT_CORE_LIB=$PWD/build/shared/core/libwaypoint.so \
+            python -m pytest -q -n auto --dist worksteal --durations=10 $ids
+
   all-green:
     # One status to merge on: every job passed, and the self-test either
     # passed or could not have changed (it was skipped by `changes`).
     if: always()
-    needs: [changes, core, selftest, windows-wine, windows-msvc]
+    needs: [changes, core, selftest, windows-wine, windows-msvc, android, core-python]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - env:
           RESULTS: ${{ toJSON(needs) }}
