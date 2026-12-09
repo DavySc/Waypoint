@@ -78,9 +78,9 @@ static bool text_is(const uint8_t *got, size_t got_len, const char *hex)
     return same;
 }
 
-static long to_long(const char *s)
+static long long to_long(const char *s)
 {
-    return (long)strtoll(s, NULL, 10);
+    return strtoll(s, NULL, 10);
 }
 
 static void check_task(const vec_file *v, const char *what, const wp_task_rec *t, const char *rec)
@@ -125,9 +125,9 @@ static void check_task(const vec_file *v, const char *what, const wp_task_rec *t
     vec_check(t->deleted == (to_long(f[9]) != 0), v, "2.1", "%s %s: deleted", what, f[0]);
     vec_check(t->visible == (to_long(f[10]) != 0), v, "2.6", "%s %s: visible %d", what, f[0],
               t->visible);
-    vec_check((long)t->steps_visible == to_long(f[11]), v, "4.3", "%s %s: steps_visible %zu",
+    vec_check((long long)t->steps_visible == to_long(f[11]), v, "4.3", "%s %s: steps_visible %zu",
               what, f[0], t->steps_visible);
-    vec_check((long)t->steps_done == to_long(f[12]), v, "4.3", "%s %s: steps_done %zu", what,
+    vec_check((long long)t->steps_done == to_long(f[12]), v, "4.3", "%s %s: steps_done %zu", what,
               f[0], t->steps_done);
     free(copy);
 }
@@ -137,14 +137,13 @@ static void check_step(const vec_file *v, const char *what, const wp_step_rec *s
     char *copy = dup_text(rec), *f[16];
     if (split(copy, ':', f, 16) != 8)
         vec_die("%s:%ld: bad step record", v->path, v->number);
-    vec_check(strcmp(s->id.text, f[0]) == 0, v, "2.6", "%s: step id %s, want %s", what,
-              s->id.text, f[0]);
-    vec_check(text_is(s->task, s->task_len, f[1]), v, "2.2", "%s %s: task (%zu bytes)", what,
-              f[0], s->task_len);
+    vec_check(strcmp(s->id.text, f[0]) == 0, v, "2.6", "%s: step id %s, want %s", what, s->id.text,
+              f[0]);
+    vec_check(text_is(s->task, s->task_len, f[1]), v, "2.2", "%s %s: task (%zu bytes)", what, f[0],
+              s->task_len);
     vec_check(text_is(s->title, s->title_len, f[2]), v, "2.2", "%s %s: title (%zu bytes)", what,
               f[0], s->title_len);
-    vec_check(s->pos == to_long(f[3]), v, "2.2", "%s %s: pos %lld", what, f[0],
-              (long long)s->pos);
+    vec_check(s->pos == to_long(f[3]), v, "2.2", "%s %s: pos %lld", what, f[0], (long long)s->pos);
     vec_check(s->done == (to_long(f[4]) != 0), v, "2.2", "%s %s: done", what, f[0]);
     vec_check(s->deleted == (to_long(f[5]) != 0), v, "2.2", "%s %s: deleted", what, f[0]);
     vec_check(s->visible == (to_long(f[6]) != 0), v, "2.6", "%s %s: visible %d", what, f[0],
@@ -171,8 +170,8 @@ static void check_items(const vec_file *v, const char *what, const wp_items *it,
     const char *tasks = vec_str(v, at), *steps = vec_str(v, at + 1);
     size_t nt = count_records(tasks), ns = count_records(steps);
     vec_check(it->task_count == nt && it->step_count == ns, v, "2.1",
-              "%s: %zu tasks and %zu steps, want %zu and %zu", what, it->task_count,
-              it->step_count, nt, ns);
+              "%s: %zu tasks and %zu steps, want %zu and %zu", what, it->task_count, it->step_count,
+              nt, ns);
     if (it->task_count != nt || it->step_count != ns)
         return;
     char *copy = dup_text(tasks);
