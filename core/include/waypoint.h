@@ -375,7 +375,9 @@ wp_status wp_stop_timer(wp_core *core, wp_id task);
 wp_status wp_still_working(wp_core *core);
 wp_status wp_stop_now(wp_core *core);
 wp_status wp_save_minutes_spent(wp_core *core);
-/* 7.3.  `stamp` is the one of the offer the user tapped (wp_undo_offer). */
+/* 7.3.  `stamp` is the one of the offer the user tapped (wp_undo_offer);
+   an empty stamp (d[0] == '\0') is an Undo pressed while none was
+   shown: as wp_close_task, only the commit of 0.7. */
 typedef enum wp_undo_field { WP_UNDO_PLACE = 0, WP_UNDO_LENGTH, WP_UNDO_DELETED } wp_undo_field;
 /* The stamp of a slot (7.1): `l`, `c` and the install id `d`. */
 typedef struct wp_stamp {
