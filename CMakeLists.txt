@@ -49,6 +49,35 @@ endif()
 
 add_subdirectory(core)
 
+# H16 (docs/PLAN.md, "Quality evidence"): clang source-based coverage of the core alone, with
+# MC/DC (clang 18 or later).  Only the core's own files are instrumented, so the report is about
+# core/src; every program that links the core then writes a profile (LLVM_PROFILE_FILE).  Never
+# together with WAYPOINT_SANITIZE: CI keeps the two builds apart.
+option(WAYPOINT_COVERAGE "Instrument the core for clang source-based coverage (line, branch, MC/DC)" OFF)
+if(WAYPOINT_COVERAGE)
+  if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang" OR CMAKE_C_COMPILER_VERSION VERSION_LESS 18)
+    message(FATAL_ERROR "WAYPOINT_COVERAGE needs clang 18 or later (-fcoverage-mcdc)")
+  endif()
+  if(WAYPOINT_SANITIZE)
+    message(FATAL_ERROR "WAYPOINT_COVERAGE and WAYPOINT_SANITIZE are separate builds")
+  endif()
+  foreach(target waypoint_core waypoint)
+    if(TARGET ${target})
+      target_compile_options(${target} PRIVATE -fprofile-instr-generate -fcoverage-mapping
+                                               -fcoverage-mcdc)
+      target_link_options(${target} PUBLIC -fprofile-instr-generate)
+    endif()
+  endforeach()
+endif()
+
+# H18: libFuzzer targets for the line parser (1.3) and value validation (1.6), clang only.
+# With clang the core gets libFuzzer's coverage feedback; with gcc only the corpus replays are
+# built.  Configure together with WAYPOINT_SANITIZE.
+option(WAYPOINT_FUZZ "Build the fuzz targets of harness/fuzz" OFF)
+if(WAYPOINT_FUZZ AND TARGET waypoint_core AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+  target_compile_options(waypoint_core PRIVATE -fsanitize=fuzzer-no-link)
+endif()
+
 enable_testing()
 if(TARGET waypoint_core)
   add_subdirectory(harness/ctests)
@@ -61,3 +90,7 @@ target_include_directories(headers_compile PRIVATE core/include)
 add_executable(sqlite_build harness/build_checks/sqlite_build.c)
 target_link_libraries(sqlite_build PRIVATE sqlite3)
 add_test(NAME sqlite_build COMMAND sqlite_build)
+
+if(WAYPOINT_FUZZ AND TARGET waypoint_core)
+  add_subdirectory(harness/fuzz)
+endif()
