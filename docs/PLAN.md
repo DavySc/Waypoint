@@ -401,6 +401,8 @@ already follows them.
 4. M1 runs in five waves, with the cost calibration of section 2.
 5. Fable decomposes M2 while M1 runs (done: "M2 decomposition" below).
 6. Opus decomposes M3 (done: "M3 decomposition" below).
+7. Opus decomposes M4 (done: "M4 decomposition" below); its wave 1 and
+   the M4 harness start before the M3 gate.
 
 ## M1 review follow-ups (for the M2 architect)
 
@@ -718,3 +720,115 @@ under ASan.
   zip from main, shell wired to the M3 core): tasks, To-do, days, steps,
   fields and Settings; no "N free" day line, panel, undo or timer yet.
   The M4 build stays as planned.
+
+## M4 decomposition
+
+Architect's plan for M4 (day fit, undo, midnight: SPEC sections 5, 7
+and 9), 2026-12-09, Opus. The work orders are `WO-4.02` to `WO-4.09` in
+`tools/workorders/gen.py` (regenerate with `python3
+tools/workorders/gen.py`); `WO-4.01` (`fit.c`, the texts of 5.2 and 5.4
+and the order of 5.5) was built during M2 and is called, not rewritten.
+Template: "M3 decomposition" above. M4 is what stands between M3 and
+the first Windows build for Davy's work device ("Early Windows build
+after M4"), so the waves are cut for speed: what can start before the M3
+gate does, and the harness and shell work runs in threads of its own.
+
+### Shape
+
+| Layer | Module (work order) | What |
+|---|---|---|
+| API | `api_ui.c` (4.09); `test_entries.c`, `waypoint_test.h` (4.08) | `wp_open_panel`, `wp_move_to_next_day`, `wp_undo` become real; the test entry points of the Move and Undo replays and the simulator |
+| Frame | `ui.c` (4.05: today and 7.4; 4.09: the panel closing) | What happens by itself at every entry point |
+| Screen | `screen.c` (4.07) | Day line, panel and offers, the three undo lines |
+| Rules | `actions.c` (4.05) | 7.1 in the one edit helper; 5.6 Move; 7.3 Undo |
+| Model | `undoline.c` (4.06) | 7.5: which offer is shown where, and its text |
+| Leaves | `offers.c` (4.02), `ownrun.c` (4.03), `undo.c` (4.04); `fit.c` (4.01, built) | 5.1 and 5.3 over the snapshot; 2.4 this install's run; the slots of 7.1, 7.2, 7.4 |
+
+`wp_core` gains `undo` (the slots) and `today` (the local date of the
+last refresh). Nothing below the line calls anything above it.
+
+### Decisions
+
+| # | Decision |
+|---|---|
+| D-M4-1 | **Offers are computed, not kept.** `offers.c` is pure over the snapshot's records: free of a day is one pass over the tasks, the offers of a day one more. The screen, the refresh (panel closing), the Move control and its rule each compute them when needed. O(tasks) per call, no square (PERF-2); M7 measures it on a large folder with the rest. |
+| D-M4-2 | **This install's run is read in M4** (`ownrun.c`, 2.4), although no M4 action starts a timer: 5.3 excludes the own run's task, and the layer 3 corpus and the replays can hold run lines. M5 uses the same module for the timer and `wp_test_own_run` (ARCH-1). |
+| D-M4-3 | **Slots** (`undo.c`): a sorted array in a `wp_buf`, each slot owning its `before` and `after` JSON in a `wp_buf` of its own (so replacing a slot frees the old bytes; an arena would grow all day). Memory only (7.4). Found by binary search, so a screen with many cards does not scan all slots per card. |
+| D-M4-4 | **7.1 lives in the one edit helper** of `actions.c` (D-M3-4). `before` is read with `wp_effective_value` before `wp_edits_make` (which resets `store->arena` and may rebuild); slots are filled only for outcome WRITTEN and kept writes, before `wp_store_after_action`. Undo's own edit fills none. `wp_test_edit` (raw writes, `App.edit` of the reference) fills none, as the reference. 8.5 (M6) goes through the same helper and so fills the `len` slot without new code. |
+| D-M4-5 | **Out of memory while filling a slot** after a written edit: the slot is emptied (that cannot fail), the edit stands, `WP_NO_MEMORY` is returned (D-M3-5). Undo is then not on offer for that change: the only way to miss U3, and only when memory ran out. |
+| D-M4-6 | **Today and midnight (9.1, 7.4).** Every refresh (so every entry point, `wp_time_passed` and the test entry points included) reads the local date once into `core->today` and empties the slots when it changed (TIME-2: not only when the shell reports the change). Offers (5.3 "today or later") use `core->today`. The view's day never changes by itself. A panel whose day has no offers any more closes in the refresh (5.3), which is how "offers of a day now in the past go away". |
+| D-M4-7 | `wp_test_user_action` gets `const char **result_json` (the new id of create_task and create_step), because the Move and Undo adapters and the simulator name the tasks they create. `waypoint_test.h` is not frozen (H-7). Names of M5 (timer) return `WP_INVALID_ARGUMENT` until M5. It runs the rule without the commit of 0.7 and without a control test, as the reference `App` methods the simulator calls. |
+| D-M4-8 | `wp_screen_in` gains `undo` and `today` in WO-4.05 (declaration and `wp_screen_now` filling it), so the screen (4.07), the test entry points (4.08) and the controls (4.09) build side by side in wave 3 without sharing a file. |
+| D-M4-9 | The panel open with no offers when a screen is built is a programmer error (`WP_ASSERT`), as an open task view of an invisible task is in M3: the refresh closes both before. |
+| D-M4-10 | Titles inside undo lines and offers are copied up to their first U+0000, as every screen text (M3 "A title holding U+0000"); the M4 projection compares texts the same way. |
+
+### Harness items, in the order they are needed
+
+| Order | Item | Needed before | What M4 needs of it |
+|---|---|---|---|
+| 1 | Vector generators | Each wave | `offers`, `ownrun`, `undo`, `undoline` in `harness/vectors/gen.py`; `actions` and `screen` extended with Move, Undo and the slots (the test author's normal work, table below) |
+| 2 | **H12b: M4 on the core adapter** | Wave 3 (WO-4.08) | `harness/compare/core_adapter.py`: `wp_test_day`, `wp_test_offers`, `wp_test_undo_offered`, `wp_test_user_action` with its result; a `Core` that has the methods `MoveAdapter` and `UndoAdapter` call (`free`, `offers`, `value`, `entry`, `apply_line`, `newest_lc`, `undo_offered`, the rule methods, `clone`, its fake clock). `test_move_3days_on_the_core`, `test_move_zero_on_the_core`, `test_undo_on_the_core` in `harness/tests/test_replay.py` and `core_pytests.txt`; the full `test_move` and `test_undo_2tasks` on the core nightly |
+| 3 | **H15b: M4 simulator kinds** | Wave 3 | `harness/sim/run.py` kinds `m4`, `m4-rough`, `m4-shared`: the user ops of sections 3, 5.6 and 7.3 and local date changes, no timer and no "usually" ops; checks S1–S5, M1–M4, U1–U4 (already in `checks.py`). `harness/sim/core.py CoreInstall` gets the rule methods, `day_line`, `offers`, `undo_offered`, `todo_list`, `start_shown` through H12b. `test_sim_core.py` runs the M4 kinds over a seed budget |
+| 4 | **H13c: the M4 scope for layer 3** | The gate (after wave 3) | `harness/compare/scope.py` widened: operations `move_to_next_day`, `undo`, `open_panel`, `close_panel` admitted; the reference keeps `offers` (still no `took_text`, `running_card`, `timer_control`, `timer_display`, `note`, `question`); the projection keeps `day.line`, `day.moved`, `todo.moved`, `deleted`, `panel`, `len_undo`, `len_undo_stamp`; local date changes in the corpus. Self-tests: the scope's corpus reaches every offer form, Move blue and outlined, each undo line, an Undo with a stale stamp, a date change with an open panel; the plants of `plants.py` on rules 5 and 7 are found within the budget. Then `test_m4_on_the_core` and its line in `core_pytests.txt` |
+
+Items 2 to 4 need only the reference and `waypoint_test.h`, so a harness
+thread builds and self-tests them now, while the core waves run; they
+are switched on for the core as the waves land.
+
+### Waves
+
+| Wave | Work orders | Builders | Can start |
+|---|---|---|---|
+| 1 | 4.02 free and offers; 4.03 own run; 4.04 undo slots | Haiku, Haiku, Sonnet | **Now**, before the M3 gate: new files only. Base it on the M3 integration branch (4.02 needs `record.h`); merge after M3 |
+| 2 | 4.05 slots in the core, Move, Undo; 4.06 undo lines | Sonnet, Haiku | 4.06 as soon as 4.04 is green (new files, needs `items.h`); 4.05 after the M3 gate (it changes M3's files) |
+| 3 | 4.07 screen; 4.08 test entry points; 4.09 controls and the panel in the refresh | Sonnet ×3 | After wave 2; the three share no file |
+
+Gate after wave 3: `test_m4_on_the_core` (layer 3 under the M4 scope);
+the WaypointMove and WaypointUndo replays on the core (3days, zero and
+undo in CI; the full graphs nightly); the M4 simulator kinds over many
+seeds; every M1–M3 check still green; `rule_coverage.py --strict` for
+5.1–5.6, 7.1–7.5, 9.1, M1–M4, U1–U4; the C checks on Linux (gcc, clang),
+Wine, MSVC and the emulator; Mull on the M4 files; the Opus milestone
+review. Then the M8a pre-release ("Early Windows build after M4").
+
+### Parallel threads
+
+| Thread | Work | Starts | Waits for |
+|---|---|---|---|
+| M4 core (Build thread, or its own thread while Build finishes M3) | Waves 1–3 | Wave 1 now | M3 gate for 4.05 |
+| M4 harness | H12b, H15b, H13c and their self-tests against the reference | Now | Nothing; switches the core checks on as waves land |
+| Windows shell (M8a) | Draw the day line (tap opens the panel), the panel with Move (blue or outlined, the amber lines), the three undo lines with their Undo, hide the timer and "usually" controls; against the stub core, whose `wp_screen` already has every member | Now | The M4 gate for the release, not for the work |
+
+The test author writes each wave's checks from the reference before its
+builders start, as in M2 and M3; with wave 1 able to start now, its
+checks (offers, ownrun, undo vectors and ctests) come first.
+
+### Checks the test author writes, per work order
+
+| Work order | Check to write | Rules |
+|---|---|---|
+| 4.02 | `offers_test.c`, `offers.tsv`: `Install.free` and `Install.offers` on random task sets full of ties, done, deleted, untitled, start set, len 0, budgets 0 and 1440, today before/on/after, 9999-12-31, own run on an offered task and on a non-task string | 5.1, 5.3–5.5, M1b, M1c |
+| 4.03 | `ownrun_test.c`, `ownrun.tsv`: null, missing, a task, a non-task string, `""`, `\u0000`, not allowed, another install's run, cache read failing | 2.4, 1.6 |
+| 4.04 | `undo_test.c`, `undo.tsv`: `_act`'s slots, `undo_offered`, `undo` on random sequences with other-install lines (greater stamp; same stamp, greater value) and date changes; copy | 7.1, 7.2, 7.4, 9.1, U1, U4 |
+| 4.05 | `actions_test.c` (slots after every action, Move, Undo; every outcome), `ui_test.c` (a date change empties the slots, the day stays) | 5.6, 7.1, 7.3, 7.4, 9.1, U2, U3 |
+| 4.06 | `undoline_test.c`, `undoline.tsv`: `len_undo_line`, `moved_line` per day and To-do, `deleted_line`, with stamps | 7.5, 0.4 |
+| 4.07 | `screen_test.c` with `screen.tsv` extended under the M4 projection: day lines, panel, undo lines in each view | 5.2–5.5, 7.5, 10.2 |
+| 4.08 | `test_entries_test.c` (new entry points: invalid arguments, after exit, allocation failures); through H12b and H15b the replays and the simulator | 5.1–5.6, 7.1–7.4, M1–M4, U1–U4 |
+| 4.09 | `ui_test.c`, `api_ui_test.c`: the panel closing (last offer moved, another install's edit, midnight), stale Undo stamps, lines not shown, invalid arguments; `test_m4_on_the_core` on the wave's integration branch | 0.1, 5.3, 5.6, 7.3, 7.5, 9.1 |
+
+### Ambiguities named for builders and the test author
+
+- **The moved line's day** is the day the task left (`before`), the text
+  names where it went (`after`): 7.5, reference `moved_line`.
+- **A place write within one day** (another part, a start time) empties
+  the slot (7.1), so an earlier move off that day is no longer offered.
+- **An Undo that 1.12 stops** (behind, refused) or that fails (step 5 or
+  6) keeps its slot; one whose write step 1 drops empties it (section 3,
+  first paragraph; 7.3).
+- **The day line is tappable** whenever the day has offers, also while
+  the panel is open (a tap then does nothing, 10.2).
+
+### Questions for Davy (behaviour)
+
+None. Sections 5, 7 and 9 and the reference answer every case the
+work orders needed; the decisions above are about the code only.

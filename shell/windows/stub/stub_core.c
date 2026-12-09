@@ -8,7 +8,7 @@
  * rule book: texts and orders are close to SPEC.md but not checked
  * against it, nothing is written to the folder, and nothing survives a
  * restart.  The real core replaces this file when it implements the API
- * (shell/windows/CMakeLists.txt, WAYPOINT_SHELL_CORE).
+ * (shell/windows/CMakeLists.txt, WPW_CORE); it stays as a test aid.
  */
 #include "waypoint.h"
 
@@ -35,8 +35,10 @@ typedef struct stub_task {
     char icon[16];
     int prio;
     int len;
-    int start; /* -1: none */
-    long day;  /* days since 1970-01-01; -1: on the To-do list */
+    int len_before; /* 7.5: the length an Undo puts back */
+    bool len_undo;  /* that Undo is on offer */
+    int start;      /* -1: none */
+    long day;       /* days since 1970-01-01; -1: on the To-do list */
     int part;
     bool done;
     bool deleted;
@@ -318,6 +320,13 @@ static void make_card(wp_core *c, wp_card *k, const stub_task *t)
         k->texts[k->text_count++] = (wp_text){fmt(c, "%zu/%zu", done, n), WP_COLOUR_PLAIN, false};
     }
     k->timer = WP_TIMER_NONE;
+    if (t->len_undo) {
+        k->length_undo.text = t->len_before > 0 ? fmt(c, "Changed from %s" WP_TEXT_SEPARATOR "Undo",
+                                                      minutes(c, t->len_before))
+                                                : "Changed from no length" WP_TEXT_SEPARATOR "Undo";
+        k->length_undo.task = t->id;
+        k->length_undo.field = WP_UNDO_LENGTH;
+    }
 }
 
 static int by_order(const void *a, const void *b)
@@ -517,7 +526,12 @@ wp_status wp_open(const wp_host *host, wp_core **core)
         c->budget[i] = i < 5 ? 330 : 240;
         snprintf(c->budget_text[i], TEXT_CAP, "%d", c->budget[i]);
     }
-    seed(c);
+    /* WPW_STUB_EMPTY: start with nothing, as the real core does on a new
+       folder (the smoke test then types its own tasks). */
+    const char *empty = getenv("WPW_STUB_EMPTY");
+    if (empty == NULL || empty[0] == '\0') {
+        seed(c);
+    }
     *core = c;
     return WP_OK;
 }
@@ -616,8 +630,14 @@ wp_status wp_field_enter(wp_core *c, wp_field f)
         break;
     case WP_FIELD_LENGTH:
         if (c->open_task >= 0) {
+            stub_task *t = &c->tasks[c->open_task];
             int n = atoi(c->task_length);
-            c->tasks[c->open_task].len = n < 0 ? 0 : n > 1440 ? 1440 : n;
+            n = n < 0 ? 0 : n > 1440 ? 1440 : n;
+            if (n != t->len) {
+                t->len_before = t->len;
+                t->len_undo = true;
+                t->len = n;
+            }
             load_task_fields(c);
         }
         break;
@@ -928,6 +948,14 @@ wp_status wp_undo(wp_core *c, wp_id task, wp_undo_field field, wp_stamp stamp)
         strcmp(c->tasks[c->deleted_task].id.text, task.text) == 0) {
         c->tasks[c->deleted_task].deleted = false;
         c->deleted_task = -1;
+    } else if (field == WP_UNDO_LENGTH) {
+        for (size_t i = 0; i < c->task_count; i++) {
+            stub_task *t = &c->tasks[i];
+            if (t->len_undo && strcmp(t->id.text, task.text) == 0) {
+                t->len = t->len_before;
+                t->len_undo = false;
+            }
+        }
     } else if (field == WP_UNDO_PLACE && c->moved_task >= 0 &&
                strcmp(c->tasks[c->moved_task].id.text, task.text) == 0) {
         c->tasks[c->moved_task].day = c->moved_from;
