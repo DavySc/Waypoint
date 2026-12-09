@@ -35,11 +35,11 @@ include guard and includes; do not change the declarations.
 
 ```c
 /* core.h, added to struct wp_core: */
-    wp_undo undo;     /* 7.1 slots (undo.c); memory only */
+    wp_undo_slots undo;     /* 7.1 slots (undo.c); memory only */
     wp_date today;    /* the local date read by the last wp_ui_refresh (0.1) */
 
 /* actions.h, added to struct wp_act: */
-    wp_undo *undo;    /* the slots the helper fills (7.1) */
+    wp_undo_slots *undo;    /* the slots the helper fills (7.1) */
 
 /* actions.h, added: */
 /* 5.6: a tap on Move for `task` in the panel of `day`.  Acts only if the
@@ -59,7 +59,7 @@ wp_err wp_actions_undo(const wp_act *a, const wp_id *task, wp_undo_field field,
     wp_date today;    /* core->today, for 5.3 "today or later" */
 
 /* screen.h, added to wp_screen_in (screen.c reads them from WO-4.07 on): */
-    const wp_undo *undo;
+    const wp_undo_slots *undo;
     wp_date today;
 ```
 

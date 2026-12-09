@@ -59,7 +59,9 @@ wp_act wp_ui_act(wp_core *core)
     return (wp_act){.store = store,
                     .items = &core->items,
                     .arena = core->act,
-                    .now = wp_hlc_now(store->host.clock.now_ms(store->host.clock.ctx))};
+                    .now = wp_hlc_now(store->host.clock.now_ms(store->host.clock.ctx)),
+                    .undo = &core->undo,
+                    .today = core->today};
 }
 
 wp_err wp_ui_refresh(wp_core *core, bool *ok)
@@ -68,6 +70,10 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok)
     *ok = false;
     if (store->exit != WP_OK)
         return WP_ERR_OK;
+    int year, month, day;
+    store->host.clock.local_date(store->host.clock.ctx, &year, &month, &day);
+    core->today = wp_day_today(year, month, day); /* 9.1 */
+    wp_undo_expire(&core->undo, core->today);     /* 7.4 */
     wp_err e = wp_ui_items(core, ok);
     if (e != WP_ERR_OK || !*ok) {
         *ok = false;

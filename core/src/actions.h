@@ -5,16 +5,19 @@
    (1.12), whatever is on the screen. */
 #include "edits.h"
 #include "items.h"
+#include "undo.h"
 
 /* What an action works with.  Owned by the caller (core.h); the action
    reads and writes through the pointers during the call only. */
 typedef struct wp_act {
     wp_store *store;
-    wp_items *items; /* the actions call wp_items_get themselves */
-    wp_arena *arena; /* this action's writes and values: NOT store->arena,
+    wp_items *items;     /* the actions call wp_items_get themselves */
+    wp_arena *arena;     /* this action's writes and values: NOT store->arena,
                          which wp_edits_make resets.  The caller resets it
                          before each user action. */
-    int64_t now;     /* the action's "now" (0.1): wp_hlc_now of one reading */
+    int64_t now;         /* the action's "now" (0.1): wp_hlc_now of one reading */
+    wp_undo_slots *undo; /* the slots the helper fills (7.1) */
+    wp_date today;       /* core->today, for 5.3 "today or later" */
 } wp_act;
 
 /* How an action ended.  edited false: it made no edit (the rule says it
@@ -68,5 +71,18 @@ wp_err wp_actions_move_step(const wp_act *a, const wp_id *step, const wp_id *bef
 /* 3.9.  `weekday` 0 Monday .. 6. */
 wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
                                 wp_act_result *result);
+
+/* 5.6: a tap on Move for `task` in the panel of `day`.  Acts only if the
+   task is offered on `day` at this moment (offers.h with the snapshot,
+   a->today and the own run); then place = {day + 1, its part, start null,
+   at now}. */
+wp_err wp_actions_move_to_next_day(const wp_act *a, const wp_id *task, wp_date day,
+                                   wp_act_result *result);
+/* 7.3: Undo of (task, field): only when on offer (7.2); one edit writing
+   the slot's `before`; the slot is emptied when the outcome is WRITTEN or
+   DROPPED, and kept otherwise (section 3, first paragraph).  Fills no
+   slot. */
+wp_err wp_actions_undo(const wp_act *a, const wp_id *task, wp_undo_field field,
+                       wp_act_result *result);
 
 #endif /* WP_ACTIONS_H */

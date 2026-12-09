@@ -155,7 +155,10 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
     wp_buf_init(&c->store.bytes);
     wp_items_init(&c->items); /* the copy loads its own snapshot */
     c->ui = core->ui;
-    if (wp_fields_copy(&c->fields, &core->fields) != WP_ERR_OK ||
+    c->today = core->today;
+    wp_undo_init(&c->undo, core->today);
+    if (wp_undo_copy(&core->undo, &c->undo) != WP_ERR_OK ||
+        wp_fields_copy(&c->fields, &core->fields) != WP_ERR_OK ||
         wp_arena_new(&c->act) != WP_ERR_OK || wp_arena_new(&c->shown) != WP_ERR_OK)
         goto done;
     if (wp_store_copy_host(&c->store, host) != WP_ERR_OK ||
@@ -176,6 +179,7 @@ done:
     if (c != NULL) {
         wp_fields_free(&c->fields);
         wp_items_free(&c->items);
+        wp_undo_free(&c->undo);
         wp_arena_free(c->act);
         wp_arena_free(c->shown);
         wp_store_close(&c->store);
