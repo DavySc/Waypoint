@@ -57,10 +57,10 @@ free < 0 shows "N over" in amber, N = −free.
 null, `len > 0`, and it is not the task of this install's own run. The
 destination is the calendar day after D (no task is offered when D is
 9999-12-31, which has no day after it). The day total is tappable when at
-least one task is offered; tapping it opens the **panel**, the list of
-offers. Each offer shows the task's title and its length text (10.7),
-then the lines and the button of 5.4. The panel closes when no task is
-offered any more.
+least one task is offered; tapping it opens the **panel** of D, the list
+of D's offers. Each offer shows the task's title and its length text (10.7),
+then the lines and the button of 5.4. The panel closes when no task of
+its day is offered any more.
 
 7.2 Undo is **on offer** for a field when its slot is not empty, the
 stamp of that field's entry in the cache equals the slot's `stamp`, and

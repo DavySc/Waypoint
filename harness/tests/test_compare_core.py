@@ -83,7 +83,8 @@ SAMPLE_ARGS = {
     "delete_step": (STEP,), "move_step": (STEP, None), "change_folder": ("/shared/a",),
     "move_to_next_day": (TASK,), "start_timer": (TASK,), "stop_timer": (TASK,),
     "undo": (TASK, "len", [5, 0, "0123456789abcdef"]), "use_usual": (TASK, 30),
-    "keep_length": (TASK,), "close_task": (TASK,), "close_note": (TASK,)}
+    "keep_length": (TASK,), "close_task": (TASK,), "close_note": (TASK,),
+    "open_panel": ("2026-12-08",), "set_day_count": (3,)}
 
 
 def test_every_event_has_a_function_in_the_header():
@@ -94,7 +95,7 @@ def test_every_event_has_a_function_in_the_header():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 34 and controls == set(ca.PRESSES)
+    assert len(controls) == 35 and controls == set(ca.PRESSES)
     assert views.EDITING <= controls
     app = Device(App).start()
     for name, (function, convert) in ca.PRESSES.items():
@@ -118,6 +119,7 @@ def test_every_event_has_a_function_in_the_header():
         <= set(ca.FIELD_KINDS)
     assert ca.field_to_c(("create_task", "todo")).kind == ca.FIELD_KINDS.index("create_todo")
     assert ca.field_to_c(("create_task", 3)).index == 3
+    assert ca.field_to_c(("create_task", 11)).index == 11     # D-V-4: day 2, part 3
     assert ca.field_to_c(("step_title", STEP)).item.text == STEP.encode("ascii")
 
 

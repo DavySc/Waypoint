@@ -74,7 +74,7 @@ static wp_err ui_cache_error(wp_core *core, wp_err e)
     return wp_store_after_action(&core->store);
 }
 
-/* 5.3: the offers of ui.day in store->arena.  WP_ERR_CACHE: 1.9 is applied here. */
+/* 5.3: the offers of the open panel's day in store->arena.  WP_ERR_CACHE: 1.9 is applied here. */
 static wp_err ui_offers(wp_core *core, const wp_offers_offer **list, size_t *count)
 {
     wp_store *store = &core->store;
@@ -85,7 +85,7 @@ static wp_err ui_offers(wp_core *core, const wp_offers_offer **list, size_t *cou
     wp_err e = wp_ownrun_get(store, store->arena, &running, &run_task, &run_len, &start);
     if (e == WP_ERR_OK)
         e = wp_offers_list(core->items.tasks, core->items.task_count, core->items.budget,
-                           core->ui.day, core->today, running ? run_task : NULL, run_len,
+                           core->ui.panel_day, core->today, running ? run_task : NULL, run_len,
                            store->arena, list, count);
     return ui_cache_error(core, e);
 }
@@ -119,7 +119,7 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok)
     if (ui->panel) {
         const wp_offers_offer *list = NULL;
         size_t count = 0;
-        if (ui->view == WP_VIEW_DAY) {
+        if (ui->view == WP_VIEW_DAY && wp_views_day_place(ui, ui->panel_day) >= 0) {
             e = ui_offers(core, &list, &count);
             if (e != WP_ERR_OK || store->exit != WP_OK) {
                 *ok = false;
@@ -170,9 +170,15 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
     case WP_FIELD_CREATE_TODO:
         e = wp_actions_create_task(&act, text, len, ui->day, -1, &r);
         break;
-    case WP_FIELD_CREATE_TASK:
-        e = wp_actions_create_task(&act, text, len, ui->day, field.index, &r);
+    case WP_FIELD_CREATE_TASK: {
+        /* 0.7: the day shown in its place now (the caller showed it). */
+        wp_date days[WP_DAYS_MAX] = {{0}};
+        const size_t shown = wp_views_days(ui, days);
+        const size_t place = (size_t)(field.index / WP_PART_COUNT);
+        WP_ASSERT(place < shown);
+        e = wp_actions_create_task(&act, text, len, days[place], field.index % WP_PART_COUNT, &r);
         break;
+    }
     case WP_FIELD_CREATE_STEP:
         e = wp_actions_create_step(&act, &ui->task, text, len, &r);
         break;
@@ -219,7 +225,7 @@ bool wp_ui_field_valid(const wp_field *field)
     case WP_FIELD_BUDGET:
         return field->index >= 0 && field->index < 7;
     case WP_FIELD_CREATE_TASK:
-        return field->index >= 0 && field->index < WP_PART_COUNT;
+        return field->index >= 0 && field->index < WP_DAYS_MAX * WP_PART_COUNT;
     case WP_FIELD_STEP_TITLE:
         return wp_api_values_step_id(&field->item);
     case WP_FIELD_TITLE:

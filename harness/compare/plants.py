@@ -1019,4 +1019,12 @@ KNOWN_MISSES = {
     "test_views.ActsAfterTheAppHasEnded":
         "changes what view is kept after the app has ended; screen() is then only "
         "the exit reason, and the next start opens the day view",
+    # The design views (docs/PLAN.md D-V-1, D-V-3).
+    "test_views.DayCountInEveryView": _NO_SUCH_EVENT
+        + " (the number of days is pressed only in the Day view, where it is shown; "
+        "test_views.py and the vectors of api_ui press it in the other views)",
+    "test_views.TheOtherDaysTotalDoesNothing":
+        "reachable, rare: it needs two of the three days shown over at once and the "
+        "panel of one open while the day total of the other is tapped; test_views.py "
+        "finds it",
 }

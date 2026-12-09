@@ -210,10 +210,27 @@ def pick(things, n):
     return things[n % len(things)] if things else None
 
 
+def shown_days(screen):
+    """The days of the Day view (10.2), in order; none in another view."""
+    return [screen["day"]] + (screen.get("next_days") or []) if screen.get("day") else []
+
+
+def moved_lines(screen):
+    """The `place` undo lines shown (7.5): of each day, then of the To-do
+    list."""
+    lines = [day["moved"] for day in shown_days(screen)]
+    lines.append((screen.get("todo") or {}).get("moved"))
+    return [line for line in lines if line]
+
+
 def view_cards(screen):
-    """The cards of the view, in the order shown."""
+    """The cards of the view, in the order shown: of the days shown in the
+    Day view, of the To-do list in the To-do view.  The To-do list beside
+    the days (10.2) is left out: its cards are the To-do view's, and the
+    steps pick from the days there as they did before (a pick that changes
+    would change every sequence of the corpus)."""
     if screen.get("day"):
-        return [c for part in screen["day"]["parts"] for c in part["cards"]]
+        return [c for day in shown_days(screen) for part in day["parts"] for c in part["cards"]]
     if screen.get("todo"):
         return [c for group in screen["todo"]["groups"] for c in group["cards"]]
     return []
@@ -237,8 +254,7 @@ def shown_fields(screen):
         out += [("step_title", step["step"]) for step in screen["task"]["steps"]]
     if screen.get("settings"):
         out += [("budget", i) for i in range(7)]
-    if screen.get("day"):
-        out += [("create_task", p) for p in range(4)]
+    out += [("create_task", p) for p in range(4 * len(shown_days(screen)))]
     if screen.get("todo"):
         out.append(("create_task", "todo"))
     return out
@@ -370,8 +386,10 @@ class Resolver:
     def _create(self, d, part, text):
         if self.screens[d].get("view") == "settings":
             yield ("press", d, "show_view", ("day", "todo")[part % 2])
-        field = ("create_task", "todo") if self.screens[d].get("todo") \
-            else ("create_task", part)
+        days = len(shown_days(self.screens[d]))
+        # With three days shown, the day is picked by the text (10.2).
+        field = ("create_task", "todo") if self.screens[d].get("view") == "todo" \
+            else ("create_task", part + 4 * (len(text) % days if days > 1 else 0))
         yield ("field_changed", d, field, text)
         yield ("field_enter", d, field)
 
@@ -440,7 +458,14 @@ class Resolver:
     # navigation
 
     def _view(self, d, n):
-        yield ("press", d, "show_view", VIEWS[n])
+        screen = self.screens[d]
+        if VIEWS[n] == "day" and screen.get("view") == "day":
+            # Already there: the Day view's other control, the number of
+            # days (10.2), from one to three and back.  (A step of its own
+            # would change every sequence of the corpus.)
+            yield ("press", d, "set_day_count", 1 if screen.get("next_days") else 3)
+        else:
+            yield ("press", d, "show_view", VIEWS[n])
 
     def _next(self, d):
         yield ("press", d, "show_next_day")
@@ -459,8 +484,16 @@ class Resolver:
     def _close_task(self, d):
         yield self.close_press(d, "close_task")
 
+    def panel_day(self, d):
+        """The day whose day total a tap on "the day total" hits: the
+        first day shown that has a tappable one, else the first day shown
+        (a day of no screen when the Day view is not shown)."""
+        days = shown_days(self.screens[d])
+        tappable = [day["day"] for day in days if day["line"]["tappable"]]
+        return (tappable or [day["day"] for day in days] or ["2026-12-07"])[0]
+
     def _open_panel(self, d):
-        yield ("press", d, "open_panel")
+        yield ("press", d, "open_panel", self.panel_day(d))
 
     def _close_panel(self, d):
         yield ("press", d, "close_panel")
@@ -594,9 +627,9 @@ class Resolver:
     def _move(self, d, n):
         screen = self.screens[d]
         if not screen.get("panel"):
-            if not (screen.get("day") and screen["day"]["line"]["tappable"]):
+            if not any(day["line"]["tappable"] for day in shown_days(screen)):
                 return
-            yield ("press", d, "open_panel")
+            yield ("press", d, "open_panel", self.panel_day(d))
         offer = pick(self.screens[d].get("panel") or [], n)
         if offer is not None:
             yield ("press", d, "move_to_next_day", offer["task"])
@@ -625,9 +658,9 @@ class Resolver:
             stamp = next((c["len_undo_stamp"] for c in all_cards(screen)
                           if c["task"] == task and c["len_undo"] is not None), None)
         else:
-            line = screen.get("deleted") if field == "deleted" else \
-                (screen.get("day") or screen.get("todo") or {}).get("moved")
-            if line and line["task"] == task:
+            lines = [screen.get("deleted")] if field == "deleted" else moved_lines(screen)
+            line = next((line for line in lines if line and line["task"] == task), None)
+            if line:
                 stamp = line["stamp"]
         return ("press", d, "undo", task, field, stamp)
 
@@ -656,8 +689,8 @@ class Resolver:
             card = self._card(d, n, lambda c: c["len_undo"] is not None)
             task = None if card is None else card["task"]
         else:
-            line = screen.get("deleted") if field == "deleted" else \
-                (screen.get("day") or screen.get("todo") or {}).get("moved")
+            lines = [screen.get("deleted")] if field == "deleted" else moved_lines(screen)
+            line = pick([line for line in lines if line], n)
             task = line["task"] if line else pick(self.tasks, n)
         if task is not None:
             yield self.undo_press(d, task, field)
@@ -1347,7 +1380,8 @@ class Resolver:
         taps = (None, ("open_note", task, False), ("use_usual", task, usual),
                 ("keep_length", task), ("show_next_day",), ("show_view", "todo"),
                 ("close_note", task), ("close_task", view["card"]["task"] if view else None),
-                ("open_note", task, True), ("open_panel",), ("use_usual", task, usual))[tap]
+                ("open_note", task, True), ("open_panel", self.panel_day(d)),
+                ("use_usual", task, usual))[tap]
         if tap == 10 and self.screens[d].get("task"):
             # The commit of this length closes the note: "Use" is not
             # carried out (0.7, "the control is still shown").
@@ -1481,11 +1515,16 @@ class Resolver:
             return
         if not screen["day"]["line"]["tappable"]:
             yield from self._crowd(d, 0, 7, 3)
-        yield ("press", d, "open_panel")
+        yield ("press", d, "open_panel", self.panel_day(d))
         offers = self.screens[d].get("panel") or []
         offered = pick(offers, n)
-        if how == 0:
-            yield ("press", d, "open_panel")
+        if how == 0 and n % 2 == 1 and offers:
+            # The day total of a day no longer shown (5.3, 10.2): nothing.
+            over = self.panel_day(d)
+            yield ("press", d, "show_next_day")
+            yield ("press", d, "open_panel", over)
+        elif how == 0:
+            yield ("press", d, "open_panel", self.panel_day(d))
         elif how == 1 and offered:
             yield ("press", d, "close_panel")
             yield ("press", d, "move_to_next_day", offered["task"])
@@ -1731,8 +1770,7 @@ class Resolver:
             offers = [(c["task"], "len") for c in all_cards(self.screens[d])
                       if c["len_undo"] is not None]
             screen = self.screens[d]
-            line = (screen.get("day") or screen.get("todo") or {}).get("moved")
-            offers += [(line["task"], "place")] if line else []
+            offers += [(line["task"], "place") for line in moved_lines(screen)]
             offers += [(screen["deleted"]["task"], "deleted")] if screen.get("deleted") else []
             if not offers:
                 task = yield from self._open(d, n)

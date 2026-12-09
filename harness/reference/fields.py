@@ -11,8 +11,10 @@ core API:
     ("length", None)         the length of the open task (3.3)
     ("step_title", step)     the title of a step of the open task (3.8)
     ("budget", weekday)      0 Monday ... 6 Sunday (3.9)
-    ("create_task", place)   place 0-3: that part of the Day view;
-                             place "todo": the To-do view (3.2)
+    ("create_task", place)   place 0-11: part place % 4 of the day
+                             number place // 4 of the days the Day view
+                             shows (0 the first, 10.2);
+                             place "todo": the To-do list (3.2)
     ("create_step", None)    of the open task (3.8)
     ("minutes_spent", None)  "Minutes actually spent" (6.5)
 
@@ -81,8 +83,9 @@ class Fields:
         kind, which = field
         ui = self.ui
         if kind == "create_task":
-            return ui.view == "todo" if which == "todo" else \
-                ui.view == "day" and items.is_int(which, 0, 4)
+            # 10.2: the To-do list is beside the days in the Day view.
+            return ui.view in ("todo", "day") if which == "todo" else \
+                ui.view == "day" and items.is_int(which, 0, 4 * len(self.shown_days()))
         if kind == "budget":
             return ui.view == "settings" and items.is_int(which, 0, 7)
         if kind == "step_title":
@@ -152,7 +155,8 @@ class Fields:
         elif kind == "create_task" and which == "todo":
             self.create_task(content)
         elif kind == "create_task":
-            self.create_task(content, ui.day, which)    # the day shown now
+            # 0.7: "the day shown in its place at that moment".
+            self.create_task(content, self.shown_days()[which // 4], which % 4)
         elif kind == "create_step":
             self.create_step(ui.task, content)
         elif value is None:

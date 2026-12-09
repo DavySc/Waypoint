@@ -8,7 +8,9 @@
    one transition:
      init SEQ DAY STATE
      step SEQ OP A1 A2 A3 CLOSED STATE
-   STATE: view day task panel note note_minutes ("-": no id). */
+   STATE: view day task panel note note_minutes panel_day day_count ("-": no id, no day).
+   open_panel has the panel's day as A1, or "-" for the first day shown (ui.day); set_day_count
+   the number as A1 (docs/PLAN.md D-V-1, D-V-3). */
 // covers: 10.1, 10.2
 #include "day.h"
 #include "views.h"
@@ -61,6 +63,14 @@ static void check_state(const vec_file *v, int at, const wp_ui *ui, const char *
               vec_str(v, at + 4));
     vec_check(ui->note_minutes == vec_int(v, at + 5), v, "10.2", "%s: note minutes %d, want %s",
               step, ui->note_minutes, vec_str(v, at + 5));
+    wp_date panel_day = {0, 0, 0};
+    if (strcmp(vec_str(v, at + 6), "-") != 0)
+        panel_day = day_of(vec_str(v, at + 6));
+    vec_check(wp_day_compare(ui->panel_day, panel_day) == 0, v, "5.3",
+              "%s: panel day %04d-%02d-%02d, want %s", step, ui->panel_day.year,
+              ui->panel_day.month, ui->panel_day.day, vec_str(v, at + 6));
+    vec_check(ui->day_count == vec_int(v, at + 7), v, "10.2", "%s: day count %d, want %s", step,
+              ui->day_count, vec_str(v, at + 7));
 }
 
 int main(int argc, char **argv)
@@ -95,7 +105,10 @@ int main(int argc, char **argv)
         } else if (strcmp(op, "close_task") == 0) {
             closed = wp_views_close_task(&ui);
         } else if (strcmp(op, "open_panel") == 0) {
-            closed = wp_views_open_panel(&ui);
+            const char *day = vec_str(&v, 3);
+            closed = wp_views_open_panel(&ui, strcmp(day, "-") == 0 ? ui.day : day_of(day));
+        } else if (strcmp(op, "set_day_count") == 0) {
+            closed = wp_views_set_day_count(&ui, (int)vec_int(&v, 3));
         } else if (strcmp(op, "close_panel") == 0) {
             wp_views_close_panel(&ui);
             returns = false;

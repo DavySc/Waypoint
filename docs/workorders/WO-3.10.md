@@ -48,10 +48,16 @@ wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out);
 
 ## Spec (verbatim from spec/SPEC.md)
 
-10.2 **Views.** Day view: one day (4.2) with its day line (5.2; "day
-total" in 5.3 is the same line); controls for the previous day, the next
-day and "Today". Days from 1970-01-01 to 9999-12-31 can be reached and no
-others. The day is named by two texts: its weekday (0.1), and
+10.2 **Views.** Day view: one day (4.2), or three days in a row, each
+with its day line (5.2; "day total" in 5.3 is the same line), and the
+To-do list (4.1) beside them; controls for the previous day, the next day
+and "Today", and a control that sets the number of days shown, 1 or 3 (an
+interface may set the user's last choice with it right after the start).
+The first day shown is the Day view's day, the others are the days after
+it, up to 9999-12-31; the Day view has a place for each of the three, in
+order. "Previous day" and "next day" move the first day by one day;
+"Today" makes today the first day. Days from 1970-01-01 to 9999-12-31 can
+be reached and no others. Each day shown is named by two texts: its weekday (0.1), and
 `<D> <Month> <YYYY>` with the day of the month without a leading zero and
 the English month name ("7 December 2026"). The four parts are always
 shown, in order, under the headings "Anytime", "Morning", "Afternoon",
@@ -60,27 +66,28 @@ absolute path with a "Change" control. There are controls to go to the
 Day view, the To-do view and Settings, and to close the task view, the
 panel (5.3) and an opened note (8.5). The **views** are the Day view, the
 To-do view and Settings; the task view, the panel and an opened note are
-shown on top of a view. The Day view keeps the day it last showed while
-another view is shown, and shows it again when the user comes back. A
-control that would go to the view or day already shown does nothing, as
+shown on top of a view. The Day view keeps its first day and its number
+of days while another view is shown, and shows them again when the user
+comes back. A control that would go to the view or day already shown, or
+set the number of days already set, does nothing, as
 do "previous day" on 1970-01-01 and "next day" on 9999-12-31, the tap
 that opens a task view (10.7) on the card of the task whose task view is
-open, a tap on the day total
-while the panel is open, and a tap on the text of a note that is open
+open, a tap on the day total of the day whose panel is open, and a tap on the text of a note that is open
 (its N stays). A task has one note; it is open or not, and is the same
 note whether its text is tapped on the card or in the task view.
 
-Going to another day or another view closes the task view, the panel and
-an opened note. Opening a task view
+Going to another day or another view, or changing the number of days
+shown, closes the task view, the panel and an opened note. Opening a task view
 closes the panel, an opened note and any other open task view, so at
-most one task view is open. Opening the panel closes the task
-view and an opened note. Opening a note closes the panel and any other
+most one task view is open. Opening the panel of a day closes the task
+view, an opened note and the panel of another day, so at most one panel
+is open. Opening a note closes the panel and any other
 opened note, so at most one note is open; it also closes the task view,
 unless the note was tapped in that task view. Closing the task view
 closes a note opened in it. Whatever closes the task view, the panel or
-a note in this paragraph closes it as if the user had. Each part of the Day view and the
-To-do view has an input for creating a task (3.2); one created in the
-To-do view gets no `place`. To-do view: 4.1. Settings:
+a note in this paragraph closes it as if the user had. Each part of each day shown and the
+To-do list have an input for creating a task (3.2); one created in the
+To-do list's input gets no `place`. To-do view: 4.1. Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
 
 10.6 **Icons.** The allowed `icon` values are exactly: `task`, `code`,

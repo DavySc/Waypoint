@@ -174,16 +174,26 @@ static void set_ui(wp_ui *ui, const char *text)
     if (!task)
         vec_die("bad ui %s", text);
     *task++ = '\0';
-    char *panel = strchr(task, ','); /* the optional fourth field of a screen4 row: "0" or "1" */
+    /* The optional fourth field of a screen4 row: "0", "1" (the panel of the first day) or the
+       panel's day; the optional fifth: the number of days shown (D-V-1), else 1. */
+    char *panel = strchr(task, ',');
     if (panel)
         *panel++ = '\0';
+    char *count = panel ? strchr(panel, ',') : NULL;
+    if (count)
+        *count++ = '\0';
     memset(ui, 0, sizeof *ui);
-    ui->panel = panel && strcmp(panel, "1") == 0;
+    ui->day_count = count ? atoi(count) : 1;
+    ui->panel = panel && strcmp(panel, "0") != 0;
     ui->view = strcmp(view, "day") == 0    ? WP_VIEW_DAY
                : strcmp(view, "todo") == 0 ? WP_VIEW_TODO
                                            : WP_VIEW_SETTINGS;
     if (!wp_day_parse((const uint8_t *)day, strlen(day), &ui->day))
         vec_die("bad ui day %s", day);
+    if (ui->panel && strcmp(panel, "1") == 0)
+        ui->panel_day = ui->day;
+    else if (ui->panel && !wp_day_parse((const uint8_t *)panel, strlen(panel), &ui->panel_day))
+        vec_die("bad panel day %s", panel);
     if (strcmp(task, "-") != 0) {
         ui->task_open = true;
         memcpy(ui->task.text, task, 18);
@@ -552,8 +562,8 @@ static void test_cache_error(void)
                 /* The other views and the meta table: reading the run is not one of N or (L, C);
                    an error of the cache is the only other answer (it propagates, WO-4.07 1). */
                 vec_check(e == WP_ERR_OK || e == WP_ERR_CACHE, NULL, "1.9",
-                          "the %s view with the %s table gone: error %d", view == 0 ? "Day" : "To-do",
-                          drop[d], (int)e);
+                          "the %s view with the %s table gone: error %d",
+                          view == 0 ? "Day" : "To-do", drop[d], (int)e);
 #else
             else
                 vec_check(e == WP_ERR_OK, NULL, "10.2",

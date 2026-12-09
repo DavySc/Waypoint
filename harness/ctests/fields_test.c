@@ -275,12 +275,18 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    const wp_fields_slot *slots[8] = {&f->existing,      &f->create_task[0], &f->create_task[1],
-                                      &f->create_task[2], &f->create_task[3], &f->create_todo,
-                                      &f->create_step,    &f->minutes_spent};
-    char *rows[8];
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + 4 };
+    const wp_fields_slot *slots[SLOTS];
+    size_t count = 0;
+    slots[count++] = &f->existing;
+    for (int i = 0; i < WP_DAYS_MAX * WP_PART_COUNT; i++)
+        slots[count++] = &f->create_task[i];
+    slots[count++] = &f->create_todo;
+    slots[count++] = &f->create_step;
+    slots[count++] = &f->minutes_spent;
+    char *rows[SLOTS];
     size_t n = 0, total = 2;
-    for (int i = 0; i < 8; i++) {
+    for (size_t i = 0; i < count; i++) {
         if (!slots[i]->dirty)
             continue;
         size_t cap = 64 + 2 * slots[i]->content.len + 2;
@@ -428,10 +434,16 @@ static void check_dirty_queries(const vec_file *v, wp_fields *f, const char *wan
         vec_check(wp_fields_equal(e, f->existing.field), v, "0.7",
                   "wp_fields_existing_dirty gave another field");
     /* Clean each dirty field: it is no longer dirty, and its buffer keeps its memory (MEM-7). */
-    wp_fields_slot *all[8] = {&f->existing,       &f->create_task[0], &f->create_task[1],
-                              &f->create_task[2], &f->create_task[3], &f->create_todo,
-                              &f->create_step,    &f->minutes_spent};
-    for (int i = 0; i < 8; i++) {
+    enum { ALL = WP_DAYS_MAX * WP_PART_COUNT + 4 };
+    wp_fields_slot *all[ALL];
+    size_t count = 0;
+    all[count++] = &f->existing;
+    for (int i = 0; i < WP_DAYS_MAX * WP_PART_COUNT; i++)
+        all[count++] = &f->create_task[i];
+    all[count++] = &f->create_todo;
+    all[count++] = &f->create_step;
+    all[count++] = &f->minutes_spent;
+    for (size_t i = 0; i < count; i++) {
         if (!all[i]->dirty)
             continue;
         wp_field field = all[i]->field;
@@ -505,13 +517,15 @@ static void sweep_content(const vec_file *v, const wp_fields *f, wp_field field,
         wp_buf_fail_after(k);
         wp_err e = content_of(&out, f, field, s);
         wp_buf_fail_after(-1);
-        vec_check(dump_is(f, before), v, "0.7", "wp_fields_content with allocation %ld failing changed the fields", k);
+        vec_check(dump_is(f, before), v, "0.7",
+                  "wp_fields_content with allocation %ld failing changed the fields", k);
         free(before);
         if (e == WP_ERR_NO_MEMORY) {
             wp_buf_free(&out);
             continue;
         }
-        vec_check(e == WP_ERR_OK && buf_is(&out, want), v, "0.7", "content after the sweep differs");
+        vec_check(e == WP_ERR_OK && buf_is(&out, want), v, "0.7",
+                  "content after the sweep differs");
         wp_buf_free(&out);
         break;
     }
@@ -686,16 +700,18 @@ static void test_kinds(void)
     for (int k = 0; k < 8; k++) {
         vec_check(wp_fields_existing((wp_field_kind)k) == existing[k], NULL, "0.7",
                   "wp_fields_existing(%s)", kind_name[k]);
-        vec_check(wp_fields_number((wp_field_kind)k) == number[k] && number_kind((wp_field_kind)k) == number[k],
+        vec_check(wp_fields_number((wp_field_kind)k) == number[k] &&
+                      number_kind((wp_field_kind)k) == number[k],
                   NULL, "0.7", "wp_fields_number(%s)", kind_name[k]);
     }
     wp_fields f;
     memset(&f, 0xA5, sizeof f);
     wp_fields_init(&f);
-    vec_check(dump_is(&f, "-") && wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, 0)) == NULL, NULL,
-              "0.7", "a new wp_fields has a dirty field");
+    vec_check(dump_is(&f, "-") && wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, 0)) == NULL,
+              NULL, "0.7", "a new wp_fields has a dirty field");
     wp_field e;
-    vec_check(!wp_fields_existing_dirty(&f, &e), NULL, "0.7", "an empty wp_fields has an existing dirty field");
+    vec_check(!wp_fields_existing_dirty(&f, &e), NULL, "0.7",
+              "an empty wp_fields has an existing dirty field");
     wp_fields_free(&f);
 }
 

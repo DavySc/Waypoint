@@ -98,7 +98,8 @@ but not written stays in this mode.)
 
 1.13 Only one process of an install may run: it holds an exclusive lock on a
 file in app-private storage; a second process exits without showing
-anything.
+anything of its own; on a desktop it first brings the running process's
+window to the front.
 
 10.1 **Start.** At first run the app, after taking the lock (1.13),
 generates the install id (1.2), stores the path of the default folder (1.1) in place of any stored path,
@@ -107,7 +108,7 @@ install id and no folder path in app-private storage uses the default
 folder too and stores its path. A start that finds no install id is a
 first run, whatever else is stored. Every start of the app,
 the first and the one after a folder change included, opens the Day view
-on today.
+on today, showing one day.
 
 ## Requirements
 1. (1.13) host take_lock false: exit = WP_EXIT_ALREADY_RUNNING, nothing else done.

@@ -74,8 +74,8 @@ static bool ui_card_shown(const wp_core *core, const wp_id *task)
     if (t == NULL || !t->visible)
         return false;
     switch (core->ui.view) {
-    case WP_VIEW_DAY:
-        return t->place.on_day && wp_day_compare(t->place.day, core->ui.day) == 0;
+    case WP_VIEW_DAY: /* the days shown and the To-do list beside them (10.2) */
+        return !t->place.on_day || wp_views_day_place(&core->ui, t->place.day) >= 0;
     case WP_VIEW_TODO:
         return !t->place.on_day;
     default:
@@ -150,8 +150,8 @@ static wp_status ui_run(wp_core *core, const wp_id *id, bool valid, ui_shown_fn 
     return ui_leave(core, e);
 }
 
-/* 5.3: the offers of ui.day in store->arena; 1.9 on a cache error (as wp_ui_items). */
-static wp_err ui_offers(wp_core *core, const wp_offers_offer **list, size_t *count)
+/* 5.3: the offers of `day` in store->arena; 1.9 on a cache error (as wp_ui_items). */
+static wp_err ui_offers(wp_core *core, wp_date day, const wp_offers_offer **list, size_t *count)
 {
     wp_store *store = &core->store;
     bool running;
@@ -160,9 +160,9 @@ static wp_err ui_offers(wp_core *core, const wp_offers_offer **list, size_t *cou
     int64_t start;
     wp_err e = wp_ownrun_get(store, store->arena, &running, &run_task, &run_len, &start);
     if (e == WP_ERR_OK)
-        e = wp_offers_list(core->items.tasks, core->items.task_count, core->items.budget,
-                           core->ui.day, core->today, running ? run_task : NULL, run_len,
-                           store->arena, list, count);
+        e = wp_offers_list(core->items.tasks, core->items.task_count, core->items.budget, day,
+                           core->today, running ? run_task : NULL, run_len, store->arena, list,
+                           count);
     if (e == WP_ERR_CACHE) {
         store->due = WP_DUE_REBUILD;
         e = wp_store_after_action(store);
@@ -223,6 +223,16 @@ wp_status wp_show_today(wp_core *core)
     return ui_leave_views(core, closed);
 }
 
+wp_status wp_set_day_count(wp_core *core, int count)
+{
+    bool go;
+    wp_status status = ui_start(core, count == 1 || count == 3, &go);
+    if (!go)
+        return status;
+    return ui_leave_views(core,
+                          core->ui.view == WP_VIEW_DAY && wp_views_set_day_count(&core->ui, count));
+}
+
 wp_status wp_open_task(wp_core *core, wp_id task)
 {
     bool go;
@@ -249,19 +259,21 @@ wp_status wp_close_task(wp_core *core, wp_id task)
     return ui_leave_views(core, ui_open_task_is(core, &task) && wp_views_close_task(&core->ui));
 }
 
-wp_status wp_open_panel(wp_core *core)
+wp_status wp_open_panel(wp_core *core, wp_day day)
 {
+    wp_date date = {0};
     bool go;
-    wp_status status = ui_start(core, true, &go);
+    wp_status status = ui_start(core, wp_api_values_day(&day, &date), &go);
     if (!go)
         return status;
     const wp_offers_offer *list = NULL;
     size_t count = 0;
     wp_err e = WP_ERR_OK;
     bool closed = false;
-    if (core->ui.view == WP_VIEW_DAY) {
-        e = ui_offers(core, &list, &count);
-        closed = e == WP_ERR_OK && count > 0 && wp_views_open_panel(&core->ui);
+    /* 0.1: the day total of that day, while it is a day shown. */
+    if (core->ui.view == WP_VIEW_DAY && wp_views_day_place(&core->ui, date) >= 0) {
+        e = ui_offers(core, date, &list, &count);
+        closed = e == WP_ERR_OK && count > 0 && wp_views_open_panel(&core->ui, date);
     }
     if (closed)
         wp_fields_discard_task_view(&core->fields);
@@ -441,11 +453,11 @@ wp_status wp_move_to_next_day(wp_core *core, wp_id task)
     if (!core->store.unavailable && core->ui.panel) {
         const wp_offers_offer *list = NULL;
         size_t count = 0;
-        e = ui_offers(core, &list, &count);
+        e = ui_offers(core, core->ui.panel_day, &list, &count);
         if (e == WP_ERR_OK && wp_offers_has(list, count, core->items.tasks, &task)) {
             const wp_act act = wp_ui_act(core);
             wp_act_result result;
-            e = wp_actions_move_to_next_day(&act, &task, core->ui.day, &result);
+            e = wp_actions_move_to_next_day(&act, &task, core->ui.panel_day, &result);
         }
     }
     return ui_leave(core, e);
@@ -476,8 +488,10 @@ wp_status wp_save_minutes_spent(wp_core *core)
     return ui_later(core, true);
 }
 
-/* 7.5: the line `field` of `task` would show now, in store->arena. */
-static wp_err ui_undo_line(wp_core *core, const wp_id *task, wp_undo_field field, wp_undoline *line)
+/* 7.5: the line `field` of `task` would show now, in store->arena; for
+   `place` the line in place `where` of ui_moved_places. */
+static wp_err ui_undo_line(wp_core *core, const wp_id *task, wp_undo_field field, size_t where,
+                           wp_undoline *line)
 {
     wp_store *store = &core->store;
     const wp_ui *ui = &core->ui;
@@ -490,11 +504,18 @@ static wp_err ui_undo_line(wp_core *core, const wp_id *task, wp_undo_field field
             e = wp_undoline_length(&core->undo, store->cache, &core->items, t, store->arena, line);
         break;
     }
-    case WP_UNDO_PLACE:
-        if (ui->view == WP_VIEW_DAY || ui->view == WP_VIEW_TODO)
-            e = wp_undoline_moved(&core->undo, store->cache, &core->items, ui->view == WP_VIEW_DAY,
-                                  ui->day, store->arena, line);
+    case WP_UNDO_PLACE: {
+        /* The top of each day shown, then of the To-do list (10.2). */
+        wp_date days[WP_DAYS_MAX] = {{0}};
+        const size_t n = ui->view == WP_VIEW_DAY ? wp_views_days(ui, days) : 0;
+        if (where < n)
+            e = wp_undoline_moved(&core->undo, store->cache, &core->items, true, days[where],
+                                  store->arena, line);
+        else if (ui->view == WP_VIEW_DAY || ui->view == WP_VIEW_TODO)
+            e = wp_undoline_moved(&core->undo, store->cache, &core->items, false, days[0],
+                                  store->arena, line);
         break;
+    }
     case WP_UNDO_DELETED:
         e = wp_undoline_deleted(&core->undo, store->cache, &core->items, store->arena, line);
         break;
@@ -510,18 +531,28 @@ wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp
 {
     const bool valid = wp_api_values_task_id(&task) &&
                        (unsigned)field <= (unsigned)WP_UNDO_DELETED &&
-                       wp_id_is_hex16((const uint8_t *)stamp.d, 16) && stamp.d[16] == '\0';
+                       (stamp.d[0] == '\0' ||
+                        (wp_id_is_hex16((const uint8_t *)stamp.d, 16) && stamp.d[16] == '\0'));
     bool go;
     wp_status status = ui_start(core, valid, &go);
     if (!go)
         return status;
     wp_err e = WP_ERR_OK;
-    if (!core->store.unavailable) {
-        wp_undoline line = {0};
-        e = ui_undo_line(core, &task, field, &line);
-        if (e == WP_ERR_OK && line.shown && ui_same_id(&line.task, &task) && line.field == field &&
-            strcmp(line.stamp.d, stamp.d) == 0 && line.stamp.l == stamp.l &&
-            line.stamp.c == stamp.c) {
+    /* An empty stamp (d[0] == '\0') is an Undo pressed while none was
+       shown (waypoint.h wp_undo): only the commit of 0.7. */
+    if (!core->store.unavailable && stamp.d[0] != '\0') {
+        bool shown = false;
+        /* `place`: the line of any day shown or of the To-do list. */
+        const size_t places = field == WP_UNDO_PLACE ? WP_DAYS_MAX + 1 : 1;
+        for (size_t where = 0;
+             e == WP_ERR_OK && core->store.exit == WP_OK && !shown && where < places; where++) {
+            wp_undoline line = {0};
+            e = ui_undo_line(core, &task, field, where, &line);
+            shown = e == WP_ERR_OK && line.shown && ui_same_id(&line.task, &task) &&
+                    line.field == field && strcmp(line.stamp.d, stamp.d) == 0 &&
+                    line.stamp.l == stamp.l && line.stamp.c == stamp.c;
+        }
+        if (shown) {
             const wp_act act = wp_ui_act(core);
             wp_act_result result;
             e = wp_actions_undo(&act, &task, field, &result);

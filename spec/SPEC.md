@@ -24,7 +24,8 @@ the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
-a "Use N" control (8.5) only with the same N; a control that closes a
+a "Use N" control (8.5) only with the same N; a day total (5.3) only
+of the same day; a control that closes a
 task view or a note only if it would close the same task's view or note); otherwise it is not carried
 out at all. The commit of 0.7
 before such an action is made first, when the action's turn comes, and
@@ -123,10 +124,11 @@ this commit before it is made all the same. So at
 most one field that edits an existing value is dirty at a time.
 
 A dirty create input or 6.5 field is left alone by other user actions.
-The create-task inputs (one per part of the Day view, one in the To-do
-view) belong to their place on the screen, not to the day shown: each
-keeps its content while another day or view is shown, and Enter creates
-the task on the day shown at that moment. The create-step input belongs
+The create-task inputs (one per part of each of the three places for a
+day in the Day view, 10.2, and one for the To-do list) belong to their
+place on the screen, not to the day shown: each keeps its content while
+another day, number of days or view is shown, and Enter creates the task
+on the day shown in its place at that moment. The create-step input belongs
 to the open task view.
 
 Committing a field that is not dirty does nothing. Committing a dirty
@@ -161,7 +163,8 @@ other files are ignored. Subfolders are not read.
 randomly at first run and kept in app-private storage outside the folder.
 Its **own log** is `<install id>.log`. App-private storage holds exactly:
 the install id, the path of the folder, the snooze (6.5), the lock file
-(1.13), the cache, and the default folder `logs` (1.1). A stored install
+(1.13), the cache, the default folder `logs` (1.1), and files of the
+interface that the core never reads (the Windows window placement). A stored install
 id that is not 16 lowercase hex digits counts as none: the start is a first
 run with a new id. If app-private storage cannot be read or written at
 start, the app shows "Cannot open local data" and exits; if storing the
@@ -347,7 +350,8 @@ byte already in a log and never writes to another install's log.
 
 1.13 Only one process of an install may run: it holds an exclusive lock on a
 file in app-private storage; a second process exits without showing
-anything.
+anything of its own; on a desktop it first brings the running process's
+window to the front.
 
 1.14 Settings shows the line "A device clock looks wrong" whenever `L`
 (1.11) is more than 600000 ahead of the device clock, and at no other
@@ -512,7 +516,7 @@ characters keep the first 200 and remove white space at the end again.
 
 3.2 **Create a task** with the content of a create-task input: clean it; if empty do nothing.
 Otherwise generate an id and write `created = now`, `title`; and, if it was
-created inside a part of a day view, `place = {day, part, start: null,
+created inside a part of a day shown, `place = {day, part, start: null,
 at: now}`.
 
 3.3 **Edit** title (clean it; empty: do nothing), icon, priority, or length
@@ -623,10 +627,10 @@ free < 0 shows "N over" in amber, N = −free.
 null, `len > 0`, and it is not the task of this install's own run. The
 destination is the calendar day after D (no task is offered when D is
 9999-12-31, which has no day after it). The day total is tappable when at
-least one task is offered; tapping it opens the **panel**, the list of
-offers. Each offer shows the task's title and its length text (10.7),
-then the lines and the button of 5.4. The panel closes when no task is
-offered any more.
+least one task is offered; tapping it opens the **panel** of D, the list
+of D's offers. Each offer shows the task's title and its length text (10.7),
+then the lines and the button of 5.4. The panel closes when no task of
+its day is offered any more.
 
 5.4 For each offer: `src = free(D) + len`, `dst = free(D + 1) − len`.
 First line: `src > 0` "<weekday of D> then has N free"; `src = 0`
@@ -873,12 +877,18 @@ install id and no folder path in app-private storage uses the default
 folder too and stores its path. A start that finds no install id is a
 first run, whatever else is stored. Every start of the app,
 the first and the one after a folder change included, opens the Day view
-on today.
+on today, showing one day.
 
-10.2 **Views.** Day view: one day (4.2) with its day line (5.2; "day
-total" in 5.3 is the same line); controls for the previous day, the next
-day and "Today". Days from 1970-01-01 to 9999-12-31 can be reached and no
-others. The day is named by two texts: its weekday (0.1), and
+10.2 **Views.** Day view: one day (4.2), or three days in a row, each
+with its day line (5.2; "day total" in 5.3 is the same line), and the
+To-do list (4.1) beside them; controls for the previous day, the next day
+and "Today", and a control that sets the number of days shown, 1 or 3 (an
+interface may set the user's last choice with it right after the start).
+The first day shown is the Day view's day, the others are the days after
+it, up to 9999-12-31; the Day view has a place for each of the three, in
+order. "Previous day" and "next day" move the first day by one day;
+"Today" makes today the first day. Days from 1970-01-01 to 9999-12-31 can
+be reached and no others. Each day shown is named by two texts: its weekday (0.1), and
 `<D> <Month> <YYYY>` with the day of the month without a leading zero and
 the English month name ("7 December 2026"). The four parts are always
 shown, in order, under the headings "Anytime", "Morning", "Afternoon",
@@ -887,27 +897,28 @@ absolute path with a "Change" control. There are controls to go to the
 Day view, the To-do view and Settings, and to close the task view, the
 panel (5.3) and an opened note (8.5). The **views** are the Day view, the
 To-do view and Settings; the task view, the panel and an opened note are
-shown on top of a view. The Day view keeps the day it last showed while
-another view is shown, and shows it again when the user comes back. A
-control that would go to the view or day already shown does nothing, as
+shown on top of a view. The Day view keeps its first day and its number
+of days while another view is shown, and shows them again when the user
+comes back. A control that would go to the view or day already shown, or
+set the number of days already set, does nothing, as
 do "previous day" on 1970-01-01 and "next day" on 9999-12-31, the tap
 that opens a task view (10.7) on the card of the task whose task view is
-open, a tap on the day total
-while the panel is open, and a tap on the text of a note that is open
+open, a tap on the day total of the day whose panel is open, and a tap on the text of a note that is open
 (its N stays). A task has one note; it is open or not, and is the same
 note whether its text is tapped on the card or in the task view.
 
-Going to another day or another view closes the task view, the panel and
-an opened note. Opening a task view
+Going to another day or another view, or changing the number of days
+shown, closes the task view, the panel and an opened note. Opening a task view
 closes the panel, an opened note and any other open task view, so at
-most one task view is open. Opening the panel closes the task
-view and an opened note. Opening a note closes the panel and any other
+most one task view is open. Opening the panel of a day closes the task
+view, an opened note and the panel of another day, so at most one panel
+is open. Opening a note closes the panel and any other
 opened note, so at most one note is open; it also closes the task view,
 unless the note was tapped in that task view. Closing the task view
 closes a note opened in it. Whatever closes the task view, the panel or
-a note in this paragraph closes it as if the user had. Each part of the Day view and the
-To-do view has an input for creating a task (3.2); one created in the
-To-do view gets no `place`. To-do view: 4.1. Settings:
+a note in this paragraph closes it as if the user had. Each part of each day shown and the
+To-do list have an input for creating a task (3.2); one created in the
+To-do list's input gets no `place`. To-do view: 4.1. Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
 
 10.3 **Timer control.** The **running card** is the card of the task this

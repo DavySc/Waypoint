@@ -15,8 +15,9 @@ named after the draft core API (`wp_tick` is "tick"):
 
     show_view(view)                 "day", "todo" or "settings" (10.2)
     show_previous_day()  show_next_day()  show_today()
+    set_day_count(n)                1 or 3 days shown (10.2)
     open_task(task)   close_task(task)                          (10.7)
-    open_panel()      close_panel()                             (5.3)
+    open_panel(day)   close_panel()  the panel of a day shown   (5.3)
     open_note(task, in_task_view=False)   close_note(task)      (8.5)
     set_icon(task, icon)   set_priority(task, prio)             (3.3)
     tick(task)   untick(task)   delete_task(task)               (3.4, 3.5)
@@ -45,7 +46,8 @@ before a press that is then not carried out, and the test is made once,
 after it.
 
 `stop_timer()`, `undo(task, field)`, `use_usual()`, `use_usual(task)`,
-`keep_length()`, `close_task()` and `close_note()`, without their last
+`keep_length()`, `close_task()`, `close_note()` and `open_panel()` (the
+first day shown), without their last
 arguments, are the control as the screen shows it at that moment: the
 press of a user who did not have to wait.
 `chosen(control, ...)` gives the complete press for the screen as it is,
@@ -63,6 +65,7 @@ from harness.reference import items
 from harness.reference.fields import OF_THE_TASK_VIEW
 
 VIEWS = ("day", "todo", "settings")
+DAY_COUNTS = (1, 3)                     # 10.2: the days the Day view shows
 UNDO_FIELDS = ("place", "len", "deleted")
 
 # The controls that make an edit: disabled in "Folder unavailable" mode
@@ -86,9 +89,10 @@ def day_before(day):
 class Ui:
     def __init__(self, day):
         self.view = "day"               # 10.1: a start opens the Day view
-        self.day = day                  # the day of the Day view
+        self.day = day                  # the first day of the Day view
+        self.days = 1                   # how many days it shows (10.1: 1)
         self.task = None                # the task whose task view is open
-        self.panel = False              # the panel (5.3) is open
+        self.panel = None               # the day whose panel (5.3) is open
         self.note = None                # the opened note: (task, N of 8.5)
         self.dirty = {}                 # field -> content (0.7)
         # 3.10: "Cannot use this folder" is shown in Settings until the
@@ -111,14 +115,25 @@ class Views:
 
     # ---- what is on the screen -------------------------------------------
 
+    def shown_days(self):
+        """10.2: the days of the Day view, first its day, then the days
+        after it up to 9999-12-31, `ui.days` in all at most."""
+        days = [self.ui.day]
+        while len(days) < self.ui.days and items.day_after(days[-1]) is not None:
+            days.append(items.day_after(days[-1]))
+        return days
+
     def view_tasks(self):
-        """The tasks whose cards the view shows, in the order shown."""
+        """The tasks whose cards the view shows, in the order shown: in
+        the Day view its days and the To-do list beside them (10.2)."""
         ui = self.ui
-        if ui.view == "day":
-            return [t for part in self.day_parts(ui.day) for t in part]
+        if ui.view not in ("day", "todo"):
+            return []
+        todo = [t for _, group in self.todo_list() for t in group]
         if ui.view == "todo":
-            return [t for _, group in self.todo_list() for t in group]
-        return []
+            return todo
+        return [t for day in self.shown_days() for part in self.day_parts(day)
+                for t in part] + todo
 
     def card_shown(self, task):
         """True when the card of `task` is on the screen: in the view, or
@@ -131,17 +146,23 @@ class Views:
         in "Folder unavailable" mode: 1.10, storage.py)."""
         return self.question_shown()
 
-    def panel_offers(self):
-        """5.3: the offers of the day shown."""
-        return self.offers(self.ui.day) if self.ui.view == "day" else []
+    def day_offers(self, day):
+        """5.3: the offers of `day` while it is a day shown, else none."""
+        shown = self.ui.view == "day" and day in self.shown_days()
+        return self.offers(day) if shown else []
 
-    def shown_moved_line(self):
-        """7.5: the `place` line at the top of the view shown, or None."""
+    def panel_offers(self):
+        """5.3: the offers of the open panel's day."""
+        return self.day_offers(self.ui.panel) if self.ui.panel is not None else []
+
+    def shown_moved_lines(self):
+        """7.5: the `place` lines at the top of each day shown and of the
+        To-do list (None where there is none)."""
         if self.ui.view == "day":
-            return self.moved_line(self.ui.day)
+            return [self.moved_line(day) for day in self.shown_days()] + [self.moved_line(None)]
         if self.ui.view == "todo":
-            return self.moved_line(None)
-        return None
+            return [self.moved_line(None)]
+        return []
 
     def card_note(self, task):
         """The note of 8.4 as a card shows it: not on the running card
@@ -162,8 +183,8 @@ class Views:
         self._slots()                   # emptied when the date has changed
         if ui.task is not None and not self.visible(ui.task):
             self._close_task()
-        if ui.panel and not self.panel_offers():
-            ui.panel = False
+        if ui.panel is not None and not self.panel_offers():
+            ui.panel = None
         if ui.note is not None and not self._note_stays(ui.note[0]):
             ui.note = None
         self._discard()
@@ -189,34 +210,35 @@ class Views:
             if field[0] in OF_THE_TASK_VIEW:
                 del ui.dirty[field]
 
-    def _go(self, view, day):
-        """Go to a view and day.  Going where the user already is does
-        nothing; anything else closes the task view, the panel and an
-        opened note."""
+    def _go(self, view, day, days=None):
+        """Go to a view and day (and number of days).  Going where the
+        user already is does nothing; anything else closes the task view,
+        the panel and an opened note."""
         ui = self.ui
-        if (view, day) == (ui.view, ui.day):
+        days = ui.days if days is None else days
+        if (view, day, days) == (ui.view, ui.day, ui.days):
             return
         self._close_task()
-        ui.panel = False
+        ui.panel = None
         ui.note = None
-        ui.view, ui.day = view, day
+        ui.view, ui.day, ui.days = view, day, days
 
     def _open_task(self, task):
         ui = self.ui
         if ui.task == task:
             return                      # does nothing
         self._close_task()              # any other open task view
-        ui.panel = False
+        ui.panel = None
         ui.note = None
         ui.task = task
 
-    def _open_panel(self):
+    def _open_panel(self, day):
         ui = self.ui
-        if ui.panel:
+        if ui.panel == day:
             return                      # does nothing
         self._close_task()
         ui.note = None
-        ui.panel = True
+        ui.panel = day                  # the panel of another day closes
 
     def _open_note(self, task, in_task_view):
         ui = self.ui
@@ -224,7 +246,7 @@ class Views:
             return                      # does nothing; its N stays
         if not in_task_view:
             self._close_task()
-        ui.panel = False
+        ui.panel = None
         ui.note = (task, self.usually(task))    # the U shown when opened
 
     def _note_tap(self, action):
@@ -248,7 +270,7 @@ class Views:
         task = args[0] if args else None
         if name == "show_view":
             return True
-        if name in ("show_previous_day", "show_next_day", "show_today"):
+        if name in ("show_previous_day", "show_next_day", "show_today", "set_day_count"):
             return ui.view == "day"
         if name in ("open_task", "put_on_todo", "put_on_day"):
             return self.card_shown(task)
@@ -266,9 +288,10 @@ class Views:
         if name == "close_note":
             return ui.note is not None and ui.note[0] == task
         if name == "close_panel":
-            return ui.panel
+            return ui.panel is not None
         if name == "open_panel":
-            return bool(self.panel_offers())
+            # 0.1: "a day total (5.3) only of the same day".
+            return bool(self.day_offers(args[0]))
         if name == "open_note":
             note = self.card_note(task)
             where = task == ui.task if args[1] else task in self.view_tasks()
@@ -293,7 +316,7 @@ class Views:
         if name in ("change_folder", "change_folder_tapped"):
             return ui.view == "settings" and self.folder_path is not None
         if name == "move_to_next_day":
-            return ui.panel and any(o["task"] == task for o in self.panel_offers())
+            return any(o["task"] == task for o in self.panel_offers())
         if name == "start_timer":
             return self.card_shown(task) and self.timer_control(task) == "start"
         if name == "stop_timer":
@@ -323,8 +346,8 @@ class Views:
         if field == "len":
             shown = self.card_shown(task) and self.len_undo_line(task) is not None
         elif field == "place":
-            line = self.shown_moved_line()
-            shown = line is not None and line["task"] == task
+            shown = any(line is not None and line["task"] == task
+                        for line in self.shown_moved_lines())
         else:
             line = self.deleted_line()
             shown = line is not None and line["task"] == task
@@ -333,7 +356,7 @@ class Views:
     # The controls whose last argument can be left out of a press: the
     # control is then the one the screen shows at that moment.
     SHORT = {"stop_timer": (0,), "undo": (2,), "use_usual": (0, 1), "keep_length": (0,),
-             "close_task": (0,), "close_note": (0,)}
+             "close_task": (0,), "close_note": (0,), "open_panel": (0,)}
 
     def _complete(self, name, args):
         """The arguments of a press, completed from the screen as it is
@@ -350,6 +373,8 @@ class Views:
             return args + (self._undo_control(*args),)
         if name == "close_task":
             return (ui.task,)
+        if name == "open_panel":
+            return (ui.day,)
         task = args[0] if args else ui.note[0] if ui.note is not None else None
         if name == "use_usual":
             return (task, ui.note[1] if ui.note is not None and ui.note[0] == task else None)
@@ -373,7 +398,7 @@ class Views:
                   "delete_step": 1, "move_step": 2, "change_folder": 1,
                   "move_to_next_day": 1, "start_timer": 1, "stop_timer": 1,
                   "undo": 3, "use_usual": 2, "keep_length": 1, "close_task": 1,
-                  "close_note": 1}
+                  "close_note": 1, "set_day_count": 1, "open_panel": 1}
         if name == "open_note" and len(args) == 1:
             args = args + (False,)
         if len(args) != counts.get(name, 0) and len(args) not in Views.SHORT.get(name, ()):
@@ -385,6 +410,9 @@ class Views:
                or name == "put_on_day" and (items.to_date(args[1]) is None
                                             or not items.is_int(args[2], 0, 4))
                or name == "set_start" and not items.is_int(args[1], 0, 1440)
+               or name == "set_day_count" and args[0] not in DAY_COUNTS
+               or name == "open_panel" and len(args) == 1 and (not isinstance(args[0], str)
+                                            or items.to_date(args[0]) is None)
                # 3.3: the controls offer only these.
                or name == "set_icon" and args[1] not in items.ICONS
                or name == "set_priority" and not items.is_int(args[1], 0, 4))
@@ -423,14 +451,16 @@ class Views:
             return self._go("day", items.day_after(ui.day) or ui.day)
         if name == "show_today":
             return self._go("day", self.today())
+        if name == "set_day_count":
+            return self._go(ui.view, ui.day, args[0])       # a control of the Day view
         if name == "open_task":
             return self._open_task(args[0])
         if name == "close_task":
             return self._close_task()
         if name == "open_panel":
-            return self._open_panel()
+            return self._open_panel(args[0])
         if name == "close_panel":
-            ui.panel = False
+            ui.panel = None
             return None
         if name == "open_note":
             return self._open_note(*args)
@@ -458,7 +488,7 @@ class Views:
                 ui.folder_error = result
             return result
         if name == "move_to_next_day":
-            return self.move(args[0], ui.day)
+            return self.move(args[0], ui.panel)
         rule = {"delete_task": self.delete, "save_minutes_spent": self._save,
                 "clear_start": lambda task: self.set_start(task, None)}
         return (rule[name] if name in rule else getattr(self, name))(*args)

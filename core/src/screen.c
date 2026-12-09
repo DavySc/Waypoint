@@ -130,9 +130,20 @@ static wp_err cards_make(sctx *c, const size_t *index, size_t count, const wp_ca
     return WP_ERR_OK;
 }
 
-static wp_err panel_make(sctx *c, const wp_offers_offer *list, size_t count, wp_screen *out)
+/* 5.3: the open panel, the offers of ui->panel_day. */
+static wp_err panel_make(sctx *c, wp_screen *out)
 {
-    const wp_task_rec *tasks = c->in->items->tasks;
+    const wp_items *items = c->in->items;
+    const wp_ui *ui = c->in->ui;
+    const wp_offers_offer *list = NULL;
+    size_t count = 0;
+    wp_err e =
+        wp_offers_list(items->tasks, items->task_count, items->budget, ui->panel_day, c->in->today,
+                       c->running ? c->run_task : NULL, c->run_len, c->arena, &list, &count);
+    if (e != WP_ERR_OK)
+        return e;
+    WP_ASSERT(count > 0);
+    const wp_task_rec *tasks = items->tasks;
     wp_offer *offers = wp_arena_alloc(c->arena, count * sizeof *offers);
     if (!offers)
         return WP_ERR_NO_MEMORY;
@@ -142,7 +153,7 @@ static wp_err panel_make(sctx *c, const wp_offers_offer *list, size_t count, wp_
         memset(o, 0, sizeof *o);
         o->task = t->id;
         o->primary = list[i].blue;
-        wp_err e = copy_text(c, t->title, t->title_len, &o->title);
+        e = copy_text(c, t->title, t->title_len, &o->title);
         if (e != WP_ERR_OK)
             return e;
         wp_buf_clear(&c->scratch);
@@ -161,18 +172,19 @@ static wp_err panel_make(sctx *c, const wp_offers_offer *list, size_t count, wp_
         }
     }
     out->panel_open = true;
+    wp_day_format(ui->panel_day, out->panel_day.text);
     out->offers = offers;
     out->offer_count = count;
     return WP_ERR_OK;
 }
 
-static wp_err day_make(sctx *c, wp_screen *out)
+/* The day `date` in place `place` (0 the first) of the days shown (10.2). */
+static wp_err day_make(sctx *c, wp_date date, int place, wp_shown_day *out)
 {
-    const wp_ui *ui = c->in->ui;
-    wp_day_format(ui->day, out->day.text);
-    out->weekday = wp_day_weekday_name(wp_day_weekday(ui->day));
+    wp_day_format(date, out->day.text);
+    out->weekday = wp_day_weekday_name(wp_day_weekday(date));
     wp_buf_clear(&c->scratch);
-    wp_err e = wp_day_long_text(&c->scratch, ui->day);
+    wp_err e = wp_day_long_text(&c->scratch, date);
     if (e == WP_ERR_OK)
         e = scratch_text(c, &out->date);
     if (e != WP_ERR_OK)
@@ -180,9 +192,8 @@ static wp_err day_make(sctx *c, wp_screen *out)
     const wp_items *items = c->in->items;
     wp_buf_clear(&c->scratch);
     bool amber = false;
-    e = wp_fit_day_line(&c->scratch,
-                        wp_offers_free(items->tasks, items->task_count, items->budget, ui->day),
-                        &amber);
+    e = wp_fit_day_line(
+        &c->scratch, wp_offers_free(items->tasks, items->task_count, items->budget, date), &amber);
     if (e == WP_ERR_OK)
         e = scratch_text(c, &out->day_line.text);
     if (e != WP_ERR_OK)
@@ -190,33 +201,39 @@ static wp_err day_make(sctx *c, wp_screen *out)
     out->day_line.colour = amber ? WP_COLOUR_AMBER : WP_COLOUR_PLAIN;
     const wp_offers_offer *list = NULL;
     size_t count = 0;
-    e = wp_offers_list(items->tasks, items->task_count, items->budget, ui->day, c->in->today,
+    e = wp_offers_list(items->tasks, items->task_count, items->budget, date, c->in->today,
                        c->running ? c->run_task : NULL, c->run_len, c->arena, &list, &count);
     if (e != WP_ERR_OK)
         return e;
     out->day_line.tappable = count > 0;
-    if (ui->panel) {
-        WP_ASSERT(count > 0);
-        e = panel_make(c, list, count, out);
-        if (e != WP_ERR_OK)
-            return e;
-    }
     wp_undoline moved;
-    e = wp_undoline_moved(c->in->undo, c->in->store->cache, items, true, ui->day, c->arena, &moved);
+    e = wp_undoline_moved(c->in->undo, c->in->store->cache, items, true, date, c->arena, &moved);
     if (e != WP_ERR_OK)
         return e;
     out->move_undo = undo_offer(&moved);
     wp_lists_part parts[WP_PART_COUNT];
-    e = wp_lists_day(c->in->items->tasks, c->in->items->task_count, ui->day, c->arena, parts);
+    e = wp_lists_day(items->tasks, items->task_count, date, c->arena, parts);
     for (int p = 0; e == WP_ERR_OK && p < WP_PART_COUNT; p++) {
         out->parts[p].heading = wp_labels_part(p);
-        wp_field create = {WP_FIELD_CREATE_TASK, {{0}}, p};
+        wp_field create = {WP_FIELD_CREATE_TASK, {{0}}, place * WP_PART_COUNT + p};
         e = cards_make(c, parts[p].task, parts[p].count, &out->parts[p].cards);
         if (e == WP_ERR_OK) {
             out->parts[p].card_count = parts[p].count;
             e = input_make(c, create, &out->parts[p].create);
         }
     }
+    return e;
+}
+
+/* 10.2: the days shown. */
+static wp_err days_make(sctx *c, wp_screen *out)
+{
+    wp_date days[WP_DAYS_MAX] = {{0}};
+    const size_t n = wp_views_days(c->in->ui, days);
+    wp_err e = WP_ERR_OK;
+    for (size_t i = 0; e == WP_ERR_OK && i < n; i++)
+        e = day_make(c, days[i], (int)i, &out->days[i]);
+    out->day_count = n;
     return e;
 }
 
@@ -359,11 +376,13 @@ wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
         return e;
     }
     if (in->ui->view == WP_VIEW_DAY)
-        e = day_make(&c, out);
-    else if (in->ui->view == WP_VIEW_TODO)
-        e = todo_make(&c, out);
-    else
+        e = days_make(&c, out);
+    if (e == WP_ERR_OK && in->ui->view == WP_VIEW_SETTINGS)
         e = settings_make(&c, out);
+    else if (e == WP_ERR_OK) /* 10.2: beside the days in the Day view */
+        e = todo_make(&c, out);
+    if (e == WP_ERR_OK && in->ui->panel)
+        e = panel_make(&c, out);
     if (e == WP_ERR_OK && in->ui->task_open)
         e = task_view_make(&c, out);
     if (e == WP_ERR_OK) {
