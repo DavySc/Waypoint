@@ -1017,6 +1017,7 @@ wo(id="WO-2.14", ms="M2", title="Test entry points of the store", builder="sonne
    files=["core/src/test_entries.c", "core/include/waypoint_test.h"],
    extra_checks=["golden",
                  "harness/tests/test_golden_lines.py",
+                 "harness/tests/test_sim_core.py",
                  "harness/tests/test_replay.py::test_store_on_the_core",
                  "harness/tests/test_replay.py::test_store_with_a_shared_install_id_on_the_core"],
    goal="The entry points of waypoint_test.h that layers 2, 4 and 6 need for section 1, and two new ones for M2.",

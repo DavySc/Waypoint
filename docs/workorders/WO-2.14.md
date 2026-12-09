@@ -10,6 +10,7 @@ files:
 extra_checks:
   - golden
   - harness/tests/test_golden_lines.py
+  - harness/tests/test_sim_core.py
   - harness/tests/test_replay.py::test_store_on_the_core
   - harness/tests/test_replay.py::test_store_with_a_shared_install_id_on_the_core
 check: wo-check WO-2.14

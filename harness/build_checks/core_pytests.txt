@@ -6,6 +6,6 @@
 # One node id per line; '#' starts a comment.
 # WO-2.14: the test entry points of the store (wp_test_edit and the others)
 harness/tests/test_golden_lines.py
-# harness/tests/test_sim_core.py: added once the adapter forwards cache faults like the reference (see the M2 harness thread)
+harness/tests/test_sim_core.py
 harness/tests/test_replay.py::test_store_on_the_core
 harness/tests/test_replay.py::test_store_with_a_shared_install_id_on_the_core
