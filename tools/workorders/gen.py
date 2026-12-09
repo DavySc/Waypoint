@@ -2098,6 +2098,335 @@ wo(id="WO-3.12", ms="M3", title="Controls, wp_time_passed and wp_screen_now", bu
    traps=M3_ARENAS + " The task view of a task closes by itself only in refresh, after the action: a control test reads the state as it is after the commit of 0.7 and its refresh. 'Card shown' includes the open task view's card. wp_screen_now is not a user action: it never clears folder_error. The step of tick_step must be a visible step of the OPEN task view's task, not just any visible step.")
 
 
+
+# ---- M4: day fit, undo, midnight (docs/PLAN.md "M4 decomposition") --------
+#
+# Memory map added by M4 (D-M4-3, D-M4-6):
+#   core->undo    the undo slots of 7.1: a sorted array in a wp_buf, each
+#                 slot owning its before/after JSON in a wp_buf of its own.
+#   core->today   the local date read by the last wp_ui_refresh.
+
+M4_ARENAS = (M3_ARENAS + " M4 adds core->undo (the slots of 7.1; each slot owns its JSON in a "
+             "wp_buf; memory only, never on disk) and core->today (the local date of the last "
+             "refresh). Offers and undo lines are computed per call into the arena the caller "
+             "names; nothing of them is kept between calls.")
+
+M4_DIFF = ("harness/tests/test_compare_core.py::test_m4_on_the_core: the layer 3 comparison of the "
+           "core against the reference under the M4 scope (H13c: harness/compare/scope.py), on "
+           "the first sequences of the corpus, every file of harness/tests/regressions the scope "
+           "admits, and a Hypothesis budget.")
+
+wo(id="WO-4.02", ms="M4", title="Free time and offers of a day", builder="haiku",
+   deps=["WO-4.01", "WO-3.03"],
+   files=["core/src/offers.c", "core/src/offers.h"],
+   goal="5.1 and 5.3 over the records of the snapshot: the free minutes of any day, and the offers of a day in the order of 5.5 with their texts from fit.c.",
+   iface="""/* core/src/offers.h: "does the day fit" (5.1, 5.3-5.5) over decoded
+   records.  Pure: no cache, no clock, no host.  The caller gives the
+   records (wp_items), today and this install's run (ownrun.h). */
+#include "fit.h"
+#include "record.h"
+
+/* 5.1: budget[weekday of `day`] minus the sum of `len` of the tasks with
+   visible true whose place is on `day` (place.on_day and the same day),
+   done or not.  Can be far below -1440: int64_t. */
+int64_t wp_offers_free(const wp_task_rec *tasks, size_t n, const int budget[7], wp_date day);
+
+/* One offer of the panel (5.3, 5.4). */
+typedef struct wp_offers_offer {
+    size_t task;        /* index into `tasks` */
+    const char *first;  /* 5.4 first line, NUL-terminated, in `arena` */
+    bool first_amber;   /* "is still N over" */
+    const char *second; /* 5.4 "<weekday> would be N over", or NULL */
+    bool blue;          /* the Move button is primary */
+} wp_offers_offer;
+
+/* 5.3-5.5: the offers of `day`, in the order of 5.5, allocated in
+   `arena`.  `today` is the local date (0.1).  `run_task` and `run_len`:
+   the `task` of this install's run (2.4) as bytes, any string; NULL when
+   the run is null.  *list NULL when *count is 0.  WP_ERR_NO_MEMORY: *list
+   and *count untouched. */
+wp_err wp_offers_list(const wp_task_rec *tasks, size_t n, const int budget[7], wp_date day,
+                      wp_date today, const uint8_t *run_task, size_t run_len, wp_arena *arena,
+                      const wp_offers_offer **list, size_t *count);
+
+/* True when the task with id `task` (17 characters) is in `list`. */
+bool wp_offers_has(const wp_offers_offer *list, size_t count, const wp_task_rec *tasks,
+                   const wp_id *task);""",
+   spec=["5.1", "5.3", "5.4", "5.5"], reqs=[
+       "(5.1) Load counts every task with visible true and place.on_day on the same day (wp_day_compare == 0), done or not; invisible tasks never count. Sum in int64_t.",
+       "(5.3) No offers when wp_day_compare(day, today) < 0, when day is 9999-12-31 (wp_day_next returns false) or when free(day) >= 0.",
+       "(5.3) A task is offered when visible, on `day`, done false, place.start == -1, len > 0, and not the run's task: run_task != NULL, run_len == 17 and memcmp(run_task, task.id.text, 17) == 0 excludes it (a run task of any other length or bytes excludes nothing).",
+       "(5.4) free(day) and free(day + 1) computed once per call, not per offer. Texts through wp_fit_offer_lines (ARCH-1) into one scratch wp_buf, then copied NUL-terminated into `arena`; the scratch buffer is freed before returning, also on failure.",
+       "(5.5) Order with qsort over an array of {wp_fit_order, index} by wp_fit_offer_cmp (no qsort_r).",
+       "wp_offers_has compares the 17 characters of the id (memcmp), never strcmp on a record title.",
+       "One pass over the tasks per list (PERF-2).",
+   ], notin="Reading the snapshot or the own run (the callers). The panel, the day line on the screen (WO-4.07). Move (WO-4.05).",
+   style=["ARCH-1", "PERF-2", "MEM-1", "MEM-2"],
+   checks="harness/ctests/offers_test.c with harness/vectors offers.tsv (reference Install.free and Install.offers on random task sets: equal len and id ties, done, deleted, untitled, start set, len 0, tasks on the next day, budgets 0 and 1440, today before, on and after the day, the day 9999-12-31, a run on an offered task and a run task that is not a task id); every allocation failing in turn leaves *list and *count untouched and leaks nothing. Covers 5.1, 5.3, 5.4, 5.5, M1b, M1c.",
+   traps="Done tasks count in the load but are never offered. A task on the next day changes free(D + 1) and so the second line and the colour. Today is not the day shown: the panel of a past day is empty even when it is over.")
+
+wo(id="WO-4.03", ms="M4", title="This install's run", builder="haiku",
+   deps=[],
+   files=["core/src/ownrun.c", "core/src/ownrun.h"],
+   goal="The effective `run` of this install's run item (2.4), decoded: the one place the core reads it (5.3 now, the timer of M5 later).",
+   iface="""/* core/src/ownrun.h: this install's run (2.4). */
+#include "store.h"
+
+/* The effective `run` (1.6) of the item "r" + store->install_id.
+   *running false when it is null.  Otherwise *task and *task_len are its
+   `task` string decoded (any string, also one holding U+0000), copied into
+   `arena`, and *start is its `start`.  WP_ERR_CACHE: reading the cache
+   failed (the caller applies 1.9).  WP_ERR_NO_MEMORY.  On error the
+   out-parameters are untouched. */
+wp_err wp_ownrun_get(wp_store *store, wp_arena *arena, bool *running, const uint8_t **task,
+                     size_t *task_len, int64_t *start);""",
+   spec=["2.4", "1.6"], reqs=[
+       "(1.6) The value through wp_effective_value with item \"r\" followed by the 16 characters of store->install_id (17 bytes) and field \"run\" (ARCH-1: it already applies wp_values_allowed and the default null).",
+       "Parse it with wp_json_parse in `arena`; find `task` and `start` by member name (any order); `task` is the decoded string of the node (doc->strings, as record.c reads strings); `start` through wp_values_int.",
+       "An empty `task` string gives *task pointing to a static \"\" with *task_len 0 and allocates nothing.",
+       "Never pass store->arena unless the caller gave it: the caller decides what the result outlives.",
+   ], notin="Any timer rule (M5). Which tasks are offered (WO-4.02).",
+   style=["ARCH-1", "MEM-4", "MEM-6"],
+   checks="harness/ctests/ownrun_test.c on a cache made with wp_cache_create and filled with wp_entries_apply (vectors ownrun.tsv from reference Install.own_run): no entry; null; a run on a task id; on a string that is not a task id, on \"\" and on a string with \\u0000; a value that is not allowed (default null); a run of another install id (not this one's); a cache read failing (WP_ERR_CACHE, out-parameters untouched); every allocation failing in turn. Covers 2.4, 1.6.",
+   traps="The item id is \"r\" plus the install id, 17 bytes, not NUL-terminated in the call: pass the length. A `task` holding \\u0000 must keep its length (never strlen).")
+
+wo(id="WO-4.04", ms="M4", title="Undo slots", builder="sonnet",
+   deps=[],
+   files=["core/src/undo.c", "core/src/undo.h"],
+   goal="The undo slots of 7.1 as plain memory with their rules: fill or empty a slot after a written edit, whether undo is on offer (7.2), emptying all at a change of the local date (7.4).",
+   iface="""/* core/src/undo.h: the undo slots (7.1, 7.2, 7.4).  Memory only: never on
+   disk, never in a log.  Owned by wp_core (core->undo). */
+#include "waypoint.h" /* wp_id, wp_stamp, wp_undo_field */
+#include "buf.h"
+#include "cache.h"
+#include "day.h"
+
+typedef struct wp_undo_slot {
+    wp_id task;
+    wp_undo_field field;
+    wp_stamp stamp;      /* the stamp of the edit that filled it */
+    wp_buf value;        /* `before` JSON, then `after` JSON, owned */
+    size_t before_len;   /* value.data[0 .. before_len) is `before` */
+} wp_undo_slot;
+
+typedef struct wp_undo {
+    wp_buf slots;        /* an array of wp_undo_slot, sorted by (task text, field) */
+    size_t count;
+    wp_date day;         /* the local date the slots belong to (7.4) */
+} wp_undo;
+
+void wp_undo_init(wp_undo *undo, wp_date today); /* no slots, allocates nothing */
+void wp_undo_free(wp_undo *undo);                /* frees every slot's value */
+/* An independent copy (wp_test_clone).  WP_ERR_NO_MEMORY: *to is empty
+   (initialised) and owns nothing. */
+wp_err wp_undo_copy(const wp_undo *from, wp_undo *to);
+
+/* 7.4, 9.1: when `today` is not undo->day, empty every slot; then
+   undo->day = today.  Cannot fail. */
+void wp_undo_expire(wp_undo *undo, wp_date today);
+
+/* "place", "len", "deleted": the field's name in the log. */
+const char *wp_undo_field_name(wp_undo_field field);
+
+/* 7.1 for one write that step 1 of 1.12 kept in an edit that was written
+   (outcome WRITTEN): `before` is the field's effective value just before
+   the edit, `after` the value written, both JSON text.  For PLACE the slot
+   is emptied instead when `creating` (a write of 3.2) or when both are
+   null or both are places on the same `day`.  Otherwise the slot is set
+   (replacing any earlier one).  `scratch` holds the parse of the two
+   places.  WP_ERR_NO_MEMORY: the slot is emptied (emptying cannot fail)
+   and the error returned (docs/PLAN.md D-M4-5). */
+wp_err wp_undo_note(wp_undo *undo, const wp_id *task, wp_undo_field field, const uint8_t *before,
+                    size_t before_len, const uint8_t *after, size_t after_len,
+                    const wp_stamp *stamp, bool creating, wp_arena *scratch);
+
+/* The slot of (task, field), or NULL when it is empty.  Valid until the
+   next call that changes `undo`.  Binary search. */
+const wp_undo_slot *wp_undo_find(const wp_undo *undo, const wp_id *task, wp_undo_field field);
+
+/* 7.3: empty the slot; nothing when it is empty. */
+void wp_undo_remove(wp_undo *undo, const wp_id *task, wp_undo_field field);
+
+/* 7.2: the slot is not empty, the stamp of the cache entry of (task,
+   field) equals the slot's stamp (l, c and d), and the raw cache value
+   equals (0.6) the slot's `after`.  `arena` holds the entry and the two
+   parses.  WP_ERR_CACHE, WP_ERR_NO_MEMORY: *offered untouched. */
+wp_err wp_undo_offered(const wp_undo *undo, wp_cache *cache, const wp_id *task,
+                       wp_undo_field field, wp_arena *arena, bool *offered);""",
+   spec=["7.1", "7.2", "7.4", "9.1"], reqs=[
+       "(7.1) Mirror harness/reference/install.py Install._act's slot part and _slots: set, empty, or leave; the 'leave' case (the edit wrote nothing for the field) is the caller's: it does not call wp_undo_note.",
+       "(7.1) The day of a place: parse with wp_json_parse in `scratch`; null has no day; an object's `day` member by name, compared as decoded strings (the values were allowed, so both are days). Null and a day differ; two different days differ.",
+       "(7.2) wp_entries_get for the entry; no entry: not offered. Stamp equal when l, c and the 16 characters of d are equal. Values compared by parsing both and wp_json_equal (ARCH-1: never by bytes).",
+       "Slots sorted by (memcmp of the 17 id characters, field); insert with wp_buf_reserve first, so a failed insert changes nothing (CONV-4). A slot's value buffer is built completely before it replaces the old one.",
+       "(7.4) wp_undo_expire compares days with wp_day_compare; it frees every slot's value and sets count 0, keeping the array's capacity (MEM-7).",
+       "No pointer into undo->slots is kept across a call that can grow it (MEM-1).",
+   ], notin="Reading `before` and running the edit (WO-4.05); undo lines and their texts (WO-4.06); where the date comes from (WO-4.05 reads it in the refresh).",
+   style=["MEM-1", "MEM-7", "CONV-5", "ARCH-1", "TIME-2"],
+   checks="harness/ctests/undo_test.c with harness/vectors undo.tsv (reference Install._act, undo_offered and undo on random sequences of create, put_on_day, put_on_todo, set_length, delete, undo, lines of another install with a greater stamp and lines with the same stamp and a greater value, and date changes; expected: the slots after each step and undo_offered for every task and field), on a cache filled with wp_entries_apply; copy equals original and is independent; every allocation failing in turn (note empties the slot; copy leaves *to empty; no leak). Covers 7.1, 7.2, 7.4, 9.1, U1, U4.",
+   traps="A place written within the same day (another part, a start time) EMPTIES the slot; it does not keep the old one. Stamp equality includes d: another install's write with the same l and c is a different stamp. A later write of the same value has another stamp: not on offer.")
+
+wo(id="WO-4.05", ms="M4", title="Undo slots in the core, Move and Undo", builder="sonnet",
+   deps=["WO-4.02", "WO-4.03", "WO-4.04", "WO-3.08", "WO-3.11", "WO-3.12"],
+   files=["core/src/actions.c", "core/src/actions.h", "core/src/core.h", "core/src/ui.c",
+          "core/src/api_store.c", "core/src/api_ui.c", "core/src/test_entries.c",
+          "core/src/screen.h"],
+   extra_checks=["actions", "ui", "api_ui", "api_store", "test_entries", "golden",
+                 "harness/tests/test_sim_core.py"],
+   goal="The undo slots live in wp_core and the one edit helper of actions.c fills them (7.1); the rules of 5.6 (Move) and 7.3 (Undo); today read in every refresh, emptying the slots when it changes (7.4, 9.1).",
+   iface="""/* core.h, added to struct wp_core: */
+    wp_undo undo;     /* 7.1 slots (undo.c); memory only */
+    wp_date today;    /* the local date read by the last wp_ui_refresh (0.1) */
+
+/* actions.h, added to struct wp_act: */
+    wp_undo *undo;    /* the slots the helper fills (7.1) */
+
+/* actions.h, added: */
+/* 5.6: a tap on Move for `task` in the panel of `day`.  Acts only if the
+   task is offered on `day` at this moment (offers.h with the snapshot,
+   a->today and the own run); then place = {day + 1, its part, start null,
+   at now}. */
+wp_err wp_actions_move_to_next_day(const wp_act *a, const wp_id *task, wp_date day,
+                                   wp_act_result *result);
+/* 7.3: Undo of (task, field): only when on offer (7.2); one edit writing
+   the slot's `before`; the slot is emptied when the outcome is WRITTEN or
+   DROPPED, and kept otherwise (section 3, first paragraph).  Fills no
+   slot. */
+wp_err wp_actions_undo(const wp_act *a, const wp_id *task, wp_undo_field field,
+                       wp_act_result *result);
+
+/* actions.h, wp_act also gets: */
+    wp_date today;    /* core->today, for 5.3 "today or later" */
+
+/* screen.h, added to wp_screen_in (screen.c reads them from WO-4.07 on): */
+    const wp_undo *undo;
+    wp_date today;""",
+   spec=["@Each action is one edit", "7.1", "7.3", "7.4", "5.6", "9.1"], reqs=[
+       "(7.1, D-M4-4) In the one edit helper of actions.c: before wp_edits_make, for each write whose item is a task (wp_id_kind TASK) and whose field is place, len or deleted, read its effective value with wp_effective_value into a->arena (a cache read error: 1.9 as act_read does, nothing written, result {edited false}). After wp_edits_make, when the outcome is WRITTEN, for each such write with kept[i] true: wp_undo_note(a->undo, ..., creating) with `creating` true only for wp_actions_create_task. Then, as now, wp_store_after_action. Slots are filled before wp_store_after_action.",
+       "The helper takes a flag 'fills no slot' used only by wp_actions_undo (7.1: Undo itself does not fill a slot).",
+       "WP_ERR_NO_MEMORY from wp_undo_note after a written edit: result stays {edited true, WRITTEN}, wp_store_after_action still runs, and WP_ERR_NO_MEMORY is returned (D-M4-5).",
+       "(5.6) wp_actions_move_to_next_day: wp_items_get (cache error: 1.9 as act_read), wp_ownrun_get (same), wp_offers_list(..., day, a->today, run ...) in a->arena; task not offered: nothing. Else one write place = wp_newvalue_place_json of {on_day, wp_day_next(day), the record's part, start -1, at a->now}.",
+       "(7.3) wp_actions_undo: wp_undo_find; none: nothing. wp_undo_offered (cache error: 1.9); not offered: nothing. Copy the slot's `before` into a->arena first (the slot may move), then one write (task, wp_undo_field_name(field), before) through the helper with 'fills no slot'. WRITTEN or DROPPED: wp_undo_remove.",
+       "core.h: wp_open (api_store.c) does wp_undo_init(&core->undo, today) with today = wp_day_today of local_date and sets core->today; wp_close frees it; wp_test_clone (test_entries.c) copies it with wp_undo_copy and core->today by value (failure: free all, as for the other parts).",
+       "ui.c: wp_ui_act sets a.undo = &core->undo and a.today = core->today. wp_ui_refresh begins (before what M3 does) with: store.exit set: nothing; core->today = wp_day_today(local_date); wp_undo_expire(&core->undo, core->today) (7.4, 9.1: also when only wp_time_passed or a test entry point runs). The view's day does not change (9.1).",
+       "api_ui.c: wp_screen_now sets the two new wp_screen_in members (&core->undo, core->today). Nothing else changes in api_ui.c here.",
+       "wp_test_edit (M2, raw writes, App.edit of the reference) fills no slot: it does not go through the helper and stays as it is.",
+   ], notin="Whether the Move and Undo controls are shown (WO-4.09); the panel closing (WO-4.09); undo lines and the screen (WO-4.06, WO-4.07); the timer rule (M5); 8.5 (M6, which calls the same helper and so fills the len slot for free).",
+   style=["ARCH-1", "MEM-1", "TIME-2", "CONV-5"],
+   checks="harness/ctests/actions_test.c, added cases with harness/vectors actions.tsv extended (reference storage.py App on the H11 fakes): after each action of section 3, move and undo, the slots equal the reference's _slot (task, field, before, after, stamp); create task empties place; put_on_day within the same day empties; a dropped write leaves the slot; behind, refused, failed, rebuilt fill nothing; undo of a slot whose write step 1 drops empties it; undo that is behind keeps it; move of a task no longer offered does nothing; move on 9999-12-31 and on a past day does nothing; every allocation failing in turn (the edit stands, the slot is emptied). harness/ctests/ui_test.c: a local date change between two calls empties the slots; the view's day stays. All M3 ctests as extra checks. Covers 5.6, 7.1, 7.3, 7.4, 9.1, U2, U3.",
+   traps=M4_ARENAS + " The `before` read must happen before wp_edits_make, which resets store->arena and may rebuild the cache. The slot pointer from wp_undo_find is invalid after wp_undo_note or wp_undo_remove: copy `before` first. Undo's own edit must not fill a slot, or the next Undo would undo the Undo.")
+
+wo(id="WO-4.06", ms="M4", title="Undo lines", builder="haiku",
+   deps=["WO-4.04", "WO-3.05"],
+   files=["core/src/undoline.c", "core/src/undoline.h"],
+   goal="Where an undo offer is shown and its text (7.5): the length line of a card, the moved line at the top of a day or the To-do list, the deleted line at the bottom.",
+   iface="""/* core/src/undoline.h: the three undo lines of 7.5. */
+#include "items.h"
+#include "undo.h"
+
+typedef struct wp_undoline {
+    bool shown;
+    wp_id task;
+    wp_undo_field field;
+    wp_stamp stamp;   /* the slot's stamp, which a tap on Undo names */
+    const char *text; /* the whole line, NUL-terminated, in `arena`; NULL when not shown */
+} wp_undoline;
+
+/* 7.5 `len`: the line on the card of items->tasks[t] (visible). */
+wp_err wp_undoline_length(const wp_undo *undo, wp_cache *cache, const wp_items *items, size_t t,
+                          wp_arena *arena, wp_undoline *out);
+/* 7.5 `place`: the line at the top of `day` (on_day true) or of the To-do
+   list (on_day false). */
+wp_err wp_undoline_moved(const wp_undo *undo, wp_cache *cache, const wp_items *items, bool on_day,
+                         wp_date day, wp_arena *arena, wp_undoline *out);
+/* 7.5 `deleted`: the line at the bottom of the screen. */
+wp_err wp_undoline_deleted(const wp_undo *undo, wp_cache *cache, const wp_items *items,
+                           wp_arena *arena, wp_undoline *out);
+/* Every function: WP_ERR_CACHE or WP_ERR_NO_MEMORY leave *out untouched. */""",
+   spec=["7.5", "0.4"], reqs=[
+       "Mirror harness/reference/lists.py len_undo_line, moved_line and deleted_line exactly, with wp_undo_offered for 'on offer' (ARCH-1).",
+       "(7.5 len) Only for a visible task; `before` read with wp_values_int; 0: \"Changed from no length · Undo\"; else \"Changed from \" + wp_fmt_minutes(before) + \" · Undo\". The separator is WP_TEXT_SEPARATOR.",
+       "(7.5 place) Over the PLACE slots on offer whose task is visible (snapshot record) and whose `before` is null (To-do) or a place on `day` as asked: the one with the greatest stamp (wp_stamp_cmp). Text \"Moved \" + title + \" to \" + (after null: \"To-do\"; else wp_day_weekday_name of after's day) + \" · Undo\".",
+       "(7.5 deleted) Over the DELETED slots on offer whose `before` is JSON false: the greatest stamp. Text \"Deleted \" + title + \" · Undo\"; the title is the task's effective title from the snapshot, \"\" when the snapshot has no record of it.",
+       "Titles are copied with their bytes; the result is NUL-terminated, so a title holding U+0000 cuts the line there (docs/PLAN.md D-M4-10).",
+       "Scan the slots once per call (no loop over slots per slot: PERF-2).",
+   ], notin="Whether a line's card or view is shown (WO-4.07); the Undo control (WO-4.09).",
+   style=["ARCH-1", "PERF-2", "MEM-1"],
+   checks="harness/ctests/undoline_test.c with harness/vectors undoline.tsv (reference Install on random action sequences as for undo.tsv; expected: len_undo_line of every task, moved_line of each day used and of the To-do list, deleted_line, with the slot stamps); every allocation failing in turn. Covers 7.5, 0.4.",
+   traps="The moved line belongs to the day the task LEFT (before), and names the day it went to (after). The deleted line is about a task that is not visible: do not filter it by visibility. Several moves off one day: only the greatest slot stamp.")
+
+wo(id="WO-4.07", ms="M4", title="The screen of what M4 shows", builder="sonnet",
+   deps=["WO-4.02", "WO-4.03", "WO-4.05", "WO-4.06", "WO-3.10"],
+   files=["core/src/screen.c"],
+   goal="The parts of wp_screen that M4 owns: the day line (5.2) and whether it opens the panel (5.3), the panel's offers (5.4, 5.5), the three undo lines (7.5).",
+   iface="""/* No new declarations: screen.c fills more members of wp_screen (waypoint.h)
+   from the wp_screen_in members that WO-4.05 added (undo, today). */""",
+   spec=["5.2", "5.3", "5.4", "5.5", "7.5"], reqs=[
+       "Own run once per screen (wp_ownrun_get in the screen's arena) and the offers of ui->day once (wp_offers_list with in->today); WP_ERR_CACHE propagates (the caller applies 1.9).",
+       "(5.2, 5.3) Day view: day_line = {text of wp_fit_day_line(wp_offers_free(ui->day)), WP_COLOUR_AMBER when amber else PLAIN, tappable = the offer count of ui->day > 0} (reference screen.py _day_view).",
+       "(5.3-5.5) ui->panel: panel_open true, offers = one wp_offer per offer in order: task id, title (NUL-terminated copy of the record's title), length (wp_fmt_minutes of len), lines[0] = {first, AMBER when first_amber}, lines[1] = {second, AMBER} when there is one, line_count, primary = blue. ui->panel with no offers: WP_ASSERT (the refresh closed it: D-M4-9).",
+       "(7.5) Every card, the task view's card included: length_undo from wp_undoline_length ({text, task, WP_UNDO_LENGTH, stamp}; all zero when not shown). Day view: move_undo = wp_undoline_moved(on_day, ui->day). To-do view: move_undo = wp_undoline_moved(not on_day). Every view: delete_undo = wp_undoline_deleted.",
+       "Everything in the screen's arena (MEM-1 as in M3); nothing points into the snapshot or the slots.",
+   ], notin="Refresh and controls (WO-4.09); timer parts and the question (M5); notes (M6).",
+   style=["ARCH-1", "MEM-1", "PERF-2"],
+   checks="harness/ctests/screen_test.c, added cases with harness/vectors screen.tsv extended (reference states after M4 operations and their screen() under the M4 projection, compared with screen_json.h): day lines in every form, the panel with blue and outlined offers and second lines, each undo line in its view, a deleted line in Settings. Covers 5.2-5.5, 7.5, 10.2.",
+   traps="The day line is tappable whenever the day has offers, also while the panel is already open (the reference does the same). The length line is on the card of the task view too. A day in the past has no offers even when it is over: the line is amber but not tappable.")
+
+wo(id="WO-4.08", ms="M4", title="Test entry points of M4", builder="sonnet",
+   deps=["WO-4.02", "WO-4.03", "WO-4.05"],
+   files=["core/src/test_entries.c", "core/include/waypoint_test.h"],
+   extra_checks=["test_entries", "golden",
+                 "harness/tests/test_replay.py::test_move_3days_on_the_core",
+                 "harness/tests/test_replay.py::test_move_zero_on_the_core",
+                 "harness/tests/test_replay.py::test_undo_on_the_core",
+                 "harness/tests/test_sim_core.py"],
+   goal="The entry points of waypoint_test.h that the WaypointMove and WaypointUndo replays and the M4 simulator kinds use: the day, the offers, undo on offer, and any user action without its control.",
+   iface="""/* waypoint_test.h: wp_test_user_action gets an out-parameter (docs/PLAN.md
+   D-M4-7); its comment gains the last two sentences: */
+/* A user action of sections 3, 5.6, 6, 7.3 and 8.5 carried out as if its
+   control had been used, without the navigation and fields the screen
+   needs for it (the simulator acts on tasks it does not show).  `name`
+   and `args_json` (a JSON array) are those of the methods of
+   harness/sim/adapter.py Install, e.g. "set_length", "[\\"t...\\", 30]".
+   *result_json is the method's return value as JSON text: the new id for
+   create_task and create_step when one was made, else "null".  A name
+   whose milestone has not come yet returns WP_INVALID_ARGUMENT. */
+wp_status wp_test_user_action(wp_core *core, const char *name, const char *args_json,
+                              const char **result_json);
+
+/* test_entries.c implements, as waypoint_test.h declares them:
+   wp_test_day, wp_test_offers, wp_test_undo_offered, wp_test_user_action. */""",
+   spec=["5.1", "5.2", "5.3", "7.2"], reqs=[
+       "Every one of them: store.exit set: return it; argument checks (WP_INVALID_ARGUMENT, nothing done); wp_ui_begin (which refreshes: the slots expire, 7.4); wp_ui_items (not ok: status); then its own part; wp_ui_status. Results in store->arena, as wp_test_value does (valid until the next call).",
+       "wp_test_day: day by wp_api_values_day; free = wp_offers_free; line = wp_fit_day_line, NUL-terminated.",
+       "wp_test_offers: wp_ownrun_get, wp_offers_list(day, core->today, run); each(arg, task id, blue) in order.",
+       "wp_test_undo_offered: task id and field checked; wp_undo_offered.",
+       "wp_test_user_action: parse args_json with wp_json_parse (not valid JSON, not an array, wrong count or kinds: WP_INVALID_ARGUMENT). Names and arguments as harness/sim/adapter.py Host: create_task [text, day|null, part|null], set_title, set_icon (name), set_priority, set_length, tick, untick, delete, put_on_todo, put_on_day [task, day, part], set_start [task, start|null], change_budget [index, minutes], create_step, rename_step, tick_step, untick_step, delete_step, move_step [step, before|null], move [task, day], undo [task, \"place\"|\"len\"|\"deleted\"]. Integers: JSON integers with |v| < 2^53. Ids and days checked as the public entry points check them. Then the rule through actions.h with wp_ui_act; no wp_ui_action (no commit of 0.7, folder_error untouched), no control test: as the reference App methods. start_timer, stop_timer, still_working, stop_now, save_minutes: WP_INVALID_ARGUMENT until M5.",
+       "Text arguments go to the rules as the reference's entered_text would give them: the bytes of the JSON string; a string that is not valid UTF-8 cannot arise from JSON, a NUL inside it is kept (length, not strlen).",
+   ], notin="Anything a shell calls. The replays and the simulator themselves (harness items H12b, H15b).",
+   style=["ARCH-1", "MEM-4", "ARCH-2"],
+   checks="harness/ctests/test_entries_test.c, added cases: each new entry point with invalid arguments, after an exit status, and every allocation failing in turn; wp_test_user_action create_task returns the id the forced random bytes give. Through H5b and H12b: the WaypointMove replays (3days, zero) and the WaypointUndo replay with the core behind the adapters, and the M4 simulator kinds (H15b) in test_sim_core.py. Covers 5.1-5.6, 7.1-7.4, M1-M4, U1-U4.",
+   traps=M4_ARENAS + " create_task with day null makes a To-do task (part ignored), as the reference. 'move' names the panel's day, not the task's: a task not offered on that day does nothing.")
+
+wo(id="WO-4.09", ms="M4", title="M4 controls and the panel in the refresh", builder="sonnet",
+   deps=["WO-4.02", "WO-4.03", "WO-4.05", "WO-4.06"],
+   files=["core/src/ui.c", "core/src/api_ui.c"],
+   extra_checks=["ui", "api_ui", "api_store", "test_entries", "golden",
+                 "harness/tests/test_compare_core.py::test_m3_on_the_core",
+                 "harness/tests/test_sim_core.py"],
+   goal="The panel closes by itself when its day has no offers (5.3, 9.1); the controls of M4 become real: wp_open_panel, wp_move_to_next_day and wp_undo.",
+   iface="""/* No new declarations: ui.c (wp_ui_refresh) and api_ui.c (wp_open_panel,
+   wp_move_to_next_day, wp_undo) as waypoint.h and ui.h declare them. */""",
+   spec=["0.1", "5.3", "5.6", "7.3", "7.5", "9.1"], reqs=[
+       "wp_ui_refresh, after the M3 steps that close the task view (reference views.py refresh order: slots, task view, panel, fields): when ui.panel and (ui.view != DAY or the offers of ui.day are none: wp_ownrun_get, wp_offers_list with core->today, computed in store->arena), wp_views_close_panel. A cache error there: 1.9 as wp_ui_items does.",
+       "wp_open_panel: the M3 frame; control shown (reference views.py _control open_panel): ui.view == DAY and the offers of ui.day are not none. Not an editing control: shown in 'Folder unavailable' mode too. Rule: wp_views_open_panel; true: wp_fields_discard_task_view.",
+       "wp_move_to_next_day(task): task id checked; frame; control: not unavailable, ui.panel, and task is offered on ui.day (wp_offers_has). Rule: wp_actions_move_to_next_day(a, task, ui.day).",
+       "wp_undo(task, field, stamp): arguments as M3 checks them; frame; control (reference _undo_control): not unavailable; LENGTH: the card of task is shown (M3's card test) and wp_undoline_length of it is shown; PLACE: the moved line of the view shown (Day: ui.day; To-do: the To-do list; Settings: none) is shown and is task's; DELETED: wp_undoline_deleted is shown and is task's; and in each case the line's stamp equals `stamp` (l, c and d). Rule: wp_actions_undo.",
+       "wp_time_passed: unchanged (wp_ui_begin refreshes: slots expire and the panel closes). Its comment in waypoint.h already says so.",
+   ], notin="The screen (WO-4.07); the rules themselves (WO-4.05); M5 and M6 controls (still 'not shown').",
+   style=["ARCH-1", "ARCH-2", "MEM-4"],
+   checks="harness/ctests/ui_test.c and api_ui_test.c, added cases on the H11 fakes: the panel closes after a move that ends the last offer, after an edit from another install read in a pass, after midnight on a day that became the past; open_panel on a day without offers does nothing; Move of a task not offered, Undo with a stale stamp, Undo of a line not shown in this view, each does nothing; every invalid argument; every allocation failing in turn. On the integration branch of wave 3: " + M4_DIFF + " Covers 0.1, 5.3, 5.6, 7.3, 7.5, 9.1.",
+   traps=M4_ARENAS + " 0.1: an Undo control is the same control only with the same slot stamp; a newer change to the field makes the old tap do nothing. The control test reads the state after the commit of 0.7 and its refresh.")
+
 def render(w, spec_text):
     deps = ", ".join(w["deps"]) or "none"
     files = "\n".join(f"  - {f}" for f in w["files"])
