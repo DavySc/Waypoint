@@ -51,7 +51,8 @@ jobs:
           changed=$(git diff --name-only "$BASE"...HEAD)
           echo "$changed"
           if echo "$changed" | grep -E '^(spec/|core/include/|\.github/workflows/|harness/)' |
-               grep -Ev '^harness/(ctests|vectors|build_checks|fakes/c)/' | grep -q .; then
+               grep -Ev '^harness/(ctests|vectors|build_checks|fakes/c|fuzz|mutation)/' |
+               grep -Ev '^harness/coverage/(uncovered|skips)\.tsv$' | grep -q .; then
             echo "selftest=true" >> "$GITHUB_OUTPUT"
           else
             echo "selftest=false" >> "$GITHUB_OUTPUT"
@@ -86,10 +87,20 @@ jobs:
           cmake -S . -B build/$CC_NAME -DCMAKE_C_COMPILER=$CC_NAME -DWAYPOINT_SANITIZE=ON
           cmake --build build/$CC_NAME -j 4
           build/$CC_NAME/headers_compile
-          ctest --test-dir build/$CC_NAME --output-on-failure -j 4
+          mkdir -p results/core-$CC_NAME
+          ctest --test-dir build/$CC_NAME --output-on-failure -j 4 \
+            --output-junit $GITHUB_WORKSPACE/results/core-$CC_NAME/ctest.xml
           if [ -f build/$CC_NAME/core/libwaypoint_core.a ]; then
             python harness/build_checks/core_symbols.py build/$CC_NAME/core/libwaypoint_core.a
           fi
+      - name: Keep the test results for the gate report (docs/PLAN.md H17)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-core-${{ matrix.cc }}
+          path: results/
+          if-no-files-found: ignore
+          retention-days: 30
 
   selftest:
     # The harness's own tests, with the model replays.  The fast tests on
@@ -127,7 +138,17 @@ jobs:
         run: |
           if [ "$PART" = fast ]; then sel="not slow"
           else sel="slow"; export WAYPOINT_SHARD="${PART#slow-}"; fi
-          python -m pytest -q -n auto --dist worksteal --durations=40 -m "$sel" harness/tests
+          name=selftest-$(echo "$PART" | tr / -)
+          python -m pytest -q -n auto --dist worksteal --durations=40 -m "$sel" \
+            --junitxml=results/$name/pytest.xml harness/tests
+      - name: Keep the test results for the gate report (docs/PLAN.md H17)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-selftest-${{ strategy.job-index }}
+          path: results/
+          if-no-files-found: ignore
+          retention-days: 30
 
   windows-wine:
     # docs/PLAN.md section 3, level 1: MinGW cross-build, checks under Wine.
@@ -149,7 +170,17 @@ jobs:
         run: |
           cmake -S . -B build/mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake
           cmake --build build/mingw -j 4
-          ctest --test-dir build/mingw --output-on-failure
+          mkdir -p results/windows-wine
+          ctest --test-dir build/mingw --output-on-failure \
+            --output-junit $GITHUB_WORKSPACE/results/windows-wine/ctest.xml
+      - name: Keep the test results for the gate report (docs/PLAN.md H17)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-windows-wine
+          path: results/
+          if-no-files-found: ignore
+          retention-days: 30
 
   windows-msvc:
     # STYLE.md WIN-2: every Windows file compiles on every check; MSVC, run natively.
@@ -164,7 +195,16 @@ jobs:
         run: |
           cmake -S . -B build/msvc
           cmake --build build/msvc --config Debug
-          ctest --test-dir build/msvc -C Debug --output-on-failure
+          New-Item -ItemType Directory -Force results/windows-msvc | Out-Null
+          ctest --test-dir build/msvc -C Debug --output-on-failure --output-junit "$env:GITHUB_WORKSPACE/results/windows-msvc/ctest.xml"
+      - name: Keep the test results for the gate report (docs/PLAN.md H17)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-windows-msvc
+          path: results/
+          if-no-files-found: ignore
+          retention-days: 30
 
   android:
     # docs/PLAN.md H10b: the core and every C check built by the NDK and
@@ -253,14 +293,71 @@ jobs:
           fi
           if [ -z "$ids" ]; then echo "no Python check of this part runs against the core yet"; exit 0; fi
           test -f build/shared/core/libwaypoint.so
+          name=core-python-$(echo "$PART" | tr / -)
           WAYPOINT_CORE_LIB=$PWD/build/shared/core/libwaypoint.so \
-            python -m pytest -q -n auto --dist worksteal --durations=10 $ids
+            python -m pytest -q -n auto --dist worksteal --durations=10 \
+            --junitxml=results/$name/pytest.xml $ids
+      - name: Keep the test results for the gate report (docs/PLAN.md H17)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-core-python-${{ strategy.job-index }}
+          path: results/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  check-drift:
+    # docs/PLAN.md H20, STYLE.md TEST-13: fails when a PR removes or weakens a check (a test id,
+    # a vector, a `covers:` id, a reviewed-list entry added, a skip added, a budget lowered, a CI
+    # job dropped), unless its description has a line `CHECK-CHANGE: <why>`.  The description is
+    # read when the job runs, so after adding the line, re-run the failed jobs.  About 2 minutes.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pytest==9.1.1 hypothesis==6.170.33 pytest-xdist==3.8.0
+      - name: Compare the checks with the base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mkdir -p evidence
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "no base to compare with ($EVENT)"; exit 0
+          fi
+          body="$RUNNER_TEMP/pr-body.md"
+          : > "$body"
+          if [ "$EVENT" = pull_request ]; then
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$body"
+          fi
+          set +e
+          python tools/evidence/check_drift.py --base "$BASE" --pr-body "$body" \
+            --json evidence/drift.json --summary "$GITHUB_STEP_SUMMARY"
+          status=$?
+          set -e
+          # On main (after the merge) it only records what changed, for the gate report.
+          if [ "$EVENT" = pull_request ]; then exit $status; fi
+      - name: Keep the drift list for the gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift
+          path: evidence/drift.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   all-green:
     # One status to merge on: every job passed, and the self-test either
     # passed or could not have changed (it was skipped by `changes`).
     if: always()
-    needs: [changes, core, selftest, windows-wine, windows-msvc, android, core-python]
+    needs: [changes, core, selftest, windows-wine, windows-msvc, android, core-python, check-drift]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

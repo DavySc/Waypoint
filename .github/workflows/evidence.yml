@@ -1,0 +1,375 @@
+name: evidence
+
+# The gate report of docs/PLAN.md "Quality evidence" (H16-H18): coverage of the core per layer,
+# fuzzing, mutation testing, and one report built from the raw outputs only
+# (tools/evidence/evidence.py).  None of it is on the path of a PR: it runs after the harness
+# workflow has finished on main (every merge: the C checks' coverage, short fuzz runs, the report)
+# and in full after the nightly harness run or by hand (also the Python layers' coverage, longer
+# fuzz runs, Mull).  At most a few runners at a time, so PR checks of other work keep theirs.
+on:
+  workflow_run:
+    workflows: [harness]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Python layers, long fuzz runs and Mull too (a milestone gate or pre-release)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: evidence-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: true
+
+env:
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  # Full: by hand, or after the nightly run of the harness workflow.
+  FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.full) || github.event.workflow_run.event == 'schedule' }}
+  LLVM: "18"
+
+jobs:
+  coverage-c:
+    # H16: the core built with clang source-based coverage (line, branch, MC/DC) and every C check
+    # run on it; the same build's shared library for the Python layers below.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Get clang and LLVM ${{ env.LLVM }} (pinned major; the exact version is in the report)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-$LLVM llvm-$LLVM libclang-rt-$LLVM-dev
+      - name: Build the core with coverage, run the C checks
+        run: |
+          cmake -S . -B build/cov -DCMAKE_C_COMPILER=clang-$LLVM -DWAYPOINT_COVERAGE=ON -DWAYPOINT_SHARED=ON
+          cmake --build build/cov -j 4
+          mkdir -p prof/c results/coverage-c
+          LLVM_PROFILE_FILE=$PWD/prof/c/%p-%m.profraw \
+            ctest --test-dir build/cov --output-on-failure -j 4 \
+            --output-junit $PWD/results/coverage-c/ctest.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cov-build
+          retention-days: 7
+          path: |
+            build/cov/core/libwaypoint.so
+            build/cov/harness/ctests/*_test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prof-c
+          path: prof/
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-coverage-c
+          path: results/
+          retention-days: 30
+
+  coverage-py:
+    # H16: the Python layers through the instrumented shared library, one profile folder per
+    # layer (2: replays, 3: comparison, 4: simulator, 6: golden lines).  The replays (hours of CPU)
+    # only in a full run.
+    needs: coverage-c
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [golden, compare, sim, replay-0/6, replay-1/6, replay-2/6, replay-3/6, replay-4/6, replay-5/6]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - id: go
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [ "${PART#replay}" != "$PART" ] && [ "$FULL" != true ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "replays run only in a full run"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.go.outputs.run == 'true'
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        if: steps.go.outputs.run == 'true'
+        with:
+          distribution: temurin
+          java-version: "21"
+      - if: steps.go.outputs.run == 'true'
+        run: |
+          pip install pytest==9.1.1 hypothesis==6.170.33 pytest-xdist==3.8.0
+          curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          echo "28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b  tla2tools.jar" | sha256sum -c -
+      - uses: actions/download-artifact@v4
+        if: steps.go.outputs.run == 'true'
+        with:
+          name: cov-build
+          path: build/cov
+      - name: The layer's checks on the instrumented core
+        if: steps.go.outputs.run == 'true'
+        env:
+          PART: ${{ matrix.part }}
+          TLA_JAR: ${{ github.workspace }}/tla2tools.jar
+        run: |
+          layer=${PART%%-*}
+          all=$(sed -e 's/#.*//' harness/build_checks/core_pytests.txt | xargs -n1)
+          case $layer in
+            golden)  ids=$(echo "$all" | grep -v -E 'test_(replay|timer|compare|sim)' | xargs) ;;
+            compare) ids=$(echo "$all" | grep 'test_compare' | xargs) ;;
+            sim)     ids=$(echo "$all" | grep 'test_sim' | xargs) ;;
+            replay)  ids=$(echo "$all" | grep -E 'test_(replay|timer)' | xargs)
+                     export WAYPOINT_REPLAY_SPLIT="${PART#replay-}" ;;
+          esac
+          name=coverage-py-$(echo "$PART" | tr / -)
+          mkdir -p prof/$layer/$name results/$name
+          if [ -z "$ids" ]; then echo "no check of layer $layer runs on the core yet"; exit 0; fi
+          LLVM_PROFILE_FILE=$PWD/prof/$layer/$name/%p-%m.profraw \
+          WAYPOINT_CORE_LIB=$PWD/build/cov/core/libwaypoint.so \
+            python -m pytest -q -n auto --dist worksteal --junitxml=results/$name/pytest.xml $ids
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.go.outputs.run == 'true'
+        with:
+          name: prof-py-${{ strategy.job-index }}
+          path: prof/
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.go.outputs.run == 'true'
+        with:
+          name: results-coverage-py-${{ strategy.job-index }}
+          path: results/
+          retention-days: 30
+
+  fuzz:
+    # H18: libFuzzer on the line parser (1.3) and value validation (1.6), clang with ASan and
+    # UBSan; the committed corpus replayed by gcc with sanitizers too (STYLE.md TEST-4).  Any crash
+    # fails this job.  New inputs are kept as an artifact: commit the ones worth keeping.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [line, values]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-$LLVM libclang-rt-$LLVM-dev
+      - name: The committed corpus with gcc, sanitizers on
+        run: |
+          cmake -S . -B build/fuzz-gcc -DCMAKE_C_COMPILER=gcc -DWAYPOINT_SANITIZE=ON -DWAYPOINT_FUZZ=ON
+          cmake --build build/fuzz-gcc -j 4 --target fuzz_${{ matrix.target }}_replay
+          ctest --test-dir build/fuzz-gcc -R fuzz_${{ matrix.target }}_corpus --output-on-failure
+      - name: Fuzz with clang (${{ env.FULL == 'true' && '20 minutes' || '2 minutes' }})
+        env:
+          T: ${{ matrix.target }}
+        run: |
+          cmake -S . -B build/fuzz -DCMAKE_C_COMPILER=clang-$LLVM -DWAYPOINT_SANITIZE=ON -DWAYPOINT_FUZZ=ON
+          cmake --build build/fuzz -j 4 --target fuzz_$T
+          seconds=120; [ "$FULL" = true ] && seconds=1200
+          mkdir -p new/$T fuzz crashes
+          set +e
+          build/fuzz/harness/fuzz/fuzz_$T -max_total_time=$seconds -print_final_stats=1 \
+            -artifact_prefix=crashes/ new/$T harness/fuzz/corpus/$T 2>&1 | tee fuzz/$T.log | tail -40
+          status=${PIPESTATUS[0]}
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: |
+            fuzz/
+            crashes/
+            new/
+          retention-days: 30
+
+  mutation:
+    # H18b: Mull on core/src, run against every C check; a mutant counts as killed when any check
+    # kills it.  Full runs only (hours).  Measured, not gated, until the equivalent-mutant list of
+    # harness/mutation/equivalent.tsv is reviewed (H19).
+    if: (github.event_name == 'workflow_dispatch' && inputs.full) || github.event.workflow_run.event == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Get Mull and the clang it is built for
+        run: |
+          curl -1sLf 'https://dl.cloudsmith.io/public/mull-project/mull-stable/setup.deb.sh' | sudo -E bash
+          sudo apt-get update -q
+          # The newest Mull built for an LLVM this Ubuntu has; the report names the versions.
+          v=""
+          for n in 19 18 17; do
+            if apt-cache show mull-$n >/dev/null 2>&1; then v=$n; break; fi
+          done
+          test -n "$v"
+          sudo apt-get install -y -q mull-$v clang-$v llvm-$v
+          echo "MULL_LLVM=$v" >> "$GITHUB_ENV"
+          mull-runner-$v --version
+      - name: Build the C checks with Mull's mutants in the core
+        run: |
+          export MULL_CONFIG=$PWD/harness/mutation/mull.yml
+          cmake -S . -B build/mull -DCMAKE_C_COMPILER=clang-$MULL_LLVM \
+            -DCMAKE_C_FLAGS="-fpass-plugin=/usr/lib/mull-ir-frontend-$MULL_LLVM -g -grecord-command-line -O0"
+          MULL_CONFIG=$PWD/harness/mutation/mull.yml cmake --build build/mull -j 4
+          python -I harness/vectors/gen.py build/mull/vectors
+      - name: Mull, shard ${{ matrix.shard }} of 4
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p mutation logs
+          i=0
+          for t in build/mull/harness/ctests/*_test; do
+            if [ $((i % 4)) -eq "$SHARD" ]; then
+              name=$(basename "$t")
+              echo "== $name"
+              MULL_CONFIG=$PWD/harness/mutation/mull.yml timeout 3600 \
+                mull-runner-$MULL_LLVM --allow-surviving --timeout 60000 --workers 4 \
+                --reporters Elements --reporters IDE --report-dir mutation --report-name "$name" \
+                "$t" "$PWD/build/mull/vectors" > "logs/$name.log" 2>&1 ||
+                echo "mull-runner on $name ended with $? (see logs/$name.log)"
+            fi
+            i=$((i + 1))
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-${{ matrix.shard }}
+          path: |
+            mutation/
+            logs/
+          retention-days: 30
+
+  report:
+    # H17: one report from the raw outputs above and of the harness run of the same commit.
+    needs: [coverage-c, coverage-py, fuzz, mutation]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q llvm-$LLVM
+          pip install pytest==9.1.1 hypothesis==6.170.33
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: The harness run of this commit (its jobs, test results and drift list)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=${{ github.event.workflow_run.id }}
+          if [ -z "$run" ]; then
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/harness.yml/runs?head_sha=$SHA&status=completed&per_page=1" \
+                  --jq '.workflow_runs[0].id // empty')
+          fi
+          echo "HARNESS_RUN=$run" >> "$GITHUB_ENV"
+          mkdir -p raw
+          if [ -n "$run" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" > raw/jobs.json
+          fi
+      - uses: actions/download-artifact@v4
+        if: env.HARNESS_RUN != ''
+        with:
+          run-id: ${{ env.HARNESS_RUN }}
+          github-token: ${{ github.token }}
+          path: harness-art
+      - name: Gather the raw outputs
+        run: |
+          mkdir -p raw/results raw/coverage raw/fuzz raw/mutation
+          # Each results-* artifact holds results/<job>/*.xml, without the results/ folder.
+          for d in art/results-* harness-art/results-*; do
+            if [ -d "$d" ]; then cp -r "$d/." raw/results/; fi
+          done
+          shopt -s nullglob
+          if [ -f harness-art/drift/drift.json ]; then cp harness-art/drift/drift.json raw/; fi
+          for f in art/fuzz-*/fuzz/*.log; do cp "$f" raw/fuzz/; done
+          for f in art/mutation-*/mutation/*.json; do cp "$f" raw/mutation/; done
+          python tools/evidence/evidence.py facts raw/facts.json
+          find raw -type d -empty -delete
+      - name: Merge the profiles, per layer and all together
+        run: |
+          shopt -s globstar nullglob
+          bins="art/cov-build/core/libwaypoint.so"
+          for t in art/cov-build/harness/ctests/*_test; do chmod +x "$t"; bins="$bins $t"; done
+          all=()
+          for layer in c golden compare sim replay; do
+            files=(art/prof-*/$layer/**/*.profraw)
+            [ ${#files[@]} -eq 0 ] && continue
+            llvm-profdata-$LLVM merge -sparse "${files[@]}" -o $layer.profdata
+            LLVM_COV=llvm-cov-$LLVM python tools/evidence/evidence.py coverage --layer $layer \
+              --profdata $layer.profdata --out raw/coverage/$layer.json.gz $bins
+            all+=($layer.profdata)
+          done
+          if [ ${#all[@]} -gt 0 ]; then
+            llvm-profdata-$LLVM merge -sparse "${all[@]}" -o all.profdata
+            LLVM_COV=llvm-cov-$LLVM python tools/evidence/evidence.py coverage --layer all \
+              --profdata all.profdata --out raw/coverage/all.json.gz $bins
+          fi
+      - name: Build the report, and check that the raw outputs give exactly it
+        run: |
+          python tools/evidence/evidence.py build raw evidence/$SHA
+          python tools/evidence/evidence.py verify raw evidence/$SHA
+          python - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, os
+          r = json.load(open(f"evidence/{os.environ['SHA']}/report.json"))
+          print(f"## Gate report {os.environ['SHA'][:12]}\n")
+          for name, layer in r["coverage"]["layers"].items():
+              p = layer["percent"]
+              print(f"- coverage {name}: lines {p['lines']}%, branches {p['branches']}%, MC/DC {p['mcdc']}%")
+          u = r["coverage"]["uncovered"]
+          print(f"- not reached: {len(u['items'])} ({u['unlisted']} without a reviewed reason)")
+          for f in r["fuzzing"]:
+              print(f"- fuzz {f['target']}: {f['executions']} runs in {f['seconds']} s, {f['crashes']} crashes")
+          if r["mutation"]:
+              m = r["mutation"]
+              print(f"- mutants: {m['mutants']}, killed {m['killed']}, survived {m['survived']}")
+          print(f"- red: {len(r['red'])}")
+          for x in r["red"][:30]:
+              print(f"  - {x}")
+          if r["missing"]:
+              print("- inputs missing: " + ", ".join(r["missing"]))
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evidence-${{ env.SHA }}
+          path: |
+            evidence/
+            raw/
+          retention-days: 90

@@ -21,6 +21,9 @@ typedef struct wpw_core_thread {
     wpw_bridge *bridge;
     /* Milliseconds from now until the local date next changes. */
     int64_t (*ms_to_next_date)(void *ctx);
+    /* The folder the host last listed, for the UI's watch (1.8): read on
+       the core thread before each screen.  May be NULL, and may return NULL. */
+    const char *(*watch_folder)(void *ctx);
     void *ctx;
     wpw_thread thread;
 } wpw_core_thread;

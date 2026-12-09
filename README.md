@@ -95,10 +95,24 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
   each check file brings, and checks what the reference held after every
   operation.
 
+- `harness/fuzz/` holds the libFuzzer targets of the line parser (1.3)
+  and value validation (1.6) and their committed corpus;
+  `harness/mutation/` the Mull settings and the reviewed equivalent
+  mutants (layer 5); `harness/coverage/uncovered.tsv` and `skips.tsv` the
+  reviewed lists of the coverage gate. `tools/evidence/` builds the gate
+  report and the check-drift list (docs/PLAN.md, "Quality evidence";
+  docs/CI.md).
+
+  ```bash
+  cmake -S . -B build/fuzz -DCMAKE_C_COMPILER=clang -DWAYPOINT_SANITIZE=ON -DWAYPOINT_FUZZ=ON
+  cmake --build build/fuzz && build/fuzz/harness/fuzz/fuzz_line -max_total_time=60 harness/fuzz/corpus/line
+  cmake -S . -B build/cov -DCMAKE_C_COMPILER=clang -DWAYPOINT_COVERAGE=ON   # needs clang 18+
+  python3 tools/evidence/check_drift.py --base origin/main
+  ```
+
 Not built yet, because each needs the core: the layer 1 build check that
 the core calls no file, clock, random or platform API but through its
-host; Mull mutation runs on the core (layer 5); fuzzing of the line
-parser and the read pass; the golden files of layer 6 run on Windows and
+host; fuzzing of the read pass; the golden files of layer 6 run on Windows and
 Android builds; sanitizer runs of layers 2 to 4 against the core; a C
 Host and Install for the simulator (layer 4). The golden lines of 1.3 do
 already run through the entry point a core will have

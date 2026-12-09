@@ -18,6 +18,7 @@ replays, the comparison).  It does not load the C core: nothing sets
 | `selftest` (fast, slow 0/4 to 3/4) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`, `fakes/c/`), `spec/`, `core/include/` or the workflow, and a push to main that does; every night | `pytest harness/tests`, split over five runners, each with pytest-xdist |
 | `android` | every run | the core and every C check built with NDK r27c for x86_64 and run on an API 34 emulator (`harness/build_checks/android_ctest.py`) |
 | `core-python` (checks, replay 0/6 to 5/6) | every run | the core as a shared library; the Python checks listed in `harness/build_checks/core_pytests.txt` against it (`WAYPOINT_CORE_LIB`). The `test_replay.py` ids run split over six runners (`WAYPOINT_REPLAY_SPLIT=i/6`): the model's states are dealt out as whole subtrees of a breadth-first spanning tree, balanced by step count, and each part takes the steps out of its own states, so together they take every step once and each about a sixth; the others run in part `checks` |
+| `check-drift` | every run | `tools/evidence/check_drift.py`: fails a PR that removes or weakens a check unless its description has `CHECK-CHANGE: <why>` (docs/PLAN.md H20); about two minutes, beside `core` |
 | `all-green` | always | fails unless every job passed or the self-test was skipped by that rule |
 
 Merge on `all-green`.
@@ -58,3 +59,25 @@ So, for every thread:
   the owner with the result.
 - A thread that ends its turn while waiting on CI also schedules a
   check-in for the expected CI time plus ten minutes, subscribed or not.
+
+## The gate report (workflow `evidence`)
+
+`.github/workflows/evidence.yml` (docs/PLAN.md "Quality evidence") runs
+after the `harness` workflow has finished on `main`, never on a PR, so it
+takes no runner a PR waits for: after every merge the C checks' coverage
+(clang 18, line, branch and MC/DC), two minutes of fuzzing per target and
+the report; after the nightly run, or by hand (Run workflow, `full`), also
+the Python layers' coverage, 20 minutes of fuzzing and Mull, at most three
+runners at a time. Its artifact `evidence-<commit>` holds
+`evidence/<commit>/report.html` and `report.json` and the raw outputs they
+were built from.
+
+The jobs of `harness.yml` keep their JUnit results as artifacts
+(`results-*`, and `drift` from `check-drift`) for that report; those
+uploads are the only change to them.
+
+A PR whose `check-drift` fails: read the job summary. If each listed
+change is right (a plant the generator now finds, a renamed test, a
+reviewed list entry), add a line `CHECK-CHANGE: <why>` to the PR
+description and re-run the failed jobs. Never weaken a check to get green
+(STYLE.md TEST-13).
