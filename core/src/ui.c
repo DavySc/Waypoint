@@ -1,0 +1,176 @@
+#include <string.h>
+
+#include "ui.h"
+
+#include "api_values.h"
+#include "hlc.h"
+#include "numfield.h"
+
+wp_status wp_ui_status(const wp_core *core, wp_err e)
+{
+    if (core->store.exit != WP_OK)
+        return core->store.exit;
+    return e == WP_ERR_NO_MEMORY ? WP_NO_MEMORY : WP_OK;
+}
+
+wp_status wp_ui_begin(wp_core *core)
+{
+    wp_store *store = &core->store;
+    if (store->exit != WP_OK)
+        return store->exit;
+    wp_err e = wp_store_ensure_cache(store);
+    if (e == WP_ERR_OK && store->exit == WP_OK) {
+        wp_arena_reset(store->arena);
+        e = wp_ui_refresh(core);
+    }
+    return wp_ui_status(core, e);
+}
+
+wp_err wp_ui_items(wp_core *core, bool *ok)
+{
+    wp_store *store = &core->store;
+    *ok = false;
+    wp_err e = wp_store_ensure_cache(store);
+    if (e != WP_ERR_OK || store->exit != WP_OK)
+        return e;
+    e = wp_items_get(&core->items, store);
+    if (e == WP_ERR_CACHE) {
+        store->due = WP_DUE_REBUILD; /* 1.9 */
+        e = wp_store_after_action(store);
+        if (e != WP_ERR_OK || store->exit != WP_OK)
+            return e;
+        e = wp_items_get(&core->items, store);
+        if (e == WP_ERR_CACHE)
+            return WP_ERR_OK;
+    }
+    *ok = e == WP_ERR_OK;
+    return e;
+}
+
+wp_act wp_ui_act(wp_core *core)
+{
+    wp_store *store = &core->store;
+    wp_arena_reset(core->act);
+    return (wp_act){.store = store,
+                    .items = &core->items,
+                    .arena = core->act,
+                    .now = wp_hlc_now(store->host.clock.now_ms(store->host.clock.ctx))};
+}
+
+wp_err wp_ui_refresh(wp_core *core)
+{
+    wp_store *store = &core->store;
+    if (store->exit != WP_OK)
+        return WP_ERR_OK;
+    bool ok;
+    wp_err e = wp_ui_items(core, &ok);
+    if (e != WP_ERR_OK || !ok)
+        return e;
+    if (store->unavailable)
+        wp_fields_discard_all(&core->fields);
+    wp_ui *ui = &core->ui;
+    if (ui->task_open) {
+        size_t t =
+            wp_items_task(&core->items, (const uint8_t *)ui->task.text, strlen(ui->task.text));
+        if (t == SIZE_MAX || !core->items.tasks[t].visible) {
+            wp_views_close_task(ui);
+            wp_fields_discard_task_view(&core->fields);
+        }
+    }
+    wp_fields_discard_gone(&core->fields, ui, &core->items, false);
+    return WP_ERR_OK;
+}
+
+wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
+{
+    const wp_fields_slot *slot = wp_fields_dirty(&core->fields, field);
+    *stopped = false;
+    if (slot == NULL)
+        return WP_ERR_OK;
+    const uint8_t *text = slot->content.data;
+    const size_t len = slot->content.len;
+    const wp_ui *ui = &core->ui;
+    int value = 0;
+    if (wp_fields_number(field.kind)) {
+        WP_ASSERT(field.kind != WP_FIELD_MINUTES_SPENT);
+        char digits[5] = {0};
+        if (len > 0)
+            memcpy(digits, text, len);
+        if (!wp_numfield_value(digits, &value)) {
+            wp_fields_clean(&core->fields, field);
+            return WP_ERR_OK;
+        }
+    }
+    const wp_act act = wp_ui_act(core);
+    wp_act_result r = {0};
+    wp_err e = WP_ERR_OK;
+    switch (field.kind) {
+    case WP_FIELD_TITLE:
+        e = wp_actions_set_title(&act, &ui->task, text, len, &r);
+        break;
+    case WP_FIELD_STEP_TITLE:
+        e = wp_actions_rename_step(&act, &field.item, text, len, &r);
+        break;
+    case WP_FIELD_CREATE_TODO:
+        e = wp_actions_create_task(&act, text, len, ui->day, -1, &r);
+        break;
+    case WP_FIELD_CREATE_TASK:
+        e = wp_actions_create_task(&act, text, len, ui->day, field.index, &r);
+        break;
+    case WP_FIELD_CREATE_STEP:
+        e = wp_actions_create_step(&act, &ui->task, text, len, &r);
+        break;
+    case WP_FIELD_LENGTH:
+        e = wp_actions_set_length(&act, &ui->task, value, &r);
+        break;
+    case WP_FIELD_BUDGET:
+        e = wp_actions_change_budget(&act, field.index, value, &r);
+        break;
+    case WP_FIELD_MINUTES_SPENT:
+        WP_ASSERT(false);
+    }
+    *stopped = r.edited && (r.outcome == WP_EDITS_BEHIND || r.outcome == WP_EDITS_REFUSED);
+    if (!*stopped && (e == WP_ERR_OK || r.edited))
+        wp_fields_clean(&core->fields, field);
+    return e;
+}
+
+wp_err wp_ui_action(wp_core *core, const wp_field *field, bool *go_on)
+{
+    wp_store *store = &core->store;
+    wp_field dirty;
+    *go_on = false;
+    store->folder_error = false;
+    if (wp_fields_existing_dirty(&core->fields, &dirty) &&
+        !(field != NULL && wp_fields_equal(dirty, *field))) {
+        bool stopped;
+        wp_err e = wp_ui_commit(core, dirty, &stopped);
+        if (e == WP_ERR_OK)
+            e = wp_ui_refresh(core);
+        if (e != WP_ERR_OK || stopped)
+            return e;
+    }
+    *go_on = store->exit == WP_OK;
+    return WP_ERR_OK;
+}
+
+bool wp_ui_field_valid(const wp_field *field)
+{
+    static const wp_id zero;
+    if ((unsigned)field->kind > (unsigned)WP_FIELD_MINUTES_SPENT)
+        return false;
+    switch (field->kind) {
+    case WP_FIELD_BUDGET:
+        return field->index >= 0 && field->index < 7;
+    case WP_FIELD_CREATE_TASK:
+        return field->index >= 0 && field->index < WP_PART_COUNT;
+    case WP_FIELD_STEP_TITLE:
+        return wp_api_values_step_id(&field->item);
+    case WP_FIELD_TITLE:
+    case WP_FIELD_LENGTH:
+    case WP_FIELD_CREATE_STEP:
+        return memcmp(&field->item, &zero, sizeof zero) == 0 || wp_api_values_task_id(&field->item);
+    default:
+        return true;
+    }
+}

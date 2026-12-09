@@ -11,6 +11,7 @@
 #include "fmt.h"
 #include "hlc.h"
 #include "json_write.h"
+#include "labels.h"
 #include "readpass.h"
 
 /* The status of an entry point that ended with `e` (1.9, 3.10). */
@@ -152,6 +153,11 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
     /* The buffers are the copy's own; the scratch one starts empty (MEM-7). */
     wp_buf_init(&c->store.folder);
     wp_buf_init(&c->store.bytes);
+    wp_items_init(&c->items); /* the copy loads its own snapshot */
+    c->ui = core->ui;
+    if (wp_fields_copy(&c->fields, &core->fields) != WP_ERR_OK ||
+        wp_arena_new(&c->act) != WP_ERR_OK || wp_arena_new(&c->shown) != WP_ERR_OK)
+        goto done;
     if (wp_store_copy_host(&c->store, host) != WP_ERR_OK ||
         wp_arena_new(&c->store.arena) != WP_ERR_OK ||
         wp_buf_append(&c->store.folder, core->store.folder.data, core->store.folder.len) !=
@@ -167,8 +173,13 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
     *copy = c;
     return WP_OK;
 done:
-    if (c != NULL)
+    if (c != NULL) {
+        wp_fields_free(&c->fields);
+        wp_items_free(&c->items);
+        wp_arena_free(c->act);
+        wp_arena_free(c->shown);
         wp_store_close(&c->store);
+    }
     wp_arena_free(arena);
     return status;
 }
@@ -370,7 +381,7 @@ wp_status wp_test_store_shown(wp_core *core, bool *unavailable, const char **dam
     *unavailable = store->unavailable;
     *damaged_lines = NULL;
     *clock_warning = NULL;
-    *folder_error = store->folder_error ? "Cannot use this folder" : NULL;
+    *folder_error = store->folder_error ? WP_LABEL_FOLDER_ERROR : NULL;
     int64_t n = 0, big_l = 0, big_c = 0;
     wp_err e = wp_cache_damaged(store->cache, &n);
     if (e == WP_ERR_OK && n >= 1) {
@@ -388,6 +399,6 @@ wp_status wp_test_store_shown(wp_core *core, bool *unavailable, const char **dam
         e = wp_entries_newest(store->cache, &big_l, &big_c);
     if (e == WP_ERR_OK &&
         wp_hlc_clock_wrong(big_l, wp_hlc_now(store->host.clock.now_ms(store->host.clock.ctx))))
-        *clock_warning = "A device clock looks wrong";
+        *clock_warning = WP_LABEL_CLOCK_WRONG;
     return test_status(store, e);
 }

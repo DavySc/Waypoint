@@ -1,8 +1,9 @@
 #include <stddef.h>
 
 #include "core.h"
+#include "day.h"
 #include "folderchange.h"
-#include "hlc.h"
+#include "ui.h"
 
 const char *wp_exit_message(wp_status status)
 {
@@ -35,15 +36,23 @@ wp_status wp_open(const wp_host *host, wp_core **core)
         return WP_NO_MEMORY;
     }
     *c = (struct wp_core){.self = arena};
+    wp_items_init(&c->items);
+    wp_fields_init(&c->fields);
     c->store.faults = wp_open_faults;
     wp_open_faults = (wp_cache_faults){0, 0};
     wp_err e = wp_store_open(&c->store, host);
     status = api_status(&c->store, e);
+    if (status == WP_OK &&
+        (wp_arena_new(&c->act) != WP_ERR_OK || wp_arena_new(&c->shown) != WP_ERR_OK))
+        status = WP_NO_MEMORY;
     if (status != WP_OK) {
         wp_open_faults = c->store.faults;
         wp_close(c);
         return status;
     }
+    int year, month, day;
+    c->store.host.clock.local_date(c->store.host.clock.ctx, &year, &month, &day);
+    wp_views_init(&c->ui, wp_day_today(year, month, day)); /* 10.1 */
     *core = c;
     return WP_OK;
 }
@@ -53,36 +62,47 @@ void wp_close(wp_core *core)
     if (!core)
         return;
     wp_arena *self = core->self;
+    wp_fields_free(&core->fields);
+    wp_items_free(&core->items);
+    wp_arena_free(core->act);
+    wp_arena_free(core->shown);
     wp_store_close(&core->store);
     wp_arena_free(self);
 }
 
+/* The status after a read pass or an action that ended with `e` (0.1). */
+static wp_status api_finish(wp_core *core, wp_err e)
+{
+    wp_err r = wp_ui_refresh(core);
+    return wp_ui_status(core, e != WP_ERR_OK ? e : r);
+}
+
 wp_status wp_folder_changed(wp_core *core)
 {
-    wp_store *store = &core->store;
-    if (store->exit != WP_OK)
-        return store->exit;
-    wp_arena_reset(store->arena);
-    return api_status(store, wp_store_folder_changed(store));
+    wp_status status = wp_ui_begin(core);
+    if (status != WP_OK)
+        return status;
+    return api_finish(core, wp_store_folder_changed(&core->store));
 }
 
 wp_status wp_thirty_seconds_passed(wp_core *core)
 {
-    wp_store *store = &core->store;
-    if (store->exit != WP_OK)
-        return store->exit;
-    wp_arena_reset(store->arena);
-    return api_status(store, wp_store_thirty_seconds(store));
+    wp_status status = wp_ui_begin(core);
+    if (status != WP_OK)
+        return status;
+    return api_finish(core, wp_store_thirty_seconds(&core->store));
 }
 
 wp_status wp_change_folder_tapped(wp_core *core)
 {
-    wp_store *store = &core->store;
-    if (store->exit != WP_OK)
-        return store->exit;
-    wp_arena_reset(store->arena);
-    store->folder_error = false;
-    return api_status(store, wp_store_after_action(store));
+    wp_status status = wp_ui_begin(core);
+    bool go_on;
+    if (status != WP_OK)
+        return status;
+    wp_err e = wp_ui_action(core, NULL, &go_on);
+    if (e != WP_ERR_OK || !go_on)
+        return wp_ui_status(core, e);
+    return api_finish(core, WP_ERR_OK);
 }
 
 wp_status wp_change_folder(wp_core *core, const char *folder)
@@ -92,11 +112,15 @@ wp_status wp_change_folder(wp_core *core, const char *folder)
         return store->exit;
     if (!folder)
         return WP_INVALID_ARGUMENT;
-    wp_arena_reset(store->arena);
-    store->folder_error = false;
-    wp_err e = wp_folderchange_run(store, folder,
-                                   wp_hlc_now(store->host.clock.now_ms(store->host.clock.ctx)));
+    wp_status status = wp_ui_begin(core);
+    bool go_on;
+    if (status != WP_OK)
+        return status;
+    wp_err e = wp_ui_action(core, NULL, &go_on);
+    if (e != WP_ERR_OK || !go_on)
+        return wp_ui_status(core, e);
+    e = wp_folderchange_run(store, folder, wp_ui_act(core).now);
     if (e == WP_ERR_OK)
         e = wp_store_after_action(store);
-    return api_status(store, e);
+    return api_finish(core, e);
 }
