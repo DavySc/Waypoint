@@ -100,7 +100,7 @@ int main(void)
     CHECK(count(&l, WPW_HIT_THEME, 0) == 1);
     size_t cards = 0;
     for (int p = 0; p < WP_PART_COUNT; p++) {
-        cards += s->parts[p].card_count;
+        cards += s->days[0].parts[p].card_count;
     }
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK) == cards);
     /* Each tick lies on its card and wins the click. */
@@ -124,7 +124,7 @@ int main(void)
     }
     CHECK(parts_seen == 15);
     /* The stub's day is over: the day line opens the panel. */
-    CHECK(s->day_line.tappable == (count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_PANEL) == 1));
+    CHECK(s->days[0].day_line.tappable == (count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_PANEL) == 1));
 
     /* A short window scrolls: the column is taller than its view, and
        nothing is hit outside it. */
@@ -182,13 +182,20 @@ int main(void)
     CHECK(add_todo != NULL && at_centre(&l, add_todo) == add_todo);
     st.drawer = false;
 
-    /* 3 days and Agenda: every part keeps its field, at any width. */
+    /* 3 days and Agenda on the core's three days: each part of each day
+       shown has its field (index day * 4 + part) and its own panel; 3 days
+       drops the days that do not fit (fit.h), Agenda keeps all three. */
+    CHECK(wp_set_day_count(core, WP_DAYS_MAX) == WP_OK);
+    const wp_screen *s3 = wp_screen_now(core);
+    CHECK(s3->day_count == WP_DAYS_MAX);
     for (int v = WPW_DAYS_THREE; v <= WPW_DAYS_AGENDA; v++) {
         st.days_view = v;
         const float ws[3] = {1600, W, 700};
+        const int days_shown[2][3] = {{3, 3, 1}, {3, 3, 3}};
         for (int k = 0; k < 3; k++) {
-            wpw_layout_build(&l, s, &st, ws[k], H, &M);
-            sound(&l, ws[k], H);
+            /* Tall enough that no field is cut off below. */
+            wpw_layout_build(&l, s3, &st, ws[k], 4 * H, &M);
+            sound(&l, ws[k], 4 * H);
             int seen = 0;
             for (size_t i = 0; i < l.hit_count; i++) {
                 if (l.hits[i].kind == WPW_HIT_FIELD &&
@@ -196,15 +203,32 @@ int main(void)
                     seen |= 1 << l.hits[i].field.index;
                 }
             }
-            CHECK(seen == 15);
-            CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK) >= cards);
+            int n = days_shown[v - WPW_DAYS_THREE][k];
+            CHECK(seen == (1 << (4 * n)) - 1);
+            size_t panels = 0;
+            for (int d = 0; d < n; d++) {
+                panels += s3->days[d].day_line.tappable;
+                const wpw_hit *ph = NULL;
+                for (size_t i = 0; i < l.hit_count; i++) {
+                    const wpw_hit *h = &l.hits[i];
+                    if (h->kind == WPW_HIT_ACTION && h->action.kind == WPW_ACT_OPEN_PANEL &&
+                        strcmp(h->action.day.text, s3->days[d].day.text) == 0) {
+                        ph = h;
+                    }
+                }
+                CHECK((ph != NULL) == s3->days[d].day_line.tappable);
+            }
+            CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_PANEL) == panels);
         }
     }
+    CHECK(wp_set_day_count(core, 2) == WP_INVALID_ARGUMENT);
+    CHECK(wp_set_day_count(core, 1) == WP_OK);
+    s = wp_screen_now(core);
     st.days_view = WPW_DAYS_ONE;
     st.sidebar = false;
 
     /* The task view of the task with steps. */
-    wp_open_task(core, s->parts[2].cards[0].task);
+    wp_open_task(core, s->days[0].parts[2].cards[0].task);
     s = wp_screen_now(core);
     CHECK(s->task != NULL);
     st.target_delta = 2;
@@ -232,7 +256,7 @@ int main(void)
     }
 
     /* The panel. */
-    wp_open_panel(core);
+    wp_open_panel(core, s->days[0].day);
     s = wp_screen_now(core);
     wpw_layout_build(&l, s, &st, W, H, &M);
     sound(&l, W, H);
@@ -261,7 +285,7 @@ int main(void)
 
     /* M4 (docs/PLAN.md, Windows shell M8a): each Move names its offer. */
     wp_show_view(core, WP_VIEW_DAY);
-    wp_open_panel(core);
+    wp_open_panel(core, wp_screen_now(core)->days[0].day);
     s = wp_screen_now(core);
     wpw_layout_build(&l, s, &st, W, H, &M);
     for (size_t o = 0; o < s->offer_count; o++) {
@@ -283,8 +307,8 @@ int main(void)
     s = wp_screen_now(core);
     wp_id lengthened = {{0}}, deleted = {{0}};
     for (int p = 0; p < WP_PART_COUNT; p++) {
-        for (size_t i = 0; i < s->parts[p].card_count; i++) {
-            const wp_card *k = &s->parts[p].cards[i];
+        for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+            const wp_card *k = &s->days[0].parts[p].cards[i];
             if (deleted.text[0] == '\0') {
                 deleted = k->task;
             } else if (lengthened.text[0] == '\0') {
@@ -302,18 +326,18 @@ int main(void)
     s = wp_screen_now(core);
     wpw_layout_build(&l, s, &st, W, H, &M);
     sound(&l, W, H);
-    CHECK(s->move_undo.text != NULL && s->delete_undo.text != NULL);
+    CHECK(s->days[0].move_undo.text != NULL && s->delete_undo.text != NULL);
     const wp_undo_offer *len_offer = NULL;
     for (int p = 0; p < WP_PART_COUNT; p++) {
-        for (size_t i = 0; i < s->parts[p].card_count; i++) {
-            if (s->parts[p].cards[i].length_undo.text != NULL) {
-                len_offer = &s->parts[p].cards[i].length_undo;
+        for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+            if (s->days[0].parts[p].cards[i].length_undo.text != NULL) {
+                len_offer = &s->days[0].parts[p].cards[i].length_undo;
             }
         }
     }
     CHECK(len_offer != NULL);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_UNDO) == 3);
-    const wp_undo_offer *offers[3] = {len_offer, &s->move_undo, &s->delete_undo};
+    const wp_undo_offer *offers[3] = {len_offer, &s->days[0].move_undo, &s->delete_undo};
     for (int u = 0; u < 3; u++) {
         size_t hits = 0;
         for (size_t i = 0; i < l.hit_count; i++) {

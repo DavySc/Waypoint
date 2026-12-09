@@ -537,11 +537,11 @@ static void take_screen(void)
         g.st.pane_scroll = 0;
     }
     if (old == NULL || old->view != s->screen.view ||
-        strcmp(old->day.text, s->screen.day.text) != 0) {
+        strcmp(old->days[0].day.text, s->screen.days[0].day.text) != 0) {
         g.st.scroll = 0;
     }
     if (s->screen.view == WP_VIEW_DAY) {
-        g.st.last_day = s->screen.day;
+        g.st.last_day = s->screen.days[0].day;
     }
     wpw_snapshot_free(g.snap);
     g.snap = s;
@@ -588,7 +588,7 @@ static size_t day_cards(const wp_screen *s)
 {
     size_t n = 0;
     for (int p = 0; p < WP_PART_COUNT; p++) {
-        n += s->parts[p].card_count;
+        n += s->days[0].parts[p].card_count;
     }
     return n;
 }
@@ -655,26 +655,29 @@ static void smoke(void)
     wpw_action a;
     memset(&a, 0, sizeof a);
     switch (g.smoke_step) {
-    case 1: /* open the first task that has steps, else the first card */
+    case 1: { /* open the first task that has steps, else the first card */
         a.kind = WPW_ACT_OPEN_TASK;
+        const wp_part *parts = s->days[0].parts;
         for (int p = WP_PART_COUNT - 1; p >= 0; p--) {
-            if (s->parts[p].card_count > 0) {
-                a.id = s->parts[p].cards[0].task;
+            if (parts[p].card_count > 0) {
+                a.id = parts[p].cards[0].task;
             }
         }
         for (int p = 0; p < WP_PART_COUNT; p++) {
-            for (size_t i = 0; i < s->parts[p].card_count; i++) {
-                const wp_text *t = s->parts[p].cards[i].texts;
-                for (size_t k = 0; k < s->parts[p].cards[i].text_count; k++) {
+            for (size_t i = 0; i < parts[p].card_count; i++) {
+                const wp_text *t = parts[p].cards[i].texts;
+                for (size_t k = 0; k < parts[p].cards[i].text_count; k++) {
                     if (strchr(t[k].text, '/') != NULL) {
-                        a.id = s->parts[p].cards[i].task;
+                        a.id = parts[p].cards[i].task;
                     }
                 }
             }
         }
         break;
+    }
     case 2:
         a.kind = WPW_ACT_OPEN_PANEL;
+        a.day = s->days[0].day;
         break;
     case 3:
         a.kind = WPW_ACT_SHOW_VIEW;
@@ -685,10 +688,13 @@ static void smoke(void)
         a.n = WP_VIEW_SETTINGS;
         break;
     case 5:
-    case 6: /* 3 days, then Agenda: the shell's layouts of the same screen */
-    case 7:
         a.kind = WPW_ACT_SHOW_VIEW;
         a.n = WP_VIEW_DAY;
+        break;
+    case 6: /* 3 days, then Agenda: three days, two layouts */
+    case 7:
+        a.kind = WPW_ACT_SET_DAY_COUNT;
+        a.n = WP_DAYS_MAX;
         break;
     default:
         g.exit_code = 0;
@@ -805,12 +811,27 @@ static void toggle_sidebar(void)
     InvalidateRect(g.hwnd, NULL, FALSE);
 }
 
+/* The core shows 1 day for Day, 3 for 3 days and Agenda (wp_set_day_count;
+   the shell keeps the choice and sets it after wp_open). */
+static void post_day_count(void)
+{
+    wpw_action a;
+    memset(&a, 0, sizeof a);
+    a.kind = WPW_ACT_SET_DAY_COUNT;
+    a.n = g.st.days_view == WPW_DAYS_ONE ? 1 : WP_DAYS_MAX;
+    post(&a);
+}
+
 static void set_days_view(int view)
 {
     if (view < 0 || view >= WPW_DAYS_COUNT || view == g.st.days_view) {
         return;
     }
+    bool count = (view == WPW_DAYS_ONE) != (g.st.days_view == WPW_DAYS_ONE);
     g.st.days_view = view;
+    if (count) {
+        post_day_count();
+    }
     g.st.scroll = 0;
     set_pref(L"DaysView", (DWORD)view);
     relayout();
@@ -1141,6 +1162,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g.core_running = wpw_core_thread_start(&g.core);
     if (!g.core_running) {
         return fail(L"Cannot start the core thread.");
+    }
+    if (g.st.days_view != WPW_DAYS_ONE) {
+        post_day_count(); /* the core starts with one day */
     }
     if (g.smoke_dir != NULL) {
         wchar_t families[512];

@@ -22,9 +22,10 @@ int main(void)
     CHECK(wp_open(&host, &core) == WP_OK);
     for (int round = 0; round < 4; round++) {
         if (round == 1) {
-            wp_open_task(core, wp_screen_now(core)->parts[2].cards[0].task);
+            wp_open_task(core, wp_screen_now(core)->days[0].parts[2].cards[0].task);
         } else if (round == 2) {
-            wp_open_panel(core);
+            wp_set_day_count(core, WP_DAYS_MAX);
+            wp_open_panel(core, wp_screen_now(core)->days[0].day);
         } else if (round == 3) {
             wp_show_view(core, WP_VIEW_TODO);
         }
@@ -39,15 +40,17 @@ int main(void)
         CHECK(s->view == src->view);
         /* Compare, then let the core overwrite its screen and compare again. */
         char date[64] = "";
-        if (s->date != NULL) {
-            snprintf(date, sizeof date, "%s", s->date);
-            CHECK(strcmp(s->date, src->date) == 0 && s->date != src->date);
+        if (s->days[0].date != NULL) {
+            snprintf(date, sizeof date, "%s", s->days[0].date);
+            CHECK(strcmp(s->days[0].date, src->days[0].date) == 0 &&
+                  s->days[0].date != src->days[0].date);
         }
         size_t cards = 0;
         for (int p = 0; p < WP_PART_COUNT; p++) {
-            CHECK(s->parts[p].card_count == src->parts[p].card_count);
-            for (size_t i = 0; i < s->parts[p].card_count; i++) {
-                const wp_card *a = &s->parts[p].cards[i], *b = &src->parts[p].cards[i];
+            CHECK(s->days[0].parts[p].card_count == src->days[0].parts[p].card_count);
+            for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+                const wp_card *a = &s->days[0].parts[p].cards[i],
+                              *b = &src->days[0].parts[p].cards[i];
                 CHECK(a != b && strcmp(a->title, b->title) == 0 && a->title != b->title);
                 CHECK(a->text_count == b->text_count);
                 for (size_t t = 0; t < a->text_count; t++) {
@@ -81,10 +84,10 @@ int main(void)
             wp_show_view(core, WP_VIEW_TODO);
         }
         if (date[0] != '\0') {
-            CHECK(strcmp(s->date, date) == 0);
+            CHECK(strcmp(s->days[0].date, date) == 0);
         }
         /* Pointers into the block (ASan also checks every read above). */
-        inside(snap, s->date, 1 << 20);
+        inside(snap, s->days[0].date, 1 << 20);
         inside(snap, s->groups, 1 << 20);
         inside(snap, s->task, 1 << 20);
         wpw_snapshot_free(snap);

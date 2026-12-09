@@ -96,14 +96,19 @@ static const wp_card *cards(cursor *c, const wp_card *src, size_t count)
 static void walk(cursor *c, wp_screen *s)
 {
     s->banner = text(c, s->banner);
-    s->weekday = text(c, s->weekday);
-    s->date = text(c, s->date);
-    wtext(c, &s->day_line);
-    for (size_t p = 0; p < WP_PART_COUNT; p++) {
-        wp_part *part = &s->parts[p];
-        part->heading = text(c, part->heading);
-        part->cards = cards(c, part->cards, part->card_count);
-        winput(c, &part->create);
+    /* All WP_DAYS_MAX: the core leaves the ones past day_count zero. */
+    for (size_t d = 0; d < WP_DAYS_MAX; d++) {
+        wp_shown_day *sd = &s->days[d];
+        sd->weekday = text(c, sd->weekday);
+        sd->date = text(c, sd->date);
+        wtext(c, &sd->day_line);
+        for (size_t p = 0; p < WP_PART_COUNT; p++) {
+            wp_part *part = &sd->parts[p];
+            part->heading = text(c, part->heading);
+            part->cards = cards(c, part->cards, part->card_count);
+            winput(c, &part->create);
+        }
+        offer(c, &sd->move_undo);
     }
 
     const wp_group *groups = s->groups;

@@ -483,24 +483,20 @@ static bool is_open(ctx *c, const wp_card *k)
 
 /* ---- Views -------------------------------------------------------------- */
 
-/* One day of the Day screen, as the views draw it.  The screen carries
-   the shown day, or (3 days, Agenda) the days from it; screen_days() is
-   the one place that reads them. */
+/* One day of the Day screen, as the views draw it: the screen's days
+   (1, or 3 for 3 days and Agenda), first the Day view's day. */
 typedef struct day_col {
-    int index; /* on the screen: the day of its fields and its panel */
-    const char *weekday;
-    const char *date;
-    const wp_text *day_line;
-    const wp_part *parts; /* WP_PART_COUNT */
-    const wp_undo_offer *move_undo;
+    int index; /* on the screen: its fields are index * 4 + part */
+    const wp_shown_day *d;
 } day_col;
-
-enum { MAX_DAYS = 3 };
 
 static size_t screen_days(const wp_screen *s, day_col *out)
 {
-    out[0] = (day_col){0, s->weekday, s->date, &s->day_line, s->parts, &s->move_undo};
-    return 1;
+    size_t n = s->day_count < WP_DAYS_MAX ? s->day_count : WP_DAYS_MAX;
+    for (size_t i = 0; i < n; i++) {
+        out[i] = (day_col){(int)i, &s->days[i]};
+    }
+    return n;
 }
 
 typedef enum head_style {
@@ -514,12 +510,12 @@ typedef enum head_style {
 static float day_head(ctx *c, float x, float y, float w, const day_col *d, head_style style)
 {
     char dow[4] = "";
-    if (d->weekday != NULL) {
-        snprintf(dow, sizeof dow, "%.3s", d->weekday);
+    if (d->d->weekday != NULL) {
+        snprintf(dow, sizeof dow, "%.3s", d->d->weekday);
     }
     char num[4] = "";
-    if (d->date != NULL) {
-        int n = atoi(d->date);
+    if (d->d->date != NULL) {
+        int n = atoi(d->d->date);
         snprintf(num, sizeof num, "%02d", n < 0 ? 0 : n > 99 ? 99 : n);
     }
     float cx = style == HEAD_ROW ? x : x + (w - 56) / 2;
@@ -532,7 +528,7 @@ static float day_head(ctx *c, float x, float y, float w, const day_col *d, head_
          WPW_TEXT_CENTER | WPW_TEXT_UPPER);
     text(c, (wpw_rect){cx, y + 22, 56, 28}, copy_text(c, num, strlen(num)), WPW_F_HEADING,
          WPW_C_TEXT, WPW_TEXT_CENTER);
-    const wp_text *dl = d->day_line;
+    const wp_text *dl = &d->d->day_line;
     float h = 56;
     if (dl->text != NULL) {
         wpw_colour col = dl->colour == WP_COLOUR_AMBER ? WPW_C_WARN : WPW_C_MUTED;
@@ -553,7 +549,7 @@ static float day_head(ctx *c, float x, float y, float w, const day_col *d, head_
             wpw_hit *ph =
                 act(c, (wpw_rect){r.x - 4, r.y - 8, r.w + 8, r.h + 16}, WPW_ACT_OPEN_PANEL);
             if (ph != NULL) {
-                ph->action.n = d->index;
+                ph->action.day = d->d->day;
             }
         }
     }
@@ -567,7 +563,7 @@ static float part_box(ctx *c, float x, float y, float w, const day_col *d, int p
 {
     static const wpw_colour bands[WP_PART_COUNT] = {WPW_C_PA, WPW_C_PM, WPW_C_PF, WPW_C_PE};
     static const char *const marks[WP_PART_COUNT] = {"clock", "sunrise", "sun", "moon"};
-    const wp_part *part = &d->parts[p];
+    const wp_part *part = &d->d->parts[p];
     float top = y;
     size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
     fill(c, (wpw_rect){x, y, w, WPW_PART_HEAD_H}, bands[p], WPW_RADIUS);
@@ -589,7 +585,7 @@ static float part_box(ctx *c, float x, float y, float w, const day_col *d, int p
         y += 44;
     }
     line(c, x, y, w, 0, WPW_C_EDGE);
-    wp_field f = {WP_FIELD_CREATE_TASK, {{0}}, p};
+    wp_field f = {WP_FIELD_CREATE_TASK, {{0}}, d->index * WP_PART_COUNT + p};
     quiet_field(c, (wpw_rect){x, y + 1, w, 38}, f, part->create, S_ADD_TASK);
     y += 40;
     if (!c->l->failed) {
@@ -603,8 +599,8 @@ static float part_box(ctx *c, float x, float y, float w, const day_col *d, int p
 static float day_column(ctx *c, float x, float y, float w, const day_col *d, head_style style)
 {
     y += day_head(c, x, y, w, d, style);
-    if (d->move_undo->text != NULL) {
-        y += undo_line(c, x + 4, y, w - 8, d->move_undo, WPW_C_MUTED) + 6;
+    if (d->d->move_undo.text != NULL) {
+        y += undo_line(c, x + 4, y, w - 8, &d->d->move_undo, WPW_C_MUTED) + 6;
     }
     for (int p = 0; p < WP_PART_COUNT; p++) {
         y += part_box(c, x, y, w, d, p) + WPW_GAP;
@@ -620,8 +616,8 @@ static float agenda_row(ctx *c, float x, float y, float w, const day_col *d)
     float px = x + 56 + 14;
     float pw = w - 56 - 14;
     float top = y;
-    if (d->move_undo->text != NULL) {
-        y += undo_line(c, px + 4, y, pw - 8, d->move_undo, WPW_C_MUTED) + 6;
+    if (d->d->move_undo.text != NULL) {
+        y += undo_line(c, px + 4, y, pw - 8, &d->d->move_undo, WPW_C_MUTED) + 6;
     }
     int across = (pw - 3 * WPW_GAP) / 4 >= WPW_AGENDA_PART_MIN_W ? 4
                  : (pw - WPW_GAP) / 2 >= WPW_AGENDA_PART_MIN_W   ? 2
@@ -643,7 +639,7 @@ static float agenda_row(ctx *c, float x, float y, float w, const day_col *d)
 
 static float days_view(ctx *c, wpw_rect col, int shown)
 {
-    day_col days[MAX_DAYS];
+    day_col days[WP_DAYS_MAX];
     size_t n = screen_days(c->s, days);
     float y0 = col.y;
     float bottom = y0;
@@ -653,6 +649,9 @@ static float days_view(ctx *c, wpw_rect col, int shown)
             y += agenda_row(c, col.x, y, col.w, &days[i]);
         }
         return y;
+    }
+    if (n == 0) {
+        return y0;
     }
     if (c->st->days_view == WPW_DAYS_ONE || n == 1) {
         return day_column(c, col.x, y0, col.w, &days[0], HEAD_ROW);
@@ -702,7 +701,7 @@ static float todo_list(ctx *c, float x, float y, float w, bool ticks)
     wp_field f = {WP_FIELD_CREATE_TODO, {{0}}, 0};
     field(c, (wpw_rect){x, y, w, 44}, f, s->create_todo, S_ADD_TODO, WPW_F_BODY, true, false);
     y += 44 + 14;
-    if (s->view == WP_VIEW_TODO && s->move_undo.text != NULL) {
+    if (s->move_undo.text != NULL) {
         y += undo_line(c, x + 4, y, w - 8, &s->move_undo, WPW_C_MUTED) + 6;
     }
     for (size_t g = 0; g < s->group_count; g++) {
@@ -991,9 +990,15 @@ static float panel_pane(ctx *c, float x, float y, float w)
 {
     const wp_screen *s = c->s;
     close_button(c, x + w - 36, y - 6, WPW_ACT_CLOSE_PANEL, NULL);
-    if (s->day_line.text != NULL) {
-        text(c, (wpw_rect){x, y, w - 44, 28}, s->day_line.text, WPW_F_HEADING,
-             text_colour(s->day_line.colour), 0);
+    /* The panel's day line: of the day whose offers it lists. */
+    const wp_text *dl = NULL;
+    for (size_t d = 0; d < s->day_count && d < WP_DAYS_MAX; d++) {
+        if (strcmp(s->days[d].day.text, s->panel_day.text) == 0) {
+            dl = &s->days[d].day_line;
+        }
+    }
+    if (dl != NULL && dl->text != NULL) {
+        text(c, (wpw_rect){x, y, w - 44, 28}, dl->text, WPW_F_HEADING, text_colour(dl->colour), 0);
     }
     y += 44;
     for (size_t i = 0; i < s->offer_count; i++) {
@@ -1065,7 +1070,7 @@ static float note_box(ctx *c, float x, float y, float w)
 static const char *month_title(ctx *c, const char *date)
 {
     const char *sp = date != NULL ? strchr(date, ' ') : NULL;
-    return sp != NULL ? copy_text(c, sp + 1, strlen(sp + 1)) : date;
+    return sp != NULL ? copy_text(c, sp + 1, strlen(sp + 1)) : date != NULL ? date : S_VIEWS[0];
 }
 
 /* The bar over everything (Desktop.dc.html header): To-do, previous and
@@ -1145,7 +1150,7 @@ static void top_bar(ctx *c, float x0, float w)
         x += WPW_BUTTON + 10;
         round_button(c, x, by, "right", WPW_ACT_NEXT_DAY);
         x += WPW_BUTTON + 16;
-        title = month_title(c, s->date);
+        title = month_title(c, s->day_count > 0 ? s->days[0].date : NULL);
     } else {
         title = S_VIEWS[s->view == WP_VIEW_TODO ? 1 : 2];
         x += 4;

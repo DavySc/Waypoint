@@ -447,18 +447,21 @@ int main(int argc, char **argv)
         const wp_screen *s = wp_screen_now(core);
         if (step == 1) {
             for (int p = WP_PART_COUNT - 1; p >= 0; p--) {
-                if (s->parts[p].card_count > 0) {
-                    wp_open_task(core, s->parts[p].cards[0].task);
+                if (s->days[0].parts[p].card_count > 0) {
+                    wp_open_task(core, s->days[0].parts[p].cards[0].task);
                 }
             }
         } else if (step == 2) {
-            wp_open_panel(core);
+            wp_open_panel(core, s->days[0].day);
         } else if (step == 3) {
             wp_show_view(core, WP_VIEW_TODO);
         } else if (step == 4) {
             wp_show_view(core, WP_VIEW_SETTINGS);
         } else if (step == 5) {
             wp_show_view(core, WP_VIEW_DAY);
+        }
+        if (step == 6) {
+            wp_set_day_count(core, WP_DAYS_MAX);
         }
         s = wp_screen_now(core);
         st.dark = step == 5 || step == 6;
