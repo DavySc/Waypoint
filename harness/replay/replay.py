@@ -12,9 +12,29 @@ An adapter maps the model to an implementation.  It has:
 
 Every step of the graph is taken exactly once, from an implementation
 that reached its starting state along some path from the initial state.
+
+Split i/n (`split`, or WAYPOINT_REPLAY_SPLIT=i/n for a CI runner): the
+graph's states are dealt out to n parts as whole subtrees of a
+breadth-first spanning tree, balanced by step count (`shards_of`); part
+i takes the steps out of its own states, after the tree steps that lead
+to them (`replay_shard`).  So n parts together take every step exactly
+once, and each takes about 1/n of them.  The parts depend only on the
+graph, so separate runs on one TLC export agree.
 """
 
+import os
+
 from harness.tlc.tla_value import parse_value
+
+
+def parse_split(text):
+    """'2/6' -> (2, 6); None or '' -> None."""
+    if not text:
+        return None
+    i, n = (int(x) for x in text.split("/"))
+    if not 0 <= i < n:
+        raise ValueError("split %s: need 0 <= i < n" % text)
+    return i, n
 
 
 def parse_action(label):
@@ -25,50 +45,30 @@ def parse_action(label):
     return name, parse_value("<<" + rest[:-1] + ">>")
 
 
-def replay(graph, adapter):
-    """Returns the number of steps replayed."""
-    states = graph["states"]
-    outgoing = {}
-    for source, label, target in graph["edges"]:
-        outgoing.setdefault(source, []).append((label, target))
-    reached = set()
-    # The implementation of each state still to be stepped from.  Depth
-    # first (a stack), and dropped once stepped from, so that a large
-    # graph does not keep one live copy (with its open files) per state:
-    # the store replay on the C core ran out of file descriptors.
-    waiting = {}
-    queue = []
-    for state_id in graph["initial"]:
-        waiting[state_id] = adapter.start(states[state_id])
-        adapter.check(waiting[state_id], states[state_id])
-        reached.add(state_id)
-        queue.append(state_id)
-    steps = 0
-    while queue:
-        source = queue.pop()
-        origin = waiting.pop(source)
-        for label, target in outgoing.get(source, []):
-            impl = adapter.clone(origin)
-            name, args = parse_action(label)
-            try:
-                adapter.step(impl, name, args, states[source], states[target])
-                adapter.check(impl, states[target])
-            except AssertionError as e:
-                raise AssertionError("%s from state %s: %s\nbefore: %r\nafter:  %r"
-                                     % (label, source, e, states[source],
-                                        states[target])) from e
-            steps += 1
-            if target not in reached:
-                reached.add(target)
-                waiting[target] = impl
-                queue.append(target)
-    if len(reached) != len(states) or steps != len(graph["edges"]):
-        raise AssertionError("replayed %d of %d states and %d of %d steps"
-                             % (len(reached), len(states), steps, len(graph["edges"])))
-    return steps
+FROM_ENVIRONMENT = "WAYPOINT_REPLAY_SPLIT"
 
 
-# ---- sharded replay --------------------------------------------------------
+def replay(graph, adapter, split=FROM_ENVIRONMENT):
+    """Returns the number of steps of the graph: replayed, or for a split,
+    taken by some part (each part checks that it took all of its own).
+    split: (i, n), None for the whole graph, or by default what
+    WAYPOINT_REPLAY_SPLIT says (unset: the whole graph)."""
+    if split == FROM_ENVIRONMENT:
+        split = parse_split(os.environ.get("WAYPOINT_REPLAY_SPLIT"))
+    if split is not None:
+        replay_shard(graph, adapter, split[0], split[1])   # checks its own count
+        return len(graph["edges"])
+    # The whole graph is the one part of a split into one: each state is
+    # reached along the breadth-first spanning tree, so by a shortest path.
+    # (A plain depth-first walk reached states along paths thousands of
+    # steps long, and an implementation that keeps its history, as the
+    # reference does, got slower with every step: test_move went from 7 to
+    # 53 minutes.)  Implementations are kept only along the tree path being
+    # walked, so a large graph on the C core does not run out of files.
+    return replay_shard(graph, adapter, 0, 1)
+
+
+# ---- split replay ------------------------------------------------------------
 #
 # A large graph on a slow implementation (the store on the C core: about a
 # million steps) takes over an hour on one core.  `replay_shard` steps only

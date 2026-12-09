@@ -13,7 +13,7 @@ from harness.reference.install import Install
 from harness.reference.merge import fold, next_stamp
 from harness.reference.line import Invalid, parse_line, write_line
 from harness.replay.move import MoveAdapter
-from harness.replay.replay import parse_action, replay, replay_shard, shards_of
+from harness.replay.replay import parse_action, parse_split, replay, replay_shard, shards_of
 from harness.replay.store import StoreAdapter
 from harness.replay.undo import UndoAdapter
 from harness.tlc.export import export
@@ -40,6 +40,124 @@ def graphs():
 def test_parse_action():
     assert parse_action("Place(t1,0,FALSE)") == ("Place", ["t1", 0, False])
     assert parse_action("Next") == ("Next", [])
+
+
+class Recorder:
+    """An adapter whose implementation is its model state; it records each
+    step it is asked to take."""
+
+    def __init__(self):
+        self.taken = []
+
+    def start(self, state):
+        return state
+
+    def clone(self, impl):
+        return impl
+
+    def step(self, impl, name, args, before, after):
+        self.taken.append((before, name, after))
+
+    def check(self, impl, state):
+        pass
+
+
+def test_split_parts_take_every_step_once_between_them():
+    # A graph with many steps into states reached before: 40 states, each
+    # with steps to five others.
+    states = {str(k): {"x": k} for k in range(40)}
+    edges = [(str(k), "Go(%d)" % d, str((k * 7 + d) % 40)) for k in range(40) for d in range(5)]
+    graph = {"states": states, "edges": edges, "initial": ["0"]}
+    every = Recorder()
+    assert replay(graph, every, split=None) == len(edges)
+    assert len(every.taken) == len(edges)
+    n = 4
+    union = []
+    for i in range(n):
+        part = Recorder()
+        assert replay(graph, part, split=(i, n)) == len(edges)
+        assert len(part.taken) < len(edges)
+        union.extend(part.taken)
+    assert sorted(set(map(repr, union))) == sorted(set(map(repr, every.taken)))
+    assert parse_split("2/6") == (2, 6) and parse_split("") is None
+    with pytest.raises(ValueError):
+        parse_split("6/6")
+
+
+def steps_of_shard(graph, shard, shards):
+    owner = shards_of(graph, shards)
+    return sum(1 for source, _, _ in graph["edges"] if owner[source] == shard)
+
+
+# ---- the shards of a replay --------------------------------------------------
+
+def _random_graph(seed, n=300):
+    import random
+    rnd = random.Random(seed)
+    edges = []
+    for v in range(n):
+        for _ in range(rnd.randint(0, 4)):
+            edges.append((v, "A(%d)" % len(edges), rnd.randrange(n)))
+    for v in range(1, n):
+        edges.append((rnd.randrange(v), "T(%d)" % len(edges), v))
+    return {"states": {v: {"v": v} for v in range(n)}, "edges": edges, "initial": [0]}
+
+
+class _Walk:
+    """An implementation that is the path it took; counts every step."""
+    def __init__(self):
+        self.stepped = {}
+
+    def start(self, state):
+        return [state["v"]]
+
+    def clone(self, impl):
+        return list(impl)
+
+    def step(self, impl, name, args, before, after):
+        assert impl[-1] == before["v"]
+        impl.append(after["v"])
+        self.stepped[args[0]] = self.stepped.get(args[0], 0) + 1
+
+    def check(self, impl, state):
+        assert impl[-1] == state["v"]
+
+
+@pytest.mark.parametrize("shards", [1, 2, 5, 16])
+def test_the_shards_step_every_edge_once_from_a_reached_state(shards):
+    graph = _random_graph(shards)
+    walk = _Walk()
+    owner = shards_of(graph, shards)
+    total = 0
+    for shard in range(shards):
+        before = dict(walk.stepped)
+        got = replay_shard(graph, walk, shard, shards)
+        assert got == steps_of_shard(graph, shard, shards)
+        total += got
+    assert total == len(graph["edges"])
+    assert set(walk.stepped) == set(range(len(graph["edges"])))   # every edge
+    assert set(owner) == set(graph["states"])
+    if shards > 1:   # balanced: no shard has more than twice its share
+        loads = [steps_of_shard(graph, k, shards) for k in range(shards)]
+        assert max(loads) <= 2 * len(graph["edges"]) / shards
+
+
+def test_a_shard_finds_a_planted_bug(graphs):
+    # TEST-5: the bug of ZeroBudgetMeansNoLimit shows in some shard.
+    graph = graphs("WaypointMove", "WaypointMove_zero")
+    failed = 0
+    for shard in range(4):
+        try:
+            replay_shard(graph, MoveAdapter(ZeroBudgetMeansNoLimit, [1, 0, 1]), shard, 4)
+        except AssertionError:
+            failed += 1
+    assert failed > 0
+
+
+def test_the_shards_of_a_model_replay_add_up(graphs):
+    graph = graphs("WaypointMove", "WaypointMove_zero")
+    assert sum(replay_shard(graph, MoveAdapter(Install, [1, 0, 1]), k, 3)
+               for k in range(3)) == 39076
 
 
 # ---- WaypointMove ----------------------------------------------------------
@@ -258,111 +376,22 @@ LIBRARY = os.environ.get("WAYPOINT_CORE_LIB")
 needs_core = pytest.mark.skipif(not LIBRARY, reason="WAYPOINT_CORE_LIB is not set")
 
 
-# Each runs in shards (replay_shard), so that pytest-xdist and the CI
-# runners share the work: together the shards step every edge once.  The
-# larger one takes over an hour on one core.
-
-STORE_SHARDS, CLONES_SHARDS = 4, 16
-
-
-def steps_of_shard(graph, shard, shards):
-    owner = shards_of(graph, shards)
-    return sum(1 for source, _, _ in graph["edges"] if owner[source] == shard)
-
-
 @needs_core
-@pytest.mark.parametrize("shard", range(STORE_SHARDS))
-def test_store_on_the_core(graphs, shard):
+def test_store_on_the_core(graphs):
     # covers: 1.5, 1.11, 1.12, S1, S2, S3, S4
     from harness.compare.core_adapter import core_store
     config = os.path.join(ROOT, "harness", "tlc", "configs", "WaypointStore_replay")
     graph = graphs("WaypointStore", config)
-    assert len(graph["edges"]) == 181966
-    assert replay_shard(graph, StoreAdapter(core_store(LIBRARY)), shard, STORE_SHARDS) == \
-        steps_of_shard(graph, shard, STORE_SHARDS)
+    assert replay(graph, StoreAdapter(core_store(LIBRARY))) == 181966
 
 
 @needs_core
 @pytest.mark.slow
-@pytest.mark.parametrize("shard", range(CLONES_SHARDS))
-def test_store_with_a_shared_install_id_on_the_core(graphs, shard):
+def test_store_with_a_shared_install_id_on_the_core(graphs):
     # covers: 1.5, 1.11, 1.12, S1, S2, S3, S4
     from harness.compare.core_adapter import core_store
     graph = graphs("WaypointStore", "WaypointStore_clones")
-    assert len(graph["edges"]) == 1062028
-    assert replay_shard(graph, StoreAdapter(core_store(LIBRARY)), shard, CLONES_SHARDS) == \
-        steps_of_shard(graph, shard, CLONES_SHARDS)
-
-
-# ---- the shards of a replay --------------------------------------------------
-
-def _random_graph(seed, n=300):
-    import random
-    rnd = random.Random(seed)
-    edges = []
-    for v in range(n):
-        for _ in range(rnd.randint(0, 4)):
-            edges.append((v, "A(%d)" % len(edges), rnd.randrange(n)))
-    for v in range(1, n):
-        edges.append((rnd.randrange(v), "T(%d)" % len(edges), v))
-    return {"states": {v: {"v": v} for v in range(n)}, "edges": edges, "initial": [0]}
-
-
-class _Walk:
-    """An implementation that is the path it took; counts every step."""
-    def __init__(self):
-        self.stepped = {}
-
-    def start(self, state):
-        return [state["v"]]
-
-    def clone(self, impl):
-        return list(impl)
-
-    def step(self, impl, name, args, before, after):
-        assert impl[-1] == before["v"]
-        impl.append(after["v"])
-        self.stepped[args[0]] = self.stepped.get(args[0], 0) + 1
-
-    def check(self, impl, state):
-        assert impl[-1] == state["v"]
-
-
-@pytest.mark.parametrize("shards", [1, 2, 5, 16])
-def test_the_shards_step_every_edge_once_from_a_reached_state(shards):
-    graph = _random_graph(shards)
-    walk = _Walk()
-    owner = shards_of(graph, shards)
-    total = 0
-    for shard in range(shards):
-        before = dict(walk.stepped)
-        got = replay_shard(graph, walk, shard, shards)
-        assert got == steps_of_shard(graph, shard, shards)
-        total += got
-    assert total == len(graph["edges"])
-    assert set(walk.stepped) == set(range(len(graph["edges"])))   # every edge
-    assert set(owner) == set(graph["states"])
-    if shards > 1:   # balanced: no shard has more than twice its share
-        loads = [steps_of_shard(graph, k, shards) for k in range(shards)]
-        assert max(loads) <= 2 * len(graph["edges"]) / shards
-
-
-def test_a_shard_finds_a_planted_bug(graphs):
-    # TEST-5: the bug of ZeroBudgetMeansNoLimit shows in some shard.
-    graph = graphs("WaypointMove", "WaypointMove_zero")
-    failed = 0
-    for shard in range(4):
-        try:
-            replay_shard(graph, MoveAdapter(ZeroBudgetMeansNoLimit, [1, 0, 1]), shard, 4)
-        except AssertionError:
-            failed += 1
-    assert failed > 0
-
-
-def test_the_shards_of_a_model_replay_add_up(graphs):
-    graph = graphs("WaypointMove", "WaypointMove_zero")
-    assert sum(replay_shard(graph, MoveAdapter(Install, [1, 0, 1]), k, 3)
-               for k in range(3)) == 39076
+    assert replay(graph, StoreAdapter(core_store(LIBRARY))) == 1062028
 
 
 class LastLineWins(Merge):
