@@ -3,7 +3,7 @@
 
     python -m harness.compare.measure [--budget N] [--reach] [--plants]
                                       [--only TEXT] [--names FILE] [--hints] [--known]
-                                      [--scope m3]
+                                      [--scope m3|m4]
 
 `--reach` prints, over the first N sequences of the corpus: the count of
 each step and event, of each outcome of an edit, of each view with what
@@ -92,13 +92,13 @@ def main(argv):
     ap.add_argument("--only", default="")
     ap.add_argument("--names", help="a file of plant names, one a line")
     ap.add_argument("--hints", action="store_true")
-    ap.add_argument("--scope", choices=("m3",), help="run under a scope (scope.py)")
+    ap.add_argument("--scope", choices=("m3", "m4"), help="run under a scope (scope.py)")
     ap.add_argument("--known", action="store_true",
                     help="also run the plants of plants.KNOWN_MISSES")
     args = ap.parse_args(argv[1:])
 
     from harness.compare import scope as scopes
-    scope = scopes.M3 if args.scope == "m3" else None
+    scope = {"m3": scopes.M3, "m4": scopes.M4}.get(args.scope)
     reach = Reach()
     corpus = Corpus(reach, scope)
     started = time.time()
@@ -119,7 +119,7 @@ def main(argv):
     for name, cls in plants.everything():
         if args.only not in name or wanted is not None and name not in wanted:
             continue
-        if name in (plants.KNOWN_MISSES if scope is None else scopes.KNOWN_MISSES) \
+        if name in (plants.KNOWN_MISSES if scope is None else scopes.misses(scope)) \
                 and not args.known:
             continue
         started = time.time()

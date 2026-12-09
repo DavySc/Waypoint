@@ -86,8 +86,11 @@ class Scope:
             if isinstance(holder, dict):
                 holder.pop(path[-1], None)
         for card in _cards(screen):
-            for key in self.card_drop:
-                card.pop(key, None)
+            # A card that is not a card (None, from a plant or a core) is
+            # compared as it is: it is not the scope's to hide.
+            if isinstance(card, dict):
+                for key in self.card_drop:
+                    card.pop(key, None)
         return screen
 
     def observe(self, observation):
@@ -179,6 +182,72 @@ M3 = Scope(
 )
 
 
+@functools.lru_cache(maxsize=None)
+def _m4_app(new_app):
+    class WithoutLaterFeatures(new_app):
+        """The features of M5 and M6 off (docs/PLAN.md H13c): the timer,
+        the note and the question.  The offers of 5.3 stay, and with them
+        this install's run (2.4, D-M4-2): the core reads it in M4 so that
+        the task of a run that a line from another device gave this
+        install is not offered; nowhere else does M4 ask for it."""
+        _offering = False
+
+        def note(self, task):
+            return None
+
+        def took_text(self, task):
+            return None
+
+        def running_card(self):
+            return None
+
+        def timer_control(self, task):
+            return None
+
+        def timer_display(self, task):
+            return None
+
+        def question(self):
+            return False
+
+        def _timer_rule(self, task, now):
+            return []
+
+        def end_after_read_pass(self, now):
+            return None
+
+        def own_run(self):              # no timer: no question time in next_change
+            return super().own_run() if self._offering else None
+
+        def offers(self, day):
+            self._offering = True
+            try:
+                return super().offers(day)
+            finally:
+                self._offering = False
+    WithoutLaterFeatures.__name__ = new_app.__name__
+    return WithoutLaterFeatures
+
+
+# The operations M4 adds to M3: Move (5.6) and its panel, and Undo (7.3).
+_M4_PRESSES = ("move_to_next_day", "undo", "open_panel", "close_panel")
+_M4_STEPS = ("open_panel", "close_panel", "move", "undo")
+
+M4 = Scope(
+    "m4",
+    presses=tuple(p for p in M3.presses if p not in _M4_PRESSES),
+    fields=("minutes_spent",),
+    steps=tuple(k for k in M3.left_out if k not in _M4_STEPS),
+    app_off=_m4_app,
+    drop=(("note",), ("question",)),
+    card_drop=("timer", "timer_display"),
+    # The rules of M3, and 5.1-5.6, 7.1-7.5, 9.1 (docs/PLAN.md "M4 decomposition")
+    rules=sorted(M3.rules) + ["5.%d" % i for i in range(1, 7)]
+    + ["7.%d" % i for i in range(1, 6)] + ["9.1"],
+    plant_files=M3.plant_files,
+)
+
+
 # Plants on the rules of M3 (`Scope.has_plant`) that the scope's corpus does
 # not tell from the reference, and why: each differs only in a part of the
 # app that a later milestone owns, which the scope leaves out (D-M3-13).
@@ -217,7 +286,6 @@ KNOWN_MISSES = {
     "test_views.StopNowWithoutTheQuestion": _QUESTION,
     "test_fields.UndoAfterTheCommitWhateverItOffers": _UNDO,
     "test_fields.UndoNeverAfterACommit": _UNDO,
-    "test_lists.DayShowsDeleted": _UNDO,
     "test_lists.DeletedLineByTheGreatestId": _UNDO,
     "test_lists.DeletedLineLowercase": _UNDO,
     "test_lists.DeletedLineNotForAnUntitledTask": _UNDO,
@@ -242,15 +310,12 @@ KNOWN_MISSES = {
     "test_lists.MovedLineTodoLowercase": _UNDO,
     "test_lists.MovedLineTodoOneWord": _UNDO,
     "test_lists.MovedLineWithoutUndo": _UNDO,
-    "test_lists.TodoShowsDeleted": _UNDO,
-    "test_lists.TodoShowsUntitled": _UNDO,
     "test_screen.DeletedLineOnlyInTheDay": _UNDO,
     "test_screen.NoDeletedLine": _UNDO,
     "test_screen.NoMovedLine": _UNDO,
     "test_screen.TaskViewWithoutTheLenUndo": _UNDO,
     "test_steps.StepDeleteHasUndo": _UNDO,
     "test_tasks.CreateFillsAnUndoSlot": _UNDO,
-    "test_tasks.DeletedTaskStillCounts": _UNDO,
     "test_views.DeletedLineOnlyInTheDayView": _UNDO,
     "test_views.MovedLineOfTheDayInTheTodoView": _UNDO,
     "test_views.NoMovedLineInTheTodoView": _UNDO,
@@ -316,7 +381,6 @@ KNOWN_MISSES = {
     "test_fields.MinutesSpentCommittedByOtherActions": _QUESTION,
     "test_screen.QuestionOnlyInTheDayView": _QUESTION,
     "test_views.StillWorkingWithoutTheQuestion": _QUESTION,
-    "test_lists.DayShowsUntitled": _UNDO,
     "test_lists.LenLineWithAHyphen": _UNDO,
     "test_lists.LenLineWhileTheValueIsTheSame": _UNDO,
     "test_lists.MovedLineNamesTheDate": _UNDO,
@@ -353,3 +417,31 @@ KNOWN_MISSES = {
     "test_screen.LengthTextOnTheRunningCard": _TIMER,
     "test_screen.TaskViewWithoutTheTimer": _TIMER,
 }
+
+
+# Under the M4 scope the panel, Move, Undo and the lines of 7.5 are
+# compared, so the misses of M3 for those reasons must be found; the
+# timer, the note and the question are still left out.
+# Two plants of M3's _QUESTION list differ in the "Changed from" line of
+# 7.5 as well, and are found under M4.
+_M4_FOUND = ("test_lists.LenLineInPlainMinutes", "test_lists.LenLineZeroAsMinutes")
+_PLAIN = ("differs only in the Python type of a part of the screen (a dict subclass "
+          "equal to the plain dict): every scope's projection copies the screen into "
+          "plain data, as screen_from_c gives the core's; the whole comparison finds it")
+M4_KNOWN_MISSES = dict(
+    {name: why for name, why in KNOWN_MISSES.items()
+     if why in (_QUESTION, _NOTE, _TIMER, _TIMER_RULE) and name not in _M4_FOUND},
+    **{
+        "test_views.OpeningANoteKeepsThePanel": _NOTE,
+        "test_screen.TextsAsObjects": _PLAIN,
+        "test_fields.NothingClosesBetweenTheCommitAndTheAction":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
+            "sequence 1221 finds it): a commit before Delete that a refresh would have "
+            "followed by closing the task view; the M3 scope (hints_m3.json) and the "
+            "whole comparison find it",
+    })
+
+
+def misses(scope):
+    """The plants on the rules of `scope` that its corpus does not find."""
+    return {"m3": KNOWN_MISSES, "m4": M4_KNOWN_MISSES}[scope.name]
