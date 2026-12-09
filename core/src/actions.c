@@ -3,9 +3,14 @@
 #include <string.h>
 
 #include "id.h"
+#include "effective.h"
+#include "entries.h"
+#include "hlc.h"
 #include "json_write.h"
 #include "lists.h"
 #include "newvalue.h"
+#include "offers.h"
+#include "ownrun.h"
 #include "title.h"
 #include "values.h"
 
@@ -17,13 +22,53 @@ typedef struct act_write {
     wp_span value;
 } act_write;
 
+static void act_nothing(wp_act_result *result)
+{
+    result->edited = false;
+    result->outcome = WP_EDITS_DROPPED;
+}
+
+/* What the edit of one action needs besides its writes (7.1). */
+typedef struct act_mode {
+    bool fills;    /* false: fills no slot (Undo itself) */
+    bool creating; /* true: wp_actions_create_task */
+} act_mode;
+
+/* The undo field a write is for, or false when it is for none (7.1). */
+static bool act_slot_field(const act_write *w, wp_undo_field *field)
+{
+    if (wp_id_kind((const uint8_t *)w->item.text, w->item_len) != WP_KIND_TASK)
+        return false;
+    if (strcmp(w->field, "place") == 0)
+        *field = WP_UNDO_PLACE;
+    else if (strcmp(w->field, "len") == 0)
+        *field = WP_UNDO_LENGTH;
+    else if (strcmp(w->field, "deleted") == 0)
+        *field = WP_UNDO_DELETED;
+    else
+        return false;
+    return true;
+}
+
+/* The size of the own log; 0 when it cannot be read. */
+static uint64_t act_own_size(const wp_store *store)
+{
+    uint64_t size = 0;
+    const wp_folder *f = &store->host.folder;
+    if (!f->size(f->ctx, (const char *)store->folder.data, store->own, &size))
+        return 0;
+    return size;
+}
+
 /* The one place that makes an edit (1.12) for every action. */
 static wp_err act_edit(const wp_act *a, const act_write *w, size_t n, const wp_buf *vals,
-                       wp_act_result *result)
+                       act_mode mode, wp_act_result *result)
 {
     wp_out_write *out = wp_arena_alloc(a->arena, n * sizeof *out);
     bool *kept = wp_arena_alloc(a->arena, n * sizeof *kept);
-    if (out == NULL || kept == NULL)
+    const uint8_t **before = wp_arena_alloc(a->arena, n * sizeof *before);
+    size_t *before_len = wp_arena_alloc(a->arena, n * sizeof *before_len);
+    if (out == NULL || kept == NULL || before == NULL || before_len == NULL)
         return WP_ERR_NO_MEMORY;
     for (size_t i = 0; i < n; i++) {
         out[i].item = (const uint8_t *)w[i].item.text;
@@ -32,18 +77,71 @@ static wp_err act_edit(const wp_act *a, const act_write *w, size_t n, const wp_b
         out[i].field_len = strlen(w[i].field);
         out[i].value = vals->data + w[i].value.off;
         out[i].value_len = w[i].value.len;
+        before[i] = NULL;
+        before_len[i] = 0;
+    }
+    /* 7.1: the effective values just before the edit (wp_edits_make resets
+       store->arena and may rebuild the cache). */
+    if (mode.fills) {
+        wp_err e = wp_store_ensure_cache(a->store);
+        if (e != WP_ERR_OK)
+            return e;
+        for (size_t i = 0; i < n && a->store->cache != NULL; i++) {
+            wp_undo_field field;
+            if (!act_slot_field(&w[i], &field))
+                continue;
+            e = wp_effective_value(a->store->cache, out[i].item, out[i].item_len, out[i].field,
+                                   out[i].field_len, a->arena, &before[i], &before_len[i]);
+            if (e == WP_ERR_CACHE) { /* 1.9 */
+                a->store->due = WP_DUE_REBUILD;
+                act_nothing(result);
+                return wp_store_after_action(a->store);
+            }
+            if (e != WP_ERR_OK)
+                return e;
+        }
     }
     wp_edits_outcome outcome = WP_EDITS_DROPPED;
     wp_stamp stamp;
     memset(&stamp, 0, sizeof stamp);
+    const uint64_t size_before = act_own_size(a->store);
     wp_err e = wp_edits_make(a->store, a->now, out, n, kept, &outcome, &stamp);
-    if (e == WP_ERR_OK || a->store->due == WP_DUE_CATCH_UP) {
-        /* After step 5 the edit stands, though the call ran out of memory. */
+    /* After step 5 the edit stands, though step 6 ran out of memory: the
+       own log has grown.  Its stamp is then not known. */
+    const bool stamped = e == WP_ERR_OK && outcome == WP_EDITS_WRITTEN;
+    const bool appended = stamped || (e != WP_ERR_OK && act_own_size(a->store) > size_before);
+    if (e == WP_ERR_OK || appended) {
         result->edited = true;
         result->outcome = e == WP_ERR_OK ? outcome : WP_EDITS_WRITTEN;
     }
+    wp_err noted = WP_ERR_OK;
+    if (mode.fills && appended) {
+        /* The line is in the log but step 6 did not finish: no stamp came
+           back.  The cache is unchanged, so step 3 gives the same one. */
+        bool have = stamped;
+        int64_t big_l = 0, big_c = 0;
+        if (!have && a->store->cache != NULL &&
+            wp_entries_newest(a->store->cache, &big_l, &big_c) == WP_ERR_OK)
+            have = wp_hlc_next(big_l, big_c, a->now, a->store->install_id, &stamp);
+        for (size_t i = 0; i < n; i++) {
+            wp_undo_field field;
+            if (!kept[i] || !act_slot_field(&w[i], &field) || before[i] == NULL)
+                continue;
+            if (!have) {
+                wp_undo_remove(a->undo, &w[i].item, field);
+                continue;
+            }
+            wp_err ne =
+                wp_undo_note(a->undo, &w[i].item, field, before[i], before_len[i], out[i].value,
+                             out[i].value_len, &stamp, mode.creating, a->arena);
+            if (ne != WP_ERR_OK)
+                noted = ne;
+        }
+    }
     wp_err after = wp_store_after_action(a->store);
-    return e != WP_ERR_OK ? e : after;
+    if (e != WP_ERR_OK)
+        return e;
+    return noted != WP_ERR_OK ? noted : after;
 }
 
 /* The edit of one write whose value is all of `vals`. */
@@ -51,13 +149,7 @@ static wp_err act_one(const wp_act *a, const wp_id *item, const char *field, con
                       wp_act_result *result)
 {
     act_write w = {*item, 17, field, {0, vals->len}};
-    return act_edit(a, &w, 1, vals, result);
-}
-
-static void act_nothing(wp_act_result *result)
-{
-    result->edited = false;
-    result->outcome = WP_EDITS_DROPPED;
+    return act_edit(a, &w, 1, vals, (act_mode){true, false}, result);
 }
 
 /* The snapshot now.  *ok false: 1.9 ran on a cache read error and the action ended. */
@@ -183,7 +275,7 @@ wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, 
         w[n].value.len = vals.len - w[n].value.off;
         n++;
     }
-    e = act_edit(a, w, n, &vals, result);
+    e = act_edit(a, w, n, &vals, (act_mode){true, true}, result);
 done:
     wp_buf_free(&clean);
     wp_buf_free(&vals);
@@ -320,7 +412,7 @@ wp_err wp_actions_create_step(const wp_act *a, const wp_id *task, const uint8_t 
     if ((e = wp_json_write_int(&vals, pos)) != WP_ERR_OK)
         goto done;
     w[2].value.len = vals.len - w[2].value.off;
-    e = act_edit(a, w, 3, &vals, result);
+    e = act_edit(a, w, 3, &vals, (act_mode){true, false}, result);
 done:
     wp_buf_free(&clean);
     wp_buf_free(&vals);
@@ -390,7 +482,7 @@ wp_err wp_actions_move_step(const wp_act *a, const wp_id *step, const wp_id *bef
         w[j].value.len = vals.len - w[j].value.off;
     }
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, n, &vals, result);
+        e = act_edit(a, w, n, &vals, (act_mode){true, false}, result);
     wp_buf_free(&vals);
     return e;
 }
@@ -413,7 +505,83 @@ wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
         memset(&settings, 0, sizeof settings);
         memcpy(settings.text, "settings", 8);
         act_write w = {settings, 8, "budget", {0, vals.len}};
-        e = act_edit(a, &w, 1, &vals, result);
+        e = act_edit(a, &w, 1, &vals, (act_mode){true, false}, result);
+    }
+    wp_buf_free(&vals);
+    return e;
+}
+
+wp_err wp_actions_move_to_next_day(const wp_act *a, const wp_id *task, wp_date day,
+                                   wp_act_result *result)
+{
+    bool ok;
+    wp_err e = act_read(a, result, &ok);
+    if (!ok)
+        return e;
+    bool running = false;
+    const uint8_t *run_task = NULL;
+    size_t run_len = 0;
+    int64_t start = 0;
+    e = wp_ownrun_get(a->store, a->arena, &running, &run_task, &run_len, &start);
+    if (e == WP_ERR_CACHE) { /* 1.9 */
+        a->store->due = WP_DUE_REBUILD;
+        act_nothing(result);
+        return wp_store_after_action(a->store);
+    }
+    if (e != WP_ERR_OK)
+        return e;
+    const wp_items *it = a->items;
+    const wp_offers_offer *list = NULL;
+    size_t count = 0;
+    e = wp_offers_list(it->tasks, it->task_count, it->budget, day, a->today,
+                       running ? run_task : NULL, run_len, a->arena, &list, &count);
+    if (e != WP_ERR_OK)
+        return e;
+    size_t ti = wp_items_task(it, (const uint8_t *)task->text, 17);
+    wp_date next;
+    if (ti == SIZE_MAX || !wp_offers_has(list, count, it->tasks, task) ||
+        !wp_day_next(day, &next)) {
+        act_nothing(result);
+        return WP_ERR_OK;
+    }
+    wp_place place = {true, next, it->tasks[ti].place.part, -1, a->now};
+    return act_set_place(a, task, &place, result);
+}
+
+wp_err wp_actions_undo(const wp_act *a, const wp_id *task, wp_undo_field field,
+                       wp_act_result *result)
+{
+    act_nothing(result);
+    const wp_undo_slot *slot = wp_undo_find(a->undo, task, field);
+    if (slot == NULL)
+        return WP_ERR_OK;
+    bool offered = false;
+    if (wp_store_ensure_cache(a->store) != WP_ERR_OK)
+        return WP_ERR_NO_MEMORY;
+    wp_err e = a->store->cache == NULL
+                   ? WP_ERR_OK
+                   : wp_undo_offered(a->undo, a->store->cache, task, field, a->arena, &offered);
+    if (e == WP_ERR_CACHE) { /* 1.9 */
+        a->store->due = WP_DUE_REBUILD;
+        act_nothing(result);
+        return wp_store_after_action(a->store);
+    }
+    if (e != WP_ERR_OK)
+        return e;
+    if (!offered) {
+        act_nothing(result);
+        return WP_ERR_OK;
+    }
+    /* The slot may move: its `before` is copied first. */
+    wp_buf vals;
+    wp_buf_init(&vals);
+    e = wp_buf_append(&vals, slot->value.data, slot->before_len);
+    if (e == WP_ERR_OK) {
+        act_write w = {*task, 17, wp_undo_field_name(field), {0, vals.len}};
+        e = act_edit(a, &w, 1, &vals, (act_mode){false, false}, result);
+        if (result->edited &&
+            (result->outcome == WP_EDITS_WRITTEN || result->outcome == WP_EDITS_DROPPED))
+            wp_undo_remove(a->undo, task, field);
     }
     wp_buf_free(&vals);
     return e;
