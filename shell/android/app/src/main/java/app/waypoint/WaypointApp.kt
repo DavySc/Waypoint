@@ -1,0 +1,32 @@
+package app.waypoint
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+
+/**
+ * The process: starts the core thread once (it lives as long as the app,
+ * STYLE.md CONV-12), and tells the core when the date, the time zone or
+ * the clock changes (waypoint.h, wp_time_passed).
+ */
+class WaypointApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        // App-private storage (1.2) and the default folder `logs` (1.1) are
+        // in the app's own files directory.
+        CoreBridge.start(filesDir.absolutePath, null)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+        }
+        // System broadcasts; delivered on the main thread.
+        registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                CoreBridge.post(Act.TIME_PASSED)
+            }
+        }, filter)
+    }
+}
