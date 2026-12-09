@@ -159,6 +159,15 @@ def main(argv):
 
     modules = sorted({os.path.splitext(os.path.basename(f))[0] for f in allowed
                       if f.startswith("core/src/") and f.endswith(".c")})
+    # A module whose checks live in another module's test (harness/ctests/
+    # CMakeLists.txt: `elseif(module STREQUAL "lists")  set(needs lists labels)`)
+    # is covered by that test.
+    cm = open(os.path.join(REPO, "harness", "ctests", "CMakeLists.txt"), encoding="utf-8").read()
+    covered = set()
+    for owner, needs in re.findall(r'module STREQUAL "(\w+)"\)\s*set\(needs ([\w ]+)\)', cm):
+        if owner in modules:
+            covered.update(n for n in needs.split() if n != owner)
+    modules = [m for m in modules if m not in covered]
     tests = "^(vectors|" + "|".join(re.escape(m) for m in modules + extra_ct) + ")$"
     for cc in args.cc.split(","):
         build = os.path.join(REPO, "build", "wo-" + cc)
