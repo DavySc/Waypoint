@@ -100,6 +100,37 @@ def test_the_default_runs_reach_moves_and_undo():
         assert seen.get(name, 0) > 0, name
 
 
+M4_KINDS = ("m4", "m4-rough", "m4-shared")
+
+
+def test_the_m4_runs_reach_moves_undo_and_date_changes():
+    # covers: 5.6, 7.1, 7.3, 7.4, 9.1, M2, M3, M4, U2, U3, U4
+    # The runs without the timer (docs/PLAN.md H15b) reach what M4 adds.
+    for kind in M4_KINDS:
+        seen = stats(kind)
+        for name in ("move, blue", "move, outlined", "M2: tasks on offer", "undo",
+                     "U3: undo on offer", "U3: no undo", "9.1: the local date changes",
+                     "7.4: a date change empties filled slots"):
+            assert seen.get(name, 0) > 0, (kind, name)
+        for name in seen:
+            assert not name.startswith(("timer", "T1", "6.5")), (kind, name)
+    assert stats("m4")["S4"] == len(SEEDS)
+
+
+@pytest.mark.parametrize("kind", M4_KINDS)
+def test_the_m4_runs_through_the_cores_install(kind):
+    # covers: S1, S2, S3, S4, S5, M1, M1b, M1c, M2, M3, M4, U1, U2, U3, U4
+    # harness/sim/core.py CoreInstall, with the reference behind the core
+    # adapter's Python face (core_standin.py): the runs the core will take
+    # pass, step for step as on the reference itself.
+    from harness.tests.core_standin import StandInHost
+    for seed in SEEDS:
+        through_core = run(StandInHost(), KINDS[kind], seed)
+        direct = run(ReferenceHost(), KINDS[kind], seed)
+        assert [line.split("->")[0] for line in through_core.trace] == \
+            [line.split("->")[0] for line in direct.trace]
+
+
 def test_the_default_runs_reach_the_faults():
     # covers: 1.8, 1.9, 1.10, 1.12, 3.10
     seen = stats("equal")
