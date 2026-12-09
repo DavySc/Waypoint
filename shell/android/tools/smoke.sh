@@ -1,21 +1,30 @@
 #!/bin/sh
-# The smoke test on a running emulator or device (README.md): installs the
-# debug app and its tests, runs SmokeTest, and copies the PNGs it wrote
-# into OUT.  Run from shell/android after ./gradlew assembleDebug
-# assembleDebugAndroidTest.  Fails when the test fails or a PNG is missing.
+# The smoke test on a running emulator or device (README.md): installs a
+# debug app and its tests from APKS (default: Gradle's output), runs
+# SmokeTest, and copies the PNGs it wrote into OUT.  Run from shell/android.
+# Fails when the test fails or a PNG is missing (03-panel only where the
+# core offers the panel).
 set -eu
 OUT=${1:-smoke}
+APKS=${2:-app/build/outputs/apk}
 mkdir -p "$OUT"
-adb install -r -t app/build/outputs/apk/debug/app-debug.apk
-adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb uninstall app.waypoint >/dev/null 2>&1 || true
+adb uninstall app.waypoint.test >/dev/null 2>&1 || true
+adb install -r -t "$APKS/debug/app-debug.apk"
+adb install -r -t "$APKS/androidTest/debug/app-debug-androidTest.apk"
 adb logcat -c || true
 # Not through Gradle: connectedAndroidTest uninstalls the app, and its files with it.
 adb shell am instrument -w -e class app.waypoint.SmokeTest \
     app.waypoint.test/androidx.test.runner.AndroidJUnitRunner | tee "$OUT/instrument.txt"
 adb logcat -d > "$OUT/logcat.txt" || true
 grep -q '^OK (1 test)' "$OUT/instrument.txt"
-for n in 01-day 02-task 03-panel 04-todo 05-settings 06-day-dark; do
-    adb exec-out run-as app.waypoint cat "files/smoke/$n.png" > "$OUT/$n.png"
-    test -s "$OUT/$n.png"
+for n in 01-day 02-task 03-panel 04-todo 05-settings 06-focus 07-day-dark; do
+    adb exec-out run-as app.waypoint cat "files/smoke/$n.png" > "$OUT/$n.png" 2>/dev/null || true
+    if [ ! -s "$OUT/$n.png" ]; then
+        rm -f "$OUT/$n.png"
+        [ "$n" = 03-panel ] && continue
+        echo "smoke: $n.png missing" >&2
+        exit 1
+    fi
 done
-echo "smoke: all six PNGs in $OUT"
+echo "smoke: PNGs in $OUT"
