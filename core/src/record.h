@@ -1,0 +1,75 @@
+#ifndef WP_RECORD_H
+#define WP_RECORD_H
+
+/* core/src/record.h: the effective values (1.6) of one task, step or the
+   settings, decoded.  items.c (WO-3.05) fills them from the cache. */
+#include "waypoint.h" /* wp_id */
+#include "buf.h"
+#include "day.h" /* wp_date */
+#include "json.h"
+
+/* A task's `place` (2.1). */
+typedef struct wp_place {
+    bool on_day; /* false: `place` is null (the To-do list); then the rest is 0 */
+    wp_date day;
+    int part;  /* 0 anytime, 1 morning, 2 afternoon, 3 evening */
+    int start; /* time of day 0..1439, or -1 for null */
+    int64_t at;
+} wp_place;
+
+typedef struct wp_task_rec {
+    wp_id id;             /* "t" + 16 lowercase hex, NUL-terminated */
+    const uint8_t *title; /* UTF-8, not NUL-terminated, title_len bytes; points
+                              into the arena given to wp_record_task_set, or to
+                              a static "" */
+    size_t title_len;
+    int64_t created;
+    const char *icon; /* static: wp_values_icon_name */
+    int prio;         /* 0..3 */
+    wp_place place;
+    int len;         /* 0..1440 */
+    bool done;       /* `done` is not null */
+    int64_t done_at; /* its time when done, else 0 */
+    int kept;        /* 0..1440 */
+    bool deleted;
+    /* Set by items.c (WO-3.05), not here; init sets them to false and 0. */
+    bool visible;         /* 2.6 */
+    size_t steps_visible; /* its visible steps (2.6) */
+    size_t steps_done;    /* of those, the ones whose `done` is true */
+} wp_task_rec;
+
+typedef struct wp_step_rec {
+    wp_id id;            /* "s" + 16 lowercase hex, NUL-terminated */
+    const uint8_t *task; /* any string (2.2), not NUL-terminated; arena or static "" */
+    size_t task_len;
+    const uint8_t *title; /* as for a task */
+    size_t title_len;
+    int64_t pos; /* 0 <= pos < 2^53 */
+    bool done;
+    bool deleted;
+    /* Set by items.c; init sets SIZE_MAX and false. */
+    size_t task_index; /* index in the snapshot's tasks of the task whose
+                              id equals `task`, or SIZE_MAX */
+    bool visible;      /* 2.6 */
+} wp_step_rec;
+
+/* Every field at its default (2.1, 2.2, 2.5).  `id` is copied (17
+   characters and its NUL). */
+void wp_record_task_init(wp_task_rec *task, const char id[18]);
+void wp_record_step_init(wp_step_rec *step, const char id[18]);
+void wp_record_budget_init(int budget[7]); /* 480 each */
+
+/* Set one field from its value `node` of `doc`.  The caller has checked
+   the value with wp_values_allowed for this kind, so nothing is checked
+   again.  Strings are copied into `arena`; the record points there, and
+   `doc` may be freed afterwards.  A field name the kind does not have
+   changes nothing and returns WP_ERR_OK.  WP_ERR_NO_MEMORY: the record is
+   as it was. */
+wp_err wp_record_task_set(wp_task_rec *task, const uint8_t *field, size_t field_len,
+                          const wp_json_doc *doc, size_t node, wp_arena *arena);
+wp_err wp_record_step_set(wp_step_rec *step, const uint8_t *field, size_t field_len,
+                          const wp_json_doc *doc, size_t node, wp_arena *arena);
+/* 2.5: `node` is an allowed budget (7 integers 0..1440). */
+void wp_record_budget_set(int budget[7], const wp_json_doc *doc, size_t node);
+
+#endif /* WP_RECORD_H */

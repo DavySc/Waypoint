@@ -50,6 +50,10 @@ def main():
     objs = {}
     for obj in build.rglob("*.obj"):
         stem = obj.name.split(".")[0]
+        # The core library's own objects (core/src/ui.c is the core's frame,
+        # not the shell's ui.c) are not the shell's.
+        if "waypoint_core.dir" in obj.parts:
+            continue
         if stem in UI | CORE | SHARED and "test_" not in str(obj):
             objs[stem] = obj
     missing = (UI | CORE | SHARED) - set(objs)

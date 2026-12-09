@@ -687,6 +687,10 @@ static inline void scn_close_op(scn_state *s, const vec_file *v)
 
 /* Replay every scenario of `path` whose name starts with `prefix` on a
    fresh device whose cache file is in `dir` (":memory:" when NULL). */
+/* Put in front of each cache file name, so two test programs that run the
+   same scenarios at once (ctest -j) never share a cache file. */
+static const char *scn_file_tag = "";
+
 static inline void scn_run(const char *path, const char *prefix, const scn_driver *d,
                            const char *dir)
 {
@@ -709,10 +713,11 @@ static inline void scn_run(const char *path, const char *prefix, const scn_drive
                 continue;
             snprintf(s.name, sizeof s.name, "%s", vec_str(&v, 1));
             if (dir) {
-                int k = snprintf(cache, sizeof cache, "%s/scn-%s-%ld.sqlite", dir, prefix, n++);
+                int k = snprintf(cache, sizeof cache, "%s/scn-%s%s-%ld.sqlite", dir, scn_file_tag,
+                                 prefix, n++);
                 if (k < 0 || (size_t)k >= sizeof cache)
                     vec_die("cache path too long");
-                for (char *p = cache + strlen(dir) + 1; *p; p++)
+                for (char *p = cache + strlen(dir) + 1; *p; p++) /* tag, prefix */
                     if (*p == '/')
                         *p = '_';
             } else {

@@ -3,11 +3,21 @@
 
 /* core/src/core.h: the wp_core of waypoint.h. */
 #include "store.h"
+#include "items.h"
+#include "views.h"
+#include "fields.h"
 
 struct wp_core {
     wp_arena *self; /* the arena this struct was allocated from */
     wp_store store;
-    /* M3 adds the screen state. */
+    wp_items items;   /* the snapshot (items.c), with its own arenas */
+    wp_ui ui;         /* views.c */
+    wp_fields fields; /* fields.c; each dirty content owns its buffer */
+    wp_arena *act;    /* one user action's writes (wp_act.arena); reset at
+                        the start of each user action, the commit of 0.7
+                        being one of its own */
+    wp_arena *shown;  /* the last screen's memory; reset only by wp_screen_now */
+    wp_screen screen; /* the last screen; points into `shown` */
 };
 
 /* Cache faults for the next wp_open (waypoint_test.h, wp_test_fail_cache

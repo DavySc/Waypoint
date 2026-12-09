@@ -12,7 +12,7 @@ python3 "$here/thread_check.py" "$build"
 
 plant() {  # $1 stem to replace, $2 C source of the plant
     rm -rf "$tmp/objs" && mkdir -p "$tmp/objs"
-    find "$build" -name '*.obj' ! -path '*test_*' -exec cp {} "$tmp/objs/" \;
+    find "$build" -name '*.obj' ! -path '*test_*' ! -path '*waypoint_core.dir*' -exec cp {} "$tmp/objs/" \;
     printf '%s\n' "$2" > "$tmp/plant.c"
     "$cc" -c "$tmp/plant.c" -o "$tmp/objs/$1.c.obj"
     if python3 "$here/thread_check.py" "$tmp/objs" > "$tmp/out"; then

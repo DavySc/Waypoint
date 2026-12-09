@@ -10,6 +10,10 @@ the bytes of every file in every folder must be equal.
                                     text ends with the sequence in a form
                                     to paste as a regression test
 
+Each takes a `scope` (scope.py, D-M3-13): the operations of later
+milestones are not made, the reference has their features off, and what
+is compared is projected on both sides.  Without one, everything is.
+
 The reference is run once per sequence, however many implementations are
 checked against it.  An implementation under test that raises has failed
 (a `Difference`); an error while the reference runs is an error of the
@@ -168,12 +172,15 @@ class Reach:
 
 # ---- record and check ------------------------------------------------------
 
-def record(steps, new_process=None, reach=None):
+def record(steps, new_process=None, reach=None, scope=None):
     """Run the steps on the reference.  Gives [(step number, operation,
     {device: observation}), ...]; the first entry is the start, with no
-    operation and every device."""
+    operation and every device.  Under a scope the reference has the
+    features of later milestones off, the operations of later milestones
+    are left out, and what was seen is projected."""
     if new_process is None:
-        new_process = reference(reach.counting() if reach is not None else App)
+        new_app = reach.counting() if reach is not None else App
+        new_process = reference(new_app if scope is None else scope.app(new_app))
     world = World(new_process)
     screens = {}
     resolver = Resolver(world, screens)
@@ -181,11 +188,12 @@ def record(steps, new_process=None, reach=None):
     def observe(devices):
         seen = {}
         for d in devices:
-            seen[d] = world.observe(d)
-            screens[d] = seen[d][0]
+            observed = world.observe(d)
+            screens[d] = observed[0]            # the resolver sees all of it
             resolver.note(screens[d])
             if reach is not None:
                 reach.screen(screens[d])
+            seen[d] = observed if scope is None else scope.observe(observed)
         return seen
 
     recording = [(-1, None, observe(range(DEVICES)))]
@@ -193,6 +201,8 @@ def record(steps, new_process=None, reach=None):
         if reach is not None:
             reach.steps[step[0]] += 1
         for op in resolver.operations(tuple(step)):
+            if scope is not None and not scope.allows(op):
+                continue
             world.apply(op)
             if reach is not None:
                 reach.event(op)
@@ -200,9 +210,11 @@ def record(steps, new_process=None, reach=None):
     return recording
 
 
-def check(recording, new_process, steps=None):
+def check(recording, new_process, steps=None, scope=None):
     """Run the recorded operations on another implementation.  Returns
-    the first `Difference`, or None when there is none."""
+    the first `Difference`, or None when there is none.  `scope` is the
+    one the recording was made under: what the implementation shows is
+    projected as the recording was."""
     try:
         world = World(new_process)
     except Exception as error:              # the implementation under test failed
@@ -212,6 +224,8 @@ def check(recording, new_process, steps=None):
             if op is not None:
                 world.apply(op)
             got = {d: world.observe(d) for d in expected}
+            if scope is not None:
+                got = {d: scope.observe(seen) for d, seen in got.items()}
         except Exception as error:
             return Difference(number, op, "the call", "returns", "raised %r" % (error,), steps)
         # Not `got != expected`: that takes True for 1, and a dict
@@ -228,10 +242,11 @@ def _named(observations):
             for d, (screen, second, files) in observations.items()}
 
 
-def compare(steps, new_process, reach=None):
+def compare(steps, new_process, reach=None, scope=None):
     """Run the steps on the reference and on the implementation under
     test; raise the first `Difference`."""
-    difference = check(record(steps, reach=reach), new_process, list(steps))
+    difference = check(record(steps, reach=reach, scope=scope), new_process,
+                       list(steps), scope)
     if difference is not None:
         raise difference
 

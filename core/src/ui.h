@@ -1,0 +1,53 @@
+#ifndef WP_UI_H
+#define WP_UI_H
+
+/* core/src/ui.h: the frame of every user action (0.1, 0.7).  Every
+   function: WP_ERR_OK or WP_ERR_NO_MEMORY (cache errors are handled
+   inside by 1.9); after any of them look at store.exit. */
+#include "core.h"
+#include "actions.h"
+
+/* The start of every entry point: store.exit when the app has ended;
+   wp_store_ensure_cache; reset store->arena; then wp_ui_refresh.  *go
+   true to go on; otherwise return the status at once (WP_OK when the
+   snapshot could not be read: D-M3-8, the call does nothing more). */
+wp_status wp_ui_begin(wp_core *core, bool *go);
+/* The status an entry point returns after `e`: store.exit if the app has
+   ended, WP_NO_MEMORY for WP_ERR_NO_MEMORY, else WP_OK. */
+wp_status wp_ui_status(const wp_core *core, wp_err e);
+/* The snapshot, now: wp_items_get; on WP_ERR_CACHE 1.9 (store->due =
+   WP_DUE_REBUILD, wp_store_after_action) and one more wp_items_get.
+   *ok false when the caller must stop: the second load failed too (a
+   rebuild is then due again, D-M3-8), or the app ended. */
+wp_err wp_ui_items(wp_core *core, bool *ok);
+/* A wp_act for a new user action: resets core->act, reads the clock once
+   (wp_hlc_now). */
+wp_act wp_ui_act(wp_core *core);
+/* What happens by itself, M3's part (reference views.py refresh): see the
+   requirements.  Later milestones add theirs here.  *ok false when the
+   snapshot could not be read (wp_ui_items) or the app ended: nothing
+   was refreshed (an open task view may name a task the empty snapshot
+   lacks), and a caller must not go on to an action or a screen. */
+wp_err wp_ui_refresh(wp_core *core, bool *ok);
+/* 0.7: commit the (plain) field: its action once, with its content, as a
+   user action of its own.  Not dirty: nothing.  *stopped true when 1.12
+   stopped at step 2 or 3 (the field stays dirty); else the field is
+   clean afterwards. */
+wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped);
+/* The start of a user action, after wp_ui_begin and the argument checks:
+   store->folder_error = false (3.10: "until the user's next action");
+   commit the dirty field that edits an existing value unless it is
+   `field` (NULL: none), then refresh.  *go_on false when the action must
+   not be carried out: that commit stopped at step 2 or 3, or the app
+   ended. */
+wp_err wp_ui_action(wp_core *core, const wp_field *field, bool *go_on);
+/* Checks of a wp_field (waypoint.h WP_INVALID_ARGUMENT): true when valid. */
+bool wp_ui_field_valid(const wp_field *field);
+
+/* api_fields.c implements, from waypoint.h exactly as declared there:
+   wp_field_changed, wp_field_enter.
+   api_store.c: wp_open and wp_close make and free the new state;
+   wp_change_folder_tapped and wp_change_folder go through the frame.
+   test_entries.c: wp_test_clone copies the new state. */
+
+#endif /* WP_UI_H */

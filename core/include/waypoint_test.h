@@ -1,6 +1,10 @@
 /*
- * Entry points for the harness only (HARNESS.md layers 2 to 4).  DRAFT.
- * Not compiled into the apps.
+ * Entry points for the harness only (HARNESS.md layers 2 to 6).  Compiled
+ * into every build until the shells exist; leaving them out of app builds
+ * is an M8 work item (docs/PLAN.md D-M2-8).  Not frozen: each milestone
+ * adds what its checks need.  Ownership is as in waypoint.h: text and
+ * value bytes returned stay valid until the next call on the same core;
+ * after an exit status every entry point returns that status.
  */
 #ifndef WAYPOINT_TEST_H
 #define WAYPOINT_TEST_H
