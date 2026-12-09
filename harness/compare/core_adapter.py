@@ -9,9 +9,13 @@ a `wp_screen` and back (so the header has a place for all of it).  The
 calls into the library (`Core`) are written from the header alone.
 
 How the fakes reach the core:
-  - Cache faults.  The fakes' `fail_cache` is passed on with
-    `wp_test_fail_cache` before every call; waypoint_test.h lists what
-    one transaction is, as the reference counts them.  A cache deleted
+  - Cache faults.  The fakes' `fail_cache` and `fail_cache_after` stay
+    the truth: they are passed on with `wp_test_fail_cache` before every
+    call (and before `wp_open`, with a null core) and read back with
+    `wp_test_cache_faults_left` after it, so that the simulator sees the
+    faults the core has not used yet, as on the reference.
+    waypoint_test.h lists what one transaction is, as the reference
+    counts them.  A cache deleted
     behind the app is the file at `cache_path` removed; 1.9 notices it
     only at the next start, and an open SQLite file that is unlinked
     goes on working on POSIX.  (On Windows the removal of an open file
@@ -262,7 +266,8 @@ class HarnessError(Exception):
 
 def make_host(clock, rng, private, disk, cache_path, trouble=None):
     """A `wp_host` whose calls go to the fakes.  Returns (host, keep):
-    `keep` must stay alive as long as the host is used.  `trouble`
+    both must stay alive as long as the core uses the host (its strings
+    live in `host`).  `trouble`
     (a Trouble) collects what the callbacks could not return to C."""
     trouble = trouble or Trouble()
 
@@ -658,9 +663,14 @@ class Core(Implementation):
 
     def start(self, clock, rng, private, disk):
         self.private = private
-        host, self._keep = make_host(clock, rng, private, disk, cache_file(private),
-                                     self._trouble)
-        self._status(self.lib.wp_open(ctypes.byref(host), ctypes.byref(self.core)))
+        host, keep = make_host(clock, rng, private, disk, cache_file(private),
+                               self._trouble)
+        self._keep = (host, keep)       # the core keeps pointers into the host
+        self._push_faults(None)
+        try:
+            self._status(self.lib.wp_open(ctypes.byref(host), ctypes.byref(self.core)))
+        finally:
+            self._pull_faults(self.core if self.core else None)
         self._after()
 
     def close(self):
@@ -692,12 +702,28 @@ class Core(Implementation):
     def _call(self, name, *args):
         if self.exit is not None:
             return                      # the app has ended: it does nothing
-        if self.private.fail_cache:
-            self.lib.wp_test_fail_cache(self.core, c_size_t(self.private.fail_cache_after),
-                                        c_size_t(self.private.fail_cache))
-            self.private.fail_cache = self.private.fail_cache_after = 0
-        self._status(getattr(self.lib, name)(self.core, *args))
+        self._push_faults(self.core)
+        try:
+            self._status(getattr(self.lib, name)(self.core, *args))
+        finally:
+            self._pull_faults(self.core)
         self._after()
+
+    def _push_faults(self, core):
+        """The fakes' pending cache faults, to the core (to the next
+        wp_open when `core` is None).  (0, 0) clears faults the fakes no
+        longer have (the simulator's "heal")."""
+        self.lib.wp_test_fail_cache(core, c_size_t(self.private.fail_cache_after),
+                                    c_size_t(self.private.fail_cache))
+
+    def _pull_faults(self, core):
+        """What the core has left of them, back to the fakes, also when
+        the call died (the reference's fakes count every transaction made
+        before the death).  With a null core: what a wp_open that made no
+        core left of the faults passed for it."""
+        good, failing = c_size_t(), c_size_t()
+        self.lib.wp_test_cache_faults_left(core, ctypes.byref(good), ctypes.byref(failing))
+        self.private.fail_cache_after, self.private.fail_cache = good.value, failing.value
 
     def press(self, name, *args):
         function, convert = PRESSES[name]
@@ -825,8 +851,9 @@ class Core(Implementation):
         other.lib, other.exit, other.private = self.lib, None, private
         other._trouble = Trouble()
         other.core = c_void_p()
-        host, other._keep = make_host(clock, rng, private, disk, cache_file(private),
-                                      other._trouble)
+        host, keep = make_host(clock, rng, private, disk, cache_file(private),
+                               other._trouble)
+        other._keep = (host, keep)      # the core keeps pointers into the host
         self._status(self.lib.wp_test_clone(self.core, ctypes.byref(host),
                                             ctypes.byref(other.core)))
         other._after()
