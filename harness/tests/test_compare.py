@@ -627,3 +627,217 @@ def test_the_regressions_the_scope_admits_hold_under_it():
             admitted += 1
             compare(steps, reference(M3.app(App)), scope=M3)
     assert admitted > 0
+
+
+# ---- the M4 scope (scope.py, docs/PLAN.md H13c) -----------------------------------
+
+M4 = scope.M4
+M4_CORPUS = measure.Corpus(scope=M4)
+M4_HINTS = measure.load_hints(M4)
+M4_PLANTS = [(n, cls) for n, cls in EVERY
+             if M4.has_plant(n, cls) and n not in plants.KNOWN_MISSES]
+M4_MISSES = scope.M4_KNOWN_MISSES
+M4_REACHED = 400                        # sequences of the M4 corpus the reach tests look at
+M4_LATER_KEYS = ("note", "question")
+M4_LATER_CARD_KEYS = ("timer", "timer_display")
+
+
+class _M4Reach:
+    """What the M4 corpus reaches that no screen alone says: recorded with
+    a reference that notes it (Move on a blue or an outlined offer, Undo
+    with a stamp that is no longer its slot's, the local date changing
+    while the panel is open or while a slot is filled)."""
+
+    def __init__(self):
+        self.seen = set()
+        self.screens = []
+        notes = self.seen
+
+        class Noting(App):
+            def press(self, name, *args):
+                if name == "move_to_next_day":
+                    for offer in self.panel_offers():
+                        if offer["task"] == args[0]:
+                            notes.add("move, blue" if offer["blue"] else "move, outlined")
+                if name == "undo":
+                    slot = self._slot.get((args[0], args[1]))
+                    if slot is None or list(slot[2]) != list(args[2] or []):
+                        notes.add("undo with a stale stamp")
+                return super().press(name, *args)
+
+            def refresh(self):
+                if self.exit is None and self._slot_day not in (None, self.today()):
+                    if self.ui.panel:
+                        notes.add("date change with the panel open")
+                    if self._slot:
+                        notes.add("date change empties filled slots")
+                super().refresh()
+        for number in range(M4_REACHED):
+            for _, _, seen in record(generate.sequence(number, M4),
+                                     reference(M4.app(Noting)), scope=M4):
+                self.screens += [s for observed in seen.values() for s in observed[:2]
+                                 if s is not None and "exit" not in s]
+
+
+_M4_REACH = None
+
+
+def m4_reach():
+    global _M4_REACH
+    if _M4_REACH is None:
+        _M4_REACH = _M4Reach()
+    return _M4_REACH
+
+
+def test_the_m4_scope_adds_move_undo_and_the_panel_to_m3():
+    assert M4.presses == M3.presses - {"move_to_next_day", "undo", "open_panel", "close_panel"}
+    assert {"start_timer", "use_usual", "open_note", "save_minutes_spent"} <= M4.presses
+    assert M4.fields == {"minutes_spent"}
+    assert M4.left_out == M3.left_out - {"open_panel", "close_panel", "move", "undo"}
+    assert M4.rules == M3.rules | {"5.1", "5.2", "5.3", "5.4", "5.5", "5.6", "7.1", "7.2",
+                                   "7.3", "7.4", "7.5", "9.1"}
+    assert M4.allows(("press", 0, "undo", "t" + "0" * 16, "len", [0, 0, "x"]))
+    assert M4.allows(("press", 1, "open_panel")) and M4.allows(("press", 1, "close_panel"))
+    assert M4.allows(("press", 0, "move_to_next_day", "t" + "0" * 16))
+    assert not M4.allows(("press", 0, "start_timer", "t" + "0" * 16))
+    assert not M4.allows(("field_changed", 0, ("minutes_spent", None), "5"))
+    assert set(M4_MISSES) <= {n for n, _ in M4_PLANTS}
+
+
+def test_the_m4_projection_keeps_the_lines_and_the_panel():
+    screen = record([("create", 0, 0, "x")])[-1][2][0][0]
+    shown = M4.project(screen)
+    assert not set(M4_LATER_KEYS) & set(shown)
+    assert {"deleted", "panel"} <= set(shown)
+    assert "line" in shown["day"] and "moved" in shown["day"]
+    card = shown["day"]["parts"][0]["cards"][0]
+    assert not set(M4_LATER_CARD_KEYS) & set(card)
+    assert {"len_undo", "len_undo_stamp"} <= set(card)
+
+
+def test_the_m4_reference_offers_and_has_no_timer():
+    # covers: 5.3
+    app = M4.app(App)(*(lambda d: (d.clock, d.rng, d.private, d.disk))(
+        __import__("harness.compare.world", fromlist=["Device"]).Device(0)))
+    assert M4.app(App) is M4.app(App)
+    assert app.note("t" + "0" * 16) is None and app.running_card() is None
+    assert app.timer_control("t" + "0" * 16) is None and app.question() is False
+    assert app.own_run() is None
+    # This install's run, as a line of another device can give it, is
+    # still not offered (5.3): offers() asks the real own_run.
+    asked = []
+
+    class Run(App):
+        def own_run(self):
+            asked.append(True)
+            return {"task": "t" + "1" * 16, "start": 0}
+
+        def free(self, day):            # an over day, so that 5.3 asks for the run
+            return -10
+    run_app = M4.app(Run)(*(lambda d: (d.clock, d.rng, d.private, d.disk))(
+        __import__("harness.compare.world", fromlist=["Device"]).Device(0)))
+    assert run_app.own_run() is None and not asked
+    run_app.offers("2030-01-01")
+    assert asked
+
+
+def test_the_reference_equals_itself_under_the_m4_scope():
+    for number in range(12):
+        assert check(M4_CORPUS.recording(number), reference(M4.app(App)), scope=M4) is None
+    for number in range(8):
+        for _, _, seen in M4_CORPUS.recording(number):
+            for screen, second, _ in seen.values():
+                for shown in (screen, second):
+                    if shown is None or "exit" in shown:
+                        continue
+                    assert not set(M4_LATER_KEYS) & set(shown)
+                    for card in scope._cards(shown):
+                        assert not set(M4_LATER_CARD_KEYS) & set(card)
+
+
+@settings(max_examples=15, deadline=None, database=None, derandomize=True,
+          suppress_health_check=list(HealthCheck))
+@given(generate.sequences(scope=M4))
+def test_the_reference_equals_itself_under_the_m4_scope_on_hypothesis_sequences(steps):
+    assert all(generate.well_formed(step, M4) for step in steps)
+    compare(steps, reference(M4.app(App)), scope=M4)
+
+
+def test_the_m4_scope_reaches_every_offer_form():
+    # covers: 5.2, 5.3, 5.4, 5.5
+    forms = set()
+    for screen in m4_reach().screens:
+        line = (screen.get("day") or {}).get("line")
+        if line:
+            forms.add("line " + ("over" if line["text"].endswith(" over") else
+                                 "exactly" if line["text"] == "Fits exactly" else "free"))
+            if line["tappable"]:
+                forms.add("tappable")
+        for offer in screen.get("panel") or []:
+            forms.add("primary" if offer["primary"] else "outlined")
+            first = offer["lines"][0]["text"]
+            forms.add("first: " + ("free" if " then has " in first else
+                                   "exactly" if first.endswith(" then fits exactly") else
+                                   "still over" if " is still " in first else first))
+            forms.add("second line" if len(offer["lines"]) == 2 else "one line")
+    assert forms >= {"line over", "line exactly", "line free", "tappable", "primary",
+                     "outlined", "first: free", "first: exactly", "first: still over",
+                     "second line", "one line"}, forms
+
+
+def test_the_m4_scope_reaches_move_undo_and_every_undo_line():
+    # covers: 5.6, 7.1, 7.3, 7.4, 7.5, 9.1
+    reach = m4_reach()
+    lines = set()
+    for screen in reach.screens:
+        if (screen.get("day") or {}).get("moved"):
+            lines.add("moved on a day")
+        if (screen.get("todo") or {}).get("moved"):
+            lines.add("moved on the To-do list")
+        if screen.get("deleted"):
+            lines.add("deleted")
+        if any(card.get("len_undo") for card in scope._cards(screen)):
+            lines.add("len")
+    assert lines == {"moved on a day", "moved on the To-do list", "deleted", "len"}, lines
+    assert reach.seen >= {"move, blue", "move, outlined", "undo with a stale stamp",
+                          "date change with the panel open",
+                          "date change empties filled slots"}, reach.seen
+
+
+def test_there_are_plants_on_the_rules_of_m4():
+    assert len(M4_PLANTS) > len(M3_PLANTS)
+    assert set(M4_HINTS) <= {n for n, _ in M4_PLANTS}
+    assert all(len(reason) > 20 for reason in M4_MISSES.values())
+    # The plants of rules 5 and 7 written for the comparison and the views.
+    on_5_and_7 = [n for n, cls in M4_PLANTS if n.startswith("compare.") and re.search(
+        r"\b[57]\.\d\b", (cls.__doc__ or "").split(":")[0])]
+    assert len(on_5_and_7) >= 3
+
+
+def test_every_plant_on_the_rules_of_m4_is_found_under_the_scope_within_the_budget():
+    # covers: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 7.1, 7.2, 7.3, 7.4, 7.5, 9.1
+    missed = [name for name, cls in M4_PLANTS if name not in M4_MISSES
+              and M4_CORPUS.found_at(cls, measure.BUDGET, M4_HINTS.get(name))[0] is None]
+    assert missed == []
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", sorted(M4_MISSES))
+def test_the_misses_under_the_m4_scope_are_still_missed(name):
+    assert M4_CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] is None, name
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", [n for n, _ in M4_PLANTS if n not in M4_MISSES])
+def test_the_hints_under_the_m4_scope_are_the_first_sequence_that_finds(name):
+    assert M4_CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] == M4_HINTS.get(name), name
+
+
+def test_the_regressions_the_m4_scope_admits_hold_under_it():
+    admitted = 0
+    for path in REGRESSIONS:
+        steps = load(path)["SEQUENCE"]
+        if all(generate.well_formed(step, M4) for step in steps):
+            admitted += 1
+            compare(steps, reference(M4.app(App)), scope=M4)
+    assert admitted > 0
