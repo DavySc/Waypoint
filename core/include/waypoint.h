@@ -78,7 +78,8 @@ typedef enum wp_status {
        0..1439, a NULL text where text is asked for; a `wp_id` with no
        NUL in its array, or that is not an id of the kind asked for (`t`
        and 16 lowercase hex digits for a task, `s` and 16 for a step,
-       `before` of wp_move_step included); a `wp_stamp` whose `d` is not
+       `before` of wp_move_step, wp_drop_on_todo and wp_drop_on_day
+       included); a `wp_stamp` whose `d` is not
        16 lowercase hex digits and a NUL; in a wp_field, a weekday
        outside 0..6 (WP_FIELD_BUDGET), an `index` outside 0..11
        (WP_FIELD_CREATE_TASK), an `item` that is not a step id
@@ -358,9 +359,19 @@ wp_status wp_set_priority(wp_core *core, wp_id task, int prio);
 wp_status wp_tick(wp_core *core, wp_id task);
 wp_status wp_untick(wp_core *core, wp_id task);
 wp_status wp_delete_task(wp_core *core, wp_id task);
-/* 3.6. */
+/* 3.6, the controls of the task view: with no position. */
 wp_status wp_put_on_todo(wp_core *core, wp_id task);
 wp_status wp_put_on_day(wp_core *core, wp_id task, wp_day day, int part);
+/* 3.6, a drag: the card of `task` dropped on the To-do list, or on part
+   `part` of `day`, before the card of the task `before` that this target
+   shows (the task's own card included), or at the target's end when
+   `before` is NULL.  The core works out the hand position (`pos`) from
+   the cards as 4.1 and 4.2 order them, so the shell passes the card the
+   pointer was over, whatever its group or start time.  0.1: the drop acts
+   only while `before`, when not NULL, is a visible task on that target;
+   the card of `task` is shown as for wp_put_on_day. */
+wp_status wp_drop_on_todo(wp_core *core, wp_id task, const wp_id *before);
+wp_status wp_drop_on_day(wp_core *core, wp_id task, wp_day day, int part, const wp_id *before);
 /* 3.7.  `start` is a time of day. */
 wp_status wp_set_start(wp_core *core, wp_id task, int start);
 wp_status wp_clear_start(wp_core *core, wp_id task);
