@@ -14,7 +14,8 @@ typedef struct wp_lists_group {
 } wp_lists_group;
 /* 4.1: the visible tasks (task.visible) whose place is null, in groups[0]
    prio 3, groups[1] prio 2, groups[2] prio 1, groups[3] prio 0; inside a
-   group by created ascending, then id. */
+   group first the tasks with pos > 0, by pos, then created, then id; then
+   those with pos 0, by created, then id. */
 wp_err wp_lists_todo(const wp_task_rec *tasks, size_t n, wp_arena *arena, wp_lists_group groups[4]);
 
 /* 4.2: one part of a day. */
@@ -23,8 +24,9 @@ typedef struct wp_lists_part {
     size_t count;
 } wp_lists_part;
 /* 4.2: the visible tasks on `day`, in parts[place.part]: first those with
-   a start, by start, then at, then id; then those without, by at, then
-   id. */
+   a start, by start, then at, then id; then those without: first those
+   with pos > 0, by pos, then at, then id; then those with pos 0, by at,
+   then id. */
 wp_err wp_lists_day(const wp_task_rec *tasks, size_t n, wp_date day, wp_arena *arena,
                     wp_lists_part parts[4]);
 

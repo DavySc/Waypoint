@@ -381,6 +381,49 @@ wp_status wp_put_on_day(wp_core *core, wp_id task, wp_day day, int part)
     return ui_leave(core, e);
 }
 
+/* 0.1: the task of a drop's `before` is a visible task on the target. */
+static bool ui_on_target(const wp_core *core, const wp_id *before, const wp_actions_target *to)
+{
+    const wp_task_rec *t = ui_task(core, before);
+    if (t == NULL || !t->visible || t->place.on_day != to->on_day)
+        return false;
+    return !to->on_day || (wp_day_compare(t->place.day, to->day) == 0 && t->place.part == to->part);
+}
+
+/* 3.6, a drag dropped on `to` before the card of `before`, or at its end. */
+static wp_status ui_drop(wp_core *core, const wp_id *task, const wp_actions_target *to,
+                         const wp_id *before, bool valid)
+{
+    bool go;
+    wp_status status = ui_start(
+        core,
+        valid && wp_api_values_task_id(task) && (before == NULL || wp_api_values_task_id(before)),
+        &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && ui_card_shown(core, task) &&
+        (before == NULL || ui_on_target(core, before, to))) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_put(&act, task, to, true, before, &result);
+    }
+    return ui_leave(core, e);
+}
+
+wp_status wp_drop_on_todo(wp_core *core, wp_id task, const wp_id *before)
+{
+    const wp_actions_target to = {false, {0, 0, 0}, 0};
+    return ui_drop(core, &task, &to, before, true);
+}
+
+wp_status wp_drop_on_day(wp_core *core, wp_id task, wp_day day, int part, const wp_id *before)
+{
+    wp_actions_target to = {true, {0, 0, 0}, part};
+    bool valid = wp_api_values_day(&day, &to.day) && part >= 0 && part <= 3;
+    return ui_drop(core, &task, &to, before, valid);
+}
+
 /* 3.7: `start` 0..1439, or -1 to clear. */
 static wp_status ui_set_start(wp_core *core, const wp_id *task, int start, bool valid)
 {

@@ -385,6 +385,21 @@ static wp_err call_action(run *r, const vec_file *v, const char *name, const cha
         NEED(3);
         wp_id id = id_of(g.part[0]);
         e = wp_actions_put_on_day(&a, &id, date_of(g.part[1]), atoi(g.part[2]), res);
+    } else if (strcmp(name, "drop_on_day") == 0 || strcmp(name, "drop_on_todo") == 0) {
+        const bool on_day = name[8] == 'd';
+        NEED(on_day ? 4 : 2);
+        wp_id id = id_of(g.part[0]);
+        wp_id before = id;
+        const char *b = g.part[on_day ? 3 : 1];
+        bool has = strcmp(b, "null") != 0;
+        if (has)
+            before = id_of(b);
+        wp_actions_target to = {on_day, {0, 0, 0}, 0};
+        if (on_day) {
+            to.day = date_of(g.part[1]);
+            to.part = atoi(g.part[2]);
+        }
+        e = wp_actions_put(&a, &id, &to, true, has ? &before : NULL, res);
     } else if (strcmp(name, "move_step") == 0) {
         NEED(2);
         wp_id id = id_of(g.part[0]), before;

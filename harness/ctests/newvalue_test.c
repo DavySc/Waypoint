@@ -9,7 +9,10 @@
      start PLACE START WANT                    (START -1 clears)
      place_json PLACE HEX, budget_json B0,..,B6 HEX
      step_pos POS,POS,.. WANT
-     step_order N FROM BEFORE WANT             (WANT "-" or the new order as indices) */
+     step_order N FROM BEFORE WANT             (WANT "-" or the new order as indices)
+     hand_order N HAND SELF BEFORE WANT        3.6 drop_on_day (HAND "1" per card in the hand
+                                               list, "-" for none; WANT "-" or the new hand
+                                               list as card indices, N for the task) */
 // covers: 1.12, 3.3, 3.6, 3.7, 3.8, 3.9
 #include "buf.h"
 #include "day.h"
@@ -232,6 +235,34 @@ int main(int argc, char **argv)
                 vec_check(moved && strcmp(got, want) == 0, &v, "3.8",
                           "moving %zu before %zu of %zu gives %s (moved %d), want %s", from,
                           before, n, got, moved, want);
+            }
+        } else if (strcmp(kind, "hand_order") == 0) {
+            size_t n = (size_t)vec_int(&v, 1), self = (size_t)vec_int(&v, 3),
+                   before = (size_t)vec_int(&v, 4);
+            const char *bits = vec_str(&v, 2);
+            bool hand[8] = {false};
+            size_t order[9];
+            size_t count = 0;
+            if (n > 7 || (n > 0 && strlen(bits) != n))
+                vec_die("%s:%ld: bad hand_order row", v.path, v.number);
+            for (size_t i = 0; i < n; i++)
+                hand[i] = bits[i] == '1';
+            for (size_t i = 0; i < 9; i++)
+                order[i] = 99;
+            bool changed = wp_newvalue_hand_order(n, hand, self, before, order, &count);
+            const char *want = vec_str(&v, 5);
+            if (strcmp(want, "-") == 0) {
+                vec_check(!changed, &v, "3.6", "a drop before %zu of %zu (self %zu, %s) changed",
+                          before, n, self, bits);
+            } else {
+                char got[64] = "";
+                size_t len = 0;
+                for (size_t i = 0; changed && i < count; i++)
+                    len += (size_t)snprintf(got + len, sizeof got - len, "%s%zu", i ? "," : "",
+                                            order[i]);
+                vec_check(changed && strcmp(got, want) == 0, &v, "3.6",
+                          "a drop before %zu of %zu (self %zu, %s) gives %s, want %s", before, n,
+                          self, bits, got, want);
             }
         } else {
             vec_die("%s:%ld: unknown row kind %s", v.path, v.number, kind);

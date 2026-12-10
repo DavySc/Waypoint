@@ -52,7 +52,21 @@ wp_err wp_actions_set_length(const wp_act *a, const wp_id *task, int64_t minutes
 wp_err wp_actions_tick(const wp_act *a, const wp_id *task, wp_act_result *result);
 wp_err wp_actions_untick(const wp_act *a, const wp_id *task, wp_act_result *result);
 wp_err wp_actions_delete_task(const wp_act *a, const wp_id *task, wp_act_result *result);
-/* 3.6. */
+/* 3.6.  A target: the To-do list (on_day false) or part `part` of `day`. */
+typedef struct wp_actions_target {
+    bool on_day;
+    wp_date day;
+    int part; /* 0..3 */
+} wp_actions_target;
+/* 3.6: put `task` on `to`.  positioned false: with no position (the
+   task view's controls): `place` and then `pos = 0` unless the task is
+   already there.  positioned true: a drop before the card of `before`
+   (a task the target shows; otherwise nothing is done, 0.1) or at the
+   end when `before` is NULL: when the new place has no start, `place`
+   (unless already there) and `pos` 1, 2, ... for the new hand list; with
+   a start as with no position. */
+wp_err wp_actions_put(const wp_act *a, const wp_id *task, const wp_actions_target *to,
+                      bool positioned, const wp_id *before, wp_act_result *result);
 wp_err wp_actions_put_on_todo(const wp_act *a, const wp_id *task, wp_act_result *result);
 wp_err wp_actions_put_on_day(const wp_act *a, const wp_id *task, wp_date day, int part,
                              wp_act_result *result);
@@ -75,7 +89,7 @@ wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
 /* 5.6: a tap on Move for `task` in the panel of `day`.  Acts only if the
    task is offered on `day` at this moment (offers.h with the snapshot,
    a->today and the own run); then place = {day + 1, its part, start null,
-   at now}. */
+   at now}, then pos = 0. */
 wp_err wp_actions_move_to_next_day(const wp_act *a, const wp_id *task, wp_date day,
                                    wp_act_result *result);
 /* 7.3: Undo of (task, field): only when on offer (7.2); one edit writing

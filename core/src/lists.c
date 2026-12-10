@@ -13,8 +13,12 @@
 /* Each list sorts its own key structs with qsort (no qsort_r, no global state).
    Ids are NUL-terminated ASCII, so strcmp gives the byte order of the id texts (0.3). */
 
+/* 4.1, 4.2: `hand` is 0 for a task with `pos` > 0 (by hand) and 1 for one with `pos` 0; hand
+   positioned tasks come first, by `pos`. */
 typedef struct wp_lists_todo_key {
     int prio;
+    int hand;
+    int64_t pos;
     int64_t created;
     const char *id;
     size_t task;
@@ -23,6 +27,8 @@ typedef struct wp_lists_todo_key {
 typedef struct wp_lists_day_key {
     int part;
     int start; /* the start, or WP_LISTS_NO_START */
+    int hand;  /* as for the To-do list; 0 for a task with a start */
+    int64_t pos;
     int64_t at;
     const char *id;
     size_t task;
@@ -47,6 +53,10 @@ static int compare_todo(const void *pa, const void *pb)
     const wp_lists_todo_key *b = pb;
     if (a->prio != b->prio)
         return a->prio > b->prio ? -1 : 1; /* prio 3 first */
+    if (a->hand != b->hand)
+        return a->hand < b->hand ? -1 : 1;
+    if (a->pos != b->pos)
+        return compare_i64(a->pos, b->pos);
     if (a->created != b->created)
         return compare_i64(a->created, b->created);
     return strcmp(a->id, b->id);
@@ -60,6 +70,10 @@ static int compare_day(const void *pa, const void *pb)
         return a->part < b->part ? -1 : 1;
     if (a->start != b->start)
         return a->start < b->start ? -1 : 1;
+    if (a->hand != b->hand)
+        return a->hand < b->hand ? -1 : 1;
+    if (a->pos != b->pos)
+        return compare_i64(a->pos, b->pos);
     if (a->at != b->at)
         return compare_i64(a->at, b->at);
     return strcmp(a->id, b->id);
@@ -84,6 +98,8 @@ wp_err wp_lists_todo(const wp_task_rec *tasks, size_t n, wp_arena *arena, wp_lis
         if (!tasks[i].visible || tasks[i].place.on_day)
             continue;
         keys[m].prio = tasks[i].prio;
+        keys[m].hand = tasks[i].pos > 0 ? 0 : 1;
+        keys[m].pos = tasks[i].pos;
         keys[m].created = tasks[i].created;
         keys[m].id = tasks[i].id.text;
         keys[m].task = i;
@@ -128,6 +144,9 @@ wp_err wp_lists_day(const wp_task_rec *tasks, size_t n, wp_date day, wp_arena *a
             continue;
         keys[m].part = t->place.part;
         keys[m].start = t->place.start >= 0 ? t->place.start : WP_LISTS_NO_START;
+        /* 4.2: `pos` orders only the tasks without a start. */
+        keys[m].hand = t->place.start >= 0 || t->pos > 0 ? 0 : 1;
+        keys[m].pos = t->place.start >= 0 ? 0 : t->pos;
         keys[m].at = t->place.at;
         keys[m].id = t->id.text;
         keys[m].task = i;

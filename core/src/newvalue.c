@@ -134,3 +134,40 @@ bool wp_newvalue_step_order(size_t n, size_t from, size_t before, size_t *order)
     }
     return false;
 }
+
+bool wp_newvalue_hand_order(size_t n, const bool *hand, size_t self, size_t before, size_t *order,
+                            size_t *count)
+{
+    WP_ASSERT(self <= n);
+    WP_ASSERT(before <= n);
+    /* The task goes after the cards of its hand list shown before `before`. */
+    size_t k = 0;
+    for (size_t i = 0; i < before; i++) {
+        if (i != self && hand[i])
+            k++;
+    }
+    size_t m = 0;
+    size_t seen = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (i == self || !hand[i])
+            continue;
+        if (seen == k)
+            order[m++] = n;
+        order[m++] = i;
+        seen++;
+    }
+    if (seen == k)
+        order[m++] = n;
+    *count = m;
+    if (self == n)
+        return true;
+    /* The old list: the hand cards and the task's own, as shown. */
+    size_t j = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (i != self && !hand[i])
+            continue;
+        if (order[j++] != (i == self ? n : i))
+            return true;
+    }
+    return false;
+}

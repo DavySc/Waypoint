@@ -58,7 +58,8 @@ static const member_spec run_members[] = {{"task", VT_ANY_STRING}, {"start", VT_
 static const field_spec task_fields[] = {
     {"title", VT_TITLE, "\"\""},       {"created", VT_TIME, "0"},
     {"icon", VT_ICON, "\"task\""},     {"prio", VT_PRIO, "0"},
-    {"place", VT_PLACE, "null"},       {"len", VT_MINUTES, "0"},
+    {"place", VT_PLACE, "null"},       {"pos", VT_TIME, "0"},
+    {"len", VT_MINUTES, "0"},
     {"done", VT_TIME_OR_NULL, "null"}, {"kept", VT_MINUTES, "0"},
     {"deleted", VT_BOOL, "false"}};
 static const field_spec step_fields[] = {{"task", VT_ANY_STRING, "\"\""},
