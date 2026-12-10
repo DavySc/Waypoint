@@ -112,7 +112,8 @@ def test_every_step_and_event_runs():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 37  # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6
+    # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4
+    assert len(controls) == 39
     assert {"press " + name for name in controls} <= set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
@@ -162,6 +163,8 @@ def test_every_part_of_the_screen_held_something():
                 "todo.groups.cards.title", "todo.moved.text", "todo.create.content",
                 "task.title.content", "task.length.content", "task.create_step.content",
                 "task.steps.title.content", "task.steps.ticked = True", "task.start",
+                "day.parts.cards.fold", "day.parts.cards.steps.title",
+                "day.parts.cards.steps.ticked = True", "todo.groups.cards.steps.title",
                 "note.use", "note.keep", "panel.task", "question.text",
                 "question.minutes_spent.content", "settings.budgets.content",
                 "settings.damaged", "settings.clock_warning", "settings.folder_error",

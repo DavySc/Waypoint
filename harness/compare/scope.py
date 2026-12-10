@@ -184,7 +184,7 @@ M3 = Scope(
     rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 7)]
     + ["3.%d" % i for i in range(1, 10)] + ["4.%d" % i for i in range(1, 5)],
     plant_files=("test_fields", "test_views", "test_screen", "test_lists", "test_steps",
-                 "test_tasks", "test_values", "test_hand_order"),
+                 "test_tasks", "test_values", "test_hand_order", "test_card_steps"),
 )
 
 
@@ -433,6 +433,28 @@ KNOWN_MISSES = {
         "reachable, rare (not within the first 4000 sequences of the M3 corpus since the "
         "hand order changed it): a commit before Delete that a refresh would have "
         "followed by closing the task view; the whole comparison finds it",
+    # Steps on cards (docs/PLAN.md D-S-5) changed the corpus: plants that were
+    # off this list only because the whole comparison missed them are back on
+    # it, as before the hand order, and one that the M3 corpus found it no
+    # longer finds.
+    "test_fields.SaveWithoutTheCommitBefore": _QUESTION,
+    "test_views.ANoteOfAnyTaskInTheTaskView": _NOTE,
+    "test_views.FolderErrorGoneWhenNothingIsInput":
+        "reachable, rare (not within the first 1000 sequences of the M3 corpus since steps "
+        "on cards changed it): the folder error of 3.10 shown while a field changes in a way "
+        "that is no input (0.7); the M4 scope, the whole comparison and test_views.py find it",
+    "test_card_steps.FoldIsAToggle":
+        "reachable, rare (not within the first 1000 sequences of the M3 corpus): the "
+        "control of an unfolded card pressed as an unfold control, which the `fold` step "
+        "does for n 7 only; the M4 scope, the whole comparison and test_card_steps.py find it",
+    "test_card_steps.FoldForgottenWithoutSteps":
+        "reachable, rare (not within the first 1000 sequences of the M3 corpus): an "
+        "unfolded card whose last visible step goes and then a new one comes; the whole "
+        "comparison and test_card_steps.py find it",
+    "test_hand_order.PosOrdersTasksWithAStart":
+        "reachable, rare (not within the first 1000 sequences of the M3 corpus since steps "
+        "on cards changed it): two tasks with a start time in one part whose `pos` and "
+        "start order differ; the whole comparison and test_hand_order.py find it",
     "test_views.PanelOfTheFirstDayOnly": _PANEL,
     "test_views.PanelOfAnyDay": _PANEL,
     "test_views.MoveFromTheFirstDay": _PANEL,
@@ -458,11 +480,25 @@ M4_KNOWN_MISSES = dict(
     **{
         "test_views.OpeningANoteKeepsThePanel": _NOTE,
         "test_screen.TextsAsObjects": _PLAIN,
-        "compare.TheRunningTaskIsOffered":
+        # Steps on cards (docs/PLAN.md D-S-5) changed the corpus: four plants the M4
+        # corpus found it no longer finds within 1000 sequences.
+        "test_fields.NothingClosesBetweenTheCommitAndTheAction":
             "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
-            "the hand order changed it; sequence 1438 finds it): a run of this install "
-            "written elsewhere for a task the panel would offer; the whole comparison "
-            "finds it",
+            "steps on cards changed it): a commit before Delete that a refresh would have "
+            "followed by closing the task view; the whole comparison finds it",
+        "test_hand_order.PosThenId":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
+            "steps on cards changed it): two tasks of one list with the same `pos` whose "
+            "old key and id order differ; the whole comparison and test_hand_order.py find it",
+        "test_hand_order.WaitedDropBeforeAMissingTaskGoesToTheEnd":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
+            "steps on cards changed it): a drop that waited while the task it was dropped "
+            "before left the target; the M3 scope, the whole comparison and "
+            "test_hand_order.py find it",
+        "test_views.MoveBeforeAStepThatIsGone":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
+            "steps on cards changed it): a step move that waited while the step it was "
+            "dropped before went; the M3 scope, the whole comparison and test_views.py find it",
         "test_hand_order.PosOrdersTasksWithAStart":
             "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
             "sequence 1046 finds it): two tasks with a start time in one part whose `pos` "

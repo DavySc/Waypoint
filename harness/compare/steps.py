@@ -120,6 +120,7 @@ VOCABULARY = {
     "close_panel": (1, ("d",)),
     "open_note": (4, ("d", 8, 2)),
     "close_note": (1, ("d",)),
+    "fold": (3, ("d", 8)),
     # user actions (section 3, 5.6, 6, 7.3, 8.5)
     # covers: 1.1, 2.3, 2.4, 2.6, 3.4, 3.5, 3.6, 3.7, 3.8, 3.10, 4.4
     # covers: 5.1, 5.3, 5.4, 5.5, 5.6, 6.1, 6.2, 6.4, 6.5, 7.1, 7.2, 7.3, 7.5
@@ -138,6 +139,7 @@ VOCABULARY = {
     "untick_step": (2, ("d", 4)),
     "delete_step": (3, ("d", 4)),
     "move_step": (3, ("d", 4, 4)),
+    "card_step": (3, ("d", 8, 4)),
     "folder": (2, ("d", len(PATHS) + 1)),
     "move": (4, ("d", 4)),
     "start": (6, ("d", 8)),
@@ -289,7 +291,9 @@ class Resolver:
         for card in all_cards(screen):
             if card["task"] not in self.tasks:
                 self.tasks.append(card["task"])
-        for step in (screen.get("task") or {"steps": []})["steps"]:
+        shown = (screen.get("task") or {"steps": []})["steps"] \
+            + [s for card in view_cards(screen) for s in card.get("steps") or []]
+        for step in shown:
             if step["step"] not in self.steps:
                 self.steps.append(step["step"])
 
@@ -640,6 +644,50 @@ class Resolver:
             return None
         steps = screen["task"]["steps"]
         return pick([s for s in steps if wanted(s)] or steps, n)
+
+    def _folding(self, d, n):
+        """The cards of the view that have a fold control (10.7), after
+        leaving Settings, which has no cards."""
+        if self.screens[d].get("view") == "settings":
+            yield ("press", d, "show_view", ("day", "todo")[n % 2])
+        return [c for c in view_cards(self.screens[d]) if c.get("fold")]
+
+    def _fold(self, d, n):
+        """10.7: the fold control of the n-th card that has one.  For n 7
+        the other control of any card, which it does not show (0.1: a fold
+        control that has become an unfold control, or a card with no
+        visible step, does nothing)."""
+        cards = yield from self._folding(d, n)
+        if n == 7:
+            card = pick(view_cards(self.screens[d]), n)
+            if card is not None:
+                yield ("press", d, "fold_steps" if card.get("fold") != "unfolded"
+                       else "unfold_steps", card["task"])
+            return
+        card = pick(cards, n)
+        if card is not None:
+            yield ("press", d, "unfold_steps" if card["fold"] == "folded" else "fold_steps",
+                   card["task"])
+
+    def _card_step(self, d, n, m):
+        """3.8 from a card (10.7): the m-th step of the n-th card with steps
+        ticked or un-ticked, after unfolding the card if it is folded.  For
+        m 3 the press had to wait while Settings was opened, where no card
+        is shown (0.1: it does nothing)."""
+        cards = yield from self._folding(d, n)
+        card = pick(cards, n)
+        if card is None:
+            return
+        if card["fold"] == "folded":
+            yield ("press", d, "unfold_steps", card["task"])
+            card = next((c for c in view_cards(self.screens[d]) if c["task"] == card["task"]),
+                        None)
+        step = pick(card["steps"], m) if card else None
+        if step is None:
+            return
+        if m == 3:
+            yield ("press", d, "show_view", "settings")
+        yield ("press", d, "untick_step" if step["ticked"] else "tick_step", step["step"])
 
     def _tick_step(self, d, n):
         step = yield from self._a_step(d, n, lambda s: not s["ticked"])

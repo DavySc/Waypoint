@@ -1008,11 +1008,8 @@ KNOWN_MISSES = {
         "needs an edit in the last step of a read pass that stops at step 2 of "
         "1.12: the own log would have to change between the pass's read and its "
         "last step, inside one event",
-    # Two that a sequence can find and the first 1000 do not (the report
-    # of measure.py --budget 5000 --known says where they are found):
-    "test_views.ANoteOfAnyTaskInTheTaskView":
-        "reachable, rare (not within the first 1000 sequences): a task view is open, another card has a note to tap, and "
-        "the event says that note was tapped in the task view (the \"stray\" step)",
+    # One that a sequence can find and the first 1000 do not (the report
+    # of measure.py --budget 5000 --known says where it is found):
     "test_views.ActsAfterTheAppHasEnded":
         "changes what view is kept after the app has ended; screen() is then only "
         "the exit reason, and the next start opens the day view",
@@ -1024,23 +1021,4 @@ KNOWN_MISSES = {
         "reachable, rare: it needs two of the three days shown over at once and the "
         "panel of one open while the day total of the other is tapped; test_views.py "
         "finds it",
-    # The hand order (docs/PLAN.md D-O-7) changed the corpus; four plants
-    # that the earlier corpus found late (sequences 105, 110 and 455) it
-    # finds later still.
-    "test_steps.PosNotCapped":
-        "reachable, rare (not within the first 1000 sequences; sequence 1099 finds it): "
-        "a step created on a task with a step at pos 2^53 - 1 written elsewhere; "
-        "test_steps.py finds it",
-    "test_steps.PosCappedTooLow":
-        "reachable, rare (not within the first 1000 sequences; sequence 1099 finds it): "
-        "a step created on a task with a step at pos 2^53 - 1 written elsewhere; "
-        "test_steps.py finds it",
-    "test_fields.SaveWithoutTheCommitBefore":
-        "reachable, rare (not within the first 1000 sequences; sequence 2038 finds it): "
-        "Save of the question of 6.5 while a field of the task view is dirty; "
-        "test_fields.py finds it",
-    "test_views.FolderErrorGoneWhenNothingIsInput":
-        "reachable, rare (not within the first 1000 sequences; sequence 1970 finds it): "
-        "the folder error of 3.10 shown while a field changes in a way that is no input "
-        "(0.7); test_views.py finds it",
 }
