@@ -635,7 +635,7 @@ applied is the case of the known limit on lost own lines in section 1.
 ## 4. Lists
 
 4.1 To-do list: visible tasks with `place = null` and `done = null`, in
-groups under the headings "High", "Medium", "Low", "No priority" (`prio`
+groups under the headings "High", "Medium", "Low", "To-do" (`prio`
 3, 2, 1, 0); inside a group first the tasks with `pos` > 0, by `pos`
 ascending, then `created` ascending, then id; then the tasks with
 `pos` = 0, by `created` ascending, then id. After them a group under

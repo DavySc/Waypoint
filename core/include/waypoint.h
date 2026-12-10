@@ -479,13 +479,13 @@ typedef struct wp_card {
     wp_undo_offer length_undo; /* 7.5 */
 } wp_card;
 
-/* A group of the To-do list (4.1): "High", "Medium", "Low", "No
-   priority", then "Done" (tasks ticked since the start of today). */
+/* A group of the To-do list (4.1): "High", "Medium", "Low", "To-do",
+   then "Done" (tasks ticked since the start of today). */
 typedef struct wp_group {
     const char *heading;
     const wp_card *cards;
     size_t card_count;
-    int prio; /* 3 "High" ... 0 "No priority"; -1 "Done" */
+    int prio; /* 3 "High" ... 0 "To-do"; -1 "Done" */
     /* WP_FIELD_CREATE_TODO with `prio` as its `index`; in "Done", which
        has none, content "" and not enabled. */
     wp_input create;

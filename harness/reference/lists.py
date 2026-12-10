@@ -8,7 +8,7 @@ cache on each question.
 
 from harness.reference import items
 
-TODO_GROUPS = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "No priority"))
+TODO_GROUPS = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "To-do"))
 
 
 class Lists:

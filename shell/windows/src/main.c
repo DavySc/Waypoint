@@ -550,7 +550,7 @@ static void start_insert(const wpw_hit *h)
    and its input takes the focus. */
 static void add_todo(int prio, bool enabled)
 {
-    static const char *const headings[WP_PRIO_COUNT] = {"No priority", "Low", "Medium", "High"};
+    static const char *const headings[WP_PRIO_COUNT] = {"To-do", "Low", "Medium", "High"};
     if (!enabled || prio < 0 || prio >= WP_PRIO_COUNT) {
         return;
     }

@@ -73,7 +73,7 @@ def test_start(new=Install):
     empty = {"content": "", "enabled": True}
     assert shown["todo"] == {"moved": None, "groups": [
         {"heading": h, "cards": [], "create": empty}
-        for h in ("High", "Medium", "Low", "No priority")]}
+        for h in ("High", "Medium", "Low", "To-do")]}
     assert (shown["day"]["day"], shown["day"]["weekday"], shown["day"]["date"]) == \
         (MONDAY, "Monday", "7 December 2026")
     assert on_top(a) == (None, False, None)
@@ -382,7 +382,7 @@ def test_the_four_parts_and_the_todo_groups(new=Install):
     later(a, a.press, "show_view", "todo")
     assert [(g["heading"], [c["task"] for c in g["cards"]])
             for g in a.screen()["todo"]["groups"]] == [("High", [high]), ("Medium", []), ("Low", []),
-                                                       ("No priority", [todo])]
+                                                       ("To-do", [todo])]
     later(a, a.delete, high)
     later(a, a.delete, todo)
     assert [g["cards"] for g in a.screen()["todo"]["groups"]] == [[], [], [], []]

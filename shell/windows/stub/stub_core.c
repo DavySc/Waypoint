@@ -455,8 +455,10 @@ static void build(wp_core *c)
             if (prio >= 0 || n > 0) {
                 wp_input create =
                     prio >= 0 ? (wp_input){c->create_todo[prio], true} : (wp_input){"", false};
-                c->groups[g] =
-                    (wp_group){prio < 0 ? "Done" : PRIOS[prio], c->todo_cards[g], n, prio, create};
+                c->groups[g] = (wp_group){prio < 0    ? "Done"
+                                          : prio == 0 ? "To-do"
+                                                      : PRIOS[prio],
+                                          c->todo_cards[g], n, prio, create};
                 g++;
             }
         }

@@ -257,7 +257,7 @@
 "test_lists.TodoDoneOldestFirst": 0,
 "test_lists.TodoDoneStaysInItsGroup": 0,
 "test_lists.TodoFromTheRawPlace": 7,
-"test_lists.TodoHeadingNone": 0,
+"test_lists.TodoHeadingNoPriority": 0,
 "test_lists.TodoHeadingsLowercase": 0,
 "test_lists.TodoHidesDone": 0,
 "test_lists.TodoHidesEmptyGroups": 0,

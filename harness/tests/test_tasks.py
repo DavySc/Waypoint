@@ -30,7 +30,7 @@ def test_create_a_task_in_the_todo_view(new=Install):
     assert count(a) == 1
     assert wrote(a, now, 0, [(t, "created", now), (t, "title", "Write the report")])
     assert a.value(t, "place") is None and a.visible(t)
-    assert shown_groups(a.todo_list()) == [("No priority", [t])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t])]
     # Fields it did not write have their defaults.
     assert [a.value(t, f) for f in ("icon", "prio", "len", "done", "kept", "deleted")] == \
         ["task", 0, 0, None, 0, False]

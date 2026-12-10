@@ -96,7 +96,7 @@ def test_card(new=Install):
     assert card(a, t)["len_undo"] == "Changed from no length · Undo"
     later(a, a.put_on_todo, t)
     later(a, a.press, "show_view", "todo")
-    assert a.screen()["todo"]["groups"][3] == {"heading": "No priority",
+    assert a.screen()["todo"]["groups"][3] == {"heading": "To-do",
                                                "cards": [a.shown_card(t)],
                                                "create": field("")}
     assert a.shown_card(t)["texts"] == [text("30 min"), text("guess", GREY)]
@@ -422,7 +422,7 @@ def test_the_whole_screen(new=Install):
             # 4.1: the four priority groups, each with its input, always;
             # ticked today, so in "Done", the last ticked first.
             "groups": [{"heading": h, "cards": [], "create": field("")}
-                       for h in ("High", "Medium", "Low", "No priority")]
+                       for h in ("High", "Medium", "Low", "To-do")]
             + [{"heading": "Done", "create": None, "cards": [
                 {"task": tid(n), "icon": "task", "title": "write report", "ticked": True,
                  "priority": None, "texts": [text("took 20 min")], "timer": None,

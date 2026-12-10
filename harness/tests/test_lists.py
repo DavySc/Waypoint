@@ -26,24 +26,24 @@ def test_todo_list_groups(new=Install):
     # covers: 4.1
     a = install(new)
     # The four priority groups are always shown, empty ones too.
-    assert a.todo_list() == [("High", []), ("Medium", []), ("Low", []), ("No priority", [])]
+    assert a.todo_list() == [("High", []), ("Medium", []), ("Low", []), ("To-do", [])]
     t1, t2, t3, t4, t5 = (task(a, n) for n in (1, 2, 3, 4, 5))
-    assert shown_groups(a.todo_list()) == [("No priority", [t1, t2, t3, t4, t5])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t1, t2, t3, t4, t5])]
     later(a, a.set_priority, t2, 3)
     later(a, a.set_priority, t4, 1)
     assert a.todo_list() == [("High", [t2]), ("Medium", []), ("Low", [t4]),
-                             ("No priority", [t1, t3, t5])]
+                             ("To-do", [t1, t3, t5])]
     later(a, a.set_priority, t5, 2)
     later(a, a.set_priority, t1, 3)
     assert shown_groups(a.todo_list()) == [("High", [t1, t2]), ("Medium", [t5]), ("Low", [t4]),
-                             ("No priority", [t3])]
+                             ("To-do", [t3])]
     later(a, a.set_priority, t3, 2)
     assert shown_groups(a.todo_list()) == [("High", [t1, t2]), ("Medium", [t3, t5]), ("Low", [t4])]
     # A `prio` that is not allowed is 0 (1.6).
     for bad in (4, -1, "3", None):
         raw(a, t1, "prio", bad)
         assert shown_groups(a.todo_list()) == [("High", [t2]), ("Medium", [t3, t5]), ("Low", [t4]),
-                                 ("No priority", [t1])]
+                                 ("To-do", [t1])]
 
 
 def test_todo_list_order_in_a_group(new=Install):
@@ -56,21 +56,21 @@ def test_todo_list_order_in_a_group(new=Install):
     t1 = a.create_task("x")
     assert a.value(t1, "created") == a.value(t2, "created")
     # By `created` ascending, then id.
-    assert shown_groups(a.todo_list()) == [("No priority", [t9, t8, t7, t1, t2])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t9, t8, t7, t1, t2])]
     raw(a, t9, "created", a.value(t7, "created"))
-    assert shown_groups(a.todo_list()) == [("No priority", [t8, t7, t9, t1, t2])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t8, t7, t9, t1, t2])]
     # A `created` that is not allowed is 0 (1.6).
     raw(a, t2, "created", 2 ** 53)
-    assert shown_groups(a.todo_list()) == [("No priority", [t2, t8, t7, t9, t1])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t2, t8, t7, t9, t1])]
     raw(a, t7, "created", "early")
-    assert shown_groups(a.todo_list()) == [("No priority", [t2, t7, t8, t9, t1])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t2, t7, t8, t9, t1])]
     # The same order inside every group; nothing else moves a task.
     for t in (t2, t9, t1):
         later(a, a.set_priority, t, 2)
     later(a, a.set_title, t1, "aaa")
     later(a, a.set_length, t1, 5)
     later(a, a.tick, t2)
-    assert shown_groups(a.todo_list()) == [("Medium", [t9, t1]), ("No priority", [t7, t8]), ("Done", [t2])]
+    assert shown_groups(a.todo_list()) == [("Medium", [t9, t1]), ("To-do", [t7, t8]), ("Done", [t2])]
 
 
 def test_todo_list_holds_visible_tasks_without_a_place(new=Install):
@@ -78,23 +78,23 @@ def test_todo_list_holds_visible_tasks_without_a_place(new=Install):
     a = install(new)
     t1, t2, t3, t4 = (task(a, n) for n in (1, 2, 3, 4))
     on_a_day = task(a, 5, "x", MONDAY, 0)
-    assert shown_groups(a.todo_list()) == [("No priority", [t1, t2, t3, t4])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t1, t2, t3, t4])]
     later(a, a.put_on_day, t1, TUESDAY, 2)
     later(a, a.delete, t2)
     raw(a, t3, "title", "")
     raw(a, tid(6), "prio", 3)                       # a task with no title
-    assert shown_groups(a.todo_list()) == [("No priority", [t4])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t4])]
     later(a, a.put_on_todo, t1)
     later(a, a.undo, t2, "deleted")
     raw(a, t3, "title", "back")
-    assert shown_groups(a.todo_list()) == [("No priority", [t1, t2, t3, t4])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t1, t2, t3, t4])]
     # A task ticked today stays on the list, in "Done".
     later(a, a.tick, t2)
-    assert shown_groups(a.todo_list()) == [("No priority", [t1, t3, t4]), ("Done", [t2])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t1, t3, t4]), ("Done", [t2])]
     # A `place` that is not allowed is null (1.6): the task is on the list.
     raw(a, on_a_day, "place", place(MONDAY, 1, 800, 5))
     raw(a, t4, "place", place("2026-02-30", 0, None, 5))
-    assert shown_groups(a.todo_list()) == [("No priority", [t1, t3, t4, on_a_day]), ("Done", [t2])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t1, t3, t4, on_a_day]), ("Done", [t2])]
 
 
 def test_todo_list_done_group(new=Install):
@@ -105,34 +105,34 @@ def test_todo_list_done_group(new=Install):
     later(a, a.tick, t1)
     later(a, a.tick, t3)
     # The tasks not done in their groups; "Done" last, the last ticked first.
-    assert shown_groups(a.todo_list()) == [("High", [t4]), ("No priority", [t2]), ("Done", [t3, t1])]
+    assert shown_groups(a.todo_list()) == [("High", [t4]), ("To-do", [t2]), ("Done", [t3, t1])]
     # Ticked in the same millisecond: by id.
     raw(a, t3, "done", a.value(t1, "done"))
     assert a.todo_list()[-1] == ("Done", [t1, t3])
     # Un-ticked: back in its group, in its place.
     later(a, a.untick, t1)
-    assert shown_groups(a.todo_list()) == [("High", [t4]), ("No priority", [t1, t2]), ("Done", [t3])]
+    assert shown_groups(a.todo_list()) == [("High", [t4]), ("To-do", [t1, t2]), ("Done", [t3])]
     # A done task of any priority is in "Done", and only there.
     later(a, a.tick, t4)
-    assert shown_groups(a.todo_list()) == [("No priority", [t1, t2]), ("Done", [t4, t3])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t1, t2]), ("Done", [t4, t3])]
     # A task on a day is not on the list, done or not.
     later(a, a.put_on_day, t4, MONDAY, 0)
-    assert shown_groups(a.todo_list()) == [("No priority", [t1, t2]), ("Done", [t3])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t1, t2]), ("Done", [t3])]
     # The next day: what was ticked before its start has left the list ...
     tuesday = (items.to_date(TUESDAY) - items.FIRST_DAY).days * 86_400_000
     a.clock.jump_to(tuesday)
     assert a.today_start() == tuesday
-    assert shown_groups(a.todo_list()) == [("No priority", [t1, t2])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t1, t2])]
     # ... ticked at its very start, it is on it; a millisecond before, not.
     raw(a, t1, "done", tuesday)
     raw(a, t2, "done", tuesday - 1)
     assert shown_groups(a.todo_list()) == [("Done", [t1])]
     # The task is kept: un-ticked, it is back.
     raw(a, t2, "done", None)
-    assert shown_groups(a.todo_list()) == [("No priority", [t2]), ("Done", [t1])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t2]), ("Done", [t1])]
     # A `done` that is not allowed is null (1.6): not done.
     raw(a, t3, "done", "yesterday")
-    assert shown_groups(a.todo_list()) == [("No priority", [t2, t3]), ("Done", [t1])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t2, t3]), ("Done", [t1])]
 
 
 def test_start_of_today_follows_the_local_date(new=Install):
@@ -463,7 +463,7 @@ def test_on_the_app(test):
 
 class _Todo(Install):
     """todo_list again, with places to plant a bug."""
-    groups = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "No priority"))
+    groups = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "To-do"))
     show_empty = True
     show_empty_done = False
     done_heading = "Done"
@@ -508,11 +508,11 @@ class TodoLowFirst(_Todo):
 
 
 class TodoNoneBeforeLow(_Todo):
-    groups = ((3, "High"), (2, "Medium"), (0, "No priority"), (1, "Low"))
+    groups = ((3, "High"), (2, "Medium"), (0, "To-do"), (1, "Low"))
 
 
-class TodoHeadingNone(_Todo):
-    groups = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "None"))
+class TodoHeadingNoPriority(_Todo):
+    groups = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "No priority"))
 
 
 class TodoHeadingsLowercase(_Todo):
@@ -1090,7 +1090,7 @@ for _name, _made in list(globals().items()):
 PLANTED = [
     (TodoLowFirst, test_todo_list_groups),
     (TodoNoneBeforeLow, test_todo_list_groups),
-    (TodoHeadingNone, test_todo_list_groups),
+    (TodoHeadingNoPriority, test_todo_list_groups),
     (TodoHeadingsLowercase, test_todo_list_groups),
     (TodoHidesEmptyGroups, test_todo_list_groups),
     (TodoShowsAnEmptyDoneGroup, test_todo_list_groups),

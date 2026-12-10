@@ -31,21 +31,21 @@ def test_pos_orders_the_todo_groups(new=Install):
     # covers: 2.1, 4.1
     a = install(new)
     t1, t2, t3, t4, t5 = (task(a, n) for n in (1, 2, 3, 4, 5))
-    assert shown_groups(a.todo_list()) == [("No priority", [t1, t2, t3, t4, t5])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t1, t2, t3, t4, t5])]
     # First `pos` > 0 by `pos`, then `created`, then id; then `pos` 0 by `created`.
     raw(a, t4, "pos", 2)
     raw(a, t2, "pos", 7)
     raw(a, t5, "pos", 2)
-    assert shown_groups(a.todo_list()) == [("No priority", [t4, t5, t2, t1, t3])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t4, t5, t2, t1, t3])]
     raw(a, t5, "created", 1)
-    assert shown_groups(a.todo_list()) == [("No priority", [t5, t4, t2, t1, t3])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t5, t4, t2, t1, t3])]
     # A `pos` that is not allowed is 0 (1.6).
     for bad in (-1, 2 ** 53, "1", None, Number("1.0")):
         raw(a, t4, "pos", bad)
-        assert shown_groups(a.todo_list()) == [("No priority", [t5, t2, t1, t3, t4])]
+        assert shown_groups(a.todo_list()) == [("To-do", [t5, t2, t1, t3, t4])]
     # Each group on its own.
     later(a, a.set_priority, t2, 3)
-    assert shown_groups(a.todo_list()) == [("High", [t2]), ("No priority", [t5, t1, t3, t4])]
+    assert shown_groups(a.todo_list()) == [("High", [t2]), ("To-do", [t5, t1, t3, t4])]
 
 
 def test_pos_orders_tasks_without_a_start(new=Install):

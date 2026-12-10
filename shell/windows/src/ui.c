@@ -960,7 +960,7 @@ static const char *group_mark(const char *heading)
 
 unsigned wpw_todo_bit(const char *heading)
 {
-    static const char *const names[] = {"High", "Medium", "Low", "No priority", "Done"};
+    static const char *const names[] = {"High", "Medium", "Low", "To-do", "Done"};
     for (unsigned i = 0; heading != NULL && i < sizeof names / sizeof names[0]; i++) {
         if (strcmp(heading, names[i]) == 0) {
             return 1u << i;

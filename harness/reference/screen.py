@@ -28,7 +28,7 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
              Day view                                               4.1
         {"moved": undo line | None,
          "groups": [{"heading": "High", "cards": [card, ...],
-                     "create": field}, ... "Low", "No priority" always,
+                     "create": field}, ... "Low", "To-do" always,
                     then "Done" if it has a task, with "create": None]},
      "settings": None, or in Settings
         {"budgets": [field, ... seven, Monday first],
