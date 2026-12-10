@@ -1047,4 +1047,7 @@ KNOWN_MISSES = {
         "takes): two tasks of one list with the same `pos` whose old key and id order "
         "differ; test_hand_order.py finds it (a plant on this list is left out of the scoped "
         "runs too; the M4 scope found it at sequence 554)",
+    "test_fields.TodoInputOfAnyName": _NO_SUCH_EVENT
+        + " (the corpus names the four inputs of the To-do groups, \"todo0\" to \"todo3\", "
+        "only; a core refuses any other index with WP_INVALID_ARGUMENT)",
 }

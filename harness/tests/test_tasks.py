@@ -311,13 +311,16 @@ class _Create(Install):
             out.append((task, "place", {"day": day, "part": part, "start": None, "at": now}))
         return out
 
-    def create_task(self, text, day=None, part=None):
+    def create_task(self, text, day=None, part=None, prio=0):
         title = self.clean(text)
         if title == "":
             return None
         now = self.now()
         task = self.make_id(self.rng.bytes(8))
-        self._act(now, self.writes(task, now, title, day, part), creating=self.creating)
+        writes = self.writes(task, now, title, day, part)
+        if prio > 0:
+            writes.append((task, "prio", prio))
+        self._act(now, writes, creating=self.creating)
         return task
 
 
@@ -393,8 +396,8 @@ class CreateFillsAnUndoSlot(_Create):
 
 
 class CreateInTwoEdits(_Create):
-    def create_task(self, text, day=None, part=None):
-        task = super().create_task(text, None, None)
+    def create_task(self, text, day=None, part=None, prio=0):
+        task = super().create_task(text, None, None, prio=prio)
         if task is not None and day is not None:
             now = self.now()
             self._act(now, [(task, "place", {"day": day, "part": part, "start": None,
@@ -403,16 +406,16 @@ class CreateInTwoEdits(_Create):
 
 
 class CreateMakesAnIdForNothing(Install):
-    def create_task(self, text, day=None, part=None):
+    def create_task(self, text, day=None, part=None, prio=0):
         if items.clean_title(items.entered_text(text)) == "":
             self.rng.bytes(8)
             return None
-        return super().create_task(text, day, part)
+        return super().create_task(text, day, part, prio=prio)
 
 
 class CreateWritesAnEmptyTitle(Install):
-    def create_task(self, text, day=None, part=None):
-        made = super().create_task(text, day, part)
+    def create_task(self, text, day=None, part=None, prio=0):
+        made = super().create_task(text, day, part, prio=prio)
         if made is None:
             now = self.now()
             made = "t" + "f" * 16

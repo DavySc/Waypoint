@@ -1194,37 +1194,37 @@ class CreateOnTheDayOfTyping(Install):
             self.__dict__.setdefault("_typed_on", {})[field] = self.ui.day
         super().field_changed(field, content, before)
 
-    def create_task(self, text, day=None, part=None):
+    def create_task(self, text, day=None, part=None, prio=0):
         if day is not None:
             day = self._typed_on[("create_task", part)]
-        return super().create_task(text, day, part)
+        return super().create_task(text, day, part, prio=prio)
 
 
 class CreateOnToday(Install):
-    def create_task(self, text, day=None, part=None):
-        return super().create_task(text, None if day is None else self.today(), part)
+    def create_task(self, text, day=None, part=None, prio=0):
+        return super().create_task(text, None if day is None else self.today(), part, prio=prio)
 
 
 class CreateOnTheFirstDayShown(Install):
-    def create_task(self, text, day=None, part=None):
-        return super().create_task(text, None if day is None else self.ui.day, part)
+    def create_task(self, text, day=None, part=None, prio=0):
+        return super().create_task(text, None if day is None else self.ui.day, part, prio=prio)
 
 
 class ThreeDaysShareTheInputsOfOneDay(Install):
     def field_shown(self, field):
-        if field[0] == "create_task" and field[1] != "todo":
+        if field[0] == "create_task" and not isinstance(field[1], str):
             return self.ui.view == "day" and items.is_int(field[1], 0, 4)
         return super().field_shown(field)
 
 
 class CreateInAnytime(Install):
-    def create_task(self, text, day=None, part=None):
-        return super().create_task(text, day, None if day is None else 0)
+    def create_task(self, text, day=None, part=None, prio=0):
+        return super().create_task(text, day, None if day is None else 0, prio=prio)
 
 
 class TodoInputPutsTheTaskOnTheDay(Install):
     def create_task(self, text, day=None, part=None, prio=0):
-        return super().create_task(text, self.ui.day, part or 0)
+        return super().create_task(text, self.ui.day, part or 0, prio=prio)
 
 
 class TodoInputWithoutItsPriority(Install):
