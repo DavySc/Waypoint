@@ -108,7 +108,7 @@ static int64_t today_start_ms(void *ctx)
     local.wMilliseconds = 0;
     SYSTEMTIME utc;
     FILETIME ft;
-    if (!TzSpecificLocalTimeToSystemTimeEx(NULL, &local, &utc) ||
+    if (!TzSpecificLocalTimeToSystemTime(NULL, &local, &utc) ||
         !SystemTimeToFileTime(&utc, &ft)) {
         return 0; /* the core replaces out-of-range readings (0.1) */
     }
