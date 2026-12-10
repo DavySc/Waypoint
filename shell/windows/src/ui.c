@@ -262,10 +262,28 @@ static float pill(ctx *c, float x, float y, float h, const char *label, bool on,
     return w;
 }
 
-/* A field of the core, as drawn when it is not being typed in. */
+/* The field `f` is the one being typed in (wpw_ui_state.typing). */
+static bool typing_in(const ctx *c, wp_field f)
+{
+    const wpw_ui_state *st = c->st;
+    return st->typing && st->typing_field.kind == f.kind && st->typing_field.index == f.index &&
+           strcmp(st->typing_field.item.text, f.item.text) == 0;
+}
+
+/* The design's focus ring (Desktop.dc.html input:focus-visible: 2px of
+   the accent, 2px outside the field). */
+static void focus_ring(ctx *c, wpw_rect r, float radius)
+{
+    stroke(c, (wpw_rect){r.x - 3, r.y - 3, r.w + 6, r.h + 6}, WPW_C_ACCENT, radius + 3, 2.0f,
+           false);
+}
+
+/* A field of the core; while it is typed in, the edit control shows its
+   text, so only the box and the focus ring are drawn. */
 static void field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char *placeholder,
                   wpw_font font, bool dashed, bool number)
 {
+    bool typing = typing_in(c, f);
     float radius = dashed ? r.h / 2 : 10.0f;
     if (!dashed) {
         fill(c, r, WPW_C_CARD, radius);
@@ -277,7 +295,9 @@ static void field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char *place
         t.w -= 30;
         icon(c, (wpw_rect){r.x + r.w - 30, r.y + (r.h - 18) / 2, 18, 18}, "plus", WPW_C_MUTED);
     }
-    if (in.content != NULL && in.content[0] != '\0') {
+    if (typing) {
+        focus_ring(c, r, radius);
+    } else if (in.content != NULL && in.content[0] != '\0') {
         text(c, t, in.content, font, in.enabled ? WPW_C_TEXT : WPW_C_MUTED, 0);
     } else if (placeholder != NULL) {
         text(c, t, placeholder, font, WPW_C_MUTED, 0);
@@ -293,17 +313,21 @@ static void field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char *place
 }
 
 /* A field drawn as a row with a plus (the design shows no box): the
-   input of a part of the day. */
+   input of a part of the day.  While it is typed in, the row gets the
+   focus ring and the edit control (main.c, 12 DIPs inside the hit area)
+   lies where its text is; the placeholder goes. */
 static void quiet_field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char *placeholder)
 {
     icon(c, (wpw_rect){r.x + 17, r.y + (r.h - 16) / 2, 16, 16}, "plus", WPW_C_MUTED);
     wpw_rect t = {r.x + 50, r.y, r.w - 60, r.h};
-    if (in.content != NULL && in.content[0] != '\0') {
+    if (typing_in(c, f)) {
+        focus_ring(c, (wpw_rect){r.x + 6, r.y + 4, r.w - 12, r.h - 8}, 8.0f);
+    } else if (in.content != NULL && in.content[0] != '\0') {
         text(c, t, in.content, WPW_F_SMALL, in.enabled ? WPW_C_TEXT : WPW_C_MUTED, 0);
     } else {
         text(c, t, placeholder, WPW_F_SMALL, WPW_C_MUTED, 0);
     }
-    wpw_hit *h = hit(c, WPW_HIT_FIELD, t);
+    wpw_hit *h = hit(c, WPW_HIT_FIELD, (wpw_rect){t.x - 12, t.y, t.w + 12, t.h});
     if (h != NULL) {
         h->field = f;
         h->content = in.content != NULL ? in.content : "";
