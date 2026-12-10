@@ -37,7 +37,9 @@
    log LINES, put in VIEW and DAY, the panel open (BEFORE 1) or not, the clock at NOW; after any
    entry point that refreshes (wp_time_passed here) the panel is open exactly when AFTER says (5.3:
    it closes when the view is not the Day view or no task is offered on its day, 9.1: a day now in
-   the past has no offers), the view and day have not changed, and nothing was written.
+   the past has no offers), the view and day have not changed, and nothing was written.  Design
+   views (docs/PLAN.md D-V-1, D-V-3): BEFORE "PANEL_DAY,3" is three days shown with the panel of
+   PANEL_DAY open, which also closes when its day is not one of the days shown.
    ui_test VECTOR_DIR [CACHE_DIR] */
 #include <inttypes.h>
 
@@ -154,12 +156,18 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    const wp_fields_slot *slots[8] = {&f->existing,       &f->create_task[0], &f->create_task[1],
-                                      &f->create_task[2], &f->create_task[3], &f->create_todo,
-                                      &f->create_step,    &f->minutes_spent};
-    char *rows[8];
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + 4 };
+    const wp_fields_slot *slots[SLOTS];
+    size_t count = 0;
+    slots[count++] = &f->existing;
+    for (int i = 0; i < WP_DAYS_MAX * WP_PART_COUNT; i++)
+        slots[count++] = &f->create_task[i];
+    slots[count++] = &f->create_todo;
+    slots[count++] = &f->create_step;
+    slots[count++] = &f->minutes_spent;
+    char *rows[SLOTS];
     size_t n = 0, total = 2;
-    for (int i = 0; i < 8; i++) {
+    for (size_t i = 0; i < count; i++) {
         if (!slots[i]->dirty)
             continue;
         size_t cap = 64 + 2 * slots[i]->content.len + 2;
@@ -596,7 +604,8 @@ static void test_invalid_arguments(void)
     bad[nb++] = mk(WP_FIELD_BUDGET, NULL, 7);
     bad[nb++] = mk(WP_FIELD_BUDGET, NULL, 1000000);
     bad[nb++] = mk(WP_FIELD_CREATE_TASK, NULL, -1);
-    bad[nb++] = mk(WP_FIELD_CREATE_TASK, NULL, 4);
+    bad[nb++] = mk(WP_FIELD_CREATE_TASK, NULL, 12); /* WP_DAYS_MAX * WP_PART_COUNT (D-V-4) */
+    bad[nb++] = mk(WP_FIELD_CREATE_TASK, NULL, 1000000);
     bad[nb++] = mk(WP_FIELD_STEP_TITLE, NULL, 0);                /* all zero is not a step id */
     bad[nb++] = mk(WP_FIELD_STEP_TITLE, T1, 0);                  /* a task id */
     bad[nb++] = mk(WP_FIELD_STEP_TITLE, "s000000000000001", 0);  /* 15 digits */
@@ -1098,8 +1107,16 @@ static void panel_row(const vec_file *v)
     char ui[64];
     snprintf(ui, sizeof ui, "%s,%s,-", vec_str(v, 3), vec_str(v, 4));
     put_ui(q.core, ui);
-    if (strcmp(vec_str(v, 6), "1") == 0)
-        wp_views_open_panel(&q.core->ui);
+    const char *before = vec_str(v, 6);
+    if (strcmp(before, "1") == 0) {
+        wp_views_open_panel(&q.core->ui, q.core->ui.day);
+    } else if (strchr(before, ',') != NULL) { /* "PANEL_DAY,COUNT" (D-V-1, D-V-3) */
+        wp_date panel_day = {0, 0, 0};
+        if (!wp_day_parse((const uint8_t *)before, 10, &panel_day))
+            vec_die("bad panel day %s", before);
+        q.core->ui.day_count = atoi(strchr(before, ',') + 1);
+        wp_views_open_panel(&q.core->ui, panel_day);
+    }
     q.dev.now_ms = vec_int(v, 5);
     size_t own = own_len(&q);
     wp_status st = wp_time_passed(q.core);

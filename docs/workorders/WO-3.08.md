@@ -106,7 +106,7 @@ characters keep the first 200 and remove white space at the end again.
 
 3.2 **Create a task** with the content of a create-task input: clean it; if empty do nothing.
 Otherwise generate an id and write `created = now`, `title`; and, if it was
-created inside a part of a day view, `place = {day, part, start: null,
+created inside a part of a day shown, `place = {day, part, start: null,
 at: now}`.
 
 3.3 **Edit** title (clean it; empty: do nothing), icon, priority, or length

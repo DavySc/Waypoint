@@ -68,7 +68,9 @@ def test_start(new=Install):
     # covers: 10.1, 10.2
     a = install(new)
     shown = a.screen()
-    assert shown["view"] == "day" and (shown["todo"], shown["settings"]) == (None, None)
+    # 10.2: the To-do list beside the day; one day (10.1).
+    assert shown["view"] == "day" and shown["settings"] is None and shown["next_days"] == []
+    assert shown["todo"] == {"moved": None, "groups": [], "create": {"content": "", "enabled": True}}
     assert (shown["day"]["day"], shown["day"]["weekday"], shown["day"]["date"]) == \
         (MONDAY, "Monday", "7 December 2026")
     assert on_top(a) == (None, False, None)
@@ -169,6 +171,136 @@ def test_previous_day_next_day_and_today(new=Install):
     assert count(a) == 0
 
 
+# ---- 10.2: three days -----------------------------------------------------------
+
+def days_shown(a):
+    """The days of the screen's Day view, in order."""
+    shown = a.screen()
+    return [d["day"] for d in [shown["day"]] + shown["next_days"]] if shown["day"] else []
+
+
+def test_three_days(new=Install):
+    # covers: 10.2, 10.1, 7.5
+    a = install(new)
+    here = task(a, 1, "Here", MONDAY, 1)
+    there = task(a, 2, "There", WEDNESDAY, 2)
+    beyond = task(a, 3, "Beyond", "2026-12-10", 0)
+    assert days_shown(a) == [MONDAY]                    # 10.1: one day
+    for bad in ((0,), (2,), (4,), ("3",), ()):
+        with pytest.raises(ValueError):
+            a.press("set_day_count", *bad)
+    later(a, a.press, "open_task", here)
+    later(a, a.press, "set_day_count", 1)               # the number set: nothing
+    assert on_top(a) == (here, False, None)
+    later(a, a.press, "set_day_count", 3)               # closes the task view
+    assert on_top(a) == (None, False, None)
+    shown = a.screen()
+    assert days_shown(a) == [MONDAY, TUESDAY, WEDNESDAY]
+    third = shown["next_days"][1]
+    assert (third["weekday"], third["date"]) == ("Wednesday", "9 December 2026")
+    assert third["line"] == {"text": "8 h free", "colour": "plain", "tappable": False}
+    assert [c["task"] for c in third["parts"][2]["cards"]] == [there]
+    assert [p["heading"] for p in third["parts"]] == list(PART_HEADINGS)
+    # The cards of every day shown have their controls; others none.
+    later(a, a.press, "open_task", there)
+    assert on_top(a) == (there, False, None)
+    later(a, a.press, "open_task", beyond)
+    assert on_top(a) == (there, False, None)
+    # Previous and next move the first day by one, Today makes today first.
+    later(a, a.press, "show_next_day")
+    assert days_shown(a) == [TUESDAY, WEDNESDAY, "2026-12-10"] and on_top(a)[0] is None
+    later(a, a.press, "show_today")
+    assert days_shown(a) == [MONDAY, TUESDAY, WEDNESDAY]
+    later(a, a.press, "show_previous_day")
+    assert days_shown(a) == ["2026-12-06", MONDAY, TUESDAY]
+    # The Day view keeps its number of days in the other views; their
+    # controls do nothing there.
+    later(a, a.press, "show_view", "todo")
+    later(a, a.press, "set_day_count", 1)
+    later(a, a.press, "show_view", "day")
+    assert days_shown(a) == ["2026-12-06", MONDAY, TUESDAY]
+    later(a, a.press, "set_day_count", 1)
+    assert days_shown(a) == ["2026-12-06"]
+    # Up to 9999-12-31 and no further.
+    a = install(new, "9999-12-30")
+    later(a, a.press, "set_day_count", 3)
+    assert days_shown(a) == ["9999-12-30", "9999-12-31"]
+    later(a, a.press, "show_next_day")
+    assert days_shown(a) == ["9999-12-31"]
+    later(a, a.press, "show_previous_day")
+    later(a, a.press, "show_previous_day")
+    assert days_shown(a) == ["9999-12-29", "9999-12-30", "9999-12-31"]
+    assert count(a) == 0
+
+
+def test_moved_lines_of_three_days(new=Install):
+    # covers: 7.5, 10.2
+    a = install(new)
+    t1, t2 = task(a, 1, "One", TUESDAY, 1), task(a, 2, "Two", WEDNESDAY, 0)
+    t3 = task(a, 3, "Three")
+    later(a, a.press, "set_day_count", 3)
+    later(a, a.press, "put_on_day", t1, WEDNESDAY, 1)
+    later(a, a.press, "put_on_todo", t2)
+    later(a, a.press, "put_on_day", t3, MONDAY, 3)
+    shown = a.screen()
+    assert [d["moved"] and d["moved"]["text"] for d in [shown["day"]] + shown["next_days"]] == \
+        [None, "Moved One to Wednesday · Undo", "Moved Two to To-do · Undo"]
+    assert (shown["todo"]["moved"] or {}).get("text") == "Moved Three to Monday · Undo"
+    # Each line's Undo is shown, so each works.
+    for t in (t1, t2, t3):
+        later(a, a.undo, t, "place")
+    assert (a.value(t1, "place")["day"], a.value(t2, "place")["day"],
+            a.value(t3, "place")) == (TUESDAY, WEDNESDAY, None)
+
+
+def test_the_panel_of_a_day(new=Install):
+    # covers: 5.3, 5.6, 10.2, 0.1
+    a, t1, t2, x = over(new)
+    w1 = task(a, 11, "Wed one", WEDNESDAY, 2)
+    later(a, a.set_length, w1, 500)
+    assert [o["task"] for o in a.offers(WEDNESDAY)] == [w1]
+    # A day that is not shown has no day total to tap.
+    later(a, a.press, "open_panel", WEDNESDAY)
+    assert on_top(a) == (None, False, None)
+    later(a, a.press, "set_day_count", 3)
+    shown = a.screen()
+    assert [d["line"]["tappable"] for d in [shown["day"]] + shown["next_days"]] == \
+        [True, False, True]
+    later(a, a.press, "open_panel", TUESDAY)            # not tappable: nothing
+    assert on_top(a) == (None, False, None)
+    later(a, a.press, "open_panel", WEDNESDAY)
+    shown = a.screen()
+    assert shown["panel_day"] == WEDNESDAY and [o["task"] for o in shown["panel"]] == [w1]
+    # The day total of another day opens its panel and closes this one.
+    later(a, a.press, "open_task", t1)
+    later(a, a.press, "open_panel", MONDAY)
+    assert on_top(a) == (None, True, None) and a.screen()["panel_day"] == MONDAY
+    later(a, a.press, "open_panel", MONDAY)             # its own: nothing
+    later(a, a.press, "move_to_next_day", w1)           # not in this panel: nothing
+    assert a.value(w1, "place")["day"] == WEDNESDAY
+    later(a, a.press, "open_panel", WEDNESDAY)
+    assert a.screen()["panel_day"] == WEDNESDAY
+    # Move moves to the day after the panel's day.
+    a.clock.advance(1)
+    a.press("move_to_next_day", w1)
+    assert last(a) == [(w1, "place", {"day": "2026-12-10", "part": 2, "start": None,
+                                      "at": a.now()})]
+    assert on_top(a) == (None, False, None)             # no offer left: it closes
+    # A tap that waited names its day (0.1): the days shown moved on.
+    a.press("open_panel", MONDAY)
+    a.press("close_panel")
+    tap = a.chosen("open_panel", MONDAY)
+    later(a, a.press, "show_next_day")
+    a.press(*tap)
+    assert on_top(a) == (None, False, None)
+    # Changing the number of days closes the panel.
+    later(a, a.press, "show_previous_day")
+    later(a, a.press, "open_panel")                     # the first day shown
+    assert a.screen()["panel_day"] == MONDAY
+    later(a, a.press, "set_day_count", 1)
+    assert on_top(a) == (None, False, None)
+
+
 def test_views(new=Install):
     # covers: 10.2
     a = install(new)
@@ -177,8 +309,9 @@ def test_views(new=Install):
         later(a, a.press, "show_view", view)
         shown = a.screen()
         assert shown["view"] == view
-        # Only the view shown is there.
-        assert [v for v in ("day", "todo", "settings") if shown[v] is not None] == [view]
+        # Only the view shown is there; the Day view has the To-do list.
+        assert [v for v in ("day", "todo", "settings") if shown[v] is not None] == \
+            {"day": ["day", "todo"], "todo": ["todo"], "settings": ["settings"]}[view]
         # The Day view keeps the day it last showed.
         assert a.ui.day == TUESDAY
         if view == "day":
@@ -230,9 +363,12 @@ def test_open_and_close_a_task_view(new=Install):
     listed = task(a, 8, "On the list")
     assert on_top(a) == (None, False, None)
     # A tap on a card that is not on the screen cannot happen.
-    for t in (elsewhere, listed, tid(77)):
+    for t in (elsewhere, tid(77)):
         later(a, a.press, "open_task", t)
         assert on_top(a) == (None, False, None)
+    # The To-do list is beside the day (10.2): its cards open.
+    later(a, a.press, "open_task", listed)
+    assert on_top(a) == (listed, False, None)
     later(a, a.press, "close_task")
     later(a, a.press, "open_task", t1)
     assert on_top(a) == (t1, False, None) and a.screen()["task"]["card"]["title"] == "One"
@@ -449,8 +585,17 @@ def test_controls_of_a_card(new=Install):
     there = task(a, 2, "There", TUESDAY, 1)
     listed = task(a, 3, "Listed")
     before = count(a)
-    # The card of a task that is not on the screen has no controls.
-    for t in (there, listed, tid(77)):
+    # The card of a task that is not on the screen has no controls (the
+    # To-do list is beside the day, 10.2: `listed` is on the screen).
+    later(a, a.press, "show_view", "todo")
+    for t in (here, there, tid(77)):
+        later(a, a.press, "tick", t)
+        later(a, a.press, "untick", t)
+        later(a, a.press, "start_timer", t)
+        later(a, a.press, "put_on_todo", t)
+        later(a, a.press, "put_on_day", t, WEDNESDAY, 0)
+    later(a, a.press, "show_view", "day")
+    for t in (there, tid(77)):
         later(a, a.press, "tick", t)
         later(a, a.press, "untick", t)
         later(a, a.press, "start_timer", t)
@@ -476,7 +621,8 @@ def test_controls_of_a_card(new=Install):
     assert a.value(here, "place")["part"] == 3
     later(a, a.press, "put_on_todo", here)
     assert last(a) == [(here, "place", None)]
-    later(a, a.press, "put_on_day", here, MONDAY, 1)    # its card is gone
+    later(a, a.press, "show_view", "settings")
+    later(a, a.press, "put_on_day", here, MONDAY, 1)    # its card is not shown
     assert a.value(here, "place") is None
     later(a, a.press, "show_view", "todo")
     later(a, a.press, "put_on_day", listed, "9999-12-31", 2)
@@ -1030,7 +1176,8 @@ TESTS = [test_start, test_day_names, test_previous_day_next_day_and_today, test_
          test_note_taps_that_had_to_wait, test_close_controls_that_had_to_wait,
          test_controls_of_the_task_view,
          test_undo_controls, test_midnight, test_midnight_leaves_what_is_open,
-         test_midnight_that_no_event_saw, test_when_the_screen_next_changes]
+         test_midnight_that_no_event_saw, test_when_the_screen_next_changes,
+         test_three_days, test_moved_lines_of_three_days, test_the_panel_of_a_day]
 
 
 @pytest.mark.parametrize("test", TESTS, ids=[t.__name__ for t in TESTS])
@@ -1093,8 +1240,8 @@ class _Names(Install):
     def names(self, day):
         return items.weekday(day), date_text(day)
 
-    def _day_view(self):
-        out = super()._day_view()
+    def _day_view(self, place=0):
+        out = super()._day_view(place)
         out["weekday"], out["date"] = self.names(out["day"])
         return out
 
@@ -1236,8 +1383,8 @@ class TwoViewsShown(Install):
 class _Parts(Install):
     headings = PART_HEADINGS
 
-    def _day_view(self):
-        out = super()._day_view()
+    def _day_view(self, place=0):
+        out = super()._day_view(place)
         for part, heading in zip(out["parts"], self.headings):
             part["heading"] = heading
         return out
@@ -1256,8 +1403,8 @@ class PartHeadingsMorningFirst(_Parts):
 
 
 class EmptyPartsLeftOut(Install):
-    def _day_view(self):
-        out = super()._day_view()
+    def _day_view(self, place=0):
+        out = super()._day_view(place)
         out["parts"] = [p for p in out["parts"] if p["cards"]]
         return out
 
@@ -1271,8 +1418,8 @@ class EmptyTodoGroupsShown(Install):
 
 
 class CardsOfAPartInIdOrder(Install):
-    def _day_view(self):
-        out = super()._day_view()
+    def _day_view(self, place=0):
+        out = super()._day_view(place)
         for part in out["parts"]:
             part["cards"].sort(key=lambda c: c["task"])
         return out
@@ -1473,24 +1620,24 @@ class PanelClosesWhenAnOfferChanges(Install):
 
 
 class TheDayTotalClosesAnOpenPanel(Install):
-    def _open_panel(self):
-        if self.ui.panel:
-            self.ui.panel = False
+    def _open_panel(self, day):
+        if self.ui.panel is not None:
+            self.ui.panel = None
         else:
-            super()._open_panel()
+            super()._open_panel(day)
 
 
 class OpeningThePanelKeepsTheTaskView(Install):
-    def _open_panel(self):
+    def _open_panel(self, day):
         task, dirty = self.ui.task, dict(self.ui.dirty)
-        super()._open_panel()
+        super()._open_panel(day)
         self.ui.task, self.ui.dirty = task, dirty
 
 
 class OpeningThePanelKeepsTheNote(Install):
-    def _open_panel(self):
+    def _open_panel(self, day):
         note = self.ui.note
-        super()._open_panel()
+        super()._open_panel(day)
         self.ui.note = note
 
 
@@ -1502,8 +1649,14 @@ class ClosePanelKeepsIt(Install):
 class MoveWithoutThePanel(Install):
     def _control(self, name, args):
         if name == "move_to_next_day":
-            return True if any(o["task"] == args[0] for o in self.panel_offers()) else None
+            return True if any(o["task"] == args[0] for o in self.day_offers(self.ui.day)) \
+                else None
         return super()._control(name, args)
+
+    def _perform(self, name, args):
+        if name == "move_to_next_day":
+            return self.move(args[0], self.ui.day)
+        return super()._perform(name, args)
 
 
 class MoveOfATaskThatIsNotOffered(Install):
@@ -1519,20 +1672,20 @@ class MoveOfATaskThatIsNotOffered(Install):
 
 
 class PanelInEveryView(Install):
-    def panel_offers(self):
-        return self.offers(self.ui.day)
+    def day_offers(self, day):
+        return self.offers(day)
 
 
 class DayTotalTappableWheneverOver(Install):
-    def _day_view(self):
-        out = super()._day_view()
+    def _day_view(self, place=0):
+        out = super()._day_view(place)
         out["line"]["tappable"] = out["line"]["colour"] == "amber"
         return out
 
 
 class DayTotalNeverTappable(Install):
-    def _day_view(self):
-        out = super()._day_view()
+    def _day_view(self, place=0):
+        out = super()._day_view(place)
         out["line"]["tappable"] = False
         return out
 
@@ -1880,22 +2033,27 @@ class UndoOfALineThatIsNotShown(Install):
 
 
 class MovedLineOnEveryDay(Install):
-    def shown_moved_line(self):
+    def shown_moved_lines(self):
+        lines = super().shown_moved_lines()
+        if self.ui.view != "day":
+            return lines
         days = {before["day"] for (_, f), (before, _, _) in self._slots().items()
                 if f == "place" and before is not None}
-        lines = [self.moved_line(day) for day in sorted(days)]
-        return next((line for line in lines if line), None) if self.ui.view == "day" else \
-            super().shown_moved_line()
+        every = [self.moved_line(day) for day in sorted(days)]
+        line = next((line for line in every if line), None)
+        return [line] * (len(lines) - 1) + lines[-1:]
 
 
 class MovedLineOfTheDayInTheTodoView(Install):
-    def shown_moved_line(self):
-        return self.moved_line(self.ui.day) if self.ui.view != "settings" else None
+    def shown_moved_lines(self):
+        lines = super().shown_moved_lines()
+        return lines[:-1] + [self.moved_line(self.ui.day)] if lines else lines
 
 
 class NoMovedLineInTheTodoView(Install):
-    def shown_moved_line(self):
-        return self.moved_line(self.ui.day) if self.ui.view == "day" else None
+    def shown_moved_lines(self):
+        lines = super().shown_moved_lines()
+        return lines[:-1] + [None] if lines else lines
 
 
 class DeletedLineOnlyInTheDayView(Install):
@@ -2121,7 +2279,112 @@ class ActsAfterTheAppHasEnded(App):
         return super().press(name, *args)
 
 
+class NoTodoListBesideTheDay(Install):
+    def screen(self):
+        out = super().screen()
+        if out.get("view") == "day":
+            out["todo"] = None
+        return out
+
+
+class TodoCardsBesideTheDayHaveNoControls(Install):
+    def view_tasks(self):
+        if self.ui.view == "day":
+            return [t for day in self.shown_days() for part in self.day_parts(day)
+                    for t in part]
+        return super().view_tasks()
+
+
+class AlwaysOneDay(Install):
+    def shown_days(self):
+        return super().shown_days()[:1]
+
+
+class ThreeDaysPastTheEnd(Install):
+    def shown_days(self):
+        days = [self.ui.day]
+        while len(days) < self.ui.days:
+            days.append(items.day_after(days[-1]) or days[-1])
+        return days
+
+
+class NextMovesByTheDaysShown(Install):
+    def _perform(self, name, args):
+        if name == "show_next_day":
+            for _ in range(self.ui.days - 1):
+                super()._perform(name, args)
+        return super()._perform(name, args)
+
+
+class DayCountKeepsWhatIsOpen(Install):
+    def _go(self, view, day, days=None):
+        if (view, day) == (self.ui.view, self.ui.day) and days is not None:
+            self.ui.days = days
+            return None
+        return super()._go(view, day, days)
+
+
+class DayCountInEveryView(Install):
+    def _control(self, name, args):
+        if name == "set_day_count":
+            return True
+        return super()._control(name, args)
+
+
+class PanelOfTheFirstDayOnly(Install):
+    def _open_panel(self, day):
+        super()._open_panel(self.ui.day)
+
+    def day_offers(self, day):
+        return super().day_offers(self.ui.day)
+
+
+class PanelOfAnyDay(Install):
+    def day_offers(self, day):
+        return self.offers(day) if self.ui.view == "day" else []
+
+
+class MoveFromTheFirstDay(Install):
+    def _perform(self, name, args):
+        if name == "move_to_next_day":
+            return self.move(args[0], self.ui.day)
+        return super()._perform(name, args)
+
+
+class TheOtherDaysTotalDoesNothing(Install):
+    def _open_panel(self, day):
+        if self.ui.panel is None:
+            super()._open_panel(day)
+
+
+class MovedLineOnlyOnTheFirstDay(Install):
+    def shown_moved_lines(self):
+        lines = super().shown_moved_lines()
+        if self.ui.view == "day":
+            return lines[:1] + [None] * (len(lines) - 2) + lines[-1:]
+        return lines
+
+
+class NoMovedLineOfTheTodoListBesideTheDay(Install):
+    def shown_moved_lines(self):
+        lines = super().shown_moved_lines()
+        return lines[:-1] + [None] if self.ui.view == "day" else lines
+
+
 PLANTED = [
+    (NoTodoListBesideTheDay, test_start),
+    (TodoCardsBesideTheDayHaveNoControls, test_open_and_close_a_task_view),
+    (AlwaysOneDay, test_three_days),
+    (ThreeDaysPastTheEnd, test_three_days),
+    (NextMovesByTheDaysShown, test_three_days),
+    (DayCountKeepsWhatIsOpen, test_three_days),
+    (DayCountInEveryView, test_three_days),
+    (PanelOfTheFirstDayOnly, test_the_panel_of_a_day),
+    (PanelOfAnyDay, test_the_panel_of_a_day),
+    (MoveFromTheFirstDay, test_the_panel_of_a_day),
+    (TheOtherDaysTotalDoesNothing, test_the_panel_of_a_day),
+    (MovedLineOnlyOnTheFirstDay, test_moved_lines_of_three_days),
+    (NoMovedLineOfTheTodoListBesideTheDay, test_moved_lines_of_three_days),
     (ChangeTappedIsNoUserAction, test_change_the_folder_from_settings),
     (ChangeTappedKeepsTheFolderError, test_change_the_folder_from_settings),
     (StartsInTheTodoView, test_start),

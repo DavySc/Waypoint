@@ -28,6 +28,9 @@
  *   "todo":null|{"create","groups":[{"cards","heading"}]},"view":"day"|"todo"|"settings"}
  *   card {"icon","priority","task","texts":[{"colour","tappable","text"}],"ticked","title"}
  *   input {"content","enabled"}
+ *   Design views (docs/PLAN.md D-V-1 to D-V-4): "day" is the first day shown (days[0]); the top
+ *   level gains "next_days": null outside the Day view, else [day] of days[1..day_count); "todo"
+ *   is also set in the Day view (the To-do list beside the days); M4 gains "panel_day":S|null.
  */
 #ifndef WP_TEST_SCREEN_JSON_H
 #define WP_TEST_SCREEN_JSON_H
@@ -178,6 +181,36 @@ static inline void sj_cards(wp_buf *b, const wp_card *cards, size_t n)
     sj_put(b, "]");
 }
 
+/* A day of the Day view: {"date","day",("line","moved" in M4),"parts","weekday"}. */
+static inline void sj_day(wp_buf *out, const wp_shown_day *d)
+{
+    sj_put(out, "{\"date\":");
+    sj_string(out, d->date);
+    sj_put(out, ",\"day\":");
+    sj_string(out, d->day.text);
+    if (sj_m4) {
+        sj_put(out, ",\"line\":");
+        sj_text(out, &d->day_line);
+        sj_put(out, ",\"moved\":");
+        sj_undo_line(out, &d->move_undo);
+    }
+    sj_put(out, ",\"parts\":[");
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        if (p)
+            sj_put(out, ",");
+        sj_put(out, "{\"cards\":");
+        sj_cards(out, d->parts[p].cards, d->parts[p].card_count);
+        sj_put(out, ",\"create\":");
+        sj_input(out, &d->parts[p].create);
+        sj_put(out, ",\"heading\":");
+        sj_string(out, d->parts[p].heading);
+        sj_put(out, "}");
+    }
+    sj_put(out, "],\"weekday\":");
+    sj_string(out, d->weekday);
+    sj_put(out, "}");
+}
+
 /* Append the canonical JSON of `s` (NUL-terminated) to `out`.  Not for use while
    wp_buf_fail_after is armed. */
 static inline void screen_json(wp_buf *out, const wp_screen *s)
@@ -188,35 +221,10 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
     sj_put(out, ",\"can_edit\":");
     sj_bool(out, s->can_edit);
     sj_put(out, ",\"day\":");
-    if (s->view == WP_VIEW_DAY) {
-        sj_put(out, "{\"date\":");
-        sj_string(out, s->date);
-        sj_put(out, ",\"day\":");
-        sj_string(out, s->day.text);
-        if (sj_m4) {
-            sj_put(out, ",\"line\":");
-            sj_text(out, &s->day_line);
-            sj_put(out, ",\"moved\":");
-            sj_undo_line(out, &s->move_undo);
-        }
-        sj_put(out, ",\"parts\":[");
-        for (int p = 0; p < WP_PART_COUNT; p++) {
-            if (p)
-                sj_put(out, ",");
-            sj_put(out, "{\"cards\":");
-            sj_cards(out, s->parts[p].cards, s->parts[p].card_count);
-            sj_put(out, ",\"create\":");
-            sj_input(out, &s->parts[p].create);
-            sj_put(out, ",\"heading\":");
-            sj_string(out, s->parts[p].heading);
-            sj_put(out, "}");
-        }
-        sj_put(out, "],\"weekday\":");
-        sj_string(out, s->weekday);
-        sj_put(out, "}");
-    } else {
+    if (s->view == WP_VIEW_DAY && s->day_count > 0)
+        sj_day(out, &s->days[0]);
+    else
         sj_put(out, "null");
-    }
     if (sj_m4) {
         sj_put(out, ",\"deleted\":");
         sj_undo_line(out, &s->delete_undo);
@@ -226,6 +234,18 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         sj_put(out, "null");
     else
         sj_int(out, (long long)s->next_change);
+    sj_put(out, ",\"next_days\":");
+    if (s->view == WP_VIEW_DAY) {
+        sj_put(out, "[");
+        for (size_t i = 1; i < s->day_count && i < WP_DAYS_MAX; i++) {
+            if (i > 1)
+                sj_put(out, ",");
+            sj_day(out, &s->days[i]);
+        }
+        sj_put(out, "]");
+    } else {
+        sj_put(out, "null");
+    }
     if (sj_m4) {
         sj_put(out, ",\"panel\":");
         if (!s->panel_open) {
@@ -254,6 +274,8 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
             }
             sj_put(out, "]");
         }
+        sj_put(out, ",\"panel_day\":");
+        sj_string(out, s->panel_open ? s->panel_day.text : NULL);
     }
     sj_put(out, ",\"settings\":");
     if (s->view == WP_VIEW_SETTINGS) {
@@ -309,7 +331,7 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         sj_put(out, "null");
     }
     sj_put(out, ",\"todo\":");
-    if (s->view == WP_VIEW_TODO) {
+    if (s->view == WP_VIEW_TODO || s->view == WP_VIEW_DAY) { /* 10.2: beside the days */
         sj_put(out, "{\"create\":");
         sj_input(out, &s->create_todo);
         sj_put(out, ",\"groups\":[");
@@ -402,9 +424,11 @@ static inline const char *screen_unset_mode(const wp_screen *s, int mode)
         if (s->delete_undo.text == NULL && !sj_zero_undo(&s->delete_undo))
             return "delete_undo without a text";
         if (s->panel_open ? (!day || s->offers == NULL || s->offer_count == 0)
-                          : (s->offers != NULL || s->offer_count != 0))
+                          : (s->offers != NULL || s->offer_count != 0 ||
+                             !sj_zero_bytes(s->panel_day.text, sizeof s->panel_day.text)))
             return "panel";
-    } else if (s->panel_open || s->offers != NULL || s->offer_count != 0) {
+    } else if (s->panel_open || s->offers != NULL || s->offer_count != 0 ||
+               !sj_zero_bytes(s->panel_day.text, sizeof s->panel_day.text)) {
         return "panel";
     }
     if (s->note_use || s->note_keep ||
@@ -412,32 +436,44 @@ static inline const char *screen_unset_mode(const wp_screen *s, int mode)
         return "note";
     if (s->question != NULL || !sj_zero_input(&s->minutes_spent))
         return "question";
-    if (day) {
-        if (mode == 0 && (s->day_line.text == NULL || s->day_line.text[0] != '\0' ||
-                          s->day_line.colour != WP_COLOUR_PLAIN || s->day_line.tappable))
-            return "day_line in the Day view (must be \"\", plain, not tappable)";
-        if (mode != 0 && (s->day_line.text == NULL || s->day_line.text[0] == '\0'))
-            return "day_line in the Day view (must not be empty)";
+    if (day && (s->day_count < 1 || s->day_count > WP_DAYS_MAX))
+        return "day_count in the Day view (must be 1 to WP_DAYS_MAX)";
+    for (size_t k = 0; k < WP_DAYS_MAX; k++) {
+        const wp_shown_day *d = &s->days[k];
+        if (day && k < s->day_count) {
+            if (mode == 0 && (d->day_line.text == NULL || d->day_line.text[0] != '\0' ||
+                              d->day_line.colour != WP_COLOUR_PLAIN || d->day_line.tappable))
+                return "day_line in the Day view (must be \"\", plain, not tappable)";
+            if (mode != 0 && (d->day_line.text == NULL || d->day_line.text[0] == '\0'))
+                return "day_line in the Day view (must not be empty)";
+            if (mode == 0 && !sj_zero_undo(&d->move_undo))
+                return "a day's move_undo";
+            if (mode == 2 && d->move_undo.text == NULL && !sj_zero_undo(&d->move_undo))
+                return "a day's move_undo without a text";
+            for (int p = 0; p < WP_PART_COUNT; p++)
+                for (size_t i = 0; i < d->parts[p].card_count; i++)
+                    if (!sj_card_later_zero(&d->parts[p].cards[i], mode))
+                        return "a card's timer or undo";
+            continue;
+        }
+        if (!sj_zero_bytes(d->day.text, sizeof d->day.text) || d->weekday || d->date ||
+            d->day_line.text || d->day_line.colour != WP_COLOUR_PLAIN || d->day_line.tappable ||
+            !sj_zero_undo(&d->move_undo))
+            return "the members of a day that is not shown";
         for (int p = 0; p < WP_PART_COUNT; p++)
-            for (size_t i = 0; i < s->parts[p].card_count; i++)
-                if (!sj_card_later_zero(&s->parts[p].cards[i], mode))
-                    return "a card's timer or undo";
-    } else {
-        if (!sj_zero_bytes(s->day.text, sizeof s->day.text) || s->weekday || s->date ||
-            s->day_line.text || s->day_line.colour != WP_COLOUR_PLAIN || s->day_line.tappable)
-            return "the Day members outside the Day view";
-        for (int p = 0; p < WP_PART_COUNT; p++)
-            if (s->parts[p].heading || s->parts[p].cards || s->parts[p].card_count ||
-                !sj_zero_input(&s->parts[p].create))
-                return "a part outside the Day view";
+            if (d->parts[p].heading || d->parts[p].cards || d->parts[p].card_count ||
+                !sj_zero_input(&d->parts[p].create))
+                return "a part of a day that is not shown";
     }
-    if (todo) {
+    if (!day && s->day_count != 0)
+        return "day_count outside the Day view";
+    if (todo || day) {
         for (size_t g = 0; g < s->group_count; g++)
             for (size_t i = 0; i < s->groups[g].card_count; i++)
                 if (!sj_card_later_zero(&s->groups[g].cards[i], mode))
                     return "a card's timer or undo";
     } else if (s->groups || s->group_count || !sj_zero_input(&s->create_todo)) {
-        return "the To-do members outside the To-do view";
+        return "the To-do members outside the Day and To-do views";
     }
     if (!settings) {
         for (int i = 0; i < 7; i++)

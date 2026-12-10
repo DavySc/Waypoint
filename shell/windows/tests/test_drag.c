@@ -81,24 +81,39 @@ int main(void)
     CHECK(!l.failed);
     size_t cards = 0;
     for (int p = 0; p < WP_PART_COUNT; p++) {
-        cards += s->parts[p].card_count;
+        cards += s->days[0].parts[p].card_count;
         CHECK(part_drop(&l, p) != NULL);
     }
     CHECK(l.source_count == cards);
     CHECK(l.drop_count == WP_PART_COUNT);
     size_t base = l.op_count;
     CHECK(l.base_ops == base);
+    /* With the To-do sidebar beside the day: its cards are sources too,
+       and the whole sidebar takes a card (WPW_DROP_TODO). */
+    st.sidebar = true;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    CHECK(!l.failed && l.sidebar_docked);
+    size_t todo = 0;
+    for (size_t g = 0; g < s->group_count; g++) {
+        todo += s->groups[g].card_count;
+    }
+    CHECK(todo > 0 && l.source_count == cards + todo);
+    CHECK(l.drop_count == WP_PART_COUNT + 1);
+    CHECK(l.drops[l.drop_count - 1].kind == WPW_DROP_TODO &&
+          l.drops[l.drop_count - 1].r.w == l.sidebar.w);
+    st.sidebar = false;
+    wpw_layout_build(&l, s, &st, W, H, &M);
 
     int from = -1;
     for (int p = 0; p < WP_PART_COUNT && from < 0; p++) {
-        if (s->parts[p].card_count > 0) {
+        if (s->days[0].parts[p].card_count > 0) {
             from = p;
         }
     }
     CHECK(from >= 0);
     int to = (from + 2) % WP_PART_COUNT;
     const wpw_drag_source *src = card_source(&l, from);
-    CHECK(src != NULL && strcmp(src->day.text, s->day.text) == 0);
+    CHECK(src != NULL && strcmp(src->day.text, s->days[0].day.text) == 0);
     wp_id id = src->id;
 
     /* The tick wins: a press on it is a click. */
@@ -130,7 +145,7 @@ int main(void)
     CHECK(l.drop_ok);
     CHECK(l.drop_action.kind == WPW_ACT_PUT_ON_DAY);
     CHECK(strcmp(l.drop_action.id.text, id.text) == 0);
-    CHECK(strcmp(l.drop_action.day.text, s->day.text) == 0);
+    CHECK(strcmp(l.drop_action.day.text, s->days[0].day.text) == 0);
     CHECK(l.drop_action.n == to);
     CHECK(l.drop_action.text == NULL && l.drop_action.text2 == NULL);
     bool accent = false;
@@ -169,7 +184,7 @@ int main(void)
     wpw_drag_overlay(&l, &st.drag);
 
     /* The task view: steps move by their grips (3.8). */
-    wp_open_task(core, s->parts[2].cards[0].task);
+    wp_open_task(core, s->days[0].parts[2].cards[0].task);
     s = wp_screen_now(core);
     CHECK(s->task != NULL && s->step_count >= 3);
     wpw_layout_build(&l, s, &st, W, H, &M);

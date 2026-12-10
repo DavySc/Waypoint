@@ -172,10 +172,11 @@ this commit before it is made all the same. So at
 most one field that edits an existing value is dirty at a time.
 
 A dirty create input or 6.5 field is left alone by other user actions.
-The create-task inputs (one per part of the Day view, one in the To-do
-view) belong to their place on the screen, not to the day shown: each
-keeps its content while another day or view is shown, and Enter creates
-the task on the day shown at that moment. The create-step input belongs
+The create-task inputs (one per part of each of the three places for a
+day in the Day view, 10.2, and one for the To-do list) belong to their
+place on the screen, not to the day shown: each keeps its content while
+another day, number of days or view is shown, and Enter creates the task
+on the day shown in its place at that moment. The create-step input belongs
 to the open task view.
 
 Committing a field that is not dirty does nothing. Committing a dirty

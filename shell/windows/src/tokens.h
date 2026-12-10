@@ -88,6 +88,8 @@ enum {
        of the 3-days board at 1280 is 300 wide; 260 still holds a title
        of two lines, its length and the tick. */
     WPW_COL_MIN_W = 260,
+    /* Agenda's parts go two by two when four would be narrower. */
+    WPW_AGENDA_PART_MIN_W = 200,
     WPW_BUTTON = 40,
     WPW_ICON_DOT = 30,
     WPW_TICK = 18,

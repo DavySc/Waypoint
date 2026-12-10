@@ -133,7 +133,7 @@ jobs:
               x86_64-w64-mingw32-addr2line -f -C -e "$exe" \
                 "$(printf '0x%x' $((0x$base + ${f#*.exe+})))" | paste -sd ' '
             done || true
-            if [ "$status" -ne 0 ] || [ "$(ls smoke/$app/*.png 2>/dev/null | wc -l)" -ne 6 ]; then
+            if [ "$status" -ne 0 ] || [ "$(ls smoke/$app/*.png 2>/dev/null | wc -l)" -ne 8 ]; then
               failed=1
             fi
           done
@@ -179,7 +179,7 @@ jobs:
             foreach ($f in Get-ChildItem "smoke\$app\*.png") {
               "PNG-BEGIN $app/$($f.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)); "PNG-END"
             }
-            if ($p.ExitCode -ne 0 -or (Get-ChildItem "smoke\$app\*.png").Count -ne 6) { $failed = $true }
+            if ($p.ExitCode -ne 0 -or (Get-ChildItem "smoke\$app\*.png").Count -ne 8) { $failed = $true }
           }
           if ($failed) { throw "a smoke test failed" }
       - uses: actions/upload-artifact@v4

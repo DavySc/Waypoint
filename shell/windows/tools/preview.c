@@ -440,17 +440,20 @@ int main(int argc, char **argv)
     wpw_layout_init(&l);
     wpw_ui_state st;
     memset(&st, 0, sizeof st);
-    const char *names[] = {"day", "task", "panel", "todo", "settings", "day-dark"};
-    for (int step = 0; step < 6; step++) {
+    st.sidebar = true;
+    snprintf(st.last_day.text, sizeof st.last_day.text, "%s", "2026-12-07");
+    const char *names[] = {"day",      "task",     "panel",      "todo",
+                           "settings", "day-dark", "three-dark", "agenda"};
+    for (int step = 0; step < 8; step++) {
         const wp_screen *s = wp_screen_now(core);
         if (step == 1) {
             for (int p = WP_PART_COUNT - 1; p >= 0; p--) {
-                if (s->parts[p].card_count > 0) {
-                    wp_open_task(core, s->parts[p].cards[0].task);
+                if (s->days[0].parts[p].card_count > 0) {
+                    wp_open_task(core, s->days[0].parts[p].cards[0].task);
                 }
             }
         } else if (step == 2) {
-            wp_open_panel(core);
+            wp_open_panel(core, s->days[0].day);
         } else if (step == 3) {
             wp_show_view(core, WP_VIEW_TODO);
         } else if (step == 4) {
@@ -458,8 +461,12 @@ int main(int argc, char **argv)
         } else if (step == 5) {
             wp_show_view(core, WP_VIEW_DAY);
         }
+        if (step == 6) {
+            wp_set_day_count(core, WP_DAYS_MAX);
+        }
         s = wp_screen_now(core);
-        st.dark = step == 5;
+        st.dark = step == 5 || step == 6;
+        st.days_view = step == 6 ? WPW_DAYS_THREE : step == 7 ? WPW_DAYS_AGENDA : WPW_DAYS_ONE;
         wpw_layout_build(&l, s, &st, W, H, &m);
         char path[512];
         snprintf(path, sizeof path, "%s/%02d-%s.png", argv[1], step + 1, names[step]);
@@ -492,15 +499,15 @@ int main(int argc, char **argv)
         }
         wpw_drag_overlay(&l, &st.drag);
         char path[512];
-        snprintf(path, sizeof path, "%s/%02d-drag-%s.png", argv[1], 7 + step,
+        snprintf(path, sizeof path, "%s/%02d-drag-%s.png", argv[1], 9 + step,
                  step == 0 ? "card" : "step");
         draw(&l, false, path);
         printf("preview: wrote %s\n", path);
         wpw_drag_cancel(&st.drag);
         /* Then the task view of a task with steps. */
         for (int p = 0; step == 0 && p < WP_PART_COUNT; p++) {
-            for (size_t i = 0; i < s->parts[p].card_count; i++) {
-                wp_open_task(core, s->parts[p].cards[i].task);
+            for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+                wp_open_task(core, s->days[0].parts[p].cards[i].task);
                 if (wp_screen_now(core)->step_count > 1) {
                     p = WP_PART_COUNT;
                     break;

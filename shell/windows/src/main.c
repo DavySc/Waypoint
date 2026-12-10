@@ -37,6 +37,7 @@
 #include "core_thread.h"
 #include "desk.h"
 #include "drag.h"
+#include "fit.h"
 #include "host_win.h"
 #include "render.h"
 #include "resource.h"
@@ -224,15 +225,22 @@ static void relayout(void)
         /* Keep scrolling inside the content, then lay out again if it moved. */
         max = g.layout.content_height - g.layout.view_height;
         float pmax = g.layout.pane_height - (g.height - WPW_TOPBAR_H);
+        float smax = g.layout.side_height - g.layout.sidebar.h;
         float s = g.st.scroll > max ? max : g.st.scroll;
         float p = g.st.pane_scroll > pmax ? pmax : g.st.pane_scroll;
+        float d = g.st.side_scroll > smax ? smax : g.st.side_scroll;
         s = s < 0 ? 0 : s;
         p = p < 0 ? 0 : p;
-        if (s == g.st.scroll && p == g.st.pane_scroll) {
+        d = d < 0 ? 0 : d;
+        if (s == g.st.scroll && p == g.st.pane_scroll && d == g.st.side_scroll) {
             break;
         }
         g.st.scroll = s;
         g.st.pane_scroll = p;
+        g.st.side_scroll = d;
+    }
+    if (g.layout.sidebar_docked) {
+        g.st.drawer = false; /* the window grew: it docks, and stays so (fit.h) */
     }
 }
 
@@ -448,6 +456,8 @@ static void pick_folder(void)
 }
 
 static void toggle_theme(void);
+static void toggle_sidebar(void);
+static void set_days_view(int view);
 
 static void click(float x, float y)
 {
@@ -485,6 +495,12 @@ static void click(float x, float y)
         break;
     case WPW_HIT_THEME:
         toggle_theme();
+        break;
+    case WPW_HIT_SIDEBAR:
+        toggle_sidebar();
+        break;
+    case WPW_HIT_DAYS:
+        set_days_view(h->delta);
         break;
     case WPW_HIT_FIELD:
     case WPW_HIT_START:
@@ -649,11 +665,11 @@ static void take_screen(void)
         g.st.pane_scroll = 0;
     }
     if (old == NULL || old->view != s->screen.view ||
-        strcmp(old->day.text, s->screen.day.text) != 0) {
+        strcmp(old->days[0].day.text, s->screen.days[0].day.text) != 0) {
         g.st.scroll = 0;
     }
     if (s->screen.view == WP_VIEW_DAY) {
-        g.st.last_day = s->screen.day;
+        g.st.last_day = s->screen.days[0].day;
     }
     wpw_snapshot_free(g.snap);
     g.snap = s;
@@ -703,7 +719,7 @@ static size_t day_cards(const wp_screen *s)
 {
     size_t n = 0;
     for (int p = 0; p < WP_PART_COUNT; p++) {
-        n += s->parts[p].card_count;
+        n += s->days[0].parts[p].card_count;
     }
     return n;
 }
@@ -743,8 +759,8 @@ static void smoke(void)
     if (smoke_seed(&g.snap->screen)) {
         return;
     }
-    static const wchar_t *const names[] = {L"day",  L"task",     L"panel",
-                                           L"todo", L"settings", L"day-dark"};
+    static const wchar_t *const names[] = {L"day",      L"task",     L"panel",      L"todo",
+                                           L"settings", L"day-dark", L"three-dark", L"agenda"};
     int n = (int)(sizeof names / sizeof names[0]);
     if (g.smoke_step >= n) {
         return;
@@ -753,7 +769,10 @@ static void smoke(void)
     swprintf(path, MAX_PATH, L"%ls\\%02d-%ls.png", g.smoke_dir, g.smoke_step + 1,
              names[g.smoke_step]);
     wpw_measure m = wpw_render_measure(g.render);
-    g.st.dark = g.smoke_step == 5;
+    g.st.dark = g.smoke_step == 5 || g.smoke_step == 6;
+    g.st.days_view = g.smoke_step == 6   ? WPW_DAYS_THREE
+                     : g.smoke_step == 7 ? WPW_DAYS_AGENDA
+                                         : WPW_DAYS_ONE;
     wpw_layout_build(&g.layout, &g.snap->screen, &g.st, 1280, 900, &m);
     if (g.layout.failed || !wpw_render_png(g.render, &g.layout, 1280, 900, 1.0f, g.st.dark, path)) {
         say(L"smoke: could not draw %ls\n", path);
@@ -767,26 +786,29 @@ static void smoke(void)
     wpw_action a;
     memset(&a, 0, sizeof a);
     switch (g.smoke_step) {
-    case 1: /* open the first task that has steps, else the first card */
+    case 1: { /* open the first task that has steps, else the first card */
         a.kind = WPW_ACT_OPEN_TASK;
+        const wp_part *parts = s->days[0].parts;
         for (int p = WP_PART_COUNT - 1; p >= 0; p--) {
-            if (s->parts[p].card_count > 0) {
-                a.id = s->parts[p].cards[0].task;
+            if (parts[p].card_count > 0) {
+                a.id = parts[p].cards[0].task;
             }
         }
         for (int p = 0; p < WP_PART_COUNT; p++) {
-            for (size_t i = 0; i < s->parts[p].card_count; i++) {
-                const wp_text *t = s->parts[p].cards[i].texts;
-                for (size_t k = 0; k < s->parts[p].cards[i].text_count; k++) {
+            for (size_t i = 0; i < parts[p].card_count; i++) {
+                const wp_text *t = parts[p].cards[i].texts;
+                for (size_t k = 0; k < parts[p].cards[i].text_count; k++) {
                     if (strchr(t[k].text, '/') != NULL) {
-                        a.id = s->parts[p].cards[i].task;
+                        a.id = parts[p].cards[i].task;
                     }
                 }
             }
         }
         break;
+    }
     case 2:
         a.kind = WPW_ACT_OPEN_PANEL;
+        a.day = s->days[0].day;
         break;
     case 3:
         a.kind = WPW_ACT_SHOW_VIEW;
@@ -799,6 +821,11 @@ static void smoke(void)
     case 5:
         a.kind = WPW_ACT_SHOW_VIEW;
         a.n = WP_VIEW_DAY;
+        break;
+    case 6: /* 3 days, then Agenda: three days, two layouts */
+    case 7:
+        a.kind = WPW_ACT_SET_DAY_COUNT;
+        a.n = WP_DAYS_MAX;
         break;
     default:
         g.exit_code = 0;
@@ -873,6 +900,74 @@ static void toggle_theme(void)
     if (g.edit != NULL) {
         InvalidateRect(g.edit, NULL, TRUE);
     }
+}
+
+/* The sidebar and the view switch: the shell's own choices (the core
+   gives the days), kept in the registry beside the theme. */
+static DWORD pref(const wchar_t *name, DWORD fallback)
+{
+    DWORD v = fallback, size = sizeof v;
+    if (g.smoke_dir == NULL && RegGetValueW(HKEY_CURRENT_USER, THEME_KEY, name, RRF_RT_REG_DWORD,
+                                            NULL, &v, &size) != ERROR_SUCCESS) {
+        v = fallback;
+    }
+    return v;
+}
+
+static void set_pref(const wchar_t *name, DWORD v)
+{
+    if (g.smoke_dir == NULL) {
+        RegSetKeyValueW(HKEY_CURRENT_USER, THEME_KEY, name, REG_DWORD, &v, sizeof v);
+    }
+}
+
+static void load_prefs(void)
+{
+    g.st.sidebar = pref(L"Sidebar", 1) != 0;
+    DWORD v = pref(L"DaysView", WPW_DAYS_ONE);
+    g.st.days_view = v < (DWORD)WPW_DAYS_COUNT ? (int)v : WPW_DAYS_ONE;
+}
+
+static void toggle_sidebar(void)
+{
+    wpw_fit_want want = {
+        .w = g.width, .h = g.height, .sidebar = g.st.sidebar, .drawer = g.st.drawer, .days = 1};
+    want.pane = g.layout.pane.w > 0;
+    wpw_fit_toggle_sidebar(&want);
+    g.st.sidebar = want.sidebar;
+    g.st.drawer = want.drawer;
+    set_pref(L"Sidebar", g.st.sidebar ? 1 : 0);
+    relayout();
+    place_edit();
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+/* The core shows 1 day for Day, 3 for 3 days and Agenda (wp_set_day_count;
+   the shell keeps the choice and sets it after wp_open). */
+static void post_day_count(void)
+{
+    wpw_action a;
+    memset(&a, 0, sizeof a);
+    a.kind = WPW_ACT_SET_DAY_COUNT;
+    a.n = g.st.days_view == WPW_DAYS_ONE ? 1 : WP_DAYS_MAX;
+    post(&a);
+}
+
+static void set_days_view(int view)
+{
+    if (view < 0 || view >= WPW_DAYS_COUNT || view == g.st.days_view) {
+        return;
+    }
+    bool count = (view == WPW_DAYS_ONE) != (g.st.days_view == WPW_DAYS_ONE);
+    g.st.days_view = view;
+    if (count) {
+        post_day_count();
+    }
+    g.st.scroll = 0;
+    set_pref(L"DaysView", (DWORD)view);
+    relayout();
+    place_edit();
+    InvalidateRect(g.hwnd, NULL, FALSE);
 }
 
 static void resized(void)
@@ -1008,6 +1103,8 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         float d = -(float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA * 60.0f;
         if (g.layout.pane.w > 0 && x >= g.layout.pane.x) {
             g.st.pane_scroll += d;
+        } else if (g.layout.sidebar.w > 0 && x < g.layout.sidebar.x + g.layout.sidebar.w) {
+            g.st.side_scroll += d;
         } else {
             g.st.scroll += d;
         }
@@ -1223,6 +1320,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
                              (HMENU)(INT_PTR)EDIT_ID, inst, NULL);
     g.edit_proc = (WNDPROC)SetWindowLongPtrW(g.edit, GWLP_WNDPROC, (LONG_PTR)edit_proc);
     make_edit_font();
+    load_prefs();
     apply_theme();
     wpw_layout_init(&g.layout);
     resized();
@@ -1240,6 +1338,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g.core_running = wpw_core_thread_start(&g.core);
     if (!g.core_running) {
         return fail(L"Cannot start the core thread.");
+    }
+    if (g.st.days_view != WPW_DAYS_ONE) {
+        post_day_count(); /* the core starts with one day */
     }
     if (g.smoke_dir != NULL) {
         wchar_t families[512];

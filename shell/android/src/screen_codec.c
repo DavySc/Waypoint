@@ -131,14 +131,20 @@ static void encode_screen(out *o, const wp_screen *s)
     str(o, s->banner);
     boolean(o, s->can_edit);
 
-    str(o, s->day.text);
-    str(o, s->weekday);
-    str(o, s->date);
-    text(o, &s->day_line);
-    for (size_t p = 0; p < WP_PART_COUNT; p++) {
-        str(o, s->parts[p].heading);
-        cards(o, s->parts[p].cards, s->parts[p].card_count);
-        input(o, &s->parts[p].create);
+    size_t days = s->day_count < WP_DAYS_MAX ? s->day_count : WP_DAYS_MAX;
+    i32(o, (int64_t)days);
+    for (size_t d = 0; d < days; d++) {
+        const wp_shown_day *sd = &s->days[d];
+        str(o, sd->day.text);
+        str(o, sd->weekday);
+        str(o, sd->date);
+        text(o, &sd->day_line);
+        for (size_t p = 0; p < WP_PART_COUNT; p++) {
+            str(o, sd->parts[p].heading);
+            cards(o, sd->parts[p].cards, sd->parts[p].card_count);
+            input(o, &sd->parts[p].create);
+        }
+        undo(o, &sd->move_undo);
     }
 
     i32(o, (int64_t)s->group_count);
@@ -175,6 +181,7 @@ static void encode_screen(out *o, const wp_screen *s)
     }
 
     boolean(o, s->panel_open);
+    str(o, s->panel_open ? s->panel_day.text : NULL);
     i32(o, (int64_t)s->offer_count);
     for (size_t i = 0; i < s->offer_count; i++) {
         const wp_offer *f = &s->offers[i];

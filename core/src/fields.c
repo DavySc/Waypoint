@@ -7,7 +7,7 @@
 #include "numfield.h"
 #include "record.h"
 
-enum { ID_LEN = 17 };
+enum { ID_LEN = 17, CREATE_TASKS = WP_DAYS_MAX * WP_PART_COUNT };
 
 /* An empty id (text[0] == '\0', whatever follows): "the task view open
    now" (waypoint.h wp_field). */
@@ -42,7 +42,7 @@ static void slot_init(wp_fields_slot *slot)
 void wp_fields_init(wp_fields *fields)
 {
     slot_init(&fields->existing);
-    for (size_t i = 0; i < WP_PART_COUNT; i++)
+    for (size_t i = 0; i < CREATE_TASKS; i++)
         slot_init(&fields->create_task[i]);
     slot_init(&fields->create_todo);
     slot_init(&fields->create_step);
@@ -50,11 +50,11 @@ void wp_fields_init(wp_fields *fields)
 }
 
 /* Every slot, for the loops below. */
-static size_t slots_of(wp_fields *fields, wp_fields_slot *all[WP_PART_COUNT + 4])
+static size_t slots_of(wp_fields *fields, wp_fields_slot *all[CREATE_TASKS + 4])
 {
     size_t n = 0;
     all[n++] = &fields->existing;
-    for (size_t i = 0; i < WP_PART_COUNT; i++)
+    for (size_t i = 0; i < CREATE_TASKS; i++)
         all[n++] = &fields->create_task[i];
     all[n++] = &fields->create_todo;
     all[n++] = &fields->create_step;
@@ -64,7 +64,7 @@ static size_t slots_of(wp_fields *fields, wp_fields_slot *all[WP_PART_COUNT + 4]
 
 void wp_fields_free(wp_fields *fields)
 {
-    wp_fields_slot *all[WP_PART_COUNT + 4];
+    wp_fields_slot *all[CREATE_TASKS + 4];
     size_t n = slots_of(fields, all);
     for (size_t i = 0; i < n; i++)
         wp_buf_free(&all[i]->content);
@@ -72,8 +72,8 @@ void wp_fields_free(wp_fields *fields)
 
 wp_err wp_fields_copy(wp_fields *copy, const wp_fields *fields)
 {
-    wp_fields_slot *to[WP_PART_COUNT + 4];
-    wp_fields_slot *from[WP_PART_COUNT + 4];
+    wp_fields_slot *to[CREATE_TASKS + 4];
+    wp_fields_slot *from[CREATE_TASKS + 4];
     wp_fields_init(copy);
     size_t n = slots_of(copy, to);
     slots_of((wp_fields *)(uintptr_t)fields, from);
@@ -148,10 +148,13 @@ static bool step_shown(const wp_id *step, const wp_ui *ui, const wp_items *items
 bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, bool question)
 {
     switch (field.kind) {
-    case WP_FIELD_CREATE_TASK:
-        return ui->view == WP_VIEW_DAY && field.index >= 0 && field.index < WP_PART_COUNT;
+    case WP_FIELD_CREATE_TASK: {
+        wp_date days[WP_DAYS_MAX] = {{0}};
+        return ui->view == WP_VIEW_DAY && field.index >= 0 &&
+               field.index < (int)wp_views_days(ui, days) * WP_PART_COUNT;
+    }
     case WP_FIELD_CREATE_TODO:
-        return ui->view == WP_VIEW_TODO;
+        return ui->view == WP_VIEW_DAY || ui->view == WP_VIEW_TODO;
     case WP_FIELD_BUDGET:
         return ui->view == WP_VIEW_SETTINGS && field.index >= 0 && field.index < 7;
     case WP_FIELD_STEP_TITLE:
@@ -172,7 +175,7 @@ static wp_fields_slot *slot_of(wp_fields *fields, wp_field field)
         return &fields->existing;
     switch (field.kind) {
     case WP_FIELD_CREATE_TASK:
-        WP_ASSERT(field.index >= 0 && field.index < WP_PART_COUNT);
+        WP_ASSERT(field.index >= 0 && field.index < CREATE_TASKS);
         return &fields->create_task[field.index];
     case WP_FIELD_CREATE_TODO:
         return &fields->create_todo;
@@ -185,7 +188,7 @@ static wp_fields_slot *slot_of(wp_fields *fields, wp_field field)
 
 const wp_fields_slot *wp_fields_dirty(const wp_fields *fields, wp_field field)
 {
-    if (field.kind == WP_FIELD_CREATE_TASK && (field.index < 0 || field.index >= WP_PART_COUNT))
+    if (field.kind == WP_FIELD_CREATE_TASK && (field.index < 0 || field.index >= CREATE_TASKS))
         return NULL;
     const wp_fields_slot *slot = slot_of((wp_fields *)(uintptr_t)fields, field);
     return slot->dirty && wp_fields_equal(slot->field, field) ? slot : NULL;
@@ -339,7 +342,7 @@ void wp_fields_discard_task_view(wp_fields *fields)
 
 void wp_fields_discard_all(wp_fields *fields)
 {
-    wp_fields_slot *all[WP_PART_COUNT + 4];
+    wp_fields_slot *all[CREATE_TASKS + 4];
     size_t n = slots_of(fields, all);
     for (size_t i = 0; i < n; i++)
         slot_clean(all[i]);

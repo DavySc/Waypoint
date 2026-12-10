@@ -88,6 +88,11 @@ with `test_codec tests/golden --write`.
 - **The bar** is To-do, Today and Focus. Today shows today's Day view.
   Focus shows the running card's task view whole-screen (ring, steps,
   Done, Stop), or a line saying no timer runs.
+- **One day on the phone:** the core's Day screen carries 1 or 3 days
+  (`days[]`, 10.2); the phone never calls `wp_set_day_count`, so the core
+  shows 1 and the app draws `days[0]` (the phone boards draw one day). The
+  To-do list the core also sets beside the day is drawn only in the To-do
+  tab, as on the boards.
 - **The Day view:** the header's "+" opens the create input of 3.2 with a
   choice of part (the boards draw no input per part); a week strip goes to
   a day (by the core's previous and next controls) and a swipe moves a

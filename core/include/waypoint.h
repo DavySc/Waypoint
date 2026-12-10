@@ -72,14 +72,15 @@ typedef enum wp_status {
     WP_NO_MEMORY,
     /* An argument that no control or field can give (STYLE.md MEM-4):
        an enum value outside its enum, a `prio` outside 0..3, an icon
-       that is not a name of 10.6, a part outside 0..3, a `wp_day` that
+       that is not a name of 10.6, a part outside 0..3, a number of
+       days other than 1 and 3 (wp_set_day_count), a `wp_day` that
        is not a day of 1970-01-01..9999-12-31, a `start` outside
        0..1439, a NULL text where text is asked for; a `wp_id` with no
        NUL in its array, or that is not an id of the kind asked for (`t`
        and 16 lowercase hex digits for a task, `s` and 16 for a step,
        `before` of wp_move_step included); a `wp_stamp` whose `d` is not
        16 lowercase hex digits and a NUL; in a wp_field, a weekday
-       outside 0..6 (WP_FIELD_BUDGET), a part outside 0..3
+       outside 0..6 (WP_FIELD_BUDGET), an `index` outside 0..11
        (WP_FIELD_CREATE_TASK), an `item` that is not a step id
        (WP_FIELD_STEP_TITLE), or neither all zero nor a task id
        (WP_FIELD_TITLE, WP_FIELD_LENGTH, WP_FIELD_CREATE_STEP).  A
@@ -237,6 +238,9 @@ typedef struct wp_day {
 
 enum { WP_PART_ANYTIME = 0, WP_PART_MORNING, WP_PART_AFTERNOON, WP_PART_EVENING, WP_PART_COUNT };
 
+/* The most days the Day view shows at once (10.2: 1 or 3). */
+enum { WP_DAYS_MAX = 3 };
+
 /* ---- Fields (0.7) ---------------------------------------------------------- */
 
 /* The core keeps each field's content and which field is dirty.  A shell
@@ -249,12 +253,14 @@ enum { WP_PART_ANYTIME = 0, WP_PART_MORNING, WP_PART_AFTERNOON, WP_PART_EVENING,
    commits or discards. */
 
 typedef enum wp_field_kind {
-    WP_FIELD_TITLE = 0,    /* of the open task (3.3) */
-    WP_FIELD_LENGTH,       /* of the open task (3.3) */
-    WP_FIELD_STEP_TITLE,   /* `item` is the step (3.8) */
-    WP_FIELD_BUDGET,       /* `index` is the weekday, 0 Monday (3.9) */
-    WP_FIELD_CREATE_TASK,  /* Day view; `index` is the part (3.2) */
-    WP_FIELD_CREATE_TODO,  /* the one input of the To-do view (3.2) */
+    WP_FIELD_TITLE = 0,  /* of the open task (3.3) */
+    WP_FIELD_LENGTH,     /* of the open task (3.3) */
+    WP_FIELD_STEP_TITLE, /* `item` is the step (3.8) */
+    WP_FIELD_BUDGET,     /* `index` is the weekday, 0 Monday (3.9) */
+    /* Day view (3.2); `index` is day * WP_PART_COUNT + part, `day`
+       the place of the day among the days shown (0 the first, 10.2) */
+    WP_FIELD_CREATE_TASK,
+    WP_FIELD_CREATE_TODO,  /* the one input of the To-do list (3.2) */
     WP_FIELD_CREATE_STEP,  /* of the open task (3.8) */
     WP_FIELD_MINUTES_SPENT /* 6.5 */
 } wp_field_kind;
@@ -301,8 +307,10 @@ wp_status wp_field_enter(wp_core *core, wp_field field);
    0.1 says what "the same action on the same item" is.  A close control
    names the task whose view or note it closes, and "Use N" its N.  The
    controls that name nothing, because a control of their kind that is
-   shown is the same control: the views and days, wp_open_panel,
-   wp_close_panel, and the three controls of the question of 6.5. */
+   shown is the same control: the views and days, wp_set_day_count,
+   wp_close_panel, and the three controls of the question of 6.5.
+   wp_open_panel names its day (0.1: "a day total only of the same
+   day"). */
 
 /* ---- Moving between views (10.2) ----------------------------------------- */
 
@@ -315,13 +323,19 @@ wp_status wp_show_view(wp_core *core, wp_view view);
 wp_status wp_show_previous_day(wp_core *core);
 wp_status wp_show_next_day(wp_core *core);
 wp_status wp_show_today(wp_core *core);
+/* 10.2: the number of days the Day view shows, 1 or 3; a control of the
+   Day view.  Every start shows 1 (10.1): the shell keeps the user's
+   choice and sets it again right after wp_open.  Changing it closes the
+   task view, the panel and an opened note, as going to another day. */
+wp_status wp_set_day_count(wp_core *core, int count);
 wp_status wp_open_task(wp_core *core, wp_id task); /* 10.7: a tap on its card */
 /* 0.1: closes the task view only while it is the one of `task`.  An
    empty id (text[0] == '\0') as `task` is a close control pressed when
    none was shown: only the commit of 0.7 is made (also wp_close_note,
    wp_stop_timer). */
 wp_status wp_close_task(wp_core *core, wp_id task);
-wp_status wp_open_panel(wp_core *core); /* 5.3: a tap on the day line */
+/* 5.3: a tap on the day line of `day`, one of the days shown. */
+wp_status wp_open_panel(wp_core *core, wp_day day);
 wp_status wp_close_panel(wp_core *core);
 /* 8.5: a tap on the text of the task's note.  `in_task_view` says where:
    false on the card in the view, true in the open task view (10.2: only
@@ -406,8 +420,8 @@ typedef struct wp_text {
     const char *text;
     wp_colour colour;
     /* True for a note of 8.4 that can be opened (a tap is wp_open_note)
-       and for the day line while it opens the panel (5.3; a tap is
-       wp_open_panel).  False for every other text. */
+       and for a day line while it opens the panel (5.3; a tap is
+       wp_open_panel of its day).  False for every other text. */
     bool tappable;
 } wp_text;
 
@@ -453,7 +467,7 @@ typedef struct wp_group {
     size_t card_count;
 } wp_group;
 
-/* A part of the Day view (10.2). */
+/* A part of a day of the Day view (10.2). */
 typedef struct wp_part {
     const char *heading;  /* "Anytime", "Morning", ... */
     const wp_card *cards; /* 4.2 */
@@ -466,6 +480,16 @@ typedef struct wp_step {
     wp_input title; /* WP_FIELD_STEP_TITLE of this step */
     bool ticked;
 } wp_step;
+
+/* A day of the Day view (10.2). */
+typedef struct wp_shown_day {
+    wp_day day; /* "2026-12-07" */
+    const char *weekday;
+    const char *date;             /* "7 December 2026" */
+    wp_text day_line;             /* 5.2; tappable: wp_open_panel(day) (5.3) */
+    wp_part parts[WP_PART_COUNT]; /* always all four, in order */
+    wp_undo_offer move_undo;      /* 7.5, the top of the day */
+} wp_shown_day;
 
 /* 5.3, 5.4. */
 typedef struct wp_offer {
@@ -482,21 +506,18 @@ typedef struct wp_screen {
     const char *banner; /* "Folder unavailable" (1.10), or NULL */
     bool can_edit;      /* false: every control that edits is disabled */
 
-    /* WP_VIEW_DAY (10.2); unset in the other views. */
-    wp_day day; /* the day shown, "2026-12-07" */
-    const char *weekday;
-    const char *date;             /* "7 December 2026" */
-    wp_text day_line;             /* 5.2; tappable opens the panel (5.3) */
-    wp_part parts[WP_PART_COUNT]; /* always all four, in order */
+    /* WP_VIEW_DAY (10.2): the days shown, first the Day view's day;
+       `day_count` is the number set (1 or 3), less only where the days
+       after the first would pass 9999-12-31.  Unset in the other views. */
+    wp_shown_day days[WP_DAYS_MAX];
+    size_t day_count;
 
-    /* WP_VIEW_TODO (4.1): only the groups that have a task. */
+    /* The To-do list (4.1), in WP_VIEW_TODO and beside the days in
+       WP_VIEW_DAY: only the groups that have a task. */
     const wp_group *groups;
     size_t group_count;
-    wp_input create_todo; /* WP_FIELD_CREATE_TODO */
-
-    /* WP_VIEW_DAY and WP_VIEW_TODO: 7.5, the top of the day or of the
-       To-do list. */
-    wp_undo_offer move_undo;
+    wp_input create_todo;    /* WP_FIELD_CREATE_TODO */
+    wp_undo_offer move_undo; /* 7.5, the top of the To-do list */
 
     /* WP_VIEW_SETTINGS. */
     wp_input budgets[7];       /* Monday first */
@@ -519,6 +540,7 @@ typedef struct wp_screen {
 
     /* The panel (5.3). */
     bool panel_open;
+    wp_day panel_day;       /* the day whose offers it lists; zero when closed */
     const wp_offer *offers; /* 5.5; at least one while open */
     size_t offer_count;     /* 0 when closed */
 

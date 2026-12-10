@@ -164,12 +164,18 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    const wp_fields_slot *slots[8] = {&f->existing,       &f->create_task[0], &f->create_task[1],
-                                      &f->create_task[2], &f->create_task[3], &f->create_todo,
-                                      &f->create_step,    &f->minutes_spent};
-    char *rows[8];
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + 4 };
+    const wp_fields_slot *slots[SLOTS];
+    size_t count = 0;
+    slots[count++] = &f->existing;
+    for (int i = 0; i < WP_DAYS_MAX * WP_PART_COUNT; i++)
+        slots[count++] = &f->create_task[i];
+    slots[count++] = &f->create_todo;
+    slots[count++] = &f->create_step;
+    slots[count++] = &f->minutes_spent;
+    char *rows[SLOTS];
     size_t n = 0, total = 2;
-    for (int i = 0; i < 8; i++) {
+    for (size_t i = 0; i < count; i++) {
         if (!slots[i]->dirty)
             continue;
         size_t cap = 64 + 2 * slots[i]->content.len + 2;
@@ -435,6 +441,15 @@ static wp_day day_of(const char *s)
     return d;
 }
 
+/* The first day the Day view shows (10.2): the day total a press of the panel with no day names. */
+static wp_day first_day(const wp_core *core)
+{
+    wp_day d;
+    memset(&d, 0, sizeof d);
+    wp_day_format(core->ui.day, d.text);
+    return d;
+}
+
 static int undo_field_of(const char *s)
 {
     return strcmp(s, "place") == 0 ? WP_UNDO_PLACE
@@ -471,7 +486,9 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
     else if (IS("close_task"))
         st = wp_close_task(core, id_of(a[0]));
     else if (IS("open_panel"))
-        st = wp_open_panel(core);
+        st = wp_open_panel(core, n > 0 ? day_of(a[0]) : first_day(core));
+    else if (IS("set_day_count"))
+        st = wp_set_day_count(core, atoi(a[0]));
     else if (IS("close_panel"))
         st = wp_close_panel(core);
     else if (IS("open_note"))
@@ -927,6 +944,17 @@ static void test_invalid_arguments(void)
         }
     b.n = 99;
     BAD(wp_show_view(core, (wp_view)99));
+    /* 10.2: a number of days other than 1 and 3. */
+    static const int bad_counts[] = {-1, 0, 2, 4, 99, 2000000000};
+    for (size_t i = 0; i < COUNT(bad_counts); i++) {
+        b.n = bad_counts[i];
+        BAD(wp_set_day_count(core, bad_counts[i]));
+    }
+    /* 5.3: the day of a day total that is not a day. */
+    for (size_t i = 0; i < args.day_count; i++) {
+        b.n = (long)i;
+        BAD(wp_open_panel(core, args.days[i]));
+    }
     b.n = 2000000000;
     BAD(wp_show_view(core, (wp_view)2000000000));
 
@@ -1062,6 +1090,9 @@ static void test_invalid_arguments(void)
 static size_t run_all(wp_core *core, wp_status *out)
 {
     size_t n = 0;
+    wp_day bad_day;
+    memset(&bad_day, 0, sizeof bad_day);
+    memcpy(bad_day.text, "2026-02-30", 11);
     wp_id t1 = id_of(T1), s1 = id_of(S1), s2 = id_of(S2), none = raw_id("");
     wp_day day = day_of("2026-12-08");
     wp_stamp stamp = {1, 2, "0123456789abcdef"}, bad_stamp = {1, 2, "nothex"};
@@ -1081,7 +1112,10 @@ static size_t run_all(wp_core *core, wp_status *out)
     R(wp_open_task(core, none));
     R(wp_close_task(core, t1));
     R(wp_close_task(core, none));
-    R(wp_open_panel(core));
+    R(wp_open_panel(core, first_day(core)));
+    R(wp_open_panel(core, bad_day));
+    R(wp_set_day_count(core, 3));
+    R(wp_set_day_count(core, 2));
     R(wp_close_panel(core));
     R(wp_open_note(core, t1, true));
     R(wp_open_note(core, none, false));
@@ -1324,7 +1358,7 @@ CALL(c_next, wp_show_next_day(core))
 CALL(c_today, wp_show_today(core))
 CALL(c_open_task, wp_open_task(core, ID2))
 CALL(c_close_task, wp_close_task(core, ID1))
-CALL(c_open_panel, wp_open_panel(core))
+CALL(c_open_panel, wp_open_panel(core, first_day(core)))
 CALL(c_close_panel, wp_close_panel(core))
 CALL(c_open_note, wp_open_note(core, ID1, true))
 CALL(c_close_note, wp_close_note(core, ID1))
@@ -1684,6 +1718,9 @@ static void test_session(void)
                   "the read pass after the session with allocation %ld failing", k);
         vec_check(wp_show_view(q.core, WP_VIEW_DAY) == WP_OK && wp_show_today(q.core) == WP_OK,
                   NULL, "10.2", "the views after the session with allocation %ld failing", k);
+        /* A create input left dirty by an Enter that ran out of memory is not in the folder, and
+           the Day view shows the To-do list's (10.2): such content is not compared. */
+        wp_fields_discard_all(&q.core->fields);
         const wp_screen *s = wp_screen_now(q.core);
         wp_buf mine;
         wp_buf_init(&mine);
@@ -1907,7 +1944,7 @@ static wp_status undo_slot(wp_core *core, const char *task, wp_undo_field field)
     return wp_undo(core, id, field, slot->stamp);
 }
 
-CALL(m_open_panel, wp_open_panel(core))
+CALL(m_open_panel, wp_open_panel(core, first_day(core)))
 CALL(m_move, wp_move_to_next_day(core, id_of(A4)))
 CALL(m_undo_place, undo_slot(core, A4, WP_UNDO_PLACE))
 CALL(m_undo_len, undo_slot(core, A4, WP_UNDO_LENGTH))
@@ -1915,7 +1952,7 @@ CALL(m_undo_deleted, undo_slot(core, A4, WP_UNDO_DELETED))
 
 static void setup_panel(seq *q)
 {
-    vec_check(wp_open_panel(q->core) == WP_OK && q->core->ui.panel, NULL, "5.3",
+    vec_check(wp_open_panel(q->core, first_day(q->core)) == WP_OK && q->core->ui.panel, NULL, "5.3",
               "setup: the panel did not open");
 }
 

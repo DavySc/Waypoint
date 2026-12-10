@@ -98,7 +98,7 @@ int main(void)
     CHECK(s != NULL && s->status == WP_OK && s->screen.view == WP_VIEW_DAY);
     /* Each screen carries the folder to watch (1.8), copied into its block. */
     CHECK(s != NULL && s->watch_folder != NULL && strcmp(s->watch_folder, watched(NULL)) == 0);
-    CHECK(s != NULL && strcmp(s->screen.date, "7 December 2026") == 0);
+    CHECK(s != NULL && strcmp(s->screen.days[0].date, "7 December 2026") == 0);
     wpw_snapshot_free(s);
 
     uint64_t n = post(b, WPW_ACT_SHOW_VIEW, WP_VIEW_TODO);

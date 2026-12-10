@@ -110,7 +110,8 @@ the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
-a "Use N" control (8.5) only with the same N; a control that closes a
+a "Use N" control (8.5) only with the same N; a day total (5.3) only
+of the same day; a control that closes a
 task view or a note only if it would close the same task's view or note); otherwise it is not carried
 out at all. The commit of 0.7
 before such an action is made first, when the action's turn comes, and
@@ -176,10 +177,11 @@ this commit before it is made all the same. So at
 most one field that edits an existing value is dirty at a time.
 
 A dirty create input or 6.5 field is left alone by other user actions.
-The create-task inputs (one per part of the Day view, one in the To-do
-view) belong to their place on the screen, not to the day shown: each
-keeps its content while another day or view is shown, and Enter creates
-the task on the day shown at that moment. The create-step input belongs
+The create-task inputs (one per part of each of the three places for a
+day in the Day view, 10.2, and one for the To-do list) belong to their
+place on the screen, not to the day shown: each keeps its content while
+another day, number of days or view is shown, and Enter creates the task
+on the day shown in its place at that moment. The create-step input belongs
 to the open task view.
 
 Committing a field that is not dirty does nothing. Committing a dirty
@@ -201,7 +203,7 @@ install id and no folder path in app-private storage uses the default
 folder too and stores its path. A start that finds no install id is a
 first run, whatever else is stored. Every start of the app,
 the first and the one after a folder change included, opens the Day view
-on today.
+on today, showing one day.
 
 ## Requirements
 1. Order in every entry point that is a user action: (1) store.exit set: return it; (2) argument checks: WP_INVALID_ARGUMENT, nothing done (not even a refresh); (3) wp_ui_begin; (4) the entry point's own test that it is input (wp_field_changed only); (5) wp_ui_action; (6) the control test; (7) the rule; (8) wp_ui_refresh; (9) wp_ui_status.

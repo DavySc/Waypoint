@@ -1,6 +1,7 @@
 #include "ui.h"
 
 #include "drag.h"
+#include "fit.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -27,6 +28,10 @@ static const char *const S_START = "Start time";
 static const char *const S_CLEAR = "Clear";
 static const char *const S_PUT = "Put it on";
 static const char *const S_TODO = "To-do";
+static const char *const S_WITHOUT_DAY = "things without a day";
+static const char *const S_WITHOUT_DAY_1 = "thing without a day";
+static const char *const S_NOTHING = "Nothing planned";
+static const char *const S_DAYS_VIEWS[WPW_DAYS_COUNT] = {"Day", "3 days", "Agenda"};
 static const char *const S_PARTS[WP_PART_COUNT] = {"Anytime", "Morning", "Afternoon", "Evening"};
 static const char *const S_STEPS = "Steps";
 static const char *const S_DELETE = "Delete task";
@@ -439,11 +444,12 @@ static float undo_line(ctx *c, float x, float y, float w, const wp_undo_offer *u
 }
 
 /* A card (10.7) at (x, y), `w` wide; returns its height.  The whole card
-   opens the task view; the tick and the tappable note are controls of
+   opens the task view; the tick (`ticks`) and the tappable note are controls of
    their own, so their hits come after (on top). */
-static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open)
+static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open, bool ticks)
 {
-    float tw = w - 10 - WPW_ICON_DOT - 10 - 40;
+    float tw = w - 10 - WPW_ICON_DOT - 10 - (ticks ? 40 : 12);
+    tw = tw > 0 ? tw : 0;
     float th = height(c, WPW_F_BODY_BOLD, k->title, tw);
     bool sub = k->priority != NULL || k->text_count > 0;
     float h = 8 + th + (sub ? 18 : 0) + 8;
@@ -462,7 +468,9 @@ static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open
     if (sub) {
         texts_line(c, tx, ty + th, tw, k, false);
     }
-    tick(c, x + w - 40, y + (h - 36) / 2, k->ticked, k->task, false);
+    if (ticks) {
+        tick(c, x + w - 40, y + (h - 36) / 2, k->ticked, k->task, false);
+    }
     if (k->length_undo.text != NULL) {
         h += undo_line(c, tx, y + h - 6, tw, &k->length_undo, WPW_C_MUTED);
     }
@@ -537,87 +545,194 @@ static void drop_part(ctx *c, wpw_rect r, wp_day day, int part)
 }
 
 /* The To-do list as a drop target (the sidebar beside the day, once the
-   screen carries it): add_drop(c, WPW_DROP_TODO, r) over the whole list. */
+   screen carries it): add_drop(c, WPW_DROP_TODO, r) over the whole list,
+   in wpw_layout_build's sidebar block. */
 
 /* ---- Views -------------------------------------------------------------- */
 
-/* The day's head (Desktop.dc.html): a chip with the weekday and the day
-   of the month, and the day line (5.2) beside it, which opens the panel
-   when tappable. */
-static float day_head(ctx *c, float x, float y)
+/* One day of the Day screen, as the views draw it: the screen's days
+   (1, or 3 for 3 days and Agenda), first the Day view's day. */
+typedef struct day_col {
+    int index; /* on the screen: its fields are index * 4 + part */
+    const wp_shown_day *d;
+} day_col;
+
+static size_t screen_days(const wp_screen *s, day_col *out)
 {
-    const wp_screen *s = c->s;
-    char dow[4] = "";
-    if (s->weekday != NULL) {
-        snprintf(dow, sizeof dow, "%.3s", s->weekday);
+    size_t n = s->day_count < WP_DAYS_MAX ? s->day_count : WP_DAYS_MAX;
+    for (size_t i = 0; i < n; i++) {
+        out[i] = (day_col){(int)i, &s->days[i]};
     }
-    char num[4] = "";
-    if (s->date != NULL) {
-        int d = atoi(s->date);
-        snprintf(num, sizeof num, "%02d", d < 0 ? 0 : d > 99 ? 99 : d);
-    }
-    wpw_rect chip = {x, y, 56, 56};
-    fill(c, chip, WPW_C_CARD, 12);
-    stroke(c, chip, WPW_C_EDGE, 12, 1.0f, false);
-    text(c, (wpw_rect){x, y + 6, 56, 16}, copy_text(c, dow, strlen(dow)), WPW_F_CAPS, WPW_C_TEXT,
-         WPW_TEXT_CENTER | WPW_TEXT_UPPER);
-    text(c, (wpw_rect){x, y + 22, 56, 28}, copy_text(c, num, strlen(num)), WPW_F_HEADING,
-         WPW_C_TEXT, WPW_TEXT_CENTER);
-    const wp_text *dl = &s->day_line;
-    if (dl->text != NULL) {
-        float dw = width(c, WPW_F_TINY_BOLD, dl->text) + 2;
-        wpw_rect r = {x + 56 + 12, y + 18, dw, 20};
-        text(c, r, dl->text, WPW_F_TINY_BOLD,
-             dl->colour == WP_COLOUR_AMBER ? WPW_C_WARN : WPW_C_MUTED,
-             dl->tappable ? WPW_TEXT_UNDERLINE : 0);
-        if (dl->tappable) {
-            act(c, (wpw_rect){r.x - 4, y + 10, dw + 8, 36}, WPW_ACT_OPEN_PANEL);
-        }
-    }
-    return 56 + 12;
+    return n;
 }
 
-static float day_view(ctx *c, float x, float y, float w)
+typedef enum head_style {
+    HEAD_ROW,    /* Day: the chip, the day line beside it */
+    HEAD_CENTRE, /* 3 days, Agenda: the chip, the day line under it */
+} head_style;
+
+/* The day's head (Desktop.dc.html): a chip with the weekday and the day
+   of the month, boxed for the first day shown, and the day line (5.2),
+   which opens the panel when tappable. */
+static float day_head(ctx *c, float x, float y, float w, const day_col *d, head_style style)
 {
-    const wp_screen *s = c->s;
-    y += day_head(c, x, y);
-    if (s->move_undo.text != NULL) {
-        y += undo_line(c, x + 4, y, w - 8, &s->move_undo, WPW_C_MUTED) + 6;
+    char dow[4] = "";
+    if (d->d->weekday != NULL) {
+        snprintf(dow, sizeof dow, "%.3s", d->d->weekday);
     }
+    char num[4] = "";
+    if (d->d->date != NULL) {
+        int n = atoi(d->d->date);
+        snprintf(num, sizeof num, "%02d", n < 0 ? 0 : n > 99 ? 99 : n);
+    }
+    float cx = style == HEAD_ROW ? x : x + (w - 56) / 2;
+    wpw_rect chip = {cx, y, 56, 56};
+    if (style == HEAD_ROW || d->index == 0) {
+        fill(c, chip, WPW_C_CARD, 12);
+        stroke(c, chip, WPW_C_EDGE, 12, 1.0f, false);
+    }
+    text(c, (wpw_rect){cx, y + 6, 56, 16}, copy_text(c, dow, strlen(dow)), WPW_F_CAPS, WPW_C_TEXT,
+         WPW_TEXT_CENTER | WPW_TEXT_UPPER);
+    text(c, (wpw_rect){cx, y + 22, 56, 28}, copy_text(c, num, strlen(num)), WPW_F_HEADING,
+         WPW_C_TEXT, WPW_TEXT_CENTER);
+    const wp_text *dl = &d->d->day_line;
+    float h = 56;
+    if (dl->text != NULL) {
+        wpw_colour col = dl->colour == WP_COLOUR_AMBER ? WPW_C_WARN : WPW_C_MUTED;
+        unsigned under = dl->tappable ? WPW_TEXT_UNDERLINE : 0;
+        wpw_rect r;
+        if (style == HEAD_ROW) {
+            float dw = width(c, WPW_F_TINY_BOLD, dl->text) + 2;
+            float room = w - 68;
+            r = (wpw_rect){x + 68, y + 18, dw < room ? dw : room, 20};
+            text(c, r, dl->text, WPW_F_TINY_BOLD, col, under);
+        } else {
+            float lh = height(c, WPW_F_TINY_BOLD, dl->text, w);
+            r = (wpw_rect){x, y + 60, w, lh};
+            text(c, r, dl->text, WPW_F_TINY_BOLD, col, WPW_TEXT_CENTER | WPW_TEXT_WRAP | under);
+            h = 60 + lh;
+        }
+        if (dl->tappable) {
+            wpw_hit *ph =
+                act(c, (wpw_rect){r.x - 4, r.y - 8, r.w + 8, r.h + 16}, WPW_ACT_OPEN_PANEL);
+            if (ph != NULL) {
+                ph->action.day = d->d->day;
+            }
+        }
+    }
+    return h + 12;
+}
+
+/* A part of a day (Desktop.dc.html): a band with its mark, name and
+   count, its cards, "Nothing planned" when it has none, and the quiet row
+   that adds a task (3.2). */
+static float part_box(ctx *c, float x, float y, float w, const day_col *d, int p)
+{
     static const wpw_colour bands[WP_PART_COUNT] = {WPW_C_PA, WPW_C_PM, WPW_C_PF, WPW_C_PE};
     static const char *const marks[WP_PART_COUNT] = {"clock", "sunrise", "sun", "moon"};
-    for (int p = 0; p < WP_PART_COUNT; p++) {
-        const wp_part *part = &s->parts[p];
-        float top = y;
-        size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
-        fill(c, (wpw_rect){x, y, w, WPW_PART_HEAD_H}, bands[p], WPW_RADIUS);
-        fill(c, (wpw_rect){x, y + WPW_PART_HEAD_H / 2.0f, w, WPW_PART_HEAD_H / 2.0f}, bands[p], 0);
-        icon(c, (wpw_rect){x + 12, y + 7, 16, 16}, marks[p], WPW_C_TEXT);
-        char head[64];
-        snprintf(head, sizeof head, "%s (%zu)", part->heading != NULL ? part->heading : "",
-                 part->card_count);
-        text(c, (wpw_rect){x + 36, y + 5, w - 48, 20}, copy_text(c, head, strlen(head)), WPW_F_CAPS,
-             WPW_C_TEXT, WPW_TEXT_UPPER);
-        y += WPW_PART_HEAD_H;
-        for (size_t i = 0; i < part->card_count; i++) {
-            line(c, x, y, w, 0, WPW_C_EDGE);
-            float ch = card(c, x, y, w, &part->cards[i], is_open(c, &part->cards[i]));
-            drag_card(c, (wpw_rect){x, y, w, ch}, &part->cards[i], false, s->day, p);
-            y += ch;
-        }
-        /* Adding a task (3.2): a quiet row at the end of the part. */
+    const wp_part *part = &d->d->parts[p];
+    float top = y;
+    size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
+    fill(c, (wpw_rect){x, y, w, WPW_PART_HEAD_H}, bands[p], WPW_RADIUS);
+    fill(c, (wpw_rect){x, y + WPW_PART_HEAD_H / 2.0f, w, WPW_PART_HEAD_H / 2.0f}, bands[p], 0);
+    icon(c, (wpw_rect){x + 12, y + 7, 16, 16}, marks[p], WPW_C_TEXT);
+    char head[64];
+    snprintf(head, sizeof head, "%s (%zu)", part->heading != NULL ? part->heading : "",
+             part->card_count);
+    text(c, (wpw_rect){x + 36, y + 5, w - 48, 20}, copy_text(c, head, strlen(head)), WPW_F_CAPS,
+         WPW_C_TEXT, WPW_TEXT_UPPER);
+    y += WPW_PART_HEAD_H;
+    for (size_t i = 0; i < part->card_count; i++) {
         line(c, x, y, w, 0, WPW_C_EDGE);
-        wp_field f = {WP_FIELD_CREATE_TASK, {{0}}, p};
-        quiet_field(c, (wpw_rect){x, y + 1, w, 38}, f, part->create, S_ADD_TASK);
-        y += 40;
-        if (!c->l->failed) {
-            c->l->ops[bg].r.h = y - top;
-        }
-        stroke(c, (wpw_rect){x, top, w, y - top}, WPW_C_EDGE, WPW_RADIUS, 1.0f, false);
-        drop_part(c, (wpw_rect){x, top, w, y - top}, s->day, p);
-        y += WPW_GAP;
+        float ch = card(c, x, y, w, &part->cards[i], is_open(c, &part->cards[i]), true);
+        drag_card(c, (wpw_rect){x, y, w, ch}, &part->cards[i], false, d->d->day, p);
+        y += ch;
+    }
+    if (part->card_count == 0) {
+        line(c, x, y, w, 0, WPW_C_EDGE);
+        text(c, (wpw_rect){x, y + 12, w, 20}, S_NOTHING, WPW_F_SMALL, WPW_C_MUTED, WPW_TEXT_CENTER);
+        y += 44;
+    }
+    line(c, x, y, w, 0, WPW_C_EDGE);
+    wp_field f = {WP_FIELD_CREATE_TASK, {{0}}, d->index * WP_PART_COUNT + p};
+    quiet_field(c, (wpw_rect){x, y + 1, w, 38}, f, part->create, S_ADD_TASK);
+    y += 40;
+    if (!c->l->failed) {
+        c->l->ops[bg].r.h = y - top;
+    }
+    stroke(c, (wpw_rect){x, top, w, y - top}, WPW_C_EDGE, WPW_RADIUS, 1.0f, false);
+    drop_part(c, (wpw_rect){x, top, w, y - top}, d->d->day, p);
+    return y - top;
+}
+
+/* Day and 3 days: a column of the day's head and its four parts. */
+static float day_column(ctx *c, float x, float y, float w, const day_col *d, head_style style)
+{
+    y += day_head(c, x, y, w, d, style);
+    if (d->d->move_undo.text != NULL) {
+        y += undo_line(c, x + 4, y, w - 8, &d->d->move_undo, WPW_C_MUTED) + 6;
+    }
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        y += part_box(c, x, y, w, d, p) + WPW_GAP;
     }
     return y;
+}
+
+/* Agenda: a row per day, its head on the left and its four parts side
+   by side (two by two, or one under the other, when four do not fit). */
+static float agenda_row(ctx *c, float x, float y, float w, const day_col *d)
+{
+    float head = day_head(c, x, y, 56, d, HEAD_CENTRE);
+    float px = x + 56 + 14;
+    float pw = w - 56 - 14;
+    float top = y;
+    if (d->d->move_undo.text != NULL) {
+        y += undo_line(c, px + 4, y, pw - 8, &d->d->move_undo, WPW_C_MUTED) + 6;
+    }
+    int across = (pw - 3 * WPW_GAP) / 4 >= WPW_AGENDA_PART_MIN_W ? 4
+                 : (pw - WPW_GAP) / 2 >= WPW_AGENDA_PART_MIN_W   ? 2
+                                                                 : 1;
+    float cw = (pw - (float)(across - 1) * WPW_GAP) / (float)across;
+    float row_h = 0;
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        int col = p % across;
+        float h = part_box(c, px + (float)col * (cw + WPW_GAP), y, cw, d, p);
+        row_h = h > row_h ? h : row_h;
+        if (col == across - 1) {
+            y += row_h + WPW_GAP;
+            row_h = 0;
+        }
+    }
+    float bottom = y - WPW_GAP;
+    return (bottom > top + head ? bottom : top + head) - top + 18;
+}
+
+static float days_view(ctx *c, wpw_rect col, int shown)
+{
+    day_col days[WP_DAYS_MAX];
+    size_t n = screen_days(c->s, days);
+    float y0 = col.y;
+    float bottom = y0;
+    if (c->st->days_view == WPW_DAYS_AGENDA) {
+        float y = y0;
+        for (size_t i = 0; i < n; i++) {
+            y += agenda_row(c, col.x, y, col.w, &days[i]);
+        }
+        return y;
+    }
+    if (n == 0) {
+        return y0;
+    }
+    if (c->st->days_view == WPW_DAYS_ONE || n == 1) {
+        return day_column(c, col.x, y0, col.w, &days[0], HEAD_ROW);
+    }
+    size_t m = (size_t)shown < n ? (size_t)shown : n;
+    for (size_t i = 0; i < m; i++) {
+        float y = day_column(c, col.x + (float)i * (col.w + WPW_COL_GAP), y0, col.w, &days[i],
+                             HEAD_CENTRE);
+        bottom = y > bottom ? y : bottom;
+    }
+    return bottom;
 }
 
 static wpw_colour group_colour(const char *heading)
@@ -648,7 +763,9 @@ static const char *group_mark(const char *heading)
                                             : NULL;
 }
 
-static float todo_view(ctx *c, float x, float y, float w)
+/* The To-do list (4.1): the field that adds to it, then its groups.  The
+   sidebar's cards have no tick (Desktop.dc.html). */
+static float todo_list(ctx *c, float x, float y, float w, bool ticks)
 {
     const wp_screen *s = c->s;
     wp_field f = {WP_FIELD_CREATE_TODO, {{0}}, 0};
@@ -676,8 +793,8 @@ static float todo_view(ctx *c, float x, float y, float w)
         y += 24 + 6;
         for (size_t i = 0; i < grp->card_count; i++) {
             size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
-            float h = card(c, x, y, w, &grp->cards[i], is_open(c, &grp->cards[i]));
-            drag_card(c, (wpw_rect){x, y, w, h}, &grp->cards[i], true, s->day, 0);
+            float h = card(c, x, y, w, &grp->cards[i], is_open(c, &grp->cards[i]), ticks);
+            drag_card(c, (wpw_rect){x, y, w, h}, &grp->cards[i], true, (wp_day){{0}}, 0);
             if (!c->l->failed) {
                 c->l->ops[bg].r.h = h;
             }
@@ -687,6 +804,25 @@ static float todo_view(ctx *c, float x, float y, float w)
         y += 12;
     }
     return y;
+}
+
+/* The To-do sidebar beside the day (Desktop.dc.html): its name, how many
+   tasks have no day, then the list. */
+static float todo_sidebar(ctx *c, float x, float y, float w)
+{
+    const wp_screen *s = c->s;
+    text(c, (wpw_rect){x, y, w, 28}, S_TODO, WPW_F_HEADING, WPW_C_TEXT, 0);
+    y += 28;
+    size_t n = 0;
+    for (size_t g = 0; g < s->group_count; g++) {
+        n += s->groups[g].card_count;
+    }
+    char count[64];
+    snprintf(count, sizeof count, "%zu %s", n, n == 1 ? S_WITHOUT_DAY_1 : S_WITHOUT_DAY);
+    text(c, (wpw_rect){x, y, w, 20}, copy_text(c, count, strlen(count)), WPW_F_BODY, WPW_C_MUTED,
+         0);
+    y += 20 + 14;
+    return todo_list(c, x, y, w, false);
 }
 
 static float settings_view(ctx *c, float x, float y, float w)
@@ -943,9 +1079,15 @@ static float panel_pane(ctx *c, float x, float y, float w)
 {
     const wp_screen *s = c->s;
     close_button(c, x + w - 36, y - 6, WPW_ACT_CLOSE_PANEL, NULL);
-    if (s->day_line.text != NULL) {
-        text(c, (wpw_rect){x, y, w - 44, 28}, s->day_line.text, WPW_F_HEADING,
-             text_colour(s->day_line.colour), 0);
+    /* The panel's day line: of the day whose offers it lists. */
+    const wp_text *dl = NULL;
+    for (size_t d = 0; d < s->day_count && d < WP_DAYS_MAX; d++) {
+        if (strcmp(s->days[d].day.text, s->panel_day.text) == 0) {
+            dl = &s->days[d].day_line;
+        }
+    }
+    if (dl != NULL && dl->text != NULL) {
+        text(c, (wpw_rect){x, y, w - 44, 28}, dl->text, WPW_F_HEADING, text_colour(dl->colour), 0);
     }
     y += 44;
     for (size_t i = 0; i < s->offer_count; i++) {
@@ -1017,55 +1159,59 @@ static float note_box(ctx *c, float x, float y, float w)
 static const char *month_title(ctx *c, const char *date)
 {
     const char *sp = date != NULL ? strchr(date, ' ') : NULL;
-    return sp != NULL ? copy_text(c, sp + 1, strlen(sp + 1)) : date;
+    return sp != NULL ? copy_text(c, sp + 1, strlen(sp + 1)) : date != NULL ? date : S_VIEWS[0];
 }
 
 /* The bar over everything (Desktop.dc.html header): To-do, previous and
    next day, the title, Today; on the right the theme and Settings. */
-static void top_bar(ctx *c, float w)
+/* The design's view switch: Day, 3 days, Agenda (the shell's own: the core
+   gives the days, the shell chooses how to lay them out). */
+static float view_switch(ctx *c, float right, float y)
+{
+    float ws[WPW_DAYS_COUNT], total = 8;
+    for (int i = 0; i < WPW_DAYS_COUNT; i++) {
+        ws[i] = width(c, WPW_F_BODY, S_DAYS_VIEWS[i]) + 36;
+        total += ws[i];
+    }
+    float x = right - total;
+    fill(c, (wpw_rect){x, y - 2, total, WPW_BUTTON + 4}, WPW_C_WELL, (WPW_BUTTON + 4) / 2.0f);
+    float bx = x + 4;
+    for (int i = 0; i < WPW_DAYS_COUNT; i++) {
+        bool on = c->st->days_view == i;
+        wpw_rect r = {bx, y + 2, ws[i], WPW_BUTTON - 4};
+        if (on) {
+            fill(c, r, WPW_C_CARD, r.h / 2);
+        }
+        text(c, r, S_DAYS_VIEWS[i], on ? WPW_F_BODY_BOLD : WPW_F_BODY,
+             on ? WPW_C_TEXT : WPW_C_MUTED, WPW_TEXT_CENTER);
+        wpw_hit *h = hit(c, WPW_HIT_DAYS, r);
+        if (h != NULL) {
+            h->delta = i;
+        }
+        bx += ws[i];
+    }
+    return total;
+}
+
+static void top_bar(ctx *c, float x0, float w)
 {
     const wp_screen *s = c->s;
-    line(c, 0, WPW_TOPBAR_H, w, 0, WPW_C_EDGE);
-    float x = WPW_PAD;
+    line(c, x0, WPW_TOPBAR_H, w - x0, 0, WPW_C_EDGE);
+    float x = x0 + WPW_PAD;
     float by = (WPW_TOPBAR_H - WPW_BUTTON) / 2.0f;
+    bool day = s->view == WP_VIEW_DAY;
 
-    /* To-do (the design's sidebar button), on until the core shows the
-       list beside the day. */
-    bool todo = s->view == WP_VIEW_TODO;
-    wpw_rect sr = {x, by, WPW_BUTTON, WPW_BUTTON};
-    fill(c, sr, todo ? WPW_C_RAISED : WPW_C_CARD, WPW_BUTTON / 2.0f);
-    stroke(c, sr, todo ? WPW_C_ACCENT : WPW_C_EDGE, WPW_BUTTON / 2.0f, 1.0f, false);
-    icon(c, (wpw_rect){x + 11, by + 11, 18, 18}, "side", todo ? WPW_C_ACCENT : WPW_C_TEXT);
-    wpw_hit *th = act(c, sr, WPW_ACT_SHOW_VIEW);
-    if (th != NULL) {
-        th->action.n = todo ? WP_VIEW_DAY : WP_VIEW_TODO;
-    }
-    x += WPW_BUTTON + 12;
-
-    const char *title;
-    if (s->view == WP_VIEW_DAY) {
-        round_button(c, x, by, "left", WPW_ACT_PREVIOUS_DAY);
-        x += WPW_BUTTON + 10;
-        round_button(c, x, by, "right", WPW_ACT_NEXT_DAY);
-        x += WPW_BUTTON + 16;
-        title = month_title(c, s->date);
-    } else {
-        title = S_VIEWS[todo ? 1 : 2];
-        x += 4;
-    }
-    float tw = width(c, WPW_F_TITLE, title);
-    float avail = w - x - 260;
-    if (tw > avail) {
-        tw = avail > 80 ? avail : 80;
-    }
-    text(c, (wpw_rect){x, by - 2, tw + 4, WPW_BUTTON + 4}, title, WPW_F_TITLE, WPW_C_TEXT, 0);
-    x += tw + 18;
-    if (s->view == WP_VIEW_DAY) {
-        float pw = pill(c, x, by, WPW_BUTTON, S_TODAY, false, false);
-        act(c, (wpw_rect){x, by, pw, WPW_BUTTON}, WPW_ACT_TODAY);
+    /* The sidebar button: the To-do list beside the day. */
+    if (day) {
+        wpw_rect sr = {x, by, WPW_BUTTON, WPW_BUTTON};
+        fill(c, sr, WPW_C_CARD, WPW_BUTTON / 2.0f);
+        stroke(c, sr, WPW_C_EDGE, WPW_BUTTON / 2.0f, 1.0f, false);
+        icon(c, (wpw_rect){x + 11, by + 11, 18, 18}, "side", WPW_C_TEXT);
+        hit(c, WPW_HIT_SIDEBAR, sr);
+        x += WPW_BUTTON + 12;
     }
 
-    /* Right: Settings, then the theme (light and dark swap). */
+    /* Right: the view switch, the theme (light and dark swap), Settings. */
     float rx = w - WPW_PAD - WPW_BUTTON;
     bool settings = s->view == WP_VIEW_SETTINGS;
     wpw_rect gr = {rx, by, WPW_BUTTON, WPW_BUTTON};
@@ -1082,15 +1228,43 @@ static void top_bar(ctx *c, float w)
     stroke(c, mr, WPW_C_EDGE, WPW_BUTTON / 2.0f, 1.0f, false);
     icon(c, (wpw_rect){rx + 11, by + 11, 18, 18}, c->st->dark ? "moon" : "sun", WPW_C_TEXT);
     hit(c, WPW_HIT_THEME, mr);
+    rx -= 12;
+    if (day) {
+        rx -= view_switch(c, rx, by) + 12;
+    }
+
+    const char *title;
+    if (day) {
+        round_button(c, x, by, "left", WPW_ACT_PREVIOUS_DAY);
+        x += WPW_BUTTON + 10;
+        round_button(c, x, by, "right", WPW_ACT_NEXT_DAY);
+        x += WPW_BUTTON + 16;
+        title = month_title(c, s->day_count > 0 ? s->days[0].date : NULL);
+    } else {
+        title = S_VIEWS[s->view == WP_VIEW_TODO ? 1 : 2];
+        x += 4;
+    }
+    float today_w = day ? width(c, WPW_F_BODY_BOLD, S_TODAY) + 32 + 18 : 0;
+    float tw = width(c, WPW_F_TITLE, title);
+    float avail = rx - x - today_w;
+    if (tw > avail) {
+        tw = avail > 60 ? avail : 60;
+    }
+    text(c, (wpw_rect){x, by - 2, tw + 4, WPW_BUTTON + 4}, title, WPW_F_TITLE, WPW_C_TEXT, 0);
+    x += tw + 18;
+    if (day) {
+        float pw = pill(c, x, by, WPW_BUTTON, S_TODAY, false, false);
+        act(c, (wpw_rect){x, by, pw, WPW_BUTTON}, WPW_ACT_TODAY);
+    }
 }
 
-static void toast(ctx *c, float w, float h, const wp_undo_offer *u)
+static void toast(ctx *c, float x0, float w, float h, const wp_undo_offer *u)
 {
     float tw = width(c, WPW_F_TINY, u->text) + 40;
     if (tw > w - 40) {
         tw = w - 40;
     }
-    float x = (w - tw) / 2;
+    float x = x0 + (w - tw) / 2;
     float y = h - 64;
     fill(c, (wpw_rect){x, y, tw, 40}, WPW_C_TEXT, 20);
     undo_line(c, x + 18, y + 8, tw - 36, u, WPW_C_BG);
@@ -1138,53 +1312,91 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
     ctx c = {l, s, st, m, {0, 0, w, h}, false};
     fill(&c, (wpw_rect){0, 0, w, h}, WPW_C_BG, 0);
     l->pane = (wpw_rect){0, 0, 0, 0};
+    l->sidebar = (wpw_rect){0, 0, 0, 0};
+    l->sidebar_docked = false;
+    l->side_height = 0;
+    l->pane_height = 0;
     if (s == NULL) {
         l->base_ops = l->op_count;
         return;
     }
-    bool pane = s->task != NULL || (s->panel_open && s->offer_count > 0);
-    float pane_w = pane ? (w > 2 * WPW_PANE_W ? (float)WPW_PANE_W : w * 0.5f) : 0.0f;
-    float main_w = w - pane_w;
-    float top = WPW_TOPBAR_H;
+    bool day = s->view == WP_VIEW_DAY;
+    float top = (float)WPW_TOPBAR_H + (s->banner != NULL ? 30.0f : 0.0f);
+    wpw_fit_want want = {
+        .w = w,
+        .h = h,
+        .sidebar = day && st->sidebar,
+        .drawer = day && st->drawer,
+        .pane = s->task != NULL || (s->panel_open && s->offer_count > 0),
+        .days = day && st->days_view == WPW_DAYS_THREE ? 3 : 1,
+    };
+    wpw_fit f = wpw_fit_compute(&want, top);
+    /* Docked, the sidebar runs the window's height, beside the top bar. */
+    float x0 = 0;
+    if (f.sidebar_mode == WPW_SIDE_DOCKED) {
+        f.sidebar.y = 0;
+        f.sidebar.h = h;
+        x0 = f.sidebar.w;
+        l->sidebar_docked = true;
+    }
+    wpw_rect mainr = {f.main.x, top, f.main.w, h - top};
 
-    top_bar(&c, w);
+    top_bar(&c, x0, w);
     if (s->banner != NULL) {
-        fill(&c, (wpw_rect){0, top, w, 30}, WPW_C_WARN, 0);
-        text(&c, (wpw_rect){WPW_PAD, top, w - 2 * WPW_PAD, 30}, s->banner, WPW_F_BODY_BOLD,
-             WPW_C_ONACC, 0);
-        top += 30;
+        fill(&c, (wpw_rect){x0, WPW_TOPBAR_H, w - x0, 30}, WPW_C_WARN, 0);
+        text(&c, (wpw_rect){x0 + WPW_PAD, WPW_TOPBAR_H, w - x0 - 2 * WPW_PAD, 30}, s->banner,
+             WPW_F_BODY_BOLD, WPW_C_ONACC, 0);
     }
 
     /* Main column, scrolled. */
-    wpw_rect area = {0, top, main_w, h - top};
-    l->view_height = area.h;
-    clip(&c, area);
-    float cw = main_w - 2 * WPW_PAD;
-    if (cw > WPW_DAY_MAX_W) {
-        cw = WPW_DAY_MAX_W;
-    }
-    float cx = (main_w - cw) / 2;
+    l->view_height = mainr.h;
+    clip(&c, mainr);
     float y0 = top + 16 - st->scroll;
-    float y = note_box(&c, cx, y0, cw);
-    if (s->view == WP_VIEW_DAY) {
-        y = day_view(&c, cx, y, cw);
-    } else if (s->view == WP_VIEW_TODO) {
-        y = todo_view(&c, cx, y, cw);
+    float y;
+    if (day) {
+        float nw = f.days > 1 || st->days_view == WPW_DAYS_AGENDA ? mainr.w - 2 * WPW_PAD : f.col_w;
+        float nx = f.days > 1 || st->days_view == WPW_DAYS_AGENDA ? mainr.x + WPW_PAD : f.col_x;
+        y = note_box(&c, nx, y0, nw);
+        wpw_rect col = {f.col_x, y, f.col_w, 0};
+        if (st->days_view == WPW_DAYS_AGENDA) {
+            col = (wpw_rect){mainr.x + WPW_PAD, y, mainr.w - 2 * WPW_PAD, 0};
+        }
+        y = days_view(&c, col, f.days);
     } else {
-        y = settings_view(&c, cx, y, cw);
+        float cw = mainr.w - 2 * WPW_PAD;
+        cw = cw > WPW_DAY_MAX_W ? WPW_DAY_MAX_W : cw;
+        float cx = mainr.x + (mainr.w - cw) / 2;
+        y = note_box(&c, cx, y0, cw);
+        y = s->view == WP_VIEW_TODO ? todo_list(&c, cx, y, cw, true) : settings_view(&c, cx, y, cw);
     }
     l->content_height = y - y0 + 80; /* room for the Undo line at the bottom */
     unclip(&c, w, h);
 
-    if (pane) {
-        l->pane = (wpw_rect){main_w, WPW_TOPBAR_H, pane_w, h - WPW_TOPBAR_H};
+    /* The To-do sidebar: docked on the left, or a drawer over the main
+       column. */
+    if (f.sidebar_mode != WPW_SIDE_HIDDEN) {
+        l->sidebar = f.sidebar;
+        fill(&c, f.sidebar, WPW_C_BG, 0);
+        line(&c, f.sidebar.x + f.sidebar.w, f.sidebar.y, 0, f.sidebar.h, WPW_C_EDGE);
+        clip(&c, f.sidebar);
+        float sy0 = f.sidebar.y + 20 - st->side_scroll;
+        float sy = todo_sidebar(&c, f.sidebar.x + 18, sy0, f.sidebar.w - 36);
+        /* The whole sidebar takes a card dragged to the To-do list (3.6);
+           drawn after the main column, so a drawer's drop lies on top. */
+        add_drop(&c, WPW_DROP_TODO, f.sidebar);
+        l->side_height = sy - sy0 + 20;
+        unclip(&c, w, h);
+    }
+
+    if (f.pane_mode != WPW_SIDE_HIDDEN) {
+        l->pane = f.pane;
         fill(&c, l->pane, WPW_C_BG, 0);
-        line(&c, main_w, WPW_TOPBAR_H, 0, h - WPW_TOPBAR_H, WPW_C_EDGE);
+        line(&c, l->pane.x, l->pane.y, 0, l->pane.h, WPW_C_EDGE);
         clip(&c, l->pane);
         c.in_pane = true;
-        float py0 = WPW_TOPBAR_H + 22 - st->pane_scroll;
-        float px = main_w + 24;
-        float pw = pane_w - 48;
+        float py0 = l->pane.y + 22 - st->pane_scroll;
+        float px = l->pane.x + 24;
+        float pw = l->pane.w - 48;
         float py = s->task != NULL ? task_pane(&c, px, py0, pw) : panel_pane(&c, px, py0, pw);
         l->pane_height = py - py0 + 22;
         c.in_pane = false;
@@ -1192,7 +1404,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
     }
 
     if (s->delete_undo.text != NULL) {
-        toast(&c, main_w, h, &s->delete_undo);
+        toast(&c, mainr.x, mainr.w, h, &s->delete_undo);
     }
     l->base_ops = l->op_count;
     wpw_drag_overlay(l, &st->drag);
