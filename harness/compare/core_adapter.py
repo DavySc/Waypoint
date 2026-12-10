@@ -640,6 +640,12 @@ PRESSES = {
     "put_on_todo": ("wp_put_on_todo", "task"),
     "put_on_day": ("wp_put_on_day", lambda task, day, part: (
         WpId(task.encode("ascii")), WpDay(day.encode("ascii")), c_int(part))),
+    "drop_on_todo": ("wp_drop_on_todo", lambda task, before: (
+        WpId(task.encode("ascii")),
+        None if before is None else ctypes.pointer(WpId(before.encode("ascii"))))),
+    "drop_on_day": ("wp_drop_on_day", lambda task, day, part, before: (
+        WpId(task.encode("ascii")), WpDay(day.encode("ascii")), c_int(part),
+        None if before is None else ctypes.pointer(WpId(before.encode("ascii"))))),
     "set_start": ("wp_set_start", lambda task, start: (
         WpId(task.encode("ascii")), c_int(start))),
     "clear_start": ("wp_clear_start", "task"),

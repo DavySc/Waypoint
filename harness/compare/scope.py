@@ -184,7 +184,7 @@ M3 = Scope(
     rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 7)]
     + ["3.%d" % i for i in range(1, 10)] + ["4.%d" % i for i in range(1, 5)],
     plant_files=("test_fields", "test_views", "test_screen", "test_lists", "test_steps",
-                 "test_tasks", "test_values"),
+                 "test_tasks", "test_values", "test_hand_order"),
 )
 
 

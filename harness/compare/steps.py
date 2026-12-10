@@ -131,6 +131,7 @@ VOCABULARY = {
     "delete": (2, ("d", 8)),
     "todo": (2, ("d", 8)),
     "put": (5, ("d", 8, len(DAYS), 4)),
+    "drop": (5, ("d", 16, 14, 6)),
     "set_start": (3, ("d", 8, len(STARTS))),
     "clear_start": (1, ("d", 8)),
     "tick_step": (3, ("d", 4)),
@@ -561,6 +562,35 @@ class Resolver:
         card = self._card(d, n)
         if card is not None:
             yield ("press", d, "put_on_day", card["task"], self.day(d, day), part)
+
+    def _drop(self, d, n, target, place):
+        """3.6: a card is dragged onto a target on the same screen and
+        dropped before one of its cards, or at its end (`place` 5).  The
+        cards and targets are the days shown and the To-do list beside them
+        or in its view; `target` 0 is the target the card is on, so that
+        reordering by hand is frequent."""
+        screen = self.screens[d]
+        if screen.get("view") == "settings":
+            yield ("press", d, "show_view", ("day", "todo")[n % 2])
+            screen = self.screens[d]
+        targets = [(day["day"], p, [c["task"] for c in part["cards"]])
+                   for day in shown_days(screen) for p, part in enumerate(day["parts"])]
+        if screen.get("todo"):
+            targets.append((None, None, [c["task"] for group in screen["todo"]["groups"]
+                                         for c in group["cards"]]))
+        task = pick([t for _, _, cards in targets for t in cards], n)
+        if task is None:
+            return
+        if target == 0:
+            to = next(t for t in targets if task in t[2])
+        else:
+            to = pick(targets, target - 1)
+        day, part, cards = to
+        before = None if place == 5 or not cards else pick(cards, place)
+        if day is None:
+            yield ("press", d, "drop_on_todo", task, before)
+        else:
+            yield ("press", d, "drop_on_day", task, day, part, before)
 
     def _set_start(self, d, n, start):
         task = yield from self._open(d, n)
