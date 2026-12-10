@@ -88,10 +88,9 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
                                            {7, 1, "00112233445566ff"}};
 
     todo[0] = card("t00000000000000b1", "code", "Renew the domain");
-    group[0] = (wp_group){"No priority", todo, 1};
+    group[0] = (wp_group){"No priority", todo, 1, 0, in("x", false)};
     s->groups = group;
     s->group_count = 1;
-    s->create_todo = in("x", false);
     s->move_undo = (wp_undo_offer){
         "Moved \xC2\xB7 Undo", id("t00000000000000a2"), WP_UNDO_PLACE, {-5, 0, "fedcba9876543210"}};
     for (int b = 0; b < 7; b++) {

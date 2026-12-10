@@ -64,7 +64,7 @@ struct wp_core {
     int budget[7];
     /* Field contents the shell reported. */
     char create_part[WP_DAYS_MAX * WP_PART_COUNT][TEXT_CAP]; /* day * 4 + part */
-    char create_todo[TEXT_CAP];
+    char create_todo[WP_PRIO_COUNT][TEXT_CAP];               /* by priority */
     char create_step[TEXT_CAP];
     char task_title[TEXT_CAP];
     char task_length[TEXT_CAP];
@@ -451,14 +451,17 @@ static void build(wp_core *c)
             for (size_t i = 0; i < n; i++) {
                 make_card(c, &c->todo_cards[g][i], list[i]);
             }
-            if (n > 0) {
-                c->groups[g] = (wp_group){prio < 0 ? "Done" : PRIOS[prio], c->todo_cards[g], n};
+            /* SPEC 4.1: the priority groups always, "Done" with a task. */
+            if (prio >= 0 || n > 0) {
+                wp_input create =
+                    prio >= 0 ? (wp_input){c->create_todo[prio], true} : (wp_input){"", false};
+                c->groups[g] =
+                    (wp_group){prio < 0 ? "Done" : PRIOS[prio], c->todo_cards[g], n, prio, create};
                 g++;
             }
         }
         s->groups = c->groups;
         s->group_count = g;
-        s->create_todo = (wp_input){c->create_todo, true};
     }
     if (c->view == WP_VIEW_SETTINGS) {
         for (int d = 0; d < 7; d++) {
@@ -615,7 +618,7 @@ static char *field_text(wp_core *c, wp_field f)
         return f.index >= 0 && f.index < c->day_count * WP_PART_COUNT ? c->create_part[f.index]
                                                                       : NULL;
     case WP_FIELD_CREATE_TODO:
-        return c->create_todo;
+        return f.index >= 0 && f.index < WP_PRIO_COUNT ? c->create_todo[f.index] : NULL;
     case WP_FIELD_CREATE_STEP:
         return c->create_step;
     case WP_FIELD_STEP_TITLE: {
@@ -664,9 +667,9 @@ wp_status wp_field_enter(wp_core *c, wp_field f)
         }
         break;
     case WP_FIELD_CREATE_TODO:
-        if (c->create_todo[0] != '\0') {
-            add(c, -1, 0, c->create_todo, "task", 0, -1, 0);
-            c->create_todo[0] = '\0';
+        if (f.index >= 0 && f.index < WP_PRIO_COUNT && c->create_todo[f.index][0] != '\0') {
+            add(c, -1, 0, c->create_todo[f.index], "task", 0, -1, f.index);
+            c->create_todo[f.index][0] = '\0';
         }
         break;
     case WP_FIELD_CREATE_STEP:

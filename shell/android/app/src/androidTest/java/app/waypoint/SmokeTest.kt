@@ -100,7 +100,7 @@ class SmokeTest {
 
         rule.onNodeWithTag("tab:0").performClick()
         until("the To-do view comes") { it.view == View.TODO }
-        type("create:todo", "Smoke test caf\u00e9")
+        type("create:todo:0", "Smoke test caf\u00e9")
         until("the typed task is on the list") { scr ->
             scr.groups.any { g -> g.cards.any { it.title == "Smoke test caf\u00e9" } }
         }

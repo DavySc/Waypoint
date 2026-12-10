@@ -546,6 +546,31 @@ static void start_insert(const wpw_hit *h)
     relayout_paint();
 }
 
+/* The "+" of a To-do group's heading: the group opens if it was folded,
+   and its input takes the focus. */
+static void add_todo(int prio, bool enabled)
+{
+    static const char *const headings[WP_PRIO_COUNT] = {"No priority", "Low", "Medium", "High"};
+    if (!enabled || prio < 0 || prio >= WP_PRIO_COUNT) {
+        return;
+    }
+    unsigned bit = wpw_todo_bit(headings[prio]);
+    if (g.st.todo_folded & bit) {
+        g.st.todo_folded &= ~bit;
+        set_pref(L"TodoFolded", g.st.todo_folded);
+    }
+    relayout();
+    for (size_t i = 0; i < g.layout.hit_count; i++) {
+        const wpw_hit *f = &g.layout.hits[i];
+        if (f->kind == WPW_HIT_FIELD && f->field.kind == WP_FIELD_CREATE_TODO &&
+            f->field.index == prio && f->enabled) {
+            focus_hit(f);
+            return;
+        }
+    }
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
 static void click(float x, float y)
 {
     const wpw_hit *h = wpw_layout_hit(&g.layout, x, y);
@@ -567,6 +592,10 @@ static void click(float x, float y)
         if (h->enabled) {
             focus_hit(h);
         }
+        return;
+    }
+    if (h->kind == WPW_HIT_ADD_TODO) {
+        add_todo(h->delta, h->enabled);
         return;
     }
     if (g.focus != FOCUS_NONE) {
@@ -635,6 +664,7 @@ static void click(float x, float y)
         break;
     case WPW_HIT_FIELD:
     case WPW_HIT_START:
+    case WPW_HIT_ADD_TODO:
         break;
     }
 }
@@ -913,7 +943,7 @@ static bool smoke_seed(const wp_screen *s)
         smoke_type(WP_FIELD_CREATE_STEP, 0, "List what is due");
     } else if (g.smoke_step == 3 && s->view == WP_VIEW_TODO && s->group_count == 0) {
         smoke_type(WP_FIELD_CREATE_TODO, 0, "Renew the passport");
-        smoke_type(WP_FIELD_CREATE_TODO, 0, "Book the dentist");
+        smoke_type(WP_FIELD_CREATE_TODO, 3, "Book the dentist");
     } else {
         return false;
     }

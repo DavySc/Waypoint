@@ -155,6 +155,27 @@ int main(void)
         }
     }
     CHECK(add_todo != NULL && add_todo->enabled && add_todo->r.x + add_todo->r.w <= l.sidebar.w);
+    /* SPEC 4.1: every priority group has its input, index its priority,
+       and a "+" on its heading that types in it; "Done" has neither. */
+    {
+        size_t groups = 0;
+        for (size_t g = 0; g < s->group_count; g++) {
+            groups += s->groups[g].prio >= 0;
+        }
+        CHECK(groups == WP_PRIO_COUNT);
+        CHECK(count(&l, WPW_HIT_ADD_TODO, 0) == WP_PRIO_COUNT);
+        for (int q = 0; q < WP_PRIO_COUNT; q++) {
+            size_t fields = 0, pluses = 0;
+            for (size_t i = 0; i < l.hit_count; i++) {
+                const wpw_hit *h = &l.hits[i];
+                fields += h->kind == WPW_HIT_FIELD && h->field.kind == WP_FIELD_CREATE_TODO &&
+                          h->field.index == q && h->r.x + h->r.w <= l.sidebar.w;
+                pluses += h->kind == WPW_HIT_ADD_TODO && h->delta == q && h->enabled &&
+                          at_centre(&l, h) == h;
+            }
+            CHECK(fields == 1 && pluses == 1);
+        }
+    }
     const wpw_hit *side = NULL;
     for (size_t i = 0; i < l.hit_count; i++) {
         side = l.hits[i].kind == WPW_HIT_SIDEBAR ? &l.hits[i] : side;
