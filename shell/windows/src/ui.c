@@ -631,9 +631,9 @@ static float day_head(ctx *c, float x, float y, float w, const day_col *d, head_
 }
 
 /* A part of a day (Desktop.dc.html): a band with its mark, name and
-   count, its cards, "Nothing planned" when it has none, and the quiet row
-   that adds a task (3.2). */
-static float part_box(ctx *c, float x, float y, float w, const day_col *d, int p)
+   count, its cards, "Nothing planned" when it has none, and (`add`) the
+   quiet row that adds a task (3.2).  The design's Agenda has no such row. */
+static float part_box(ctx *c, float x, float y, float w, const day_col *d, int p, bool add)
 {
     static const wpw_colour bands[WP_PART_COUNT] = {WPW_C_PA, WPW_C_PM, WPW_C_PF, WPW_C_PE};
     static const char *const marks[WP_PART_COUNT] = {"clock", "sunrise", "sun", "moon"};
@@ -660,10 +660,12 @@ static float part_box(ctx *c, float x, float y, float w, const day_col *d, int p
         text(c, (wpw_rect){x, y + 12, w, 20}, S_NOTHING, WPW_F_SMALL, WPW_C_MUTED, WPW_TEXT_CENTER);
         y += 44;
     }
-    line(c, x, y, w, 0, WPW_C_EDGE);
-    wp_field f = {WP_FIELD_CREATE_TASK, {{0}}, d->index * WP_PART_COUNT + p};
-    quiet_field(c, (wpw_rect){x, y + 1, w, 38}, f, part->create, S_ADD_TASK);
-    y += 40;
+    if (add) {
+        line(c, x, y, w, 0, WPW_C_EDGE);
+        wp_field f = {WP_FIELD_CREATE_TASK, {{0}}, d->index * WP_PART_COUNT + p};
+        quiet_field(c, (wpw_rect){x, y + 1, w, 38}, f, part->create, S_ADD_TASK);
+        y += 40;
+    }
     if (!c->l->failed) {
         c->l->ops[bg].r.h = y - top;
     }
@@ -680,7 +682,7 @@ static float day_column(ctx *c, float x, float y, float w, const day_col *d, hea
         y += undo_line(c, x + 4, y, w - 8, &d->d->move_undo, WPW_C_MUTED) + 6;
     }
     for (int p = 0; p < WP_PART_COUNT; p++) {
-        y += part_box(c, x, y, w, d, p) + WPW_GAP;
+        y += part_box(c, x, y, w, d, p, true) + WPW_GAP;
     }
     return y;
 }
@@ -703,7 +705,7 @@ static float agenda_row(ctx *c, float x, float y, float w, const day_col *d)
     float row_h = 0;
     for (int p = 0; p < WP_PART_COUNT; p++) {
         int col = p % across;
-        float h = part_box(c, px + (float)col * (cw + WPW_GAP), y, cw, d, p);
+        float h = part_box(c, px + (float)col * (cw + WPW_GAP), y, cw, d, p, false);
         row_h = h > row_h ? h : row_h;
         if (col == across - 1) {
             y += row_h + WPW_GAP;
@@ -800,7 +802,13 @@ static float todo_list(ctx *c, float x, float y, float w, bool ticks)
         y += 24 + 6;
         for (size_t i = 0; i < grp->card_count; i++) {
             size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
-            float h = card(c, x, y, w, &grp->cards[i], is_open(c, &grp->cards[i]), ticks);
+            /* The group's heading already names the priority, so the
+               card leaves it out (Desktop.dc.html: "1 h", not "High · 1 h"). */
+            wp_card k = grp->cards[i];
+            if (grp->heading != NULL) {
+                k.priority = NULL;
+            }
+            float h = card(c, x, y, w, &k, is_open(c, &grp->cards[i]), ticks);
             drag_card(c, (wpw_rect){x, y, w, h}, &grp->cards[i], true, (wp_day){{0}}, 0);
             if (!c->l->failed) {
                 c->l->ops[bg].r.h = h;
@@ -1311,6 +1319,22 @@ static float top_bar(ctx *c, float x0, float w)
     float y2 = WPW_TOPBAR_H - 6 + (WPW_TOPBAR2_H - WPW_BUTTON) / 2.0f;
     float sx = w - pad;
     float room = sx - sw - 12 - (x0 + pad);
+    /* The second line draws the month smaller; when even that does not
+       fit, the month's short name ("Dec 2026") before any ellipsis. */
+    tw = width(c, WPW_F_HEADING, title);
+    if (tw > room) {
+        const char *sp = strchr(title, ' ');
+        if (sp != NULL && sp - title > 3) {
+            char shortm[32];
+            snprintf(shortm, sizeof shortm, "%.3s%s", title, sp);
+            const char *st = copy_text(c, shortm, strlen(shortm));
+            float stw = width(c, WPW_F_HEADING, st);
+            if (stw <= room) {
+                title = st;
+                tw = stw;
+            }
+        }
+    }
     if (room < 80) {
         /* Not even the month beside the switch: the switch alone, left. */
         sx = x0 + pad + sw;

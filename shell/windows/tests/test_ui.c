@@ -183,9 +183,11 @@ int main(void)
     CHECK(add_todo != NULL && at_centre(&l, add_todo) == add_todo);
     st.drawer = false;
 
-    /* 3 days and Agenda on the core's three days: each part of each day
-       shown has its field (index day * 4 + part) and its own panel; 3 days
-       drops the days that do not fit (fit.h), Agenda keeps all three. */
+    /* 3 days and Agenda on the core's three days: in 3 days each part of
+       each day shown has its field (index day * 4 + part); Agenda has none
+       (Desktop.dc.html draws no "Add a task" row there).  Each day shown has
+       its own panel; 3 days drops the days that do not fit (fit.h), Agenda
+       keeps all three. */
     CHECK(wp_set_day_count(core, WP_DAYS_MAX) == WP_OK);
     const wp_screen *s3 = wp_screen_now(core);
     CHECK(s3->day_count == WP_DAYS_MAX);
@@ -205,7 +207,7 @@ int main(void)
                 }
             }
             int n = days_shown[v - WPW_DAYS_THREE][k];
-            CHECK(seen == (1 << (4 * n)) - 1);
+            CHECK(seen == (v == WPW_DAYS_AGENDA ? 0 : (1 << (4 * n)) - 1));
             size_t panels = 0;
             for (int d = 0; d < n; d++) {
                 panels += s3->days[d].day_line.tappable;
