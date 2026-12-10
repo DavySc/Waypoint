@@ -164,6 +164,9 @@ def _m3_app(new_app):
 
         def own_run(self):              # no timer: no question time in next_change
             return None
+
+        def undo_expiry(self):          # no Undo in M3: no slot time (7.4) in next_change
+            return None
     WithoutLaterFeatures.__name__ = new_app.__name__
     return WithoutLaterFeatures
 
