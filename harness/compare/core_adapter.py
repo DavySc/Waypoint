@@ -44,7 +44,7 @@ from harness.compare.adapter import Implementation
 from harness.fakes.interfaces import Died, FolderError
 
 PARTS = 4
-DAYS_MAX = 3                            # WP_DAYS_MAX
+DAYS_MAX = 14                            # WP_DAYS_MAX
 VIEWS = ("day", "todo", "settings")
 COLOURS = ("plain", "amber", "grey")
 TIMERS = (None, "start", "stop")

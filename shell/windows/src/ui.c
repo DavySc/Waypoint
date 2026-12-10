@@ -313,6 +313,7 @@ static void field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char *place
         h->enabled = in.enabled && c->s->can_edit;
         h->number = number;
         h->font = font;
+        h->bg = dashed ? WPW_C_BG : WPW_C_CARD;
     }
 }
 
@@ -337,13 +338,14 @@ static void quiet_field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char 
         h->content = in.content != NULL ? in.content : "";
         h->enabled = in.enabled && c->s->can_edit;
         h->font = WPW_F_SMALL;
+        h->bg = WPW_C_CARD;
     }
 }
 
 /* A field with no box of its own (the task view's cards draw it): its
    text or placeholder, the focus ring while it is typed in, and its hit. */
 static void bare_field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char *placeholder,
-                       wpw_font font, bool number)
+                       wpw_font font, bool number, wpw_colour bg)
 {
     wpw_rect t = {r.x + 12, r.y, r.w - 24, r.h};
     if (typing_in(c, f)) {
@@ -360,6 +362,7 @@ static void bare_field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char *
         h->enabled = in.enabled && c->s->can_edit;
         h->number = number;
         h->font = font;
+        h->bg = bg;
     }
 }
 
@@ -646,11 +649,16 @@ static void drop_part(ctx *c, wpw_rect r, wp_day day, int part)
 /* ---- Views -------------------------------------------------------------- */
 
 /* One day of the Day screen, as the views draw it: the screen's days
-   (1, or 3 for 3 days and Agenda), first the Day view's day. */
+   (1, 3 for 3 days, 14 for Agenda), first the Day view's day. */
 typedef struct day_col {
     int index; /* on the screen: its fields are index * 4 + part */
     const wp_shown_day *d;
 } day_col;
+
+int wpw_days_view_count(int view)
+{
+    return view == WPW_DAYS_AGENDA ? WPW_AGENDA_DAYS : view == WPW_DAYS_THREE ? WPW_THREE_DAYS : 1;
+}
 
 static size_t screen_days(const wp_screen *s, day_col *out)
 {
@@ -1359,7 +1367,7 @@ static float task_pane(ctx *c, float x, float y, float w)
         wp_field title = {WP_FIELD_TITLE, k->task, 0};
         wpw_rect ib = {x + w - 74, y + 12, 62, 36};
         bare_field(c, (wpw_rect){x + 4, y + 8, w - 84, 44}, title, s->task_title, NULL,
-                   WPW_F_HEADING, false);
+                   WPW_F_HEADING, false, WPW_C_CARD);
         icon_dot(c, ib.x + 3, ib.y + 3, k->icon, false);
         icon(c, (wpw_rect){ib.x + 40, ib.y + 9, 18, 18}, menu == WPW_MENU_ICON ? "down" : "right",
              WPW_C_TEXT);
@@ -1421,7 +1429,7 @@ static float task_pane(ctx *c, float x, float y, float w)
         wp_field len = {WP_FIELD_LENGTH, k->task, 0};
         wpw_rect r = {right - 80, y + (rh - 36) / 2, 80, 36};
         fill(c, r, WPW_C_WELL, 18);
-        bare_field(c, r, len, s->task_length, NULL, WPW_F_BODY_BOLD, true);
+        bare_field(c, r, len, s->task_length, NULL, WPW_F_BODY_BOLD, true, WPW_C_WELL);
     }
     y += rh;
 
@@ -1491,7 +1499,7 @@ static float task_pane(ctx *c, float x, float y, float w)
             float gw = grips ? 26.0f : 0.0f;
             wp_field f = {WP_FIELD_STEP_TITLE, sp->step, 0};
             bare_field(c, (wpw_rect){sx + 30, y + 2, sw - 30 - 40 - gw, 40}, f, sp->title, NULL,
-                       WPW_F_BODY_BOLD, false);
+                       WPW_F_BODY_BOLD, false, WPW_C_CARD);
             if (grips) {
                 wpw_rect g = {sx + sw - 40 - gw, y, gw, 44};
                 icon(c, (wpw_rect){g.x + 3, y + 12, 20, 20}, "grip", WPW_C_LINE);
@@ -1519,7 +1527,7 @@ static float task_pane(ctx *c, float x, float y, float w)
         wpw_rect ar = {sx, y, sw, 44};
         stroke(c, ar, WPW_C_EDGE, 14, 1.0f, false);
         bare_field(c, (wpw_rect){sx + 2, y + 2, sw - 4, 40}, add, s->create_step, S_ADD_STEP,
-                   WPW_F_BODY, false);
+                   WPW_F_BODY, false, WPW_C_CARD);
         y += 44 + 12;
         if (!c->l->failed) {
             c->l->ops[sbg].r.h = y - stop;
@@ -1853,16 +1861,45 @@ static float top_bar(ctx *c, float x0, float w)
     return h;
 }
 
+/* The "Deleted <title> · Undo" offer (7.5) at the bottom of the main
+   column.  The design draws none; as desktop task apps show it (Asana,
+   Fibery, ClickUp on Mobbin): a card in the app's colours, the whole text,
+   and Undo as a button of its own beside it. */
 static void toast(ctx *c, float x0, float w, float h, const wp_undo_offer *u)
 {
-    float tw = width(c, WPW_F_TINY, u->text) + 40;
-    if (tw > w - 40) {
-        tw = w - 40;
+    const char *sep = strstr(u->text, WP_TEXT_SEPARATOR);
+    const char *head = sep != NULL ? copy_text(c, u->text, (size_t)(sep - u->text)) : u->text;
+    const char *control = sep != NULL ? sep + strlen(WP_TEXT_SEPARATOR) : NULL;
+    const float pad = 18, bh = 34, th = 56;
+    float cw = control != NULL ? width(c, WPW_F_BODY_BOLD, control) + 32.0f : 0;
+    float hw = width(c, WPW_F_BODY, head);
+    float room = w - 48 - 2 * pad - (control != NULL ? cw + 16 : 0);
+    if (room > 520) {
+        room = 520;
     }
+    if (hw > room) {
+        hw = room > 0 ? room : 0;
+    }
+    float tw = pad + hw + (control != NULL ? 16 + cw : 0) + pad - 6;
     float x = x0 + (w - tw) / 2;
-    float y = h - 64;
-    fill(c, (wpw_rect){x, y, tw, 40}, WPW_C_TEXT, 20);
-    undo_line(c, x + 18, y + 8, tw - 36, u, WPW_C_BG);
+    float y = h - th - 24;
+    wpw_rect box = {x, y, tw, th};
+    fill(c, (wpw_rect){x, y + 2, tw, th}, WPW_C_EDGE, 14); /* a soft edge below, as a shadow */
+    fill(c, box, WPW_C_CARD, 14);
+    stroke(c, box, WPW_C_EDGE, 14, 1.0f, false);
+    text(c, (wpw_rect){x + pad, y, hw + 2, th}, head, WPW_F_BODY, WPW_C_TEXT, 0);
+    if (control != NULL) {
+        float bx = x + tw - pad + 6 - cw - 6;
+        pill(c, bx, y + (th - bh) / 2, bh, control, false, false);
+        if (c->s->can_edit) {
+            wpw_hit *hh = act(c, (wpw_rect){bx, y + (th - bh) / 2, cw, bh}, WPW_ACT_UNDO);
+            if (hh != NULL) {
+                hh->action.id = u->task;
+                hh->action.undo_field = u->field;
+                hh->action.stamp = u->stamp;
+            }
+        }
+    }
 }
 
 void wpw_layout_init(wpw_layout *l)

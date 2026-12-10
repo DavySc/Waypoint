@@ -22,7 +22,8 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
                     "create": field}, ... four of them]},
      "next_days": None, or in the Day view the days after the first,
                     each as "day": [] with one day shown, two with
-                    three (fewer only before 9999-12-31)            10.2
+                    three, 13 with 14 (fewer only before
+                    9999-12-31)                                     10.2
      "todo": None, or in the To-do view and beside the days in the
              Day view                                               4.1
         {"moved": undo line | None,
@@ -237,9 +238,10 @@ class Screen:
         """The clock time, as the clock is read (0.1), at which what
         screen() gives next changes with nothing but time passing; None
         when nothing is due.  It is the earlier of: the moment the
-        question of 6.5 comes ("elapsed minutes >= T", or the snooze), and,
+        question of 6.5 comes ("elapsed minutes >= T", or the snooze),
         in Settings, the moment the warning of 1.14 goes ("more than
-        600000 ahead").  Not in it, and left to the shell: the seconds of
+        600000 ahead"), and the moment the next undo slot is emptied
+        (7.4: its stamp's `l` + 10000).  Not in it, and left to the shell: the seconds of
         a timer display, which with the running card's text change while
         that card is on the screen (10.4: the shell asks once a second),
         and the local date (9.1: the shell says when it changes,
@@ -257,6 +259,9 @@ class Screen:
                 due.append(run["start"] + limit * MINUTE)
         if self.ui.view == "settings" and self.clock_warning() is not None:
             due.append(self.newest_lc()[0] - 600000)
+        expiry = self.undo_expiry()
+        if expiry is not None:
+            due.append(expiry)          # 7.4: the next undo slot to go
         return min(due) if due else None
 
     def time_passed(self):

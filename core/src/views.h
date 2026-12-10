@@ -12,7 +12,7 @@
 typedef struct wp_ui {
     wp_view view;
     wp_date day;       /* the first day of the Day view; kept while another view is shown (10.2) */
-    int day_count;     /* the number of days it shows, 1 or 3 (10.2); kept likewise */
+    int day_count;     /* the number of days it shows, 1, 3 or 14 (10.2); kept likewise */
     bool task_open;    /* a task view is open ... */
     wp_id task;        /* ... of this task; all zero when none */
     bool panel;        /* the panel (5.3) is open ... */
@@ -43,7 +43,7 @@ bool wp_views_go(wp_ui *ui, wp_view view, wp_date day);
    1970-01-01 / 9999-12-31 the same day, so nothing happens. */
 bool wp_views_previous_day(wp_ui *ui);
 bool wp_views_next_day(wp_ui *ui);
-/* Show `count` days (1 or 3): nothing when it is the number set;
+/* Show `count` days (1, 3 or 14): nothing when it is the number set;
    otherwise the task view, the panel and an opened note close (as
    wp_views_go). */
 bool wp_views_set_day_count(wp_ui *ui, int count);

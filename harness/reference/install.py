@@ -31,6 +31,8 @@ from harness.reference.timer import Timer
 from harness.reference.usually import Usually
 from harness.reference.views import Ui, Views
 
+UNDO_MS = 10000                 # 7.4: an undo slot lives this long past its stamp's l
+
 
 class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
     def __init__(self, install_id, clock, rng, private=None):
@@ -152,11 +154,27 @@ class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
     # ---- undo (section 7) ------------------------------------------------
 
     def _slots(self):
-        """The undo slots, emptied when the local date has changed (7.4)."""
+        """The undo slots, emptied when the local date has changed, and
+        each emptied once the clock is UNDO_MS past its stamp's `l` (7.4)."""
         if self._slot_day != self.today():
             self._slot_day = self.today()
             self._slot = {}
+        self._expire_old_slots()
         return self._slot
+
+    def _expire_old_slots(self):
+        """7.4: a slot goes once the clock is UNDO_MS past its stamp's l."""
+        now = self.now()
+        for key in [k for k, slot in self._slot.items()
+                    if slot[2] is not None and slot[2][0] + UNDO_MS <= now]:
+            del self._slot[key]
+
+    def undo_expiry(self):
+        """The clock time at which the next undo slot is emptied (7.4), or
+        None when there is no slot."""
+        slots = self._slots()
+        ls = [slot[2][0] for slot in slots.values() if slot[2] is not None]
+        return min(ls) + UNDO_MS if ls else None
 
     def _act(self, now, writes, creating=False):
         """A user action's edit, filling undo slots as 7.1 says."""

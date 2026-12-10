@@ -879,6 +879,19 @@ a create input of day `i` is `index = i * WP_PART_COUNT + p`; call
 Day/3 days/Agenda switch (Agenda passes 3). The stub core of
 `shell/windows/stub` follows the same members.
 
+## Agenda shows two weeks
+
+Davy, 2026-12-10: Agenda shows more than three days (Tiimo's desktop
+planner as the example); he chose two weeks, scrolling.  SPEC 10.2 and 0.7:
+the number of days shown is 1, 3 or 14.  `WP_DAYS_MAX` is 14, so the
+create inputs of D-V-4 are indexes 0..55 and `wp_screen.days` holds 14;
+`wp_set_day_count` takes 1, 3 or 14 (else `WP_INVALID_ARGUMENT`).  The
+shells: Day passes 1, 3 days passes 3, Agenda passes 14 (shell/windows
+`wpw_days_view_count`); the Windows Agenda draws a row per day and the main
+column scrolls.  The phone still shows one day.  The compare corpus
+(harness/compare/steps.py) keeps its 1/3 toggle so its sequences stay the
+same; the reference tests (`test_two_weeks`) and vectors cover 14.
+
 ## Hand order (after M4)
 
 Davy, 2026-12-09: tasks can be put in order by hand, by drag and drop,

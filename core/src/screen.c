@@ -393,6 +393,11 @@ wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
         if (e == WP_ERR_OK)
             out->delete_undo = undo_offer(&deleted);
     }
+    if (e == WP_ERR_OK && in->clock_in_range) { /* 7.4: the next undo slot to go */
+        int64_t expiry = wp_undo_next_expiry(in->undo);
+        if (expiry < out->next_change)
+            out->next_change = expiry;
+    }
     wp_buf_free(&c.scratch);
     return e;
 }

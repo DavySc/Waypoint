@@ -67,7 +67,8 @@ typedef struct app {
     WNDPROC edit_proc;
     HFONT edit_font;
     HBRUSH edit_brush;
-    HBRUSH bg_brush; /* the window class's: what a resize uncovers first */
+    wpw_colour edit_bg; /* what lies under the edit control: edit_brush is of this colour */
+    HBRUSH bg_brush;    /* the window class's: what a resize uncovers first */
     wpw_render *render;
     wpw_bridge *bridge;
     wpw_core_thread core;
@@ -317,6 +318,8 @@ static void make_edit_font(void)
     SendMessageW(g.edit, WM_SETFONT, (WPARAM)g.edit_font, TRUE);
 }
 
+static COLORREF theme_colour(wpw_colour k);
+
 /* Puts the edit control over the hit area of the focused field, with the
    screen's content when nothing the user did is still waiting (0.7: the
    core owns the content; a number field's is filtered by it). */
@@ -336,6 +339,14 @@ static void place_edit(void)
     if (found == NULL || !found->enabled) {
         unfocus();
         return;
+    }
+    if (g.edit_bg != found->bg) {
+        g.edit_bg = found->bg;
+        if (g.edit_brush != NULL) {
+            DeleteObject(g.edit_brush);
+        }
+        g.edit_brush = CreateSolidBrush(theme_colour(g.edit_bg));
+        InvalidateRect(g.edit, NULL, TRUE);
     }
     int x = px(found->r.x + 12), y = px(found->r.y + 1);
     int w = px(found->r.w - 24), h = px(found->r.h - 2);
@@ -953,10 +964,13 @@ static void smoke(void)
         a.kind = WPW_ACT_SHOW_VIEW;
         a.n = WP_VIEW_DAY;
         break;
-    case 6: /* 3 days, then Agenda: three days, two layouts */
+    case 6: /* 3 days, then Agenda's two weeks */
+        a.kind = WPW_ACT_SET_DAY_COUNT;
+        a.n = WPW_THREE_DAYS;
+        break;
     case 7:
         a.kind = WPW_ACT_SET_DAY_COUNT;
-        a.n = WP_DAYS_MAX;
+        a.n = WPW_AGENDA_DAYS;
         break;
     default:
         g.exit_code = 0;
@@ -1005,7 +1019,7 @@ static void apply_theme(void)
     if (g.edit_brush != NULL) {
         DeleteObject(g.edit_brush);
     }
-    g.edit_brush = CreateSolidBrush(theme_colour(WPW_C_CARD));
+    g.edit_brush = CreateSolidBrush(theme_colour(g.edit_bg));
     /* What Windows fills a newly uncovered strip with during a resize,
        before the app has drawn it: the app's own background, so the edge
        of a growing window never flashes white or black. */
@@ -1074,14 +1088,15 @@ static void toggle_sidebar(void)
     InvalidateRect(g.hwnd, NULL, FALSE);
 }
 
-/* The core shows 1 day for Day, 3 for 3 days and Agenda (wp_set_day_count;
-   the shell keeps the choice and sets it after wp_open). */
+/* The core shows 1 day for Day, 3 for 3 days, 14 for Agenda
+   (wpw_days_view_count, wp_set_day_count; the shell keeps the choice and
+   sets it after wp_open). */
 static void post_day_count(void)
 {
     wpw_action a;
     memset(&a, 0, sizeof a);
     a.kind = WPW_ACT_SET_DAY_COUNT;
-    a.n = g.st.days_view == WPW_DAYS_ONE ? 1 : WP_DAYS_MAX;
+    a.n = wpw_days_view_count(g.st.days_view);
     post(&a);
 }
 
@@ -1090,7 +1105,7 @@ static void set_days_view(int view)
     if (view < 0 || view >= WPW_DAYS_COUNT || view == g.st.days_view) {
         return;
     }
-    bool count = (view == WPW_DAYS_ONE) != (g.st.days_view == WPW_DAYS_ONE);
+    bool count = wpw_days_view_count(view) != wpw_days_view_count(g.st.days_view);
     g.st.days_view = view;
     if (count) {
         post_day_count();
@@ -1311,7 +1326,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CTLCOLOREDIT: {
         HDC dc = (HDC)wp;
         uint32_t t = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_TEXT];
-        uint32_t b = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_CARD];
+        uint32_t b = WPW_THEME[g.st.dark ? 1 : 0][g.edit_bg];
         SetTextColor(dc, RGB((t >> 16) & 0xFF, (t >> 8) & 0xFF, t & 0xFF));
         SetBkColor(dc, RGB((b >> 16) & 0xFF, (b >> 8) & 0xFF, b & 0xFF));
         return (LRESULT)g.edit_brush;

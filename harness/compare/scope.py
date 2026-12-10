@@ -299,11 +299,9 @@ KNOWN_MISSES = {
     "test_lists.DeletedLineWhileTheSlotIsFull": _UNDO,
     "test_lists.DeletedLineWithTheRawTitle": _UNDO,
     "test_lists.DeletedLineWithoutUndo": _UNDO,
-    "test_lists.LenLineAfterMidnight": _UNDO,
     "test_lists.LenLineShowsTheNewLength": _UNDO,
     "test_lists.LenLineWhileTheSlotIsFull": _UNDO,
     "test_lists.LenLineWithoutUndo": _UNDO,
-    "test_lists.MovedLineAfterMidnight": _UNDO,
     "test_lists.MovedLineByTheGreatestId": _UNDO,
     "test_lists.MovedLineForAHiddenTask": _UNDO,
     "test_lists.MovedLineKeepsTheOldTitle": _UNDO,
@@ -319,14 +317,9 @@ KNOWN_MISSES = {
     "test_screen.NoDeletedLine": _UNDO,
     "test_screen.NoMovedLine": _UNDO,
     "test_screen.TaskViewWithoutTheLenUndo": _UNDO,
-    "test_steps.StepDeleteHasUndo": _UNDO,
-    "test_tasks.CreateFillsAnUndoSlot": _UNDO,
     "test_views.DeletedLineOnlyInTheDayView": _UNDO,
     "test_views.MovedLineOfTheDayInTheTodoView": _UNDO,
     "test_views.NoMovedLineInTheTodoView": _UNDO,
-    "test_views.OnlyTheLenSlotsEmptiedAtMidnight": _UNDO,
-    "test_views.SlotsBackWhenTheClockGoesBack": _UNDO,
-    "test_views.SlotsKeptOverMidnight": _UNDO,
     "test_views.UndoOfALineThatIsNotShown": _UNDO,
     "compare.OpeningATaskViewKeepsThePanel": _PANEL,
     "test_screen.DayLineNeverAmber": _PANEL,
@@ -390,11 +383,9 @@ KNOWN_MISSES = {
     "test_lists.LenLineWhileTheValueIsTheSame": _UNDO,
     "test_lists.MovedLineNamesTheDate": _UNDO,
     "test_lists.MovedLineWithQuotes": _UNDO,
-    "test_lists.MovedLineForAChangeInsideTheDay": _UNDO,
     "test_lists.DeletedLineShowsTheOldest": _UNDO,
     "test_lists.MovedLineWhileTheSlotIsFull": _UNDO,
     "test_lists.DeletedLineWithTheTitleAtTheDelete": _UNDO,
-    "test_lists.DeletedLineAfterMidnight": _UNDO,
     "test_screen.NoLenUndoOnTheCard": _UNDO,
     "test_views.UndoOfAnyStamp": _UNDO,
     "test_views.MovedLineOnEveryDay": _UNDO,
@@ -422,7 +413,6 @@ KNOWN_MISSES = {
     # The design views (docs/PLAN.md D-V-1, D-V-3): the panel of a day
     # among three, Move from it, and the moved lines of each day.
     # The hand order (docs/PLAN.md D-O-5, D-O-7): the moved lines of a drop.
-    "test_hand_order.ReorderHasUndo": _UNDO,
     "test_hand_order.UndoOfPlaceAlsoResetsPos": _UNDO,
     "test_fields.NothingClosesBetweenTheCommitAndTheAction":
         "reachable, rare (not within the first 4000 sequences of the M3 corpus since the "

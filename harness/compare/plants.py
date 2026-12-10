@@ -984,8 +984,6 @@ KNOWN_MISSES = {
         "changes card_line(), a text for people that screen() does not hold",
     "test_screen.JoinedWithoutSpaces":
         "changes card_line(), a text for people that screen() does not hold",
-    "test_steps.StepMoveHasUndo":
-        "fills an Undo slot for a step's `pos`, which no line or control offers",
     "test_tasks.BudgetFillsAnUndoSlot":
         "fills an Undo slot for the budgets, which no line or control offers",
     "test_tasks.CreateStripsOnly": _NO_SUCH_EVENT + " (0.3 is applied to a field's content)",

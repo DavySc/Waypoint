@@ -15,7 +15,7 @@ named after the draft core API (`wp_tick` is "tick"):
 
     show_view(view)                 "day", "todo" or "settings" (10.2)
     show_previous_day()  show_next_day()  show_today()
-    set_day_count(n)                1 or 3 days shown (10.2)
+    set_day_count(n)                1, 3 or 14 days shown (10.2)
     open_task(task)   close_task(task)                          (10.7)
     open_panel(day)   close_panel()  the panel of a day shown   (5.3)
     open_note(task, in_task_view=False)   close_note(task)      (8.5)
@@ -69,7 +69,7 @@ from harness.reference import items
 from harness.reference.fields import OF_THE_TASK_VIEW
 
 VIEWS = ("day", "todo", "settings")
-DAY_COUNTS = (1, 3)                     # 10.2: the days the Day view shows
+DAY_COUNTS = (1, 3, 14)                     # 10.2: the days the Day view shows
 UNDO_FIELDS = ("place", "len", "deleted")
 
 # The controls that make an edit: disabled in "Folder unavailable" mode

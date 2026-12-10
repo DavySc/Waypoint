@@ -102,6 +102,7 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok)
     core->today = wp_day_today(year, month, day); /* 9.1 */
     core->today_start = wp_hlc_now(store->host.clock.today_start_ms(store->host.clock.ctx));
     wp_undo_expire(&core->undo, core->today); /* 7.4 */
+    wp_undo_expire_old(&core->undo, wp_hlc_now(store->host.clock.now_ms(store->host.clock.ctx)));
     wp_err e = wp_ui_items(core, ok);
     if (e != WP_ERR_OK || !*ok) {
         *ok = false;
