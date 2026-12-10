@@ -67,6 +67,8 @@ typedef enum wpw_hit_kind {
     WPW_HIT_THEME,       /* the theme button: light and dark swap (the shell's own) */
     WPW_HIT_SIDEBAR,     /* the sidebar button: the To-do list beside the day */
     WPW_HIT_DAYS,        /* the view switch: `delta` is a wpw_days_view */
+    WPW_HIT_RESTART,     /* the update toast: close, put the new build in, start it */
+    WPW_HIT_LATER,       /* the update toast goes; the new build goes in at the next start */
 } wpw_hit_kind;
 
 typedef struct wpw_hit {
@@ -190,6 +192,9 @@ typedef struct wpw_ui_state {
        placeholder, which the edit control shows instead. */
     bool typing;
     wp_field typing_field;
+    /* A newer build is downloaded and checked (main.c, updater.c): the
+       update toast shows. */
+    bool update_ready;
 } wpw_ui_state;
 
 typedef struct wpw_measure {

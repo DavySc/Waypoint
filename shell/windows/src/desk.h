@@ -5,6 +5,7 @@
  *   instance.c   a second launch brings the running window forward (1.13)
  *   placement.c  the window's place and size, kept between runs (1.2)
  *   install.c    --install / --uninstall: Start Menu, Startup, updates
+ *   updater.c    finds, downloads, checks and swaps in a newer build
  *
  * None of it calls the core or the core thread (tools/thread_check.py).
  */
@@ -28,7 +29,8 @@
 #define WPW_AUMID L"DavySc.Waypoint"
 
 /* Test hooks, answered by the window procedure (tests/test_desktop.c). */
-#define WPW_MSG_TEST_PASSES (WM_APP + 2) /* folder-change passes posted so far */
+#define WPW_MSG_TEST_PASSES (WM_APP + 2)  /* folder-change passes posted so far */
+#define WPW_MSG_TEST_RESTART (WM_APP + 3) /* as a click on the update toast's Restart */
 
 /* ---- watch.c ------------------------------------------------------------- */
 
@@ -82,5 +84,35 @@ int wpw_install(const wchar_t *root);
 int wpw_uninstall(const wchar_t *root);
 /* At start: deletes the Waypoint.old.exe an update left beside this exe. */
 void wpw_install_cleanup(void);
+/* Puts `source` at `target` (moved, or copied), also while `target` runs:
+   a running exe cannot be overwritten but can be renamed, so it becomes
+   `old` first, and comes back when the new one cannot be put there. */
+bool wpw_install_replace(const wchar_t *target, const wchar_t *old, const wchar_t *source,
+                         bool move);
+/* `exe`'s folder\Waypoint.old.exe into out (1024 wide characters). */
+bool wpw_install_old_beside(const wchar_t *exe, wchar_t *out);
+
+/* ---- updater.c ----------------------------------------------------------- */
+
+/* Exit codes of `Waypoint.exe --probe` (a downloaded exe starts) and of
+   the update check, `Waypoint.exe --update-fetch DIR --as TAG`. */
+#define WPW_PROBE_EXIT 0x5750        /* "WP" */
+#define WPW_UPDATE_EXIT_NONE 0x574E  /* nothing newer */
+#define WPW_UPDATE_EXIT_READY 0x5752 /* DIR holds a newer build, checked */
+#define WPW_UPDATE_EXIT_FAILED 1     /* see DIR\update.log */
+
+/* The update check, in a process of its own (ARCH-4: its network calls
+   block).  `own` is the running build's release tag.  Returns the exit
+   code. */
+int wpw_update_fetch(const wchar_t *dir, const char *own);
+/* Starts that process; its handle, or NULL. */
+HANDLE wpw_update_spawn(const wchar_t *dir, const char *own);
+/* When DIR holds a checked build newer than `own`: puts it in place of the
+   running exe, whose path goes to `exe` (1024 wide characters), and true.
+   A download that is not newer or no longer matches its SHA-256 is
+   deleted. */
+bool wpw_update_apply(const wchar_t *dir, const char *own, wchar_t *exe);
+/* Starts `exe` with `args` (may be empty), as the user started this one. */
+bool wpw_update_launch(const wchar_t *exe, const wchar_t *args);
 
 #endif

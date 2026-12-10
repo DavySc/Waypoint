@@ -506,6 +506,35 @@ int main(void)
         CHECK(hits == 1);
     }
 
+    /* The update toast (updater.c) sits above the Undo toast, on nothing
+       else's place, at every width from the smallest window up. */
+    st.update_ready = true;
+    for (float w = WPW_MIN_CLIENT_W; w <= W; w += 40) {
+        wpw_layout_build(&l, s, &st, w, H, &M);
+        sound(&l, w, H);
+        CHECK(count(&l, WPW_HIT_RESTART, 0) == 1 && count(&l, WPW_HIT_LATER, 0) == 1);
+        const wpw_hit *undo_hit = NULL, *restart = NULL, *later = NULL;
+        for (size_t i = 0; i < l.hit_count; i++) {
+            const wpw_hit *h = &l.hits[i];
+            if (h->kind == WPW_HIT_ACTION && h->action.kind == WPW_ACT_UNDO &&
+                h->action.undo_field == s->delete_undo.field) {
+                undo_hit = h;
+            }
+            restart = h->kind == WPW_HIT_RESTART ? h : restart;
+            later = h->kind == WPW_HIT_LATER ? h : later;
+        }
+        CHECK(undo_hit != NULL && restart != NULL && later != NULL);
+        if (undo_hit != NULL && restart != NULL && later != NULL) {
+            CHECK(at_centre(&l, undo_hit) == undo_hit && at_centre(&l, restart) == restart &&
+                  at_centre(&l, later) == later);
+            CHECK(restart->r.y + restart->r.h < undo_hit->r.y);
+            CHECK(restart->r.x + restart->r.w <= later->r.x);
+        }
+    }
+    st.update_ready = false;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    CHECK(count(&l, WPW_HIT_RESTART, 0) == 0 && count(&l, WPW_HIT_LATER, 0) == 0);
+
     /* Taking each Undo takes its line away. */
     wpw_action undo[3];
     size_t n_undo = 0;

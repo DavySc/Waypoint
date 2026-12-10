@@ -17,7 +17,8 @@ import subprocess
 import sys
 
 # Source file stem -> side.
-UI = {"main", "ui", "drag", "fit", "render", "icons", "watch", "instance", "placement", "install"}
+UI = {"main", "ui", "drag", "fit", "render", "icons", "watch", "instance", "placement", "install",
+      "updater", "update"}
 CORE = {"core_thread", "host_win", "stub_core"}
 SHARED = {"bridge", "snapshot", "plat_thread", "wtf8"}
 
@@ -33,6 +34,12 @@ UI_MAY_USE = {
     "wpw_host_win_ms_to_next_date",
     "wpw_host_win_watch_folder",
 }
+
+# update.c reads GitHub's list of releases with the core library's JSON
+# parser (ARCH-1): pure functions over their own arena that touch no
+# wp_core, called only in the update-check process (updater.c), never on
+# the UI thread of the app.
+UPDATE_MAY_USE = {"wp_json_parse", "wp_arena_new", "wp_arena_free"}
 
 
 def symbols(nm, obj, flags):
@@ -72,7 +79,10 @@ def main():
     for s in UI:
         for name in sorted(used[s] & side_defs["core"] - UI_MAY_USE):
             bad.append(f"UI {s} calls core-thread {name}")
-        for name in sorted(n for n in used[s] if n.startswith("wp_") or n.startswith("_wp_")):
+        allowed = UPDATE_MAY_USE if s == "update" else set()
+        for name in sorted(
+            n for n in used[s] - allowed if n.startswith("wp_") or n.startswith("_wp_")
+        ):
             bad.append(f"UI {s} calls the core: {name}")
     for s in CORE:
         for name in sorted(used[s] & side_defs["ui"]):
