@@ -99,6 +99,7 @@ typedef struct wpw_drag_source {
     const char *title;
     const char *icon;
     bool ticked;
+    const char *prio; /* a task's priority heading ("High", ...), or NULL */
     /* Where a task is now: the To-do list, or part `part` of `day`. */
     bool on_todo;
     wp_day day;

@@ -34,6 +34,8 @@ typedef enum wpw_action_kind {
     WPW_ACT_DELETE_TASK,  /* id */
     WPW_ACT_PUT_ON_TODO,  /* id */
     WPW_ACT_PUT_ON_DAY,   /* id, day, n = part */
+    WPW_ACT_DROP_ON_TODO, /* id, id2 = before, flag = has before (3.6, a drag) */
+    WPW_ACT_DROP_ON_DAY,  /* id, day, n = part, id2 = before, flag = has before */
     WPW_ACT_SET_START,    /* id, n = time of day */
     WPW_ACT_CLEAR_START,  /* id */
     WPW_ACT_TICK_STEP,    /* id = step */

@@ -139,11 +139,20 @@ int main(void)
     CHECK(l.op_count > base); /* the ghost and the gap */
     CHECK(l.ops[l.op_count - 1].kind == WPW_OP_TEXT);
 
-    /* Onto another part: PUT_ON_DAY of that day and part (3.6). */
+    /* Onto another part: a drop at a position on that day and part (3.6). */
     const wpw_drop *dst = part_drop(&l, to);
     move(&l, &st, dst->r.x + dst->r.w / 2, dst->r.y + dst->r.h / 2);
     CHECK(l.drop_ok);
-    CHECK(l.drop_action.kind == WPW_ACT_PUT_ON_DAY);
+    CHECK(l.drop_action.kind == WPW_ACT_DROP_ON_DAY);
+    if (l.drop_action.flag) {
+        const wpw_drag_source *b = NULL;
+        for (size_t i = 0; i < l.source_count; i++) {
+            if (strcmp(l.sources[i].id.text, l.drop_action.id2.text) == 0) {
+                b = &l.sources[i];
+            }
+        }
+        CHECK(b != NULL && b->part == to && !b->on_todo);
+    }
     CHECK(strcmp(l.drop_action.id.text, id.text) == 0);
     CHECK(strcmp(l.drop_action.day.text, s->days[0].day.text) == 0);
     CHECK(l.drop_action.n == to);
@@ -218,16 +227,88 @@ int main(void)
     wpw_drag_cancel(&st.drag);
     wpw_drag_overlay(&l, &st.drag);
 
-    /* To-do: cards are sources on the To-do list; that view has no other
-       place to drop them on. */
+    /* Hand order inside a part (3.6): the first card of a part with two
+       or more, dropped below the last, goes to the end; the core then
+       shows it last. */
     wp_close_task(core, s->task->task);
+    s = wp_screen_now(core);
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    int many = -1;
+    for (int p = 0; p < WP_PART_COUNT && many < 0; p++) {
+        /* Cards with a start time keep the order by start (4.2). */
+        const wp_part *pp = &s->days[0].parts[p];
+        bool timed = false;
+        for (size_t i = 0; i < pp->card_count; i++) {
+            const wp_card *k = &pp->cards[i];
+            timed |= k->text_count > 0 && k->texts[0].text != NULL &&
+                     strlen(k->texts[0].text) == 5 && k->texts[0].text[2] == ':';
+        }
+        if (pp->card_count >= 2 && !timed) {
+            many = p;
+        }
+    }
+    CHECK(many >= 0);
+    const wp_part *mp = &s->days[0].parts[many];
+    size_t mn = mp->card_count;
+    wp_id first = mp->cards[0].task;
+    const wpw_drag_source *fs = card_source(&l, many);
+    const wpw_drop *md = part_drop(&l, many);
+    CHECK(fs != NULL && md != NULL && strcmp(fs->id.text, first.text) == 0);
+    CHECK(wpw_drag_press(&st.drag, &l, fs->r.x + 80, fs->r.y + fs->r.h / 2));
+    move(&l, &st, fs->r.x + 80, md->r.y + md->r.h - 4);
+    CHECK(l.drop_ok && l.drop_action.kind == WPW_ACT_DROP_ON_DAY && !l.drop_action.flag);
+    CHECK(l.drop_action.n == many && strcmp(l.drop_action.id.text, first.text) == 0);
+    /* The marker: an accent bar under the last card. */
+    CHECK(l.ops[l.base_ops].kind == WPW_OP_STROKE);
+    bool bar = false;
+    for (size_t i = l.base_ops; i < l.op_count; i++) {
+        bar |= l.ops[i].kind == WPW_OP_FILL && l.ops[i].colour == WPW_C_ACCENT && l.ops[i].r.h == 3;
+    }
+    CHECK(bar);
+    wpw_action a = l.drop_action;
+    CHECK(wpw_drag_release(&st.drag, &l) == WPW_DRAG_END_DROP);
+    CHECK(wp_drop_on_day(core, a.id, a.day, a.n, a.flag ? &a.id2 : NULL) == WP_OK);
+    s = wp_screen_now(core);
+    mp = &s->days[0].parts[many];
+    CHECK(mp->card_count == mn && strcmp(mp->cards[mn - 1].task.text, first.text) == 0);
+
+    /* To-do: the list is a drop of its own, and a card moves inside its
+       group: the second card dropped on the first goes before it. */
     wp_show_view(core, WP_VIEW_TODO);
     s = wp_screen_now(core);
     wpw_layout_build(&l, s, &st, W, H, &M);
-    CHECK(l.source_count > 0 && l.drop_count == 0);
+    CHECK(l.source_count > 0 && l.drop_count == 1 && l.drops[0].kind == WPW_DROP_TODO);
     for (size_t i = 0; i < l.source_count; i++) {
         CHECK(l.sources[i].on_todo);
     }
+    size_t g2 = SIZE_MAX;
+    for (size_t g = 0; g < s->group_count && g2 == SIZE_MAX; g++) {
+        if (s->groups[g].card_count >= 2) {
+            g2 = g;
+        }
+    }
+    CHECK(g2 != SIZE_MAX);
+    wp_id top = s->groups[g2].cards[0].task, second = s->groups[g2].cards[1].task;
+    const wpw_drag_source *ts = NULL, *ss = NULL;
+    for (size_t i = 0; i < l.source_count; i++) {
+        if (strcmp(l.sources[i].id.text, top.text) == 0) {
+            ts = &l.sources[i];
+        }
+        if (strcmp(l.sources[i].id.text, second.text) == 0) {
+            ss = &l.sources[i];
+        }
+    }
+    CHECK(ts != NULL && ss != NULL);
+    CHECK(wpw_drag_press(&st.drag, &l, ss->r.x + 80, ss->r.y + ss->r.h / 2));
+    move(&l, &st, ss->r.x + 80, ts->whole.y + 4);
+    CHECK(l.drop_ok && l.drop_action.kind == WPW_ACT_DROP_ON_TODO && l.drop_action.flag);
+    CHECK(strcmp(l.drop_action.id2.text, top.text) == 0);
+    a = l.drop_action;
+    CHECK(wpw_drag_release(&st.drag, &l) == WPW_DRAG_END_DROP);
+    CHECK(wp_drop_on_todo(core, a.id, &a.id2) == WP_OK);
+    s = wp_screen_now(core);
+    CHECK(strcmp(s->groups[g2].cards[0].task.text, second.text) == 0);
+    CHECK(strcmp(s->groups[g2].cards[1].task.text, top.text) == 0);
 
     /* An empty window: nothing to drag. */
     wpw_layout_build(&l, NULL, &st, W, H, &M);

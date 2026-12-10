@@ -484,11 +484,17 @@ static bool is_open(ctx *c, const wp_card *k)
 
 /* ---- Drag and drop (drag.h) ------------------------------------------------ */
 
+/* Kept also when scrolled out of view (r empty: no press finds it), so a
+   drop knows every card of its target and the dragged card is not lost
+   when it scrolls away. */
 static wpw_drag_source *add_source(ctx *c, wpw_rect r, wpw_rect whole)
 {
     wpw_layout *l = c->l;
-    if (!c->s->can_edit || !cut(&r, c->clip)) {
+    if (!c->s->can_edit) {
         return NULL;
+    }
+    if (!cut(&r, c->clip)) {
+        r = (wpw_rect){whole.x, whole.y, 0, 0};
     }
     if (!grow((void **)&l->sources, &l->source_cap, l->source_count, sizeof *l->sources)) {
         l->failed = true;
@@ -510,6 +516,7 @@ static void drag_card(ctx *c, wpw_rect r, const wp_card *k, bool on_todo, wp_day
         d->id = k->task;
         d->title = k->title;
         d->icon = k->icon;
+        d->prio = k->priority;
         d->ticked = k->ticked;
         d->on_todo = on_todo;
         d->day = day;
@@ -1435,6 +1442,9 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
         float cx = mainr.x + (mainr.w - cw) / 2;
         y = note_box(&c, cx, y0, cw);
         y = s->view == WP_VIEW_TODO ? todo_list(&c, cx, y, cw, true) : settings_view(&c, cx, y, cw);
+        if (s->view == WP_VIEW_TODO) {
+            add_drop(&c, WPW_DROP_TODO, mainr); /* a card moves by hand in its group (3.6) */
+        }
     }
     l->content_height = y - y0 + 80; /* room for the Undo line at the bottom */
     unclip(&c, w, h);

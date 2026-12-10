@@ -4,13 +4,15 @@
  *
  * spec/SPEC.md 3.6: a task is put somewhere "by dragging the card onto a
  * target, wherever the design canvas shows the card and the target on one
- * screen": a part of a day shown, or the To-do list.  3.8: a step of the
- * task view moves to "before step s" or "at the end".  A drop posts
- * exactly the action the task view's controls post (WPW_ACT_PUT_ON_DAY,
- * WPW_ACT_PUT_ON_TODO, WPW_ACT_MOVE_STEP), so Undo is whatever the core
- * offers for that action (7, U3): moves to another day or to or from the
- * To-do list can be undone, moves inside a day cannot.  Tasks are not
- * reordered by hand inside a part (3.6, last paragraph): the order is 4.2.
+ * screen" (a part of a day shown, or the To-do list), "where it is dropped
+ * at a position": before a card of the target, or at its end.  So a drop
+ * also orders tasks by hand inside a part or a To-do group; the core
+ * decides what the position means (tasks with a start time keep the
+ * order by start, a drop never changes the priority).  A drop posts
+ * WPW_ACT_DROP_ON_DAY or WPW_ACT_DROP_ON_TODO with the card it lands
+ * before; Undo is whatever the core offers for it (7, U3).  3.8: a step
+ * of the task view moves to "before step s" or "at the end"
+ * (WPW_ACT_MOVE_STEP).
  *
  * ui.c lists the sources and drops while it lays out a screen
  * (wpw_layout.sources, .drops); main.c feeds the mouse in here.  A press
