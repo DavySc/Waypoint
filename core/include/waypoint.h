@@ -345,6 +345,16 @@ wp_status wp_open_note(wp_core *core, wp_id task, bool in_task_view);
 /* 0.1: closes the opened note only while it is the one of `task`
    (an empty id, text[0] == '\0': as wp_close_task). */
 wp_status wp_close_note(wp_core *core, wp_id task);
+/* 10.7: the fold controls of the card of `task` (wp_card.fold): fold an
+   unfolded card, unfold a folded one.  0.1: each acts only while the
+   card is in the view (the days shown, the To-do list; not the task
+   view's card) and shows that control; a fold control that has become an
+   unfold control does nothing.  No edit is made, so they work in "Folder
+   unavailable" mode (1.10); they open and close nothing.  The core keeps
+   which cards are unfolded in memory only: every start shows every card
+   folded (10.1). */
+wp_status wp_fold_steps(wp_core *core, wp_id task);
+wp_status wp_unfold_steps(wp_core *core, wp_id task);
 
 /* ---- User actions --------------------------------------------------------- */
 
@@ -376,7 +386,9 @@ wp_status wp_drop_on_day(wp_core *core, wp_id task, wp_day day, int part, const 
 wp_status wp_set_start(wp_core *core, wp_id task, int start);
 wp_status wp_clear_start(wp_core *core, wp_id task);
 /* 3.8.  A step is dropped before the step `before`, or at the end of the
-   list of 4.3 when `before` is NULL. */
+   list of 4.3 when `before` is NULL.  wp_tick_step and wp_untick_step are
+   also the tick control of a step on an unfolded card (10.7,
+   wp_card.steps): the same action, the same edit. */
 wp_status wp_tick_step(wp_core *core, wp_id step);
 wp_status wp_untick_step(wp_core *core, wp_id step);
 wp_status wp_delete_step(wp_core *core, wp_id step);
@@ -459,6 +471,18 @@ typedef enum wp_timer_control { WP_TIMER_NONE = 0, WP_TIMER_START, WP_TIMER_STOP
 /* 10.7.  The texts are drawn in order, joined by WP_TEXT_SEPARATOR. */
 #define WP_TEXT_SEPARATOR " \xC2\xB7 "
 
+/* 10.7: whether a card shows its steps.  WP_FOLD_NONE: the task has no
+   visible step, or it is the card of the task view; no fold control. */
+typedef enum wp_fold { WP_FOLD_NONE = 0, WP_FOLD_FOLDED, WP_FOLD_UNFOLDED } wp_fold;
+
+/* A step on an unfolded card (10.7): its stored title and a tick control
+   (a tap is wp_tick_step, or wp_untick_step when `ticked`). */
+typedef struct wp_card_step {
+    wp_id step;
+    const char *title;
+    bool ticked;
+} wp_card_step;
+
 typedef struct wp_card {
     wp_id task;
     const char *icon; /* a name of 10.6 */
@@ -470,6 +494,12 @@ typedef struct wp_card {
     wp_timer_control timer;    /* 10.3 */
     const char *timer_display; /* "M:SS" (10.4), or NULL */
     wp_undo_offer length_undo; /* 7.5 */
+    /* 10.7: folded (a tap on its control is wp_unfold_steps) or unfolded
+       (wp_fold_steps).  `steps` are the visible steps in the order of 4.3
+       while WP_FOLD_UNFOLDED; otherwise NULL and `step_count` 0. */
+    wp_fold fold;
+    const wp_card_step *steps;
+    size_t step_count;
 } wp_card;
 
 typedef struct wp_group {
