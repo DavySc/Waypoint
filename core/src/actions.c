@@ -288,16 +288,22 @@ wp_err wp_actions_set_title(const wp_act *a, const wp_id *task, const uint8_t *t
     return act_set_text(a, task, text, len, result);
 }
 
-wp_err wp_actions_set_icon(const wp_act *a, const wp_id *task, int icon, wp_act_result *result)
+/* 3.3 for a task, 3.8 for a step (D-I-1): `icon` of the item. */
+static wp_err act_set_icon(const wp_act *a, const wp_id *item, int icon, wp_act_result *result)
 {
     wp_buf vals;
     wp_buf_init(&vals);
     const char *name = wp_values_icon_name(icon);
     wp_err e = act_put_string(&vals, (const uint8_t *)name, strlen(name));
     if (e == WP_ERR_OK)
-        e = act_one(a, task, "icon", &vals, result);
+        e = act_one(a, item, "icon", &vals, result);
     wp_buf_free(&vals);
     return e;
+}
+
+wp_err wp_actions_set_icon(const wp_act *a, const wp_id *task, int icon, wp_act_result *result)
+{
+    return act_set_icon(a, task, icon, result);
 }
 
 wp_err wp_actions_set_priority(const wp_act *a, const wp_id *task, int prio, wp_act_result *result)
@@ -540,6 +546,11 @@ wp_err wp_actions_rename_step(const wp_act *a, const wp_id *step, const uint8_t 
                               wp_act_result *result)
 {
     return act_set_text(a, step, text, len, result);
+}
+
+wp_err wp_actions_set_step_icon(const wp_act *a, const wp_id *step, int icon, wp_act_result *result)
+{
+    return act_set_icon(a, step, icon, result);
 }
 
 wp_err wp_actions_tick_step(const wp_act *a, const wp_id *step, wp_act_result *result)

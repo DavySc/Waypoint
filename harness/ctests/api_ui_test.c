@@ -523,6 +523,8 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
         st = wp_untick_step(core, id_of(a[0]));
     else if (IS("delete_step"))
         st = wp_delete_step(core, id_of(a[0]));
+    else if (IS("set_step_icon"))
+        st = wp_set_step_icon(core, id_of(a[0]), a[1]);
     else if (IS("move_step")) {
         wp_id before = {{0}};
         if (strcmp(a[1], "~") != 0)
@@ -997,6 +999,7 @@ static void test_invalid_arguments(void)
         BAD(wp_tick_step(core, bad));
         BAD(wp_untick_step(core, bad));
         BAD(wp_delete_step(core, bad));
+        BAD(wp_set_step_icon(core, bad, "task"));
         BAD(wp_move_step(core, bad, NULL));
         BAD(wp_move_step(core, bad, &s1));
         BAD(wp_move_step(core, s1, &bad)); /* `before` is checked as a step id too */
@@ -1014,6 +1017,13 @@ static void test_invalid_arguments(void)
     }
     b.n = 0;
     BAD(wp_set_icon(core, t1, NULL));
+    /* wp_set_step_icon (D-I-4): as wp_set_icon, for a step. */
+    BAD(wp_set_step_icon(core, t1, "task"));
+    BAD(wp_set_step_icon(core, s1, NULL));
+    for (size_t i = 0; i < args.icon_count; i++) {
+        b.n = (long)i;
+        BAD(wp_set_step_icon(core, s1, (const char *)args.icons[i]));
+    }
     for (size_t i = 0; i < args.prio_count; i++) {
         b.n = args.prio[i];
         BAD(wp_set_priority(core, t1, args.prio[i]));
@@ -1079,6 +1089,8 @@ static void test_invalid_arguments(void)
     wp_status st = WP_OK;
     for (size_t i = 0; i < args.good_icon_count && st == WP_OK; i++)
         st = wp_set_icon(core, t1, args.good_icons[i]);
+    for (size_t i = 0; i < args.good_icon_count && st == WP_OK; i++)
+        st = wp_set_step_icon(core, s1, args.good_icons[i]);
     for (size_t i = 0; i < args.good_prio_count && st == WP_OK; i++)
         st = wp_set_priority(core, t1, args.good_prio[i]);
     for (size_t i = 0; i < args.good_day_count && st == WP_OK; i++)
@@ -1159,6 +1171,8 @@ static size_t run_all(wp_core *core, wp_status *out)
     R(wp_untick_step(core, none));
     R(wp_delete_step(core, s1));
     R(wp_delete_step(core, none));
+    R(wp_set_step_icon(core, s1, "code"));
+    R(wp_set_step_icon(core, s1, NULL));
     R(wp_move_step(core, s1, NULL));
     R(wp_move_step(core, s1, &s2));
     R(wp_move_step(core, none, NULL));
@@ -1387,6 +1401,7 @@ CALL(c_unfold, wp_unfold_steps(core, ID1))
 CALL(c_fold, wp_fold_steps(core, ID1))
 CALL(c_untick_step, wp_untick_step(core, id_of(S2)))
 CALL(c_delete_step, wp_delete_step(core, id_of(S1)))
+CALL(c_step_icon, wp_set_step_icon(core, id_of(S1), wp_values_icon_name(3)))
 CALL(c_move_step, wp_move_step(core, id_of(S2), &(wp_id){S1}))
 CALL(c_move_step_end, wp_move_step(core, id_of(S1), NULL))
 CALL(c_tapped, wp_change_folder_tapped(core))
@@ -1558,6 +1573,7 @@ static void test_out_of_memory(void)
         {"wp_fold_steps", day, c_fold, TYPE_NONE, false},
         {"wp_untick_step", day_t1, c_untick_step, TYPE_NONE, false},
         {"wp_delete_step", day_t1, c_delete_step, TYPE_NONE, false},
+        {"wp_set_step_icon", day_t1, c_step_icon, TYPE_NONE, false},
         {"wp_move_step before", day_t1, c_move_step, TYPE_NONE, false},
         {"wp_move_step at the end", day_t1, c_move_step_end, TYPE_NONE, false},
         {"wp_change_folder_tapped", settings, c_tapped, TYPE_NONE, false},

@@ -97,6 +97,7 @@ static wp_err card_steps_make(sctx *c, size_t index, wp_card *card)
         const wp_step_rec *s = &items->steps[order[i]];
         steps[i].step = s->id;
         steps[i].ticked = s->done;
+        steps[i].icon = s->icon;
         e = copy_text(c, s->title, s->title_len, &steps[i].title);
         if (e != WP_ERR_OK)
             return e;
@@ -385,6 +386,7 @@ static wp_err task_view_make(sctx *c, wp_screen *out)
         wp_field st = {WP_FIELD_STEP_TITLE, s->id, 0};
         steps[i].step = s->id;
         steps[i].ticked = s->done;
+        steps[i].icon = s->icon;
         e = input_make(c, st, &steps[i].title);
         if (e != WP_ERR_OK)
             return e;

@@ -29,6 +29,7 @@
  *   card {"icon","priority","task","texts":[{"colour","tappable","text"}],"ticked","title"}
  *   Steps on cards (docs/PLAN.md D-S-2): a card gains "fold":null|"folded"|"unfolded" and
  *   "steps":[{"step","ticked","title"}] (empty unless unfolded), in every projection.
+ *   Step icons (docs/PLAN.md D-I-4): each step of a card and of the task view gains "icon".
  *   input {"content","enabled"}
  *   Design views (docs/PLAN.md D-V-1 to D-V-4): "day" is the first day shown (days[0]); the top
  *   level gains "next_days": null outside the Day view, else [day] of days[1..day_count); "todo"
@@ -158,7 +159,9 @@ static inline void sj_card(wp_buf *b, const wp_card *c)
     for (size_t i = 0; i < c->step_count; i++) {
         if (i)
             sj_put(b, ",");
-        sj_put(b, "{\"step\":");
+        sj_put(b, "{\"icon\":");
+        sj_string(b, c->steps[i].icon);
+        sj_put(b, ",\"step\":");
         sj_string(b, c->steps[i].step.text);
         sj_put(b, ",\"ticked\":");
         sj_bool(b, c->steps[i].ticked);
@@ -334,7 +337,9 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         for (size_t i = 0; i < s->step_count; i++) {
             if (i)
                 sj_put(out, ",");
-            sj_put(out, "{\"step\":");
+            sj_put(out, "{\"icon\":");
+            sj_string(out, s->steps[i].icon);
+            sj_put(out, ",\"step\":");
             sj_string(out, s->steps[i].step.text);
             sj_put(out, ",\"ticked\":");
             sj_bool(out, s->steps[i].ticked);

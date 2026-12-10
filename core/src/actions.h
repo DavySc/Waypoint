@@ -77,6 +77,9 @@ wp_err wp_actions_create_step(const wp_act *a, const wp_id *task, const uint8_t 
                               wp_act_result *result);
 wp_err wp_actions_rename_step(const wp_act *a, const wp_id *step, const uint8_t *text, size_t len,
                               wp_act_result *result);
+/* 3.8 (D-I-1): `icon` an index of wp_values_icon_name. */
+wp_err wp_actions_set_step_icon(const wp_act *a, const wp_id *step, int icon,
+                                wp_act_result *result);
 wp_err wp_actions_tick_step(const wp_act *a, const wp_id *step, wp_act_result *result);
 wp_err wp_actions_untick_step(const wp_act *a, const wp_id *step, wp_act_result *result);
 wp_err wp_actions_delete_step(const wp_act *a, const wp_id *step, wp_act_result *result);

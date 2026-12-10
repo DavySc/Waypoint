@@ -60,11 +60,9 @@ static const field_spec task_fields[] = {
     {"prio", VT_PRIO, "0"},       {"place", VT_PLACE, "null"},       {"pos", VT_TIME, "0"},
     {"len", VT_MINUTES, "0"},     {"done", VT_TIME_OR_NULL, "null"}, {"kept", VT_MINUTES, "0"},
     {"deleted", VT_BOOL, "false"}};
-static const field_spec step_fields[] = {{"task", VT_ANY_STRING, "\"\""},
-                                         {"title", VT_TITLE, "\"\""},
-                                         {"pos", VT_TIME, "0"},
-                                         {"done", VT_BOOL, "false"},
-                                         {"deleted", VT_BOOL, "false"}};
+static const field_spec step_fields[] = {
+    {"task", VT_ANY_STRING, "\"\""}, {"title", VT_TITLE, "\"\""}, {"icon", VT_ICON, "\"task\""},
+    {"pos", VT_TIME, "0"},           {"done", VT_BOOL, "false"},  {"deleted", VT_BOOL, "false"}};
 static const field_spec segment_fields[] = {{"seg", VT_SEG, "null"}};
 static const field_spec run_fields[] = {{"run", VT_RUN, "null"}};
 static const field_spec settings_fields[] = {

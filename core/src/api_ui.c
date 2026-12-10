@@ -512,6 +512,23 @@ wp_status wp_delete_step(wp_core *core, wp_id step)
     return ui_run(core, &step, wp_api_values_step_id(&step), ui_step_shown, wp_actions_delete_step);
 }
 
+/* 3.8 (D-I-2, D-I-3): the icon control of a step of the open task view. */
+wp_status wp_set_step_icon(wp_core *core, wp_id step, const char *icon)
+{
+    int index = icon ? wp_values_icon_index((const uint8_t *)icon, strlen(icon)) : -1;
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_step_id(&step) && index >= 0, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && ui_step_shown(core, &step)) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_set_step_icon(&act, &step, index, &result);
+    }
+    return ui_leave(core, e);
+}
+
 wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before)
 {
     bool go;

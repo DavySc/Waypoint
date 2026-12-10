@@ -45,7 +45,8 @@ typedef struct wp_step_rec {
     size_t task_len;
     const uint8_t *title; /* as for a task */
     size_t title_len;
-    int64_t pos; /* 0 <= pos < 2^53 */
+    const char *icon; /* static: wp_values_icon_name (D-I-1) */
+    int64_t pos;      /* 0 <= pos < 2^53 */
     bool done;
     bool deleted;
     /* Set by items.c; init sets SIZE_MAX and false. */
