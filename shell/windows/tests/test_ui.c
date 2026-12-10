@@ -4,6 +4,7 @@
    day and time helpers are exact at their edges. */
 #include "check.h"
 #include "fake_host.h"
+#include "fit.h"
 #include "ui.h"
 
 #include <math.h>
@@ -369,6 +370,49 @@ int main(void)
     s = wp_screen_now(core);
     wpw_layout_build(&l, s, &st, W, H, &M);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_UNDO) == 0);
+
+    /* The top bar at every width from the smallest window up (fit.h): each
+       control once, none on another, each takes a click at its centre;
+       a second line only when the window is narrow. */
+    s = wp_screen_now(core);
+    for (int side = 0; side < 2; side++) {
+        for (int v = 0; v < WPW_DAYS_COUNT; v++) {
+            st.sidebar = side;
+            st.drawer = false;
+            st.days_view = v;
+            for (int iw = WPW_MIN_CLIENT_W; iw <= 1700; iw += 3) {
+                float w = (float)iw;
+                wpw_layout_build(&l, s, &st, w, H, &M);
+                sound(&l, w, H);
+                const wpw_hit *bar[16];
+                size_t n = 0;
+                for (size_t i = 0; i < l.hit_count && n < 16; i++) {
+                    const wpw_hit *h = &l.hits[i];
+                    wpw_action_kind k = h->action.kind;
+                    if (h->kind == WPW_HIT_SIDEBAR || h->kind == WPW_HIT_THEME ||
+                        h->kind == WPW_HIT_DAYS ||
+                        (h->kind == WPW_HIT_ACTION &&
+                         (k == WPW_ACT_PREVIOUS_DAY || k == WPW_ACT_NEXT_DAY ||
+                          k == WPW_ACT_TODAY || k == WPW_ACT_SHOW_VIEW))) {
+                        bar[n++] = h;
+                    }
+                }
+                CHECK(n == 6 + WPW_DAYS_COUNT);
+                for (size_t i = 0; i < n; i++) {
+                    CHECK(at_centre(&l, bar[i]) == bar[i]);
+                    CHECK(bar[i]->r.x >= l.sidebar_docked * l.sidebar.w);
+                    for (size_t j = i + 1; j < n; j++) {
+                        wpw_rect a = bar[i]->r, b = bar[j]->r;
+                        CHECK(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y ||
+                              b.y + b.h <= a.y);
+                    }
+                }
+                if (iw >= 1280) {
+                    CHECK(bar[0]->r.y + bar[0]->r.h < WPW_TOPBAR_H); /* the design's one line */
+                }
+            }
+        }
+    }
     wpw_layout_free(&l);
     wp_close(core);
 

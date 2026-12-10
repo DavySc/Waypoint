@@ -22,7 +22,10 @@ wpw_fit wpw_fit_compute(wpw_fit_want *want, float top)
     } else if (pane) {
         f.pane_mode = WPW_SIDE_DOCKED;
     }
-    f.sidebar_fits = w - WPW_SIDEBAR_W - (pane ? WPW_PANE_W : 0) >= main_min();
+    /* Docked, the sidebar also narrows the top bar, whose first line must
+       still fit beside it. */
+    float beside = w - WPW_SIDEBAR_W;
+    f.sidebar_fits = beside - (pane ? WPW_PANE_W : 0) >= main_min() && beside >= WPW_BAR_MIN_W;
     side = side && f.sidebar_fits;
 
     float left = side ? (float)WPW_SIDEBAR_W : 0;

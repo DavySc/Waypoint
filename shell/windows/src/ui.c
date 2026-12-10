@@ -1166,12 +1166,22 @@ static const char *month_title(ctx *c, const char *date)
    next day, the title, Today; on the right the theme and Settings. */
 /* The design's view switch: Day, 3 days, Agenda (the shell's own: the core
    gives the days, the shell chooses how to lay them out). */
+/* Width of the view switch (Day, 3 days, Agenda). */
+static float view_switch_w(ctx *c)
+{
+    float total = 8;
+    for (int i = 0; i < WPW_DAYS_COUNT; i++) {
+        total += width(c, WPW_F_BODY, S_DAYS_VIEWS[i]) + 36;
+    }
+    return total;
+}
+
+/* The view switch with its right edge at `right`; returns its width. */
 static float view_switch(ctx *c, float right, float y)
 {
-    float ws[WPW_DAYS_COUNT], total = 8;
+    float ws[WPW_DAYS_COUNT], total = view_switch_w(c);
     for (int i = 0; i < WPW_DAYS_COUNT; i++) {
         ws[i] = width(c, WPW_F_BODY, S_DAYS_VIEWS[i]) + 36;
-        total += ws[i];
     }
     float x = right - total;
     fill(c, (wpw_rect){x, y - 2, total, WPW_BUTTON + 4}, WPW_C_WELL, (WPW_BUTTON + 4) / 2.0f);
@@ -1193,69 +1203,119 @@ static float view_switch(ctx *c, float right, float y)
     return total;
 }
 
-static void top_bar(ctx *c, float x0, float w)
+static void square_button(ctx *c, wpw_rect r, const char *name, bool on)
+{
+    fill(c, r, on ? WPW_C_RAISED : WPW_C_CARD, WPW_BUTTON / 2.0f);
+    stroke(c, r, on ? WPW_C_ACCENT : WPW_C_EDGE, WPW_BUTTON / 2.0f, 1.0f, false);
+    icon(c, (wpw_rect){r.x + 11, r.y + 11, 18, 18}, name, on ? WPW_C_ACCENT : WPW_C_TEXT);
+}
+
+/*
+ * The top bar, from x0 (right of a docked sidebar) to w; returns its
+ * height.  As in the design while everything fits on one line: the
+ * sidebar button, the day arrows, the month, Today; on the right the view
+ * switch, the theme and Settings.  The design draws no narrower window,
+ * so a narrow one (fit.h) keeps every control and moves the month and the
+ * view switch to a second line under the buttons, with tighter gaps; the
+ * month gives way (cut with an ellipsis) before any control does.
+ */
+/* The top bar needs two lines from x0 to w (see top_bar). */
+static bool top_bar_two(ctx *c, float x0, float w)
 {
     const wp_screen *s = c->s;
-    line(c, x0, WPW_TOPBAR_H, w - x0, 0, WPW_C_EDGE);
-    float x = x0 + WPW_PAD;
-    float by = (WPW_TOPBAR_H - WPW_BUTTON) / 2.0f;
-    bool day = s->view == WP_VIEW_DAY;
-
-    /* The sidebar button: the To-do list beside the day. */
-    if (day) {
-        wpw_rect sr = {x, by, WPW_BUTTON, WPW_BUTTON};
-        fill(c, sr, WPW_C_CARD, WPW_BUTTON / 2.0f);
-        stroke(c, sr, WPW_C_EDGE, WPW_BUTTON / 2.0f, 1.0f, false);
-        icon(c, (wpw_rect){x + 11, by + 11, 18, 18}, "side", WPW_C_TEXT);
-        hit(c, WPW_HIT_SIDEBAR, sr);
-        x += WPW_BUTTON + 12;
+    if (s->view != WP_VIEW_DAY) {
+        return false;
     }
+    const char *title = month_title(c, s->day_count > 0 ? s->days[0].date : NULL);
+    float need = WPW_PAD + WPW_BUTTON + 12 + 2 * WPW_BUTTON + 26               /* sidebar, arrows */
+                 + width(c, WPW_F_TITLE, title) + 18                           /* the month */
+                 + width(c, WPW_F_BODY_BOLD, S_TODAY) + 32                     /* Today */
+                 + view_switch_w(c) + 12 + 2 * WPW_BUTTON + 10 + 12 + WPW_PAD; /* right */
+    return need > w - x0;
+}
 
-    /* Right: the view switch, the theme (light and dark swap), Settings. */
-    float rx = w - WPW_PAD - WPW_BUTTON;
+static float top_bar(ctx *c, float x0, float w)
+{
+    const wp_screen *s = c->s;
+    bool day = s->view == WP_VIEW_DAY;
     bool settings = s->view == WP_VIEW_SETTINGS;
+    const char *title = day ? month_title(c, s->day_count > 0 ? s->days[0].date : NULL)
+                            : S_VIEWS[s->view == WP_VIEW_TODO ? 1 : 2];
+    float avail = w - x0;
+    float tw = width(c, WPW_F_TITLE, title);
+    float today_w = day ? width(c, WPW_F_BODY_BOLD, S_TODAY) + 32 : 0;
+    float sw = day ? view_switch_w(c) : 0;
+    bool two = top_bar_two(c, x0, w);
+    float pad = two && avail < WPW_NARROW_W ? 12.0f : (float)WPW_PAD;
+    float gap = pad < WPW_PAD ? 6.0f : 10.0f;
+    float h = two ? (float)(WPW_TOPBAR_H + WPW_TOPBAR2_H) : (float)WPW_TOPBAR_H;
+    line(c, x0, h, avail, 0, WPW_C_EDGE);
+    float by = (WPW_TOPBAR_H - WPW_BUTTON) / 2.0f;
+    float x = x0 + pad;
+
+    /* Right: Settings, the theme (light and dark swap). */
+    float rx = w - pad - WPW_BUTTON;
     wpw_rect gr = {rx, by, WPW_BUTTON, WPW_BUTTON};
-    fill(c, gr, settings ? WPW_C_RAISED : WPW_C_CARD, WPW_BUTTON / 2.0f);
-    stroke(c, gr, settings ? WPW_C_ACCENT : WPW_C_EDGE, WPW_BUTTON / 2.0f, 1.0f, false);
-    icon(c, (wpw_rect){rx + 11, by + 11, 18, 18}, "sliders", settings ? WPW_C_ACCENT : WPW_C_TEXT);
+    square_button(c, gr, "sliders", settings);
     wpw_hit *gh = act(c, gr, WPW_ACT_SHOW_VIEW);
     if (gh != NULL) {
         gh->action.n = settings ? WP_VIEW_DAY : WP_VIEW_SETTINGS;
     }
-    rx -= WPW_BUTTON + 10;
+    rx -= WPW_BUTTON + gap;
     wpw_rect mr = {rx, by, WPW_BUTTON, WPW_BUTTON};
-    fill(c, mr, WPW_C_CARD, WPW_BUTTON / 2.0f);
-    stroke(c, mr, WPW_C_EDGE, WPW_BUTTON / 2.0f, 1.0f, false);
-    icon(c, (wpw_rect){rx + 11, by + 11, 18, 18}, c->st->dark ? "moon" : "sun", WPW_C_TEXT);
+    square_button(c, mr, c->st->dark ? "moon" : "sun", false);
     hit(c, WPW_HIT_THEME, mr);
     rx -= 12;
-    if (day) {
-        rx -= view_switch(c, rx, by) + 12;
+
+    if (!day) {
+        x += 4;
+        float room = rx - x;
+        text(c, (wpw_rect){x, by - 2, (tw < room ? tw : room) + 4, WPW_BUTTON + 4}, title,
+             WPW_F_TITLE, WPW_C_TEXT, 0);
+        return h;
     }
 
-    const char *title;
-    if (day) {
-        round_button(c, x, by, "left", WPW_ACT_PREVIOUS_DAY);
-        x += WPW_BUTTON + 10;
-        round_button(c, x, by, "right", WPW_ACT_NEXT_DAY);
-        x += WPW_BUTTON + 16;
-        title = month_title(c, s->day_count > 0 ? s->days[0].date : NULL);
-    } else {
-        title = S_VIEWS[s->view == WP_VIEW_TODO ? 1 : 2];
-        x += 4;
+    /* Left: the sidebar button (the To-do list beside the day), the days. */
+    wpw_rect sr = {x, by, WPW_BUTTON, WPW_BUTTON};
+    square_button(c, sr, "side", false);
+    hit(c, WPW_HIT_SIDEBAR, sr);
+    x += WPW_BUTTON + gap + 2;
+    round_button(c, x, by, "left", WPW_ACT_PREVIOUS_DAY);
+    x += WPW_BUTTON + gap;
+    round_button(c, x, by, "right", WPW_ACT_NEXT_DAY);
+    x += WPW_BUTTON + gap + 6;
+
+    if (!two) {
+        view_switch(c, rx, by);
+        rx -= sw + 12;
+        float room = rx - x - 18 - today_w;
+        float t = tw < room ? tw : room > 60 ? room : 60;
+        text(c, (wpw_rect){x, by - 2, t + 4, WPW_BUTTON + 4}, title, WPW_F_TITLE, WPW_C_TEXT, 0);
+        x += t + 18;
+        pill(c, x, by, WPW_BUTTON, S_TODAY, false, false);
+        act(c, (wpw_rect){x, by, today_w, WPW_BUTTON}, WPW_ACT_TODAY);
+        return h;
     }
-    float today_w = day ? width(c, WPW_F_BODY_BOLD, S_TODAY) + 32 + 18 : 0;
-    float tw = width(c, WPW_F_TITLE, title);
-    float avail = rx - x - today_w;
-    if (tw > avail) {
-        tw = avail > 60 ? avail : 60;
+
+    /* Two lines: Today with the buttons; the month and the view switch
+       under them (the switch on the right, the month cut if need be). */
+    pill(c, x, by, WPW_BUTTON, S_TODAY, false, false);
+    act(c, (wpw_rect){x, by, today_w, WPW_BUTTON}, WPW_ACT_TODAY);
+    float y2 = WPW_TOPBAR_H - 6 + (WPW_TOPBAR2_H - WPW_BUTTON) / 2.0f;
+    float sx = w - pad;
+    float room = sx - sw - 12 - (x0 + pad);
+    if (room < 80) {
+        /* Not even the month beside the switch: the switch alone, left. */
+        sx = x0 + pad + sw;
+        room = 0;
     }
-    text(c, (wpw_rect){x, by - 2, tw + 4, WPW_BUTTON + 4}, title, WPW_F_TITLE, WPW_C_TEXT, 0);
-    x += tw + 18;
-    if (day) {
-        float pw = pill(c, x, by, WPW_BUTTON, S_TODAY, false, false);
-        act(c, (wpw_rect){x, by, pw, WPW_BUTTON}, WPW_ACT_TODAY);
+    view_switch(c, sx, y2);
+    if (room > 0) {
+        float t = tw < room ? tw : room;
+        text(c, (wpw_rect){x0 + pad, y2 - 2, t + 4, WPW_BUTTON + 4}, title, WPW_F_HEADING,
+             WPW_C_TEXT, 0);
     }
+    return h;
 }
 
 static void toast(ctx *c, float x0, float w, float h, const wp_undo_offer *u)
@@ -1331,6 +1391,13 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
         .days = day && st->days_view == WPW_DAYS_THREE ? 3 : 1,
     };
     wpw_fit f = wpw_fit_compute(&want, top);
+    /* A narrow top bar takes a second line (top_bar): lay out below it. */
+    float bar = WPW_TOPBAR_H;
+    if (top_bar_two(&c, f.sidebar_mode == WPW_SIDE_DOCKED ? f.sidebar.w : 0, w)) {
+        bar += WPW_TOPBAR2_H;
+        top += WPW_TOPBAR2_H;
+        f = wpw_fit_compute(&want, top);
+    }
     /* Docked, the sidebar runs the window's height, beside the top bar. */
     float x0 = 0;
     if (f.sidebar_mode == WPW_SIDE_DOCKED) {
@@ -1343,8 +1410,8 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
 
     top_bar(&c, x0, w);
     if (s->banner != NULL) {
-        fill(&c, (wpw_rect){x0, WPW_TOPBAR_H, w - x0, 30}, WPW_C_WARN, 0);
-        text(&c, (wpw_rect){x0 + WPW_PAD, WPW_TOPBAR_H, w - x0 - 2 * WPW_PAD, 30}, s->banner,
+        fill(&c, (wpw_rect){x0, bar, w - x0, 30}, WPW_C_WARN, 0);
+        text(&c, (wpw_rect){x0 + WPW_PAD, bar, w - x0 - 2 * WPW_PAD, 30}, s->banner,
              WPW_F_BODY_BOLD, WPW_C_ONACC, 0);
     }
 

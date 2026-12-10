@@ -11,7 +11,8 @@
  *      beside it, and the To-do sidebar docks only if it fits beside both,
  *      so the sidebar gives way first.  A pane that does not fit beside
  *      even one column lies over the main column instead.
- *   3. The To-do sidebar stays docked while it fits.  When it does not, it
+ *   3. The To-do sidebar stays docked while it fits, and while the top
+ *      bar's first line (WPW_BAR_MIN_W) fits beside it.  When it does not, it
  *      is hidden, and its button opens it over the main column (a drawer)
  *      instead of turning it off.
  *   4. 3 days shows as many of its days as fit, at least one: 3, 2, 1.
@@ -61,7 +62,13 @@ wpw_fit wpw_fit_compute(wpw_fit_want *want, float top);
    does not fit).  Changes `want`; lay out again after. */
 void wpw_fit_toggle_sidebar(wpw_fit_want *want);
 
-/* The smallest client area, in DIPs, at which rule 1 and the top bar hold. */
-enum { WPW_MIN_CLIENT_W = WPW_COL_MIN_W + 2 * WPW_PAD + 60, WPW_MIN_CLIENT_H = 400 };
+/* The smallest client area, in DIPs: one column (rule 1) and the top bar's
+   first line (the sidebar button, the day arrows, Today, the theme and
+   Settings, ui.c top_bar) with room to spare; about the phone design's
+   width (390). */
+enum { WPW_MIN_CLIENT_W = 400, WPW_MIN_CLIENT_H = 400 };
+/* The top bar's first line when narrow (ui.c top_bar): 12 + 40 + 8 + 40 + 6
+   + 40 + 12 + Today (about 80) + 12 + 40 + 6 + 40 + 12, and some room. */
+enum { WPW_BAR_MIN_W = 380 };
 
 #endif

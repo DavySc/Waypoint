@@ -78,6 +78,11 @@ static const wpw_font_spec WPW_FONTS[WPW_F_COUNT] = {
 /* Sizes in device-independent pixels (Desktop.dc.html). */
 enum {
     WPW_TOPBAR_H = 68,
+    /* Not in the design (fit.h): a narrow window's top bar takes a second
+       line, for the month and the view switch, below a window this wide
+       its gaps tighten. */
+    WPW_TOPBAR2_H = 50,
+    WPW_NARROW_W = 520,
     WPW_PAD = 20,
     WPW_DAY_MAX_W = 480,
     WPW_PANE_W = 380,
