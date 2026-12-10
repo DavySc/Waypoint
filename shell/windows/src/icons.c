@@ -33,6 +33,7 @@ static const icon ICONS[] = {
             "17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"},
     {"moon", "M20 14A8 8 0 1 1 10 4a6 6 0 0 0 10 10z"},
     {"x", "M6 6l12 12M18 6L6 18"},
+    {"trash", "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"}, /* delete a To-do card */
     {"prio-high", "M12 7l5 9H7zM12 9l3.5 6h-7z"},
     {"prio-medium", "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"},
     {"prio-low", "M12 17l5-9H7zM12 15l3.5-6h-7z"},

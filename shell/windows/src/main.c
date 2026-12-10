@@ -99,6 +99,7 @@ typedef struct app {
     unsigned watch_passes; /* WPW_ACT_FOLDER_CHANGED posted by the watch */
     wchar_t placement_path[MAX_PATH + 32];
     bool maximized;
+    bool tracking; /* WM_MOUSELEAVE asked for (TrackMouseEvent) */
 } app;
 
 static app g;
@@ -524,6 +525,26 @@ static void click(float x, float y)
 static float dip(int pixels)
 {
     return (float)pixels * 96.0f / g.dpi;
+}
+
+/* The To-do card under the mouse shows its quick controls (ui.h, hover);
+   (-1, -1) when the mouse left the window. */
+static void hover_at(float x, float y)
+{
+    if (!g.tracking && x >= 0) {
+        TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, g.hwnd, 0};
+        g.tracking = TrackMouseEvent(&t) != 0;
+    }
+    wp_id id;
+    memset(&id, 0, sizeof id);
+    bool on = x >= 0 && wpw_layout_todo_at(&g.layout, x, y, &id);
+    if (on == g.st.hovering && (!on || memcmp(&id, &g.st.hover, sizeof id) == 0)) {
+        return;
+    }
+    g.st.hovering = on;
+    g.st.hover = id;
+    relayout();
+    InvalidateRect(g.hwnd, NULL, FALSE);
 }
 
 /* The drag distance of the system, in DIPs. */
@@ -1100,7 +1121,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEMOVE:
         if (g.st.drag.phase != WPW_DRAG_NONE && (wp & MK_LBUTTON)) {
             drag_to(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
+        } else {
+            hover_at(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
         }
+        return 0;
+    case WM_MOUSELEAVE:
+        g.tracking = false;
+        hover_at(-1, -1);
         return 0;
     case WM_LBUTTONUP:
         if (g.st.drag.phase != WPW_DRAG_NONE) {

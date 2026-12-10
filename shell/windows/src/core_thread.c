@@ -1,5 +1,6 @@
 #include "core_thread.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define THIRTY_SECONDS 30000
@@ -85,6 +86,8 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
         return wp_use_usual(core, a->id, a->n);
     case WPW_ACT_KEEP_LENGTH:
         return wp_keep_length(core, a->id);
+    case WPW_ACT_PUT_ON_TODAY: /* made a PUT_ON_DAY by the core thread (on_today) */
+        break;
     case WPW_ACT_FOLDER_CHANGED:
         return wp_folder_changed(core);
     case WPW_ACT_TIME_PASSED:
@@ -151,6 +154,23 @@ static void read_date(state *st, int out[3])
 {
     const wp_clock *c = &st->t->host.clock;
     c->local_date(c->ctx, &out[0], &out[1], &out[2]);
+}
+
+/* WPW_ACT_PUT_ON_TODAY becomes WPW_ACT_PUT_ON_DAY on today's Anytime,
+   today as the host's clock reads it now. */
+static void on_today(state *st, wpw_action *a)
+{
+    if (a->kind != WPW_ACT_PUT_ON_TODAY) {
+        return;
+    }
+    int d[3];
+    read_date(st, d);
+    if (d[0] < 1970 || d[0] > 9999 || d[1] < 1 || d[1] > 12 || d[2] < 1 || d[2] > 31) {
+        return; /* left as it is: applying it does nothing */
+    }
+    snprintf(a->day.text, sizeof a->day.text, "%04d-%02d-%02d", d[0], d[1], d[2]);
+    a->n = WP_PART_ANYTIME;
+    a->kind = WPW_ACT_PUT_ON_DAY;
 }
 
 /* Opens the core.  False when it cannot run: an exit screen was put. */
@@ -237,6 +257,7 @@ static void run(void *arg)
                 wp_close(st.core);
                 return;
             }
+            on_today(&st, &a);
             wp_status s = wpw_core_apply(st.core, &a);
             st.seq = seq;
             if (a.kind == WPW_ACT_FOLDER_CHANGED) {

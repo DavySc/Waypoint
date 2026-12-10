@@ -514,6 +514,23 @@ int main(int argc, char **argv)
             }
         }
     }
+    /* The mouse over a To-do card: its "Today" and delete. */
+    {
+        wp_show_view(core, WP_VIEW_DAY);
+        const wp_screen *s = wp_screen_now(core);
+        if (s->group_count > 0) {
+            st.dark = false;
+            st.days_view = WPW_DAYS_ONE;
+            st.hovering = true;
+            st.hover = s->groups[0].cards[0].task;
+            wpw_layout_build(&l, s, &st, W, H, &m);
+            char path[512];
+            snprintf(path, sizeof path, "%s/11-todo-hover.png", argv[1]);
+            draw(&l, false, path);
+            printf("preview: wrote %s\n", path);
+            st.hovering = false;
+        }
+    }
     /* WPW_PREVIEW_WIDTHS="400,640,900": the 3-days board and the Day view
        at each of those window widths (fit.h, the narrow top bar). */
     const char *widths = getenv("WPW_PREVIEW_WIDTHS");

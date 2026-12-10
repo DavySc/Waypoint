@@ -53,6 +53,10 @@ typedef enum wpw_action_kind {
     WPW_ACT_UNDO,        /* id, undo_field, stamp */
     WPW_ACT_USE_USUAL,   /* id, n = minutes */
     WPW_ACT_KEEP_LENGTH, /* id */
+    /* id: put on today's Anytime (3.6).  The core thread fills in today
+       as the host's clock reads it when it applies the action, so a tap
+       just after midnight goes on the new day. */
+    WPW_ACT_PUT_ON_TODAY,
     /* Host events, not user actions. */
     WPW_ACT_FOLDER_CHANGED, /* a file in the folder changed (1.8) */
     WPW_ACT_TIME_PASSED,    /* the date, zone or clock changed */

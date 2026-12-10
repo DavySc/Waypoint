@@ -155,6 +155,10 @@ typedef struct wpw_ui_state {
        placeholder, which the edit control shows instead. */
     bool typing;
     wp_field typing_field;
+    /* The To-do card under the mouse (main.c, wpw_layout_todo_at): it
+       shows its quick controls, "Today" and delete. */
+    bool hovering;
+    wp_id hover;
 } wpw_ui_state;
 
 typedef struct wpw_measure {
@@ -202,6 +206,11 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
                       const wpw_measure *m);
 /* The topmost hit area at (x, y), or NULL. */
 const wpw_hit *wpw_layout_hit(const wpw_layout *l, float x, float y);
+
+/* The task whose To-do card (a list's, not a day's) shows at (x, y);
+   false when there is none.  The mouse over it shows its quick controls
+   (wpw_ui_state.hover). */
+bool wpw_layout_todo_at(const wpw_layout *l, float x, float y, wp_id *task);
 
 /* The tint family (1-4) of an icon of 10.6 (Desktop.dc.html). */
 int wpw_icon_family(const char *name);
