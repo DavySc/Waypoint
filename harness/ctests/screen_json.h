@@ -27,6 +27,8 @@
  *   "has_start_control","length","start","steps":[{"step","ticked","title"}],"title"},
  *   "todo":null|{"create","groups":[{"cards","heading"}]},"view":"day"|"todo"|"settings"}
  *   card {"icon","priority","task","texts":[{"colour","tappable","text"}],"ticked","title"}
+ *   Steps on cards (docs/PLAN.md D-S-2): a card gains "fold":null|"folded"|"unfolded" and
+ *   "steps":[{"step","ticked","title"}] (empty unless unfolded), in every projection.
  *   input {"content","enabled"}
  *   Design views (docs/PLAN.md D-V-1 to D-V-4): "day" is the first day shown (days[0]); the top
  *   level gains "next_days": null outside the Day view, else [day] of days[1..day_count); "todo"
@@ -136,7 +138,10 @@ static inline void sj_text(wp_buf *b, const wp_text *t)
 static inline void sj_card(wp_buf *b, const wp_card *c)
 {
     static const char *colour[] = {"plain", "amber", "grey"};
-    sj_put(b, "{\"icon\":");
+    static const char *fold[] = {NULL, "folded", "unfolded"};
+    sj_put(b, "{\"fold\":");
+    sj_string(b, (unsigned)c->fold < 3 ? fold[c->fold] : "?");
+    sj_put(b, ",\"icon\":");
     sj_string(b, c->icon);
     if (sj_m4) {
         sj_put(b, ",\"len_undo\":");
@@ -149,6 +154,19 @@ static inline void sj_card(wp_buf *b, const wp_card *c)
     }
     sj_put(b, ",\"priority\":");
     sj_string(b, c->priority);
+    sj_put(b, ",\"steps\":[");
+    for (size_t i = 0; i < c->step_count; i++) {
+        if (i)
+            sj_put(b, ",");
+        sj_put(b, "{\"step\":");
+        sj_string(b, c->steps[i].step.text);
+        sj_put(b, ",\"ticked\":");
+        sj_bool(b, c->steps[i].ticked);
+        sj_put(b, ",\"title\":");
+        sj_string(b, c->steps[i].title);
+        sj_put(b, "}");
+    }
+    sj_put(b, "]");
     sj_put(b, ",\"task\":");
     sj_string(b, c->task.text);
     sj_put(b, ",\"texts\":[");

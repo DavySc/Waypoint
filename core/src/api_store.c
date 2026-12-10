@@ -38,6 +38,7 @@ wp_status wp_open(const wp_host *host, wp_core **core)
     *c = (struct wp_core){.self = arena};
     wp_items_init(&c->items);
     wp_fields_init(&c->fields);
+    wp_folds_init(&c->folds); /* 10.1: every card folded */
     c->store.faults = wp_open_faults;
     wp_open_faults = (wp_cache_faults){0, 0};
     wp_err e = wp_store_open(&c->store, host);
@@ -65,6 +66,7 @@ void wp_close(wp_core *core)
         return;
     wp_arena *self = core->self;
     wp_fields_free(&core->fields);
+    wp_folds_free(&core->folds);
     wp_items_free(&core->items);
     wp_undo_free(&core->undo);
     wp_arena_free(core->act);

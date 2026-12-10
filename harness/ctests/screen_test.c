@@ -23,7 +23,8 @@
      screen4 LINES UI DIRTY UNAVAILABLE FOLDER_ERROR N NOW FOLDER TODAY SLOTS JSON
    (screen.tsv, from reference/screen.py with offers, undo and the panel on, the M4 projection of
    docs/PLAN.md H13c in screen_json.h screen_json_m4) are built the same way: UI is
-   "view,day,task,panel" (the state after the refresh), TODAY the local date wp_screen_in.today
+   "view,day,task,panel[,days[,unfolded]]" (the state after the refresh; the unfolded cards of
+   10.7 as task ids joined by '+', docs/PLAN.md D-S-5), TODAY the local date wp_screen_in.today
    carries, SLOTS the undo slots "task,field,beforehex,afterhex,l,c,d,creating" joined by ';'
    (wp_undo_note, as the edit helper calls it).  They cover 5.2-5.5 and 7.5; the slots are freed
    before the screen is read again (it points into the arena only).  Then the direct checks gain: a
@@ -182,6 +183,9 @@ static void set_ui(wp_ui *ui, const char *text)
     char *count = panel ? strchr(panel, ',') : NULL;
     if (count)
         *count++ = '\0';
+    char *unfolded = count ? strchr(count, ',') : NULL; /* folds_load reads it */
+    if (unfolded)
+        *unfolded = '\0';
     memset(ui, 0, sizeof *ui);
     ui->day_count = count ? atoi(count) : 1;
     ui->panel = panel && strcmp(panel, "0") != 0;
@@ -199,6 +203,33 @@ static void set_ui(wp_ui *ui, const char *text)
         memcpy(ui->task.text, task, 18);
     }
     free(copy);
+}
+
+/* The unfolded cards (10.7) of a row: the optional sixth field of UI, task ids joined by '+'. */
+static wp_folds row_folds;
+
+static void folds_load(wp_folds *f, const char *text)
+{
+    wp_folds_free(f);
+    wp_folds_init(f);
+    const char *at = text;
+    for (int commas = 0; commas < 5 && at; commas++) {
+        at = strchr(at, ',');
+        if (at)
+            at++;
+    }
+    while (at && *at) {
+        const char *end = strchr(at, '+');
+        size_t n = end ? (size_t)(end - at) : strlen(at);
+        wp_id id;
+        memset(&id, 0, sizeof id);
+        if (n != 17)
+            vec_die("bad unfolded task in %s", text);
+        memcpy(id.text, at, n);
+        if (wp_folds_set(f, &id, true) != WP_ERR_OK)
+            vec_die("out of memory");
+        at = end ? end + 1 : NULL;
+    }
 }
 
 static wp_fields_slot *slot_of(wp_fields *f, wp_field field)
@@ -391,6 +422,7 @@ static void row(const vec_file *v, long number)
     state_cache(&s, vec_str(v, 1), v);
     set_damaged(&s, vec_int(v, 6));
     set_ui(&s.ui, vec_str(v, 2));
+    folds_load(&row_folds, vec_str(v, 2));
     fields_load(&s.fields, vec_str(v, 3));
     s.store.unavailable = strcmp(vec_str(v, 4), "1") == 0;
     s.store.folder_error = strcmp(vec_str(v, 5), "1") == 0;
@@ -408,6 +440,7 @@ static void row(const vec_file *v, long number)
     long long reading = vec_int(v, 7);
     in.store = &s.store;
     in.ui = &s.ui;
+    in.folds = &row_folds;
     in.fields = &s.fields;
     in.items = &s.items;
     in.now = wp_hlc_now(reading);
@@ -508,6 +541,8 @@ static void direct_state(state *s, wp_screen_in *in, const char *lines_hex, cons
     memset(in, 0, sizeof *in);
     in->store = &s->store;
     in->ui = &s->ui;
+    folds_load(&row_folds, ui);
+    in->folds = &row_folds;
     in->fields = &s->fields;
     in->items = &s->items;
     in->now = 1800000000000;
@@ -637,5 +672,6 @@ int main(int argc, char **argv)
     test_assert("day,2026-12-08,-,1");
 #endif
 #endif
+    wp_folds_free(&row_folds);
     return vec_done("screen");
 }

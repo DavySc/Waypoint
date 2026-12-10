@@ -7,12 +7,14 @@
    M6: notes). */
 #include "fields.h"
 #include "undo.h"
+#include "folds.h"
 
 /* What a screen is built from; every pointer is the caller's and is only
    read during the call (store: its cache is read). */
 typedef struct wp_screen_in {
     wp_store *store;
     const wp_ui *ui;
+    const wp_folds *folds; /* the unfolded cards (10.7) */
     const wp_fields *fields;
     const wp_items *items; /* loaded by the caller (wp_items_get) */
     int64_t now;           /* wp_hlc_now of the clock reading of this screen */

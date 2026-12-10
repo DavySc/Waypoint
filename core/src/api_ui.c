@@ -65,12 +65,10 @@ static const wp_task_rec *ui_task(const wp_core *core, const wp_id *task)
     return t == SIZE_MAX ? NULL : &core->items.tasks[t];
 }
 
-/* 'Card shown' (the reference views.py card_shown). */
-static bool ui_card_shown(const wp_core *core, const wp_id *task)
+/* The task has a card in the view: the days shown and the To-do list, not
+   the task view (the reference views.py view_tasks). */
+static bool ui_rec_in_view(const wp_core *core, const wp_task_rec *t)
 {
-    if (ui_open_task_is(core, task))
-        return true;
-    const wp_task_rec *t = ui_task(core, task);
     if (t == NULL || !t->visible)
         return false;
     switch (core->ui.view) {
@@ -81,6 +79,12 @@ static bool ui_card_shown(const wp_core *core, const wp_id *task)
     default:
         return false;
     }
+}
+
+/* 'Card shown' (the reference views.py card_shown). */
+static bool ui_card_shown(const wp_core *core, const wp_id *task)
+{
+    return ui_open_task_is(core, task) || ui_rec_in_view(core, ui_task(core, task));
 }
 
 /* (ui_task is NULL for an open task view whose task the snapshot lacks.) */
@@ -121,15 +125,30 @@ static bool ui_step_shown(const wp_core *core, const wp_id *step)
     return ui_open_step(core, step) != NULL;
 }
 
-static bool ui_step_undone(const wp_core *core, const wp_id *step)
+/* The step is shown with its tick control: in the open task view, or on
+   an unfolded card in the view (10.7; the reference views.py step_shown). */
+static const wp_step_rec *ui_tickable_step(const wp_core *core, const wp_id *step)
 {
     const wp_step_rec *rec = ui_open_step(core, step);
+    if (rec != NULL)
+        return rec;
+    size_t s = wp_items_step(&core->items, (const uint8_t *)step->text, strlen(step->text));
+    if (s == SIZE_MAX || !core->items.steps[s].visible)
+        return NULL;
+    rec = &core->items.steps[s];
+    const wp_task_rec *t = &core->items.tasks[rec->task_index];
+    return ui_rec_in_view(core, t) && wp_folds_unfolded(&core->folds, &t->id) ? rec : NULL;
+}
+
+static bool ui_step_undone(const wp_core *core, const wp_id *step)
+{
+    const wp_step_rec *rec = ui_tickable_step(core, step);
     return rec != NULL && !rec->done;
 }
 
 static bool ui_step_done(const wp_core *core, const wp_id *step)
 {
-    const wp_step_rec *rec = ui_open_step(core, step);
+    const wp_step_rec *rec = ui_tickable_step(core, step);
     return rec != NULL && rec->done;
 }
 
@@ -306,6 +325,33 @@ wp_status wp_close_note(wp_core *core, wp_id task)
     if (core->ui.note_open && ui_same_id(&core->ui.note_task, &task))
         wp_views_close_note(&core->ui);
     return ui_leave(core, WP_ERR_OK);
+}
+
+/* 10.7: the fold controls.  0.1: only while the card is in the view with
+   that control (a task with a visible step); no edit, so also in "Folder
+   unavailable" mode (1.10). */
+static wp_status ui_fold(wp_core *core, const wp_id *task, bool unfold)
+{
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_task_id(task), &go);
+    if (!go)
+        return status;
+    const wp_task_rec *t = ui_task(core, task);
+    wp_err e = WP_ERR_OK;
+    if (ui_rec_in_view(core, t) && t->steps_visible > 0 &&
+        wp_folds_unfolded(&core->folds, task) != unfold)
+        e = wp_folds_set(&core->folds, task, unfold);
+    return ui_leave(core, e);
+}
+
+wp_status wp_fold_steps(wp_core *core, wp_id task)
+{
+    return ui_fold(core, &task, false);
+}
+
+wp_status wp_unfold_steps(wp_core *core, wp_id task)
+{
+    return ui_fold(core, &task, true);
 }
 
 /* ---- 3 ------------------------------------------------------------------ */
@@ -643,6 +689,7 @@ const wp_screen *wp_screen_now(wp_core *core)
     const int64_t now = wp_hlc_now(reading);
     const wp_screen_in in = {.store = store,
                              .ui = &core->ui,
+                             .folds = &core->folds,
                              .fields = &core->fields,
                              .items = &core->items,
                              .now = now,

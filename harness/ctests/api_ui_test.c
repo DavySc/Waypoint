@@ -495,6 +495,10 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
         st = wp_open_note(core, id_of(a[0]), strcmp(a[1], "1") == 0);
     else if (IS("close_note"))
         st = wp_close_note(core, id_of(a[0]));
+    else if (IS("fold_steps"))
+        st = wp_fold_steps(core, id_of(a[0]));
+    else if (IS("unfold_steps"))
+        st = wp_unfold_steps(core, id_of(a[0]));
     else if (IS("set_icon"))
         st = wp_set_icon(core, id_of(a[0]), a[1]);
     else if (IS("set_priority"))
@@ -984,6 +988,8 @@ static void test_invalid_arguments(void)
         BAD(wp_undo(core, bad, WP_UNDO_PLACE, stamp));
         BAD(wp_use_usual(core, bad, 7));
         BAD(wp_keep_length(core, bad));
+        BAD(wp_fold_steps(core, bad));
+        BAD(wp_unfold_steps(core, bad));
     }
     for (size_t i = 0; i < COUNT(bad_step_ids); i++) {
         wp_id bad = raw_id(bad_step_ids[i]);
@@ -1000,6 +1006,7 @@ static void test_invalid_arguments(void)
     BAD(wp_move_step(core, s1, &t1));
     BAD(wp_move_step(core, t1, &s1));
     BAD(wp_tick_step(core, t1));
+    BAD(wp_unfold_steps(core, s1));
     BAD(wp_set_icon(core, s1, "task"));
     for (size_t i = 0; i < args.icon_count; i++) {
         b.n = (long)i;
@@ -1121,6 +1128,10 @@ static size_t run_all(wp_core *core, wp_status *out)
     R(wp_open_note(core, none, false));
     R(wp_close_note(core, t1));
     R(wp_close_note(core, none));
+    R(wp_unfold_steps(core, t1));
+    R(wp_unfold_steps(core, none));
+    R(wp_fold_steps(core, t1));
+    R(wp_fold_steps(core, none));
     R(wp_set_icon(core, t1, "task"));
     R(wp_set_icon(core, t1, NULL));
     R(wp_set_icon(core, none, "task"));
@@ -1372,6 +1383,8 @@ CALL(c_to_day, wp_put_on_day(core, ID3, day_of("2026-12-09"), 2))
 CALL(c_set_start, wp_set_start(core, ID1, 600))
 CALL(c_clear_start, wp_clear_start(core, ID2))
 CALL(c_tick_step, wp_tick_step(core, id_of(S1)))
+CALL(c_unfold, wp_unfold_steps(core, ID1))
+CALL(c_fold, wp_fold_steps(core, ID1))
 CALL(c_untick_step, wp_untick_step(core, id_of(S2)))
 CALL(c_delete_step, wp_delete_step(core, id_of(S1)))
 CALL(c_move_step, wp_move_step(core, id_of(S2), &(wp_id){S1}))
@@ -1540,6 +1553,9 @@ static void test_out_of_memory(void)
         {"wp_set_start", day_t1, c_set_start, TYPE_NONE, false},
         {"wp_clear_start", day_t1, c_clear_start, TYPE_NONE, false},
         {"wp_tick_step", day_t1, c_tick_step, TYPE_NONE, false},
+        {"wp_unfold_steps", day, c_unfold, TYPE_NONE, false},
+        {"wp_unfold_steps with a dirty title", day_t1, c_unfold, TYPE_TITLE, false},
+        {"wp_fold_steps", day, c_fold, TYPE_NONE, false},
         {"wp_untick_step", day_t1, c_untick_step, TYPE_NONE, false},
         {"wp_delete_step", day_t1, c_delete_step, TYPE_NONE, false},
         {"wp_move_step before", day_t1, c_move_step, TYPE_NONE, false},
