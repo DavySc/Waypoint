@@ -45,11 +45,13 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
     s->can_edit = true;
     static const char *const HEADINGS[WP_PART_COUNT] = {"Anytime", "Morning", "Afternoon",
                                                         "Evening"};
-    static const char *const WEEKDAYS[WP_DAYS_MAX] = {"Monday", "Tuesday", "Wednesday"};
-    static const char *const DATES[WP_DAYS_MAX] = {"7 December 2026", "8 December 2026",
-                                                   "9 December 2026"};
-    s->day_count = WP_DAYS_MAX;
-    for (int d = 0; d < WP_DAYS_MAX; d++) {
+    /* Three days shown (the golden file's screen). */
+    enum { DAYS = 3 };
+    static const char *const WEEKDAYS[DAYS] = {"Monday", "Tuesday", "Wednesday"};
+    static const char *const DATES[DAYS] = {"7 December 2026", "8 December 2026",
+                                            "9 December 2026"};
+    s->day_count = DAYS;
+    for (int d = 0; d < DAYS; d++) {
         wp_shown_day *sd = &s->days[d];
         snprintf(sd->day.text, sizeof sd->day.text, "2026-12-%02d", 7 + d);
         sd->weekday = WEEKDAYS[d];

@@ -590,9 +590,7 @@ typedef struct day_col {
 
 int wpw_days_view_count(int view)
 {
-    return view == WPW_DAYS_AGENDA  ? WPW_AGENDA_DAYS
-           : view == WPW_DAYS_THREE ? WPW_THREE_DAYS
-                                    : 1;
+    return view == WPW_DAYS_AGENDA ? WPW_AGENDA_DAYS : view == WPW_DAYS_THREE ? WPW_THREE_DAYS : 1;
 }
 
 static size_t screen_days(const wp_screen *s, day_col *out)
