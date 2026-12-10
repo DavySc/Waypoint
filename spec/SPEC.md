@@ -845,6 +845,11 @@ slot, also when 1.12 step 1 drops the write. (An Undo of `place` leaves
 
 7.4 Slots live in memory only: never on disk, never in the log. They are
 gone when the app closes, and all are emptied when the local date changes.
+A slot is also emptied once the clock (0.1) reads at least 10000 (10
+seconds) past the `l` of its `stamp`, so an offer shows for about 10
+seconds after the change. (`l` is the clock time of the edit unless
+another install's clock was ahead; then the offer can stay up to that
+much longer, at most what 1.14 allows.)
 
 7.5 Where an offer is shown. `len`, only while the task is visible: on
 the task's card, "Changed from N · Undo" (N = `before` as text, 0.4; when
@@ -1082,7 +1087,9 @@ back and two tasks exist, which among the configs run before the change
 is `_jumpsS` alone; `_jumpsS` was run again, and `_jumpsD` was first run,
 on the changed model.
 
-Not in `WaypointUndo`: where an offer is shown (7.5), fields (0.7), a
+Not in `WaypointUndo`: where an offer is shown (7.5), the 10 seconds of
+7.4 (in the model a slot just stays until closing or a date change empties
+it; emptying it earlier takes offers away, as those do), fields (0.7), a
 field going back to an earlier entry (a cache rebuilt while a later line
 cannot be read, section 1 limits; a slot that 7.1 or 7.4 failed to empty
 could then be on offer again, which only HARNESS layer 4 can see), creating a task (7.1), `before` being the

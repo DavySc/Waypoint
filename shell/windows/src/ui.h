@@ -76,6 +76,7 @@ typedef struct wpw_hit {
     bool enabled;
     bool number;
     wpw_font font;
+    wpw_colour bg; /* what lies under the field's text: the edit control's background */
     /* WPW_HIT_TARGET_DAY */
     int delta;
     bool pane; /* inside the right-hand pane: scrolls with it */

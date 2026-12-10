@@ -4344,7 +4344,7 @@ def _undo_sequence(rows, seed, length, extra=None, day0="2026-12-09"):
     r = random.Random(seed)
     today = _o_shift(day0, r.randrange(-3, 4))
     clock = _o_clock_for(today)
-    inst = _UInst(EFF_ID, clock, FakeRandom(seed))
+    inst = _UInstKeep(EFF_ID, clock, FakeRandom(seed))
     tasks, texts = [], {}
     rows.append(("seq", today, "TASKS"))
     head = len(rows) - 1
@@ -4480,7 +4480,7 @@ def _ul_hand_sequence(rows, kind):
     is true (7.5: no line), a place slot whose task is not visible, three moves off one day."""
     today = "2026-12-09"
     clock = _o_clock_for(today)
-    inst = _UInst(EFF_ID, clock, FakeRandom(77))
+    inst = _UInstKeep(EFF_ID, clock, FakeRandom(77))
     tasks, texts = [], {}
     rows.append(("seq", today, "TASKS"))
     head = len(rows) - 1
@@ -4577,7 +4577,7 @@ def gen_undoline(rows):
 
 class _M4Off:
     """H13c: the features of M5 and M6 switched off (no timer, no note, no question); offers, the
-    panel and the undo lines stay on.  next_change has no timer part."""
+    panel and the undo lines stay on.  next_change has no timer part (it has 1.14 and 7.4)."""
 
     def note(self, task):
         return None
@@ -4600,9 +4600,22 @@ class _M4Off:
     def next_change(self):
         if self.exit is not None or self.now() != self.clock.now():
             return None
+        due = []
         if self.ui.view == "settings" and self.clock_warning() is not None:
-            return self.newest_lc()[0] - 600000
-        return None
+            due.append(self.newest_lc()[0] - 600000)
+        expiry = self.undo_expiry()
+        if expiry is not None:
+            due.append(expiry)          # 7.4: the next undo slot to go
+        return min(due) if due else None
+
+
+class _UInstKeep(_UInst):
+    """_UInst for the vectors of the undo module itself (wp_undo_note, wp_undo_expire and the
+    undo lines): slots age only by the date there; the 10 seconds of 7.4 are wp_undo_expire_old,
+    called by the core's refresh, which the screen vectors check."""
+
+    def _expire_old_slots(self):
+        pass
 
 
 class _M4Install(_M4Off, _UInst):

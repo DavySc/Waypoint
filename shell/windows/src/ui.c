@@ -309,6 +309,7 @@ static void field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char *place
         h->enabled = in.enabled && c->s->can_edit;
         h->number = number;
         h->font = font;
+        h->bg = dashed ? WPW_C_BG : WPW_C_CARD;
     }
 }
 
@@ -333,6 +334,7 @@ static void quiet_field(ctx *c, wpw_rect r, wp_field f, wp_input in, const char 
         h->content = in.content != NULL ? in.content : "";
         h->enabled = in.enabled && c->s->can_edit;
         h->font = WPW_F_SMALL;
+        h->bg = WPW_C_CARD;
     }
 }
 
@@ -1373,16 +1375,45 @@ static float top_bar(ctx *c, float x0, float w)
     return h;
 }
 
+/* The "Deleted <title> · Undo" offer (7.5) at the bottom of the main
+   column.  The design draws none; as desktop task apps show it (Asana,
+   Fibery, ClickUp on Mobbin): a card in the app's colours, the whole text,
+   and Undo as a button of its own beside it. */
 static void toast(ctx *c, float x0, float w, float h, const wp_undo_offer *u)
 {
-    float tw = width(c, WPW_F_TINY, u->text) + 40;
-    if (tw > w - 40) {
-        tw = w - 40;
+    const char *sep = strstr(u->text, WP_TEXT_SEPARATOR);
+    const char *head = sep != NULL ? copy_text(c, u->text, (size_t)(sep - u->text)) : u->text;
+    const char *control = sep != NULL ? sep + strlen(WP_TEXT_SEPARATOR) : NULL;
+    const float pad = 18, bh = 34, th = 56;
+    float cw = control != NULL ? width(c, WPW_F_BODY_BOLD, control) + 32.0f : 0;
+    float hw = width(c, WPW_F_BODY, head);
+    float room = w - 48 - 2 * pad - (control != NULL ? cw + 16 : 0);
+    if (room > 520) {
+        room = 520;
     }
+    if (hw > room) {
+        hw = room > 0 ? room : 0;
+    }
+    float tw = pad + hw + (control != NULL ? 16 + cw : 0) + pad - 6;
     float x = x0 + (w - tw) / 2;
-    float y = h - 64;
-    fill(c, (wpw_rect){x, y, tw, 40}, WPW_C_TEXT, 20);
-    undo_line(c, x + 18, y + 8, tw - 36, u, WPW_C_BG);
+    float y = h - th - 24;
+    wpw_rect box = {x, y, tw, th};
+    fill(c, (wpw_rect){x, y + 2, tw, th}, WPW_C_EDGE, 14); /* a soft edge below, as a shadow */
+    fill(c, box, WPW_C_CARD, 14);
+    stroke(c, box, WPW_C_EDGE, 14, 1.0f, false);
+    text(c, (wpw_rect){x + pad, y, hw + 2, th}, head, WPW_F_BODY, WPW_C_TEXT, 0);
+    if (control != NULL) {
+        float bx = x + tw - pad + 6 - cw - 6;
+        pill(c, bx, y + (th - bh) / 2, bh, control, false, false);
+        if (c->s->can_edit) {
+            wpw_hit *hh = act(c, (wpw_rect){bx, y + (th - bh) / 2, cw, bh}, WPW_ACT_UNDO);
+            if (hh != NULL) {
+                hh->action.id = u->task;
+                hh->action.undo_field = u->field;
+                hh->action.stamp = u->stamp;
+            }
+        }
+    }
 }
 
 void wpw_layout_init(wpw_layout *l)

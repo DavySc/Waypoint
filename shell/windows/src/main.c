@@ -67,7 +67,8 @@ typedef struct app {
     WNDPROC edit_proc;
     HFONT edit_font;
     HBRUSH edit_brush;
-    HBRUSH bg_brush; /* the window class's: what a resize uncovers first */
+    wpw_colour edit_bg; /* WPW_C_CARD (edit_brush) or WPW_C_BG (bg_brush): what lies under it */
+    HBRUSH bg_brush;    /* the window class's: what a resize uncovers first */
     wpw_render *render;
     wpw_bridge *bridge;
     wpw_core_thread core;
@@ -333,6 +334,10 @@ static void place_edit(void)
     if (found == NULL || !found->enabled) {
         unfocus();
         return;
+    }
+    if (g.edit_bg != found->bg) {
+        g.edit_bg = found->bg;
+        InvalidateRect(g.edit, NULL, TRUE);
     }
     int x = px(found->r.x + 12), y = px(found->r.y + 1);
     int w = px(found->r.w - 24), h = px(found->r.h - 2);
@@ -1179,10 +1184,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CTLCOLOREDIT: {
         HDC dc = (HDC)wp;
         uint32_t t = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_TEXT];
-        uint32_t b = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_CARD];
+        bool on_bg = g.edit_bg == WPW_C_BG;
+        uint32_t b = WPW_THEME[g.st.dark ? 1 : 0][on_bg ? WPW_C_BG : WPW_C_CARD];
         SetTextColor(dc, RGB((t >> 16) & 0xFF, (t >> 8) & 0xFF, t & 0xFF));
         SetBkColor(dc, RGB((b >> 16) & 0xFF, (b >> 8) & 0xFF, b & 0xFF));
-        return (LRESULT)g.edit_brush;
+        return (LRESULT)(on_bg ? g.bg_brush : g.edit_brush);
     }
     case WM_TIMECHANGE:
         post_kind(WPW_ACT_TIME_PASSED); /* the clock was set (waypoint.h, wp_time_passed) */
