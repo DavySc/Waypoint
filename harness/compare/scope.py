@@ -467,10 +467,6 @@ M4_KNOWN_MISSES = dict(
             "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
             "sequence 1046 finds it): two tasks with a start time in one part whose `pos` "
             "and start order differ; the whole comparison and test_hand_order.py find it",
-        "test_fields.NothingClosesBetweenTheCommitAndTheAction":
-            "reachable, rare (not within the first 1000 sequences of the M4 corpus): a "
-            "commit before Delete that a refresh would have followed by closing the task "
-            "view; the whole comparison finds it",
     })
 
 

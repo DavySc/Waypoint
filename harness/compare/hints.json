@@ -361,6 +361,7 @@
 "test_sim_plants.IgnoresAShortWrite": 0,
 "test_sim_plants.LastLineReadWins": 1,
 "test_sim_plants.LoadSkipsDoneTasks": 5,
+"test_sim_plants.MoveActsWithoutAnOffer": 601,
 "test_sim_plants.MoveClearsTheLength": 5,
 "test_sim_plants.MoveLandsTwoDaysLater": 5,
 "test_sim_plants.NoLock": 6,

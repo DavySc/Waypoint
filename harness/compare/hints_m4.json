@@ -81,6 +81,7 @@
 "test_fields.NoCommitWhenTheActionDoesNothing": 35,
 "test_fields.NoLengthShownAsAnEmptyField": 1,
 "test_fields.NoSecondLookAtTheControl": 3,
+"test_fields.NothingClosesBetweenTheCommitAndTheAction": 240,
 "test_fields.NumberFieldCutsBeforeItFilters": 23,
 "test_fields.NumberFieldDropsLeadingZeros": 6,
 "test_fields.NumberFieldKeepsTheLastFour": 6,

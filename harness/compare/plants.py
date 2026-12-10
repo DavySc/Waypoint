@@ -953,9 +953,6 @@ KNOWN_MISSES = {
     "test_sim_plants.UndoWithoutAnOffer": _NO_SUCH_EVENT
         + " (the `stray` and `waited` steps press Undo where it is not on offer, and "
         "the control of 0.1 and 7.5 refuses it before 7.3 is reached)",
-    "test_sim_plants.MoveActsWithoutAnOffer": _NO_SUCH_EVENT
-        + " (the `stray` step presses Move for a task the panel does not offer, and "
-        "the control of 5.4 refuses it before 5.6 is reached)",
     "test_sim_plants.StartsATimerOnADoneTask": _NO_SUCH_EVENT
         + " (the `stray` step presses Start where it is not shown; a done task "
         "shows no start control, 10.3, so 6.1 is never reached)",
