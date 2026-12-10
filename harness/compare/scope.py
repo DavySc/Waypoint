@@ -414,11 +414,6 @@ KNOWN_MISSES = {
     # among three, Move from it, and the moved lines of each day.
     # The hand order (docs/PLAN.md D-O-5, D-O-7): the moved lines of a drop.
     "test_hand_order.UndoOfPlaceAlsoResetsPos": _UNDO,
-    "test_hand_order.PosThenId":
-        "reachable, rare (not within the first 1000 sequences of the M3 corpus; sequence "
-        "1161 finds it): two tasks of one list with the same `pos` (written elsewhere, or "
-        "kept through 3.3 or 3.7) whose old key and id order differ; the M4 scope, the "
-        "whole comparison and test_hand_order.py find it",
     "test_fields.NothingClosesBetweenTheCommitAndTheAction":
         "reachable, rare (not within the first 4000 sequences of the M3 corpus since the "
         "hand order changed it): a commit before Delete that a refresh would have "

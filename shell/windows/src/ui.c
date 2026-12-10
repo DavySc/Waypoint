@@ -40,6 +40,7 @@ static const char *const S_STEPS = "Steps";
 static const char *const S_DELETE = "Delete task";
 static const char *const S_DONE = "Done";
 static const char *const S_MOVE = "Move";
+static const char *const S_ON_TODAY = "Today";
 /* spec 10.6, in its order. */
 static const char *const ICONS[12] = {"task", "code",  "cards", "ask",  "run",    "home",
                                       "mail", "phone", "shop",  "book", "health", "people"};
@@ -949,12 +950,59 @@ static const char *group_mark(const char *heading)
     return strcmp(heading, "High") == 0     ? "prio-high"
            : strcmp(heading, "Medium") == 0 ? "prio-medium"
            : strcmp(heading, "Low") == 0    ? "prio-low"
+           : strcmp(heading, "Done") == 0   ? "check"
                                             : NULL;
 }
 
-/* The To-do list (4.1): the field that adds to it, then its groups.  The
-   sidebar's cards have no tick (Desktop.dc.html). */
-static float todo_list(ctx *c, float x, float y, float w, bool ticks)
+unsigned wpw_todo_bit(const char *heading)
+{
+    static const char *const names[] = {"High", "Medium", "Low", "No priority", "Done"};
+    for (unsigned i = 0; heading != NULL && i < sizeof names / sizeof names[0]; i++) {
+        if (strcmp(heading, names[i]) == 0) {
+            return 1u << i;
+        }
+    }
+    return 0;
+}
+
+/* "Done" (4.1): the tasks ticked today, not counted as things to do. */
+static bool is_done_group(const wp_group *g)
+{
+    return g->heading != NULL && strcmp(g->heading, "Done") == 0;
+}
+
+/* The quick controls of the To-do card under the mouse, over the right
+   of the card, left of its tick: "Today" (the phone's To-do, Todo.dc.html,
+   puts it on today's Anytime) and delete (3.5, Undo in the toast). */
+static void todo_quick(ctx *c, float x, float y, float w, float h, const wp_card *k)
+{
+    if (!c->s->can_edit || !c->st->todo_hovering || !same_id(c->st->todo_hover, k->task) ||
+        c->st->drag.phase == WPW_DRAG_DRAGGING) {
+        return;
+    }
+    float bh = 30;
+    float tw = width(c, WPW_F_SMALL, S_ON_TODAY) + 24;
+    float right = x + w - 40; /* the tick's left edge */
+    float dx = right - 30;    /* delete, 30 wide */
+    float px = dx - 4 - tw;   /* "Today" */
+    float by = y + (h - bh) / 2;
+    /* A fade of the card's colour under them, so the title runs under. */
+    fill(c, (wpw_rect){px - 10, y + 1, right - px + 10, h - 2},
+         is_open(c, k) ? WPW_C_RAISED : WPW_C_CARD, 0);
+    wpw_rect tr = {px, by, tw, bh};
+    fill(c, tr, WPW_C_CARD, bh / 2);
+    stroke(c, tr, WPW_C_TEXT, bh / 2, 1.0f, false);
+    text(c, tr, S_ON_TODAY, WPW_F_SMALL, WPW_C_TEXT, WPW_TEXT_CENTER);
+    act_id(c, tr, WPW_ACT_PUT_ON_TODAY, k->task);
+    wpw_rect dr = {dx, by, 30, bh};
+    icon(c, (wpw_rect){dx + 7, by + 7, 16, 16}, "trash", WPW_C_MUTED);
+    act_id(c, dr, WPW_ACT_DELETE_TASK, k->task);
+}
+
+/* The To-do list (4.1): the field that adds to it, then its groups.  Each
+   card has its tick; the card under the mouse also "Today" and delete,
+   so a task is handled from the list without opening it. */
+static float todo_list(ctx *c, float x, float y, float w)
 {
     const wp_screen *s = c->s;
     wp_field f = {WP_FIELD_CREATE_TODO, {{0}}, 0};
@@ -965,22 +1013,33 @@ static float todo_list(ctx *c, float x, float y, float w, bool ticks)
     }
     for (size_t g = 0; g < s->group_count; g++) {
         const wp_group *grp = &s->groups[g];
-        /* "▲ HIGH (1)" (Desktop.dc.html): the priority's mark and count. */
+        /* "▲ HIGH (1) ^" (Desktop.dc.html, and Davy's To-do look): the
+           priority's mark, its count, and the chevron that folds it. */
         const char *mark = group_mark(grp->heading);
         char head[64];
         snprintf(head, sizeof head, "%s (%zu)", grp->heading != NULL ? grp->heading : "",
                  grp->card_count);
         const char *ht = copy_text(c, head, strlen(head));
+        unsigned bit = wpw_todo_bit(grp->heading);
+        bool folded = (c->st->todo_folded & bit) != 0;
         float mw = mark != NULL ? 18.0f : 0.0f;
-        float hw = width(c, WPW_F_CAPS, ht) + 24 + mw;
-        fill(c, (wpw_rect){x, y, hw, 24}, group_colour(grp->heading), 12);
+        float hw = width(c, WPW_F_CAPS, ht) + 24 + mw + (bit != 0 ? 18.0f : 0.0f);
+        wpw_rect pill_r = {x, y, hw, 24};
+        fill(c, pill_r, group_colour(grp->heading), 12);
         if (mark != NULL) {
             icon(c, (wpw_rect){x + 10, y + 5, 14, 14}, mark, WPW_C_TEXT);
         }
         text(c, (wpw_rect){x + 12 + mw, y + 2, hw - 12 - mw, 20}, ht, WPW_F_CAPS, WPW_C_TEXT,
              WPW_TEXT_UPPER);
+        if (bit != 0) {
+            icon(c, (wpw_rect){x + hw - 24, y + 5, 14, 14}, folded ? "down" : "up", WPW_C_TEXT);
+            wpw_hit *fh = hit(c, WPW_HIT_FOLD, pill_r);
+            if (fh != NULL) {
+                fh->delta = (int)bit;
+            }
+        }
         y += 24 + 6;
-        for (size_t i = 0; i < grp->card_count; i++) {
+        for (size_t i = 0; !folded && i < grp->card_count; i++) {
             size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
             /* The group's heading already names the priority, so the
                card leaves it out (Desktop.dc.html: "1 h", not "High · 1 h"). */
@@ -988,13 +1047,19 @@ static float todo_list(ctx *c, float x, float y, float w, bool ticks)
             if (grp->heading != NULL) {
                 k.priority = NULL;
             }
-            float h = card(c, x, y, w, &k, is_open(c, &grp->cards[i]), ticks);
+            float h = card(c, x, y, w, &k, is_open(c, &grp->cards[i]), true);
+            todo_quick(c, x, y, w, h, &grp->cards[i]);
             drag_card(c, (wpw_rect){x, y, w, h}, &grp->cards[i], true, (wp_day){{0}}, 0);
             if (!c->l->failed) {
                 c->l->ops[bg].r.h = h;
             }
             stroke(c, (wpw_rect){x, y, w, h}, WPW_C_EDGE, WPW_RADIUS, 1.0f, false);
             y += h + 6;
+        }
+        /* A folded group's cards are still on the To-do list for a drop (drag.h): kept
+           without a place, as cards scrolled out of view are. */
+        for (size_t i = 0; folded && i < grp->card_count; i++) {
+            drag_card(c, (wpw_rect){x, y, 0, 0}, &grp->cards[i], true, (wp_day){{0}}, 0);
         }
         y += 12;
     }
@@ -1010,14 +1075,14 @@ static float todo_sidebar(ctx *c, float x, float y, float w)
     y += 28;
     size_t n = 0;
     for (size_t g = 0; g < s->group_count; g++) {
-        n += s->groups[g].card_count;
+        n += is_done_group(&s->groups[g]) ? 0 : s->groups[g].card_count;
     }
     char count[64];
     snprintf(count, sizeof count, "%zu %s", n, n == 1 ? S_WITHOUT_DAY_1 : S_WITHOUT_DAY);
     text(c, (wpw_rect){x, y, w, 20}, copy_text(c, count, strlen(count)), WPW_F_BODY, WPW_C_MUTED,
          0);
     y += 20 + 14;
-    return todo_list(c, x, y, w, false);
+    return todo_list(c, x, y, w);
 }
 
 static float settings_view(ctx *c, float x, float y, float w)
@@ -1972,7 +2037,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
         cw = cw > WPW_DAY_MAX_W ? WPW_DAY_MAX_W : cw;
         float cx = mainr.x + (mainr.w - cw) / 2;
         y = note_box(&c, cx, y0, cw);
-        y = s->view == WP_VIEW_TODO ? todo_list(&c, cx, y, cw, true) : settings_view(&c, cx, y, cw);
+        y = s->view == WP_VIEW_TODO ? todo_list(&c, cx, y, cw) : settings_view(&c, cx, y, cw);
         if (s->view == WP_VIEW_TODO) {
             add_drop(&c, WPW_DROP_TODO, mainr); /* a card moves by hand in its group (3.6) */
         }
@@ -2042,6 +2107,19 @@ const wpw_hit *wpw_layout_hit(const wpw_layout *l, float x, float y)
         }
     }
     return NULL;
+}
+
+bool wpw_layout_todo_at(const wpw_layout *l, float x, float y, wp_id *task)
+{
+    for (size_t i = l->source_count; i-- > 0;) {
+        const wpw_drag_source *d = &l->sources[i];
+        if (!d->step && d->on_todo && x >= d->r.x && x < d->r.x + d->r.w && y >= d->r.y &&
+            y < d->r.y + d->r.h) {
+            *task = d->id;
+            return true;
+        }
+    }
+    return false;
 }
 
 /* ---- Days and times ------------------------------------------------------ */

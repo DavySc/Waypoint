@@ -239,21 +239,23 @@ static wp_err days_make(sctx *c, wp_screen *out)
 
 static wp_err todo_make(sctx *c, wp_screen *out)
 {
-    wp_lists_group groups[4];
-    wp_err e = wp_lists_todo(c->in->items->tasks, c->in->items->task_count, c->arena, groups);
+    wp_lists_group groups[WP_LISTS_TODO_GROUPS];
+    wp_err e = wp_lists_todo(c->in->items->tasks, c->in->items->task_count, c->in->today_start,
+                             c->arena, groups);
     if (e != WP_ERR_OK)
         return e;
     size_t shown = 0;
-    for (int g = 0; g < 4; g++)
+    for (int g = 0; g < WP_LISTS_TODO_GROUPS; g++)
         shown += groups[g].count > 0;
     wp_group *list = wp_arena_alloc(c->arena, shown * sizeof *list);
     if (!list)
         return WP_ERR_NO_MEMORY;
     size_t n = 0;
-    for (int g = 0; g < 4; g++) {
+    for (int g = 0; g < WP_LISTS_TODO_GROUPS; g++) {
         if (groups[g].count == 0)
             continue;
-        list[n].heading = wp_labels_group(groups[g].prio);
+        list[n].heading =
+            groups[g].prio < 0 ? wp_labels_done_group() : wp_labels_group(groups[g].prio);
         e = cards_make(c, groups[g].task, groups[g].count, &list[n].cards);
         if (e != WP_ERR_OK)
             return e;

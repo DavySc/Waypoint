@@ -67,6 +67,7 @@ typedef enum wpw_hit_kind {
     WPW_HIT_THEME,       /* the theme button: light and dark swap (the shell's own) */
     WPW_HIT_SIDEBAR,     /* the sidebar button: the To-do list beside the day */
     WPW_HIT_DAYS,        /* the view switch: `delta` is a wpw_days_view */
+    WPW_HIT_FOLD,        /* a To-do group's heading: fold or open it, `delta` its wpw_todo_bit */
     WPW_HIT_RESTART,     /* the update toast: close, put the new build in, start it */
     WPW_HIT_LATER,       /* the update toast goes; the new build goes in at the next start */
 } wpw_hit_kind;
@@ -192,10 +193,21 @@ typedef struct wpw_ui_state {
        placeholder, which the edit control shows instead. */
     bool typing;
     wp_field typing_field;
+    /* The To-do card under the mouse (main.c, wpw_layout_todo_at): it
+       shows its quick controls, "Today" and delete. */
+    bool todo_hovering;
+    wp_id todo_hover;
+    /* The To-do groups shown folded, heading only (SPEC 4.1 lets an
+       interface fold them): bits of wpw_todo_bit.  Done starts folded. */
+    unsigned todo_folded;
     /* A newer build is downloaded and checked (main.c, updater.c): the
        update toast shows. */
     bool update_ready;
 } wpw_ui_state;
+
+/* The bit of a To-do group (by its heading) in wpw_ui_state.todo_folded. */
+unsigned wpw_todo_bit(const char *heading);
+#define WPW_TODO_FOLDED_AT_START (1u << 4) /* "Done" */
 
 typedef struct wpw_measure {
     void *ctx;
@@ -248,6 +260,11 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
 int wpw_layout_band(const wpw_layout *l, float x, float y);
 /* The topmost hit area at (x, y), or NULL. */
 const wpw_hit *wpw_layout_hit(const wpw_layout *l, float x, float y);
+
+/* The task whose To-do card (a list's, not a day's) shows at (x, y);
+   false when there is none.  The mouse over it shows its quick controls
+   (wpw_ui_state.hover). */
+bool wpw_layout_todo_at(const wpw_layout *l, float x, float y, wp_id *task);
 
 /* The tint family (1-4) of an icon of 10.6 (Desktop.dc.html). */
 int wpw_icon_family(const char *name);

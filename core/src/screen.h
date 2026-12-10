@@ -19,6 +19,7 @@ typedef struct wp_screen_in {
     bool clock_in_range;   /* that reading was 0 <= t < 2^53 (0.1) */
     const wp_undo_slots *undo;
     wp_date today;
+    int64_t today_start; /* the start of today (0.1), for the To-do list (4.1) */
 } wp_screen_in;
 
 /* Fill *out with what is shown.  Every text and array is allocated in

@@ -40,6 +40,11 @@ class FakeClock:
         """Days since 1970-01-01 in local time."""
         return (self.now_ms + self.utc_offset_min * 60_000) // 86_400_000
 
+    def today_start(self):
+        """The start of today (SPEC 0.1): when the local date began, in
+        milliseconds since 1970 UTC."""
+        return self.local_day() * 86_400_000 - self.utc_offset_min * 60_000
+
     def advance(self, ms):
         if ms < 0:
             raise ValueError("advance() only goes forward; use jump_to()")

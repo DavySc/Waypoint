@@ -48,7 +48,6 @@
 static const char *cache_dir;
 static long cache_serial;
 
-
 static uint8_t *unhex(const char *s, size_t *len)
 {
     size_t n = strlen(s);
@@ -326,6 +325,9 @@ static wp_act mk_act(run *r)
     a.items = &r->items;
     a.arena = r->arena;
     a.now = wp_hlc_now(r->dev.now_ms);
+    /* The start of today (0.1), as the core reads it: the To-do list a drop lands in (4.1). */
+    const wp_clock *c = &r->a.store.host.clock;
+    a.today_start = wp_hlc_now(c->today_start_ms(c->ctx));
 #ifdef WP_HAS_UNDO_SLOTS
     a.undo = &r->undo;
     a.today = local_today(r);
@@ -590,8 +592,7 @@ static void check_result(const vec_file *v, const char *what, const run *r,
               name, tail, vec_str(v, 10));
     free(tail);
     if (whole) {
-        vec_check(r->dev.calls[WP_FAKE_CALL_BYTES] - draws_before ==
-                      (unsigned long)vec_int(v, 11),
+        vec_check(r->dev.calls[WP_FAKE_CALL_BYTES] - draws_before == (unsigned long)vec_int(v, 11),
                   v, "3.2", "%s: %s drew %lu times, want %s", what, name,
                   r->dev.calls[WP_FAKE_CALL_BYTES] - draws_before, vec_str(v, 11));
         vec_check(r->a.store.unavailable == (vec_int(v, 12) == 1), v, "1.10",
@@ -733,9 +734,9 @@ static void check_slots(const vec_file *v, const char *what, const run *r)
     for (size_t i = 0; i < w.n; i++) {
         wp_id task = id_of(w.s[i].task);
         const wp_undo_slot *s = wp_undo_find(u, &task, w.s[i].field);
-        vec_check(s != NULL && slot_matches(s, &w.s[i]), v, "7.1",
-                  "%s: %s: the slot of %s %s %s", what, vec_str(v, 1), w.s[i].task,
-                  wp_undo_field_name(w.s[i].field), s ? "differs from the reference's" : "is empty");
+        vec_check(s != NULL && slot_matches(s, &w.s[i]), v, "7.1", "%s: %s: the slot of %s %s %s",
+                  what, vec_str(v, 1), w.s[i].task, wp_undo_field_name(w.s[i].field),
+                  s ? "differs from the reference's" : "is empty");
     }
     want_free(&w);
 }
@@ -759,8 +760,8 @@ static void check_slots_stands(const vec_file *v, long k, const run *r, const wp
             task = id_of(w.s[i].task);
             field = w.s[i].field;
         } else {
-            const wp_undo_slot *x = (const wp_undo_slot *)(i < w.n + pre->count ? pre->slots.data
-                                                                                : u->slots.data);
+            const wp_undo_slot *x =
+                (const wp_undo_slot *)(i < w.n + pre->count ? pre->slots.data : u->slots.data);
             x += i < w.n + pre->count ? i - w.n : i - w.n - pre->count;
             task = x->task;
             field = x->field;
@@ -774,13 +775,14 @@ static void check_slots_stands(const vec_file *v, long k, const run *r, const wp
         if (unchanged)
             ok = (now == NULL && was == NULL) || (now && was && slot_same_bytes(now, was));
         else if (strict)
-            ok = (want_s == NULL && now == NULL) || (want_s != NULL && now && slot_matches(now, want_s));
+            ok = (want_s == NULL && now == NULL) ||
+                 (want_s != NULL && now && slot_matches(now, want_s));
         else
             ok = now == NULL || (want_s != NULL && slot_matches(now, want_s));
         vec_check(ok, v, "7.1",
                   "allocation %ld failing after the edit: the slot of %s %s is %s (%s)", k,
-                  task.text, wp_undo_field_name(field),
-                  now ? "set" : "empty", unchanged ? "it was not to change" : "it was to change");
+                  task.text, wp_undo_field_name(field), now ? "set" : "empty",
+                  unchanged ? "it was not to change" : "it was to change");
     }
     want_free(&w);
 }
@@ -959,9 +961,10 @@ static void sweep_row(const vec_file *v, bool in_sqlite)
                       "allocation %ld failing: the own log holds %s, want %s", k, tail,
                       vec_str(v, 10));
             free(tail);
-            vec_check(res.edited && res.outcome == WP_EDITS_WRITTEN, v, "1.12",
-                      "%s allocation %ld failing after the edit: result %d %d, want edited, written",
-                      in_sqlite ? "SQLite" : "core", k, (int)res.edited, (int)res.outcome);
+            vec_check(
+                res.edited && res.outcome == WP_EDITS_WRITTEN, v, "1.12",
+                "%s allocation %ld failing after the edit: result %d %d, want edited, written",
+                in_sqlite ? "SQLite" : "core", k, (int)res.edited, (int)res.outcome);
             grown_any = true;
 #ifdef WP_HAS_UNDO_SLOTS
             check_slots_stands(v, k, &r, &pre_slots, in_sqlite);
@@ -1044,8 +1047,9 @@ static const char *S2 = "s0000000000000002";
 static size_t make_line(uint8_t *out, size_t cap, int64_t l, const char *writes)
 {
     char json[2048];
-    int n = snprintf(json, sizeof json, "{\"l\":%" PRId64 ",\"c\":1,\"d\":\"00000000000000bb\",\"w\":[%s]}", l,
-                     writes);
+    int n =
+        snprintf(json, sizeof json,
+                 "{\"l\":%" PRId64 ",\"c\":1,\"d\":\"00000000000000bb\",\"w\":[%s]}", l, writes);
     if (n < 0 || (size_t)n >= sizeof json)
         vec_die("line too long");
     uint32_t crc = wp_crc32((const uint8_t *)json, (size_t)n);
@@ -1067,7 +1071,8 @@ static void direct_start(run *r, const char *now)
     size_t len = 0;
     char w[1024];
     snprintf(w, sizeof w,
-             "[\"%s\",\"title\",\"Task\"],[\"%s\",\"place\",{\"day\":\"2026-12-08\",\"part\":1,\"start\":null,\"at\":5}]",
+             "[\"%s\",\"title\",\"Task\"],[\"%s\",\"place\",{\"day\":\"2026-12-08\",\"part\":1,"
+             "\"start\":null,\"at\":5}]",
              T1, T1);
     len += make_line(buf + len, sizeof buf - len, 10, w);
     snprintf(w, sizeof w,
@@ -1126,8 +1131,7 @@ static void test_read_error(void)
             e = wp_actions_change_budget(&a, 2, 60, &res);
         vec_check(e == WP_ERR_OK && !res.edited, NULL, "1.9", "%s with a cache read error: %d %d",
                   names[k], (int)e, (int)res.edited);
-        vec_check(own_len(&r) == before, NULL, "1.9", "%s with a cache read error wrote",
-                  names[k]);
+        vec_check(own_len(&r) == before, NULL, "1.9", "%s with a cache read error wrote", names[k]);
         vec_check(r.a.store.exit == WP_OK && r.a.store.cache != NULL &&
                       r.a.store.due == WP_DUE_NONE,
                   NULL, "1.9", "%s: the cache was not rebuilt (exit %d, due %d)", names[k],

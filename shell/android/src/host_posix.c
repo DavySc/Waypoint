@@ -56,6 +56,27 @@ static void local_date(void *ctx, int *year, int *month, int *day)
     *day = tm.tm_mday;
 }
 
+/* The start of today (0.1): local midnight of today (mktime picks the
+   first moment of the date when a clock change skips midnight). */
+static int64_t today_start_ms(void *ctx)
+{
+    (void)ctx;
+    time_t t = time(NULL);
+    struct tm tm;
+    if (localtime_r(&t, &tm) == NULL) {
+        return 0; /* the core replaces out-of-range readings (0.1) */
+    }
+    tm.tm_hour = 0;
+    tm.tm_min = 0;
+    tm.tm_sec = 0;
+    tm.tm_isdst = -1;
+    time_t start = mktime(&tm);
+    if (start == (time_t)-1) {
+        return 0;
+    }
+    return (int64_t)start * 1000;
+}
+
 int64_t wpa_host_ms_to_next_date(void *ctx)
 {
     (void)ctx;
@@ -384,7 +405,7 @@ wpa_host *wpa_host_init(wp_host *host, const char *dir, const char *default_fold
         return NULL;
     }
     memset(host, 0, sizeof *host);
-    host->clock = (wp_clock){h, now_ms, local_date};
+    host->clock = (wp_clock){h, now_ms, local_date, today_start_ms};
     host->random = (wp_random){h, random_bytes};
     host->folder = (wp_folder){h,           folder_list, folder_create, folder_can_write,
                                folder_size, folder_read, folder_append, folder_flush};

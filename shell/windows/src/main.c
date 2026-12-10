@@ -513,6 +513,7 @@ static void pick_folder(void)
 }
 
 static void toggle_theme(void);
+static void set_pref(const wchar_t *name, DWORD v);
 static void toggle_sidebar(void);
 static void set_days_view(int view);
 
@@ -618,6 +619,13 @@ static void click(float x, float y)
     case WPW_HIT_DAYS:
         set_days_view(h->delta);
         break;
+    case WPW_HIT_FOLD:
+        g.st.todo_folded ^= (unsigned)h->delta;
+        set_pref(L"TodoFolded", g.st.todo_folded);
+        relayout();
+        place_edit();
+        InvalidateRect(g.hwnd, NULL, FALSE);
+        break;
     case WPW_HIT_RESTART:
         PostMessageW(g.hwnd, WPW_MSG_TEST_RESTART, 0, 0);
         break;
@@ -634,6 +642,8 @@ static void click(float x, float y)
 /* The pointer moved (x < 0: it left the window): a "+" shows on the band
    between cards under it (ui.h); the layout is built again only when
    that band changes. */
+static void hover_at(float x, float y);
+
 static void hover_to(float x, float y)
 {
     if (x >= 0 && !g.tracking_leave) {
@@ -648,6 +658,7 @@ static void hover_to(float x, float y)
         g.hover_band = band;
         relayout_paint();
     }
+    hover_at(x, y);
 }
 
 /* ---- Drag and drop (drag.h) ---------------------------------------------- */
@@ -655,6 +666,22 @@ static void hover_to(float x, float y)
 static float dip(int pixels)
 {
     return (float)pixels * 96.0f / g.dpi;
+}
+
+/* The To-do card under the mouse shows its quick controls (ui.h, hover);
+   (-1, -1) when the mouse left the window.  Called by hover_to. */
+static void hover_at(float x, float y)
+{
+    wp_id id;
+    memset(&id, 0, sizeof id);
+    bool on = x >= 0 && wpw_layout_todo_at(&g.layout, x, y, &id);
+    if (on == g.st.todo_hovering && (!on || memcmp(&id, &g.st.todo_hover, sizeof id) == 0)) {
+        return;
+    }
+    g.st.todo_hovering = on;
+    g.st.todo_hover = id;
+    relayout();
+    InvalidateRect(g.hwnd, NULL, FALSE);
 }
 
 /* The drag distance of the system, in DIPs. */
@@ -1072,6 +1099,7 @@ static void load_prefs(void)
     g.st.sidebar = pref(L"Sidebar", 1) != 0;
     DWORD v = pref(L"DaysView", WPW_DAYS_ONE);
     g.st.days_view = v < (DWORD)WPW_DAYS_COUNT ? (int)v : WPW_DAYS_ONE;
+    g.st.todo_folded = pref(L"TodoFolded", WPW_TODO_FOLDED_AT_START) & 0x1f;
 }
 
 static void toggle_sidebar(void)

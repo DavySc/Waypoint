@@ -75,8 +75,8 @@ struct wp_core {
     /* The screen and the texts it points to, rebuilt per call. */
     wp_screen screen;
     wp_card cards[WP_DAYS_MAX][WP_PART_COUNT][MAX_TASKS];
-    wp_card todo_cards[4][MAX_TASKS];
-    wp_group groups[4];
+    wp_card todo_cards[5][MAX_TASKS];
+    wp_group groups[5];
     wp_card task_card;
     wp_step steps[MAX_STEPS];
     wp_offer offers[MAX_TASKS];
@@ -368,7 +368,10 @@ static size_t target_tasks(wp_core *c, long day, int part, int prio, stub_task *
     size_t n = 0;
     for (size_t i = 0; i < c->task_count; i++) {
         stub_task *t = &c->tasks[i];
-        if (visible(t) && t->day == day && (day < 0 ? t->prio == prio : t->part == part)) {
+        /* The To-do list (4.1): prio < 0 is "Done" (the stub keeps no day, so every done
+           task with no day). */
+        bool in = day >= 0 ? t->part == part : prio < 0 ? t->done : !t->done && t->prio == prio;
+        if (visible(t) && t->day == day && in) {
             list[n++] = t;
         }
     }
@@ -442,14 +445,14 @@ static void build(wp_core *c)
        sidebar, as the core's Day screen will carry it). */
     if (c->view == WP_VIEW_DAY || c->view == WP_VIEW_TODO) {
         size_t g = 0;
-        for (int prio = 3; prio >= 0; prio--) {
+        for (int prio = 3; prio >= -1; prio--) {
             stub_task *list[MAX_TASKS];
             size_t n = target_tasks(c, -1, 0, prio, list);
             for (size_t i = 0; i < n; i++) {
                 make_card(c, &c->todo_cards[g][i], list[i]);
             }
             if (n > 0) {
-                c->groups[g] = (wp_group){PRIOS[prio], c->todo_cards[g], n};
+                c->groups[g] = (wp_group){prio < 0 ? "Done" : PRIOS[prio], c->todo_cards[g], n};
                 g++;
             }
         }

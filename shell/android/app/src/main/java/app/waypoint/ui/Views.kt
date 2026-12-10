@@ -4,6 +4,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -211,14 +215,19 @@ private fun groupMark(heading: String): String? = when (heading) {
     "High" -> "▲"
     "Medium" -> "●"
     "Low" -> "▼"
+    DONE -> "✓"
     else -> null
 }
+
+/** 4.1: the group of the tasks ticked today; shown folded until opened. */
+private const val DONE = "Done"
 
 /** The To-do view (4.1), as the canvas's "Phone: To-do". */
 @Composable
 fun TodoView(s: Screen) {
     val p = Theme.colours
-    val n = s.groups.sumOf { it.cards.size }
+    val n = s.groups.filter { it.heading != DONE }.sumOf { it.cards.size }
+    var doneOpen by rememberSaveable { mutableStateOf(false) }
     T(Labels.TODO, Theme.type.title, p.text)
     T(if (n == 1) "1 thing without a day" else "$n things without a day", Theme.type.body, p.muted)
     Gap(16.dp)
@@ -243,15 +252,21 @@ fun TodoView(s: Screen) {
             "Low" -> p.parts[2]
             else -> p.parts[0]
         }
+        val done = g.heading == DONE
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(tint).padding(horizontal = 12.dp, vertical = 2.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(tint)
+                .then(if (done) Modifier.clickable { doneOpen = !doneOpen }.testTag("fold:done") else Modifier)
+                .padding(horizontal = 12.dp, vertical = 2.dp),
         ) {
             groupMark(g.heading)?.let { T(it + " ", Theme.type.tiny, p.text) }
             T("${g.heading.uppercase()} (${g.cards.size})", Theme.type.caps, p.text)
+            if (done) T(if (doneOpen) " ▴" else " ▾", Theme.type.tiny, p.text)
         }
         Gap(6.dp)
-        for (c in g.cards) {
+        for (c in if (done && !doneOpen) emptyList() else g.cards) {
             TodoRow(c, s, today)
             Gap(6.dp)
         }

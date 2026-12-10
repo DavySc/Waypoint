@@ -108,6 +108,9 @@ typedef struct wp_clock {
     int64_t (*now_ms)(void *ctx);
     /* The device's local date.  The core clamps it to 1970..9999 (0.1). */
     void (*local_date)(void *ctx, int *year, int *month, int *day);
+    /* The start of today (0.1): the time at which the device's current
+       local date began.  The core replaces it like a clock reading. */
+    int64_t (*today_start_ms)(void *ctx);
 } wp_clock;
 
 typedef struct wp_random {
@@ -472,6 +475,8 @@ typedef struct wp_card {
     wp_undo_offer length_undo; /* 7.5 */
 } wp_card;
 
+/* A group of the To-do list (4.1): "High", "Medium", "Low", "No
+   priority", then "Done" (tasks ticked since the start of today). */
 typedef struct wp_group {
     const char *heading;
     const wp_card *cards;

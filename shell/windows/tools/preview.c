@@ -407,6 +407,12 @@ static void today(void *ctx, int *y, int *m, int *d)
     *d = 7;
 }
 
+static int64_t today_start(void *ctx)
+{
+    (void)ctx;
+    return 1796601600000 - 12 * 3600000; /* 2026-12-07 00:00 UTC; now is noon */
+}
+
 static bool lock(void *ctx)
 {
     (void)ctx;
@@ -428,6 +434,7 @@ int main(int argc, char **argv)
     memset(&host, 0, sizeof host);
     host.clock.now_ms = now_ms;
     host.clock.local_date = today;
+    host.clock.today_start_ms = today_start;
     host.private_storage.take_lock = lock;
     host.private_storage.default_folder = "C:\\Users\\davy\\AppData\\Local\\Waypoint\\logs";
     host.private_storage.cache_path = ":memory:";
@@ -565,6 +572,35 @@ int main(int argc, char **argv)
             draw(&l, false, path);
             printf("preview: wrote %s\n", path);
             st.inserting = false;
+        }
+    }
+    /* The mouse over a To-do card: its "Today" and delete. */
+    {
+        wp_show_view(core, WP_VIEW_DAY);
+        const wp_screen *s = wp_screen_now(core);
+        if (s->group_count > 0) {
+            st.dark = false;
+            st.days_view = WPW_DAYS_ONE;
+            st.todo_hovering = true;
+            st.todo_hover = s->groups[0].cards[0].task;
+            wpw_layout_build(&l, s, &st, W, H, &m);
+            char path[512];
+            snprintf(path, sizeof path, "%s/18-todo-hover.png", argv[1]);
+            draw(&l, false, path);
+            printf("preview: wrote %s\n", path);
+            st.todo_hovering = false;
+            /* A To-do task ticked: in "Done", folded, then open. */
+            wp_tick(core, s->groups[s->group_count - 1].cards[0].task);
+            s = wp_screen_now(core);
+            st.todo_folded = WPW_TODO_FOLDED_AT_START;
+            wpw_layout_build(&l, s, &st, W, H, &m);
+            snprintf(path, sizeof path, "%s/19-todo-done-folded.png", argv[1]);
+            draw(&l, false, path);
+            st.todo_folded = 0;
+            wpw_layout_build(&l, s, &st, W, H, &m);
+            snprintf(path, sizeof path, "%s/20-todo-done-open.png", argv[1]);
+            draw(&l, false, path);
+            printf("preview: wrote 19, 20\n");
         }
     }
     /* WPW_PREVIEW_WIDTHS="400,640,900": the 3-days board and the Day view

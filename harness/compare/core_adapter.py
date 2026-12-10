@@ -66,7 +66,8 @@ class WpClock(Structure):
     _fields_ = [("ctx", c_void_p),
                 ("now_ms", CFUNCTYPE(c_int64, c_void_p)),
                 ("local_date", CFUNCTYPE(None, c_void_p, POINTER(c_int),
-                                         POINTER(c_int), POINTER(c_int)))]
+                                         POINTER(c_int), POINTER(c_int))),
+                ("today_start_ms", CFUNCTYPE(c_int64, c_void_p))]
 
 
 class WpRandom(Structure):
@@ -289,6 +290,9 @@ def make_host(clock, rng, private, disk, cache_path, trouble=None):
         year[0], month[0], day[0] = [
             max(-2 ** 31, min(v, 2 ** 31 - 1)) for v in civil(clock.local_day())]
 
+    def today_start_ms(_ctx):
+        return max(-2 ** 63, min(clock.today_start(), 2 ** 63 - 1))
+
     # Ids are compared byte for byte.  The rule book leaves open how ids
     # are made from random bytes; waypoint.h (wp_random) pins it to what
     # the reference does, so a core that draws otherwise is reported.
@@ -368,6 +372,8 @@ def make_host(clock, rng, private, disk, cache_path, trouble=None):
 
     host.clock.now_ms = wrap(WpClock, "now_ms", trouble.guard(now_ms, 0))
     host.clock.local_date = wrap(WpClock, "local_date", trouble.guard(local_date, None))
+    host.clock.today_start_ms = wrap(WpClock, "today_start_ms",
+                                     trouble.guard(today_start_ms, 0))
     host.random.bytes = wrap(WpRandom, "bytes", trouble.guard(random_bytes, None))
     for name, function in (("list", list_), ("create", create), ("can_write", can_write),
                            ("size", size), ("read", read), ("append", append),

@@ -3,12 +3,14 @@
    and pos values so that every tie-break is reached; invisible and done tasks mixed in; the
    array in id order or shuffled), and the fixed texts.  Every allocation failing in turn
    leaves the out-parameters as they were.  Rows:
-     todo TASKS GROUPS                  4.1; GROUPS "ids|ids|ids|ids" for prio 3, 2, 1, 0
+     todo TASKS GROUPS START            4.1; GROUPS "ids|ids|ids|ids|ids" for prio 3, 2, 1, 0 and
+                                        "Done"; START the start of today (0.1)
      day DAY TASKS PARTS                4.2
      steps NTASKS STEPS LISTS           4.3; LISTS: one "ids" per task, joined by '|'
-     label_part I HEX, label_group PRIO HEX, label_priority PRIO HEX|-,
+     label_part I HEX, label_group PRIO HEX, label_done HEX, label_priority PRIO HEX|-,
      label_fixed NAME HEX, label_steps DONE TOTAL HEX
-   A task is "id:created:prio:visible:place:done" (place "-" or "day/part/start/at"), with
+   A task is "id:created:prio:visible:place:done" (place "-" or "day/part/start/at"; done 0 or
+   the time it was ticked), with
    ":pos" after it in the rows of the hand order (3.6, docs/PLAN.md D-O-1), a step
    "id:task_index:pos:visible" (task_index "-" for none); ids are joined by ','. */
 // covers: 0.3, 4.1, 4.2, 4.3, 10.2, 10.7
@@ -108,8 +110,8 @@ static void parse_tasks(const vec_file *v, const char *text)
         t->created = to_long(f[1]);
         t->prio = (int)to_long(f[2]);
         t->visible = to_long(f[3]) != 0;
-        t->done = to_long(f[5]) != 0;
-        t->done_at = t->done ? 9 : 0;
+        t->done_at = to_long(f[5]); /* 0: not done; else its time */
+        t->done = t->done_at != 0;
         t->pos = fields == 7 ? to_long(f[6]) : 0;
         if (strcmp(f[4], "-") != 0) {
             char day[11];
@@ -182,28 +184,34 @@ static void run_todo(const vec_file *v, wp_arena *arena, long number)
 {
     parse_tasks(v, vec_str(v, 1));
     char *want = dup_text(vec_str(v, 2));
-    char *w[4];
-    if (split(want, '|', w, 4) != 4)
+    int64_t today_start = to_long(vec_str(v, 3));
+    char *w[WP_LISTS_TODO_GROUPS];
+    if (split(want, '|', w, WP_LISTS_TODO_GROUPS) != WP_LISTS_TODO_GROUPS)
         vec_die("%s:%ld: bad groups", v->path, v->number);
-    wp_lists_group groups[4];
+    wp_lists_group groups[WP_LISTS_TODO_GROUPS];
     memset(groups, GARBAGE, sizeof groups);
     wp_arena_reset(arena);
-    wp_err e = wp_lists_todo(tasks, task_n, arena, groups);
+    wp_err e = wp_lists_todo(tasks, task_n, today_start, arena, groups);
     vec_check(e == WP_ERR_OK, v, "4.1", "todo gave %d", (int)e);
     if (e == WP_ERR_OK) {
-        for (int g = 0; g < 4; g++) {
-            vec_check(groups[g].prio == 3 - g, v, "4.1", "group %d has prio %d", g, groups[g].prio);
+        for (int g = 0; g < WP_LISTS_TODO_GROUPS; g++) {
+            int prio = g < WP_LISTS_TODO_GROUPS - 1 ? 3 - g : -1;
+            vec_check(groups[g].prio == prio, v, "4.1", "group %d has prio %d", g, groups[g].prio);
             check_ids(v, "4.1", "to-do group", groups[g].task, groups[g].count, w[g], false);
         }
+        /* One array, the groups its runs in order (lists.h; act_target reads it so). */
+        for (int g = 1; g < WP_LISTS_TODO_GROUPS; g++)
+            vec_check(groups[g].task == groups[g - 1].task + groups[g - 1].count, v, "4.1",
+                      "group %d is not right after group %d", g, g - 1);
     }
     /* Every allocation failing in turn: the groups are as they were. */
     if (number % 5 == 0) {
         for (long n = 0; n < 40; n++) {
-            wp_lists_group trial[4];
+            wp_lists_group trial[WP_LISTS_TODO_GROUPS];
             memset(trial, GARBAGE, sizeof trial);
             wp_arena_reset(arena);
             wp_buf_fail_after(n);
-            e = wp_lists_todo(tasks, task_n, arena, trial);
+            e = wp_lists_todo(tasks, task_n, today_start, arena, trial);
             wp_buf_fail_after(-1);
             if (e == WP_ERR_NO_MEMORY) {
                 unsigned char same[sizeof trial];
@@ -361,6 +369,8 @@ int main(int argc, char **argv)
             check_text(&v, "10.2", wp_labels_part((int)vec_int(&v, 1)), vec_str(&v, 2), "part");
         } else if (strcmp(kind, "label_group") == 0) {
             check_text(&v, "4.1", wp_labels_group((int)vec_int(&v, 1)), vec_str(&v, 2), "group");
+        } else if (strcmp(kind, "label_done") == 0) {
+            check_text(&v, "4.1", wp_labels_done_group(), vec_str(&v, 1), "group");
         } else if (strcmp(kind, "label_priority") == 0) {
             check_text(&v, "10.7", wp_labels_priority((int)vec_int(&v, 1)), vec_str(&v, 2),
                        "priority");

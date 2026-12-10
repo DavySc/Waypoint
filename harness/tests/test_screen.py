@@ -418,11 +418,12 @@ def test_the_whole_screen(new=Install):
     assert a.screen() == dict(expected, task=task_view, note=note, question=question)
     later(a, a.press, "show_view", "todo")
     todo = {"moved": None, "create": field(""),
-            "groups": [{"heading": "No priority", "cards": [
+            # 4.1: ticked today, so in "Done", the last ticked first.
+            "groups": [{"heading": "Done", "cards": [
                 {"task": tid(n), "icon": "task", "title": "write report", "ticked": True,
                  "priority": None, "texts": [text("took 20 min")], "timer": None,
                  "timer_display": None, "len_undo": None, "len_undo_stamp": None}
-                for n in (100, 101, 102)]}]}
+                for n in (102, 101, 100)]}]}
     assert a.screen() == dict(expected, day=None, next_days=None, view="todo", todo=todo,
                               question=question)
     later(a, a.press, "show_view", "settings")

@@ -13,16 +13,25 @@ TODO_GROUPS = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "No priority"))
 
 class Lists:
     def todo_list(self):
-        """4.1: [(heading, [task, ...]), ...] as shown; a group with no
-        task is left out."""
+        """4.1: [(heading, [task, ...]), ...] as shown: the priority groups
+        of the tasks not done, then "Done", the tasks ticked since the
+        start of today, the last ticked first; a group with no task is
+        left out."""
         out = []
+        on_list = [t for t in self.task_ids()
+                   if self.visible(t) and self.value(t, "place") is None]
         for prio, heading in TODO_GROUPS:
-            group = [t for t in self.task_ids()
-                     if self.visible(t) and self.value(t, "place") is None
-                     and self.value(t, "prio") == prio]
+            group = [t for t in on_list
+                     if self.value(t, "done") is None and self.value(t, "prio") == prio]
             group.sort(key=lambda t: self._hand_key(t, self.value(t, "created")))
             if group:
                 out.append((heading, group))
+        start = self.today_start()
+        done = [t for t in on_list
+                if self.value(t, "done") is not None and self.value(t, "done") >= start]
+        done.sort(key=lambda t: (-self.value(t, "done"), t.encode()))
+        if done:
+            out.append(("Done", done))
         return out
 
     def day_parts(self, day):

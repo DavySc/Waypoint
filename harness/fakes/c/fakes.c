@@ -250,6 +250,31 @@ static void cb_local_date(void *ctx, int *year, int *month, int *day)
     civil(floor_div(local, 86400000), year, month, day);
 }
 
+/* FakeClock.today_start: the time local midnight of the local date was.
+   Not counted with gone(): a clock cannot fail, and the die-at-call
+   counts of the other interfaces stay as they were. */
+static int64_t cb_today_start_ms(void *ctx)
+{
+    wp_fake *f = ctx;
+    int64_t offset = (int64_t)f->utc_offset_min * 60000;
+    int64_t local = f->now_ms;
+    if (offset > 0 && local > INT64_MAX - offset)
+        local = INT64_MAX;
+    else if (offset < 0 && local < INT64_MIN - offset)
+        local = INT64_MIN;
+    else
+        local += offset;
+    int64_t day = floor_div(local, 86400000);
+    if (day > INT64_MAX / 86400000 || day < INT64_MIN / 86400000)
+        return day > 0 ? INT64_MAX : INT64_MIN;
+    int64_t start = day * 86400000;
+    if (offset > 0 && start < INT64_MIN + offset)
+        return INT64_MIN;
+    if (offset < 0 && start > INT64_MAX + offset)
+        return INT64_MAX;
+    return start - offset;
+}
+
 /* ---- Random ---------------------------------------------------------------- */
 
 static uint64_t splitmix64(uint64_t *state)
@@ -756,6 +781,7 @@ void wp_fake_init(wp_fake *f, const char *cache_path, uint64_t seed)
     h->clock.ctx = f;
     h->clock.now_ms = cb_now_ms;
     h->clock.local_date = cb_local_date;
+    h->clock.today_start_ms = cb_today_start_ms;
     h->random.ctx = f;
     h->random.bytes = cb_bytes;
     h->folder.ctx = f;

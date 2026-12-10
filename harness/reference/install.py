@@ -97,6 +97,11 @@ class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
         t = self.clock.now()
         return t if 0 <= t < LIMIT else 0
 
+    def today_start(self):
+        """The start of today (0.1), replaced like a clock reading."""
+        t = self.clock.today_start()
+        return t if 0 <= t < LIMIT else 0
+
     def today(self):
         date = items.FIRST_DAY.fromordinal(
             min(max(items.FIRST_DAY.toordinal() + self.clock.local_day(),

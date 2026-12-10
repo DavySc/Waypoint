@@ -160,6 +160,83 @@ int main(void)
         side = l.hits[i].kind == WPW_HIT_SIDEBAR ? &l.hits[i] : side;
     }
     CHECK(side != NULL && side->r.x > l.sidebar.w && at_centre(&l, side) == side);
+    /* Each To-do card has its tick, which wins the click; no quick
+       controls until the mouse is over a card. */
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_TICK) + count(&l, WPW_HIT_ACTION, WPW_ACT_UNTICK) ==
+          cards + todo_cards);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_TODAY) == 0);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_DELETE_TASK) == 0);
+    {
+        /* The mouse over the first To-do card: wpw_layout_todo_at finds
+           it, and with it hovered it shows "Today" and delete, on top,
+           inside the card and left of its tick. */
+        const wp_card *first = &s->groups[0].cards[0];
+        const wpw_hit *open = NULL;
+        for (size_t i = 0; i < l.hit_count && open == NULL; i++) {
+            if (l.hits[i].action.kind == WPW_ACT_OPEN_TASK && l.hits[i].r.x < l.sidebar.w &&
+                strcmp(l.hits[i].action.id.text, first->task.text) == 0) {
+                open = &l.hits[i];
+            }
+        }
+        CHECK(open != NULL);
+        wpw_rect card_r = open->r;
+        wp_id under;
+        CHECK(wpw_layout_todo_at(&l, card_r.x + 20, card_r.y + card_r.h / 2, &under));
+        CHECK(strcmp(under.text, first->task.text) == 0);
+        CHECK(!wpw_layout_todo_at(&l, l.sidebar.w + 200, 300, &under)); /* a day's card area */
+        st.todo_hovering = true;
+        st.todo_hover = under;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        sound(&l, W, H);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_TODAY) == 1);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_DELETE_TASK) == 1);
+        const wpw_hit *today = find(&l, WPW_ACT_PUT_ON_TODAY, 0);
+        const wpw_hit *del = find(&l, WPW_ACT_DELETE_TASK, 0);
+        const wpw_hit *tk = NULL;
+        for (size_t i = 0; i < l.hit_count; i++) {
+            const wpw_hit *h = &l.hits[i];
+            if ((h->action.kind == WPW_ACT_TICK || h->action.kind == WPW_ACT_UNTICK) &&
+                strcmp(h->action.id.text, first->task.text) == 0) {
+                tk = h;
+            }
+        }
+        CHECK(today != NULL && del != NULL && tk != NULL);
+        CHECK(at_centre(&l, today) == today && at_centre(&l, del) == del);
+        CHECK(strcmp(today->action.id.text, first->task.text) == 0);
+        CHECK(strcmp(del->action.id.text, first->task.text) == 0);
+        CHECK(today->r.x >= card_r.x && today->r.x + today->r.w <= del->r.x);
+        CHECK(del->r.x + del->r.w <= tk->r.x);
+        CHECK(today->r.y >= card_r.y && del->r.y + del->r.h <= card_r.y + card_r.h);
+        /* Not while dragging. */
+        st.drag.phase = WPW_DRAG_DRAGGING;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_TODAY) == 0);
+        st.drag.phase = WPW_DRAG_NONE;
+        st.todo_hovering = false;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+    }
+    /* Each group's heading folds it (SPEC 4.1 lets an interface fold a
+       group): folded, its cards are gone from the sidebar, and the count
+       under "To-do" stays. */
+    {
+        CHECK(count(&l, WPW_HIT_FOLD, 0) == s->group_count);
+        const wpw_hit *fold = NULL;
+        for (size_t i = 0; i < l.hit_count && fold == NULL; i++) {
+            fold = l.hits[i].kind == WPW_HIT_FOLD ? &l.hits[i] : NULL;
+        }
+        CHECK(fold != NULL && fold->delta == (int)wpw_todo_bit(s->groups[0].heading));
+        CHECK(at_centre(&l, fold) == fold);
+        size_t open_before = count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK);
+        st.todo_folded = (unsigned)fold->delta;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        sound(&l, W, H);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK) ==
+              open_before - s->groups[0].card_count);
+        st.todo_folded = 0;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        CHECK(wpw_todo_bit("High") == 1u && wpw_todo_bit("Done") == WPW_TODO_FOLDED_AT_START);
+        CHECK(wpw_todo_bit("Someday") == 0 && wpw_todo_bit(NULL) == 0);
+    }
     /* Too narrow to dock: hidden, then a drawer over the day on top of it. */
     wpw_layout_build(&l, s, &st, 520, H, &M);
     sound(&l, 520, H);
