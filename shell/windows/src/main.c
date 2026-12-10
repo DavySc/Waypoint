@@ -99,6 +99,8 @@ typedef struct app {
     unsigned watch_passes; /* WPW_ACT_FOLDER_CHANGED posted by the watch */
     wchar_t placement_path[MAX_PATH + 32];
     bool maximized;
+    int hover_band;      /* wpw_layout_band under the pointer, or -1 */
+    bool tracking_leave; /* TrackMouseEvent asked for WM_MOUSELEAVE */
 } app;
 
 static app g;
@@ -295,8 +297,9 @@ static bool same_field(wp_field a, wp_field b)
 static void unfocus(void)
 {
     g.focus = FOCUS_NONE;
-    if (g.st.typing) {
+    if (g.st.typing || g.st.inserting) {
         g.st.typing = false;
+        g.st.inserting = false; /* the row of a clicked "+" goes with its focus */
         PostMessageW(g.hwnd, WM_APP_RELAYOUT, 0, 0);
     }
     ShowWindow(g.edit, SW_HIDE);
@@ -347,6 +350,10 @@ static void place_edit(void)
 
 static void focus_hit(const wpw_hit *h)
 {
+    if (g.st.inserting && !(h->kind == WPW_HIT_FIELD && h->field.kind == WP_FIELD_CREATE_TASK &&
+                            h->field.index == g.st.insert_index)) {
+        g.st.inserting = false; /* another field: the row of the "+" goes */
+    }
     g.focus = h->kind == WPW_HIT_START ? FOCUS_START : FOCUS_FIELD;
     g.field = h->field;
     g.start_task = h->action.id;
@@ -393,6 +400,13 @@ static void edit_enter(void)
         memset(&a, 0, sizeof a);
         a.kind = WPW_ACT_FIELD_ENTER;
         a.field = g.field;
+        /* The field of a clicked "+": the task goes before that card
+           (core_thread.c). */
+        if (g.field.kind == WP_FIELD_CREATE_TASK && g.st.inserting &&
+            g.st.insert_index == g.field.index && g.st.insert_has_before) {
+            a.flag = true;
+            a.id2 = g.st.insert_before;
+        }
         post(&a);
     } else if (g.focus == FOCUS_START) {
         char *t = edit_wtf8();
@@ -470,9 +484,46 @@ static void toggle_theme(void);
 static void toggle_sidebar(void);
 static void set_days_view(int view);
 
+static void relayout_paint(void)
+{
+    relayout();
+    place_edit();
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+/* A "+" between cards: its part's create field comes at that spot and
+   takes the focus. */
+static void start_insert(const wpw_hit *h)
+{
+    g.st.inserting = true;
+    g.st.insert_index = h->action.n;
+    g.st.insert_has_before = h->action.flag;
+    g.st.insert_before = h->action.id2;
+    g.st.hover = false;
+    relayout();
+    for (size_t i = 0; i < g.layout.hit_count; i++) {
+        const wpw_hit *f = &g.layout.hits[i];
+        if (f->kind == WPW_HIT_FIELD && f->field.kind == WP_FIELD_CREATE_TASK &&
+            f->field.index == g.st.insert_index && f->enabled) {
+            focus_hit(f);
+            return;
+        }
+    }
+    g.st.inserting = false;
+    relayout_paint();
+}
+
 static void click(float x, float y)
 {
     const wpw_hit *h = wpw_layout_hit(&g.layout, x, y);
+    /* An open menu: a click outside it only closes it. */
+    if (g.st.menu != WPW_MENU_NONE && (h == NULL || !h->in_menu) &&
+        (h == NULL || h->kind != WPW_HIT_MENU || h->delta != g.st.menu)) {
+        g.st.menu = WPW_MENU_NONE;
+        g.st.menu_month = 0;
+        relayout_paint();
+        return;
+    }
     if (h == NULL) {
         if (g.focus != FOCUS_NONE) {
             unfocus();
@@ -493,13 +544,35 @@ static void click(float x, float y)
         wpw_action a = h->action;
         a.text = dup_text(h->arg);
         a.text2 = NULL;
+        /* The task view's Date and Time of day show where it was put
+           while no day shown holds it (ui.h). */
+        if (a.kind == WPW_ACT_PUT_ON_DAY || a.kind == WPW_ACT_PUT_ON_TODO) {
+            g.st.placed_task = a.id;
+            g.st.placed_day = a.day;
+            g.st.placed_part = a.kind == WPW_ACT_PUT_ON_DAY ? a.n : -1;
+        }
+        bool closes = h->in_menu;
         post(&a);
+        if (closes) {
+            g.st.menu = WPW_MENU_NONE;
+            g.st.menu_month = 0;
+            relayout_paint();
+        }
         break;
     }
-    case WPW_HIT_TARGET_DAY:
-        g.st.target_delta += h->delta;
-        relayout();
-        InvalidateRect(g.hwnd, NULL, FALSE);
+    case WPW_HIT_MENU:
+        if (h->delta >= 0) {
+            g.st.menu = g.st.menu == h->delta ? WPW_MENU_NONE : h->delta;
+            g.st.menu_month = 0;
+            relayout_paint();
+        }
+        break;
+    case WPW_HIT_MONTH:
+        g.st.menu_month += h->delta;
+        relayout_paint();
+        break;
+    case WPW_HIT_INSERT:
+        start_insert(h);
         break;
     case WPW_HIT_PICK_FOLDER:
         pick_folder();
@@ -516,6 +589,25 @@ static void click(float x, float y)
     case WPW_HIT_FIELD:
     case WPW_HIT_START:
         break;
+    }
+}
+
+/* The pointer moved (x < 0: it left the window): a "+" shows on the band
+   between cards under it (ui.h); the layout is built again only when
+   that band changes. */
+static void hover_to(float x, float y)
+{
+    if (x >= 0 && !g.tracking_leave) {
+        TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, g.hwnd, 0};
+        g.tracking_leave = TrackMouseEvent(&t) != FALSE;
+    }
+    int band = x >= 0 ? wpw_layout_band(&g.layout, x, y) : -1;
+    g.st.hover = x >= 0;
+    g.st.hover_x = x;
+    g.st.hover_y = y;
+    if (band != g.hover_band) {
+        g.hover_band = band;
+        relayout_paint();
     }
 }
 
@@ -672,7 +764,8 @@ static void take_screen(void)
     const wp_screen *old = g.snap != NULL ? &g.snap->screen : NULL;
     if (old == NULL || old->task == NULL || s->screen.task == NULL ||
         strcmp(old->task->task.text, s->screen.task->task.text) != 0) {
-        g.st.target_delta = 0;
+        g.st.menu = WPW_MENU_NONE;
+        g.st.menu_month = 0;
         g.st.pane_scroll = 0;
     }
     if (old == NULL || old->view != s->screen.view ||
@@ -1100,7 +1193,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEMOVE:
         if (g.st.drag.phase != WPW_DRAG_NONE && (wp & MK_LBUTTON)) {
             drag_to(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
+        } else {
+            hover_to(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
         }
+        return 0;
+    case WM_MOUSELEAVE:
+        g.tracking_leave = false;
+        hover_to(-1, -1);
         return 0;
     case WM_LBUTTONUP:
         if (g.st.drag.phase != WPW_DRAG_NONE) {
@@ -1121,6 +1220,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KEYDOWN:
         if (wp == VK_ESCAPE && g.st.drag.phase != WPW_DRAG_NONE) {
             drag_stop();
+            return 0;
+        }
+        if (wp == VK_ESCAPE && g.st.menu != WPW_MENU_NONE) {
+            g.st.menu = WPW_MENU_NONE;
+            relayout_paint();
             return 0;
         }
         break;
@@ -1349,6 +1453,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g.edit_proc = (WNDPROC)SetWindowLongPtrW(g.edit, GWLP_WNDPROC, (LONG_PTR)edit_proc);
     make_edit_font();
     load_prefs();
+    g.hover_band = -1;
     apply_theme();
     wpw_layout_init(&g.layout);
     resized();
