@@ -96,6 +96,28 @@ static void local_date(void *ctx, int *year, int *month, int *day)
     *day = t.wDay;
 }
 
+/* The start of today (0.1): local midnight of today, as UTC ms. */
+static int64_t today_start_ms(void *ctx)
+{
+    (void)ctx;
+    SYSTEMTIME local;
+    GetLocalTime(&local);
+    local.wHour = 0;
+    local.wMinute = 0;
+    local.wSecond = 0;
+    local.wMilliseconds = 0;
+    SYSTEMTIME utc;
+    FILETIME ft;
+    if (!TzSpecificLocalTimeToSystemTimeEx(NULL, &local, &utc) ||
+        !SystemTimeToFileTime(&utc, &ft)) {
+        return 0; /* the core replaces out-of-range readings (0.1) */
+    }
+    ULARGE_INTEGER u;
+    u.LowPart = ft.dwLowDateTime;
+    u.HighPart = ft.dwHighDateTime;
+    return (int64_t)(u.QuadPart / 10000) - 11644473600000LL;
+}
+
 int64_t wpw_host_win_ms_to_next_date(void *ctx)
 {
     (void)ctx;
@@ -448,7 +470,7 @@ wpw_host_win *wpw_host_win_init(wp_host *host, const wchar_t *root)
     }
 
     memset(host, 0, sizeof *host);
-    host->clock = (wp_clock){h, now_ms, local_date};
+    host->clock = (wp_clock){h, now_ms, local_date, today_start_ms};
     host->random = (wp_random){h, random_bytes};
     host->folder = (wp_folder){h,           folder_list, folder_create, folder_can_write,
                                folder_size, folder_read, folder_append, folder_flush};

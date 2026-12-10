@@ -20,6 +20,11 @@ const char *wp_labels_group(int prio)
     return names[prio];
 }
 
+const char *wp_labels_done_group(void)
+{
+    return "Done";
+}
+
 const char *wp_labels_priority(int prio)
 {
     static const char *const names[4] = {NULL, "Low", "Medium", "High"};

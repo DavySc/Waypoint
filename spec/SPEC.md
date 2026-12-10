@@ -34,7 +34,10 @@ out at all. The commit of 0.7
 before such an action is made first, when the action's turn comes, and
 the test is made after it. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
 device's current local date, or 1970-01-01 or 9999-12-31 when the
-device's date is before or after that range. Weekday and "next day" are plain calendar
+device's date is before or after that range. The **start of today** is
+the time at which the device's current local date began (local
+midnight, or the first moment of the date where a clock change skips
+midnight), read with "today" and replaced like a clock reading. Weekday and "next day" are plain calendar
 arithmetic on the date. Tasks stay on the day they were put on; nothing rolls
 over. Weekday names are English: Monday … Sunday.
 
@@ -553,9 +556,8 @@ control and a control that puts the task on a chosen day (1970-01-01 to
 
 The task is **already there** when it is on the To-do list and the
 target is the To-do list, or it is on `D` in part `p` and the target is
-part `p` of `D`. Its **hand list** is the visible tasks other than
-itself that are on the To-do list with the task's `prio` (its group,
-4.1), or, for part `p` of `D`, that are on `D` in part `p` with `start`
+part `p` of `D`. Its **hand list** is the tasks other than
+itself that the To-do list shows (4.1) with the task's `prio`, or, for part `p` of `D`, that are on `D` in part `p` with `start`
 null; in the order of 4.1 or 4.2. Then:
 
 - With no position, or when the new place has a start time: if the task
@@ -630,11 +632,17 @@ applied is the case of the known limit on lost own lines in section 1.
 
 ## 4. Lists
 
-4.1 To-do list: visible tasks with `place = null`, in groups under the
-headings "High", "Medium", "Low", "No priority" (`prio` 3, 2, 1, 0);
-inside a group first the tasks with `pos` > 0, by `pos` ascending, then
-`created` ascending, then id; then the tasks with `pos` = 0, by
-`created` ascending, then id. A group with no task is not shown.
+4.1 To-do list: visible tasks with `place = null` and `done = null`, in
+groups under the headings "High", "Medium", "Low", "No priority" (`prio`
+3, 2, 1, 0); inside a group first the tasks with `pos` > 0, by `pos`
+ascending, then `created` ascending, then id; then the tasks with
+`pos` = 0, by `created` ascending, then id. After them a group under
+the heading "Done": visible tasks with `place = null` and `done` at or
+after the start of today (0.1), by `done` descending, then id. A task
+with `place = null` that was ticked before the start of today is not on
+the list (it is kept; no view shows it). A group with no task is not shown.
+An interface may show the "Done" group folded, its heading only, until
+the user opens it.
 
 4.2 A day: visible tasks with `place.day` = that day, in parts 0, 1, 2, 3.
 Inside a part: first tasks with a start time, by `start` ascending, then

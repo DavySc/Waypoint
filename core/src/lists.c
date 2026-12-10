@@ -16,10 +16,12 @@
 /* 4.1, 4.2: `hand` is 0 for a task with `pos` > 0 (by hand) and 1 for one with `pos` 0; hand
    positioned tasks come first, by `pos`. */
 typedef struct wp_lists_todo_key {
+    int group; /* 0..3 for prio 3..0, 4 for "Done" */
     int prio;
     int hand;
     int64_t pos;
     int64_t created;
+    int64_t done_at; /* "Done" only */
     const char *id;
     size_t task;
 } wp_lists_todo_key;
@@ -51,8 +53,13 @@ static int compare_todo(const void *pa, const void *pb)
 {
     const wp_lists_todo_key *a = pa;
     const wp_lists_todo_key *b = pb;
-    if (a->prio != b->prio)
-        return a->prio > b->prio ? -1 : 1; /* prio 3 first */
+    if (a->group != b->group)
+        return a->group < b->group ? -1 : 1; /* prio 3 first, "Done" last */
+    if (a->group == WP_LISTS_TODO_GROUPS - 1) {
+        if (a->done_at != b->done_at)
+            return a->done_at > b->done_at ? -1 : 1; /* the last ticked first */
+        return strcmp(a->id, b->id);
+    }
     if (a->hand != b->hand)
         return a->hand < b->hand ? -1 : 1;
     if (a->pos != b->pos)
@@ -88,7 +95,8 @@ static int compare_step(const void *pa, const void *pb)
     return strcmp(a->id, b->id);
 }
 
-wp_err wp_lists_todo(const wp_task_rec *tasks, size_t n, wp_arena *arena, wp_lists_group groups[4])
+wp_err wp_lists_todo(const wp_task_rec *tasks, size_t n, int64_t today_start, wp_arena *arena,
+                     wp_lists_group groups[WP_LISTS_TODO_GROUPS])
 {
     wp_lists_todo_key *keys = wp_arena_alloc(arena, n * sizeof *keys);
     if (keys == NULL)
@@ -97,10 +105,14 @@ wp_err wp_lists_todo(const wp_task_rec *tasks, size_t n, wp_arena *arena, wp_lis
     for (size_t i = 0; i < n; i++) {
         if (!tasks[i].visible || tasks[i].place.on_day)
             continue;
+        if (tasks[i].done && tasks[i].done_at < today_start)
+            continue; /* ticked before today: not on the list (4.1) */
+        keys[m].group = tasks[i].done ? WP_LISTS_TODO_GROUPS - 1 : 3 - tasks[i].prio;
         keys[m].prio = tasks[i].prio;
         keys[m].hand = tasks[i].pos > 0 ? 0 : 1;
         keys[m].pos = tasks[i].pos;
         keys[m].created = tasks[i].created;
+        keys[m].done_at = tasks[i].done_at;
         keys[m].id = tasks[i].id.text;
         keys[m].task = i;
         m++;
@@ -113,14 +125,13 @@ wp_err wp_lists_todo(const wp_task_rec *tasks, size_t n, wp_arena *arena, wp_lis
     for (size_t k = 0; k < m; k++)
         order[k] = keys[k].task;
 
-    /* The keys are sorted by prio, highest first, so each group is a run. */
+    /* The keys are sorted by group, so each group is a run. */
     size_t at = 0;
-    for (int g = 0; g < 4; g++) {
-        int prio = 3 - g;
+    for (int g = 0; g < WP_LISTS_TODO_GROUPS; g++) {
         size_t start = at;
-        while (at < m && keys[at].prio == prio)
+        while (at < m && keys[at].group == g)
             at++;
-        groups[g].prio = prio;
+        groups[g].prio = g < WP_LISTS_TODO_GROUPS - 1 ? 3 - g : -1;
         groups[g].task = order + start;
         groups[g].count = at - start;
     }

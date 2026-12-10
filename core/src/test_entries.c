@@ -163,6 +163,7 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
     wp_items_init(&c->items); /* the copy loads its own snapshot */
     c->ui = core->ui;
     c->today = core->today;
+    c->today_start = core->today_start;
     wp_undo_init(&c->undo, core->today);
     if (wp_undo_copy(&core->undo, &c->undo) != WP_ERR_OK ||
         wp_fields_copy(&c->fields, &core->fields) != WP_ERR_OK ||

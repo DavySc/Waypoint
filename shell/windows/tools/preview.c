@@ -407,6 +407,12 @@ static void today(void *ctx, int *y, int *m, int *d)
     *d = 7;
 }
 
+static int64_t today_start(void *ctx)
+{
+    (void)ctx;
+    return 1796601600000 - 12 * 3600000; /* 2026-12-07 00:00 UTC; now is noon */
+}
+
 static bool lock(void *ctx)
 {
     (void)ctx;
@@ -428,6 +434,7 @@ int main(int argc, char **argv)
     memset(&host, 0, sizeof host);
     host.clock.now_ms = now_ms;
     host.clock.local_date = today;
+    host.clock.today_start_ms = today_start;
     host.private_storage.take_lock = lock;
     host.private_storage.default_folder = "C:\\Users\\davy\\AppData\\Local\\Waypoint\\logs";
     host.private_storage.cache_path = ":memory:";
