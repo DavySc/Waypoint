@@ -134,9 +134,9 @@ def test_step_defaults(new=Install):
     # covers: 2.2
     a = install(new)
     s = sid(7)
-    assert [a.value(s, f) for f in ("task", "title", "pos", "done", "deleted")] == \
-        ["", "", 0, False, False]
-    assert sorted(items.FIELDS["s"]) == ["deleted", "done", "pos", "task", "title"]
+    assert [a.value(s, f) for f in ("task", "title", "icon", "pos", "done", "deleted")] == \
+        ["", "", "task", 0, False, False]
+    assert sorted(items.FIELDS["s"]) == ["deleted", "done", "icon", "pos", "task", "title"]
 
 
 def test_step_allowed_values(new=Install):
@@ -148,6 +148,10 @@ def test_step_allowed_values(new=Install):
                  [None, 1, True, ["t"], {"task": "t"}], ""),
         "title": (["x", "a b", "x" * 200, ASTRAL],
                   ["", " x", "x ", " x", "x　", "x" * 201, 1, None, True, ["x"]], ""),
+        # D-I-1: as the icon of a task (2.1, 10.6).
+        "icon": (list(items.ICONS),
+                 ["", "Task", "TASK", " task", "task ", "bogus", "tasks", None, 1, True,
+                  ["task"], {"icon": "task"}], "task"),
         "pos": ([0, 1, 5, LIMIT - 1],
                 [-1, LIMIT, LIMIT + 1, Number("1.0"), Number("1e3"), Number("-0"),
                  "1", True, False, None, [1]], 0),

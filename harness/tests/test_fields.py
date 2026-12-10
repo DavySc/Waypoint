@@ -212,7 +212,8 @@ def test_dirty(new=Install):
     raw(a, s, "title", "renamed too")
     shown = a.screen()["task"]
     assert (shown["title"], shown["length"]) == (field("Renamed elsewhere"), field("45"))
-    assert shown["steps"] == [{"step": s, "title": field("renamed too"), "ticked": False}]
+    assert shown["steps"] == [{"step": s, "title": field("renamed too"), "ticked": False,
+                               "icon": "task"}]
     assert shown["create_step"] == field("")
     # Input that leaves the content as it was does not make it dirty.
     a.field_changed(LENGTH, "45 min")
@@ -822,7 +823,7 @@ def test_fields_in_folder_unavailable_mode(new=App):
     assert (shown["task"]["title"], shown["task"]["length"], shown["task"]["create_step"]) == \
         (field("Report", False), field("0", False), off)
     assert shown["task"]["steps"] == [{"step": s, "title": field("one", False),
-                                       "ticked": False}]
+                                       "ticked": False, "icon": "task"}]
     # Fields are disabled: typing and Enter do nothing.
     for f in (TITLE, LENGTH, CREATE_STEP, step_title(s), create_task(0), MINUTES_SPENT):
         a.field_changed(f, "12")

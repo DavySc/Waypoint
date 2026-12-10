@@ -226,9 +226,12 @@ def test_task_view(new=Install):
     assert shown == {"card": dict(card(a, t), fold=None),
                      "title": field("Report"), "length": field("60"),
                      "start": None, "has_start_control": True,
-                     "steps": [{"step": s2, "title": field("step 2"), "ticked": False},
-                               {"step": s1, "title": field("step 1"), "ticked": True},
-                               {"step": s3, "title": field("step 3"), "ticked": False}],
+                     "steps": [{"step": s2, "title": field("step 2"), "ticked": False,
+                                "icon": "task"},
+                               {"step": s1, "title": field("step 1"), "ticked": True,
+                                "icon": "task"},
+                               {"step": s3, "title": field("step 3"), "ticked": False,
+                                "icon": "task"}],
                      "create_step": field("")}
     assert shown["card"]["texts"] == [text("1 h"), text("guess", GREY), text("1/3")]
     assert shown["card"]["len_undo"] == "Changed from no length · Undo"
@@ -253,16 +256,16 @@ def test_task_view(new=Install):
     later(a, a.press, "show_view", "day")
     later(a, a.press, "open_task", other)
     shown = a.screen()["task"]
-    assert shown["card"] == card(a, other) and shown["card"]["timer_display"] is None
+    assert shown["card"] == dict(card(a, other), fold=None) and shown["card"]["timer_display"] is None
     assert shown["steps"] == [{"step": sid(9), "title": field("of the other task"),
-                               "ticked": False}]
+                               "ticked": False, "icon": "task"}]
     # A task view opens over the To-do view as well.
     later(a, a.press, "show_view", "todo")
     assert a.screen()["task"] is None
     later(a, a.press, "open_task", t)
     shown = a.screen()
     assert shown["view"] == "todo" and shown["task"] is not None
-    assert shown["task"]["card"] == shown["todo"]["groups"][0]["cards"][0]
+    assert shown["task"]["card"] == dict(shown["todo"]["groups"][0]["cards"][0], fold=None)
     assert shown["task"]["card"]["task"] == t
 
 
@@ -391,8 +394,10 @@ def test_the_whole_screen(new=Install):
     a.field_changed(TITLE, "Write the report")
     task_view = {"card": dict(report_card, fold=None), "title": field("Write the report"),
                  "length": field("90"), "start": None, "has_start_control": True,
-                 "steps": [{"step": sid(1), "title": field("outline"), "ticked": True},
-                           {"step": sid(2), "title": field("draft"), "ticked": False}],
+                 "steps": [{"step": sid(1), "title": field("outline"), "ticked": True,
+                            "icon": "task"},
+                           {"step": sid(2), "title": field("draft"), "ticked": False,
+                            "icon": "task"}],
                  "create_step": field("")}
     note = {"task": report, "use": "Use 20 min", "keep": "Keep 1 h 30", "minutes": 20}
     assert a.screen() == dict(expected, task=task_view, note=note)
@@ -729,7 +734,8 @@ class StepsOfEveryTask(_TaskView):
         other = [t for part in self.day_parts(self.ui.day) for t in part if t != self.ui.task]
         for t in other:
             shown["steps"] += [{"step": s, "title": self.field(step_title(s)),
-                                "ticked": self.value(s, "done")} for s in self.steps(t)]
+                                "ticked": self.value(s, "done"), "icon": self.value(s, "icon")}
+                               for s in self.steps(t)]
 
 
 class StartControlForATaskOnTheTodoList(_TaskView):

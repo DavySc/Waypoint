@@ -30,7 +30,7 @@ named after the draft core API (`wp_tick` is "tick"):
     set_start(task, start)   clear_start(task)                  (3.7)
     tick_step(step)   untick_step(step)   in the task view, or
                                     on an unfolded card (10.7)
-    delete_step(step)
+    delete_step(step)   set_step_icon(step, icon)   in the task view
     move_step(step, before)         before the step `before`, or
                                     at the end when it is None   (3.8)
     change_folder_tapped()    change_folder(path)               (3.10)
@@ -82,7 +82,7 @@ UNDO_FIELDS = ("place", "len", "deleted")
 EDITING = frozenset((
     "set_icon", "set_priority", "tick", "untick", "delete_task",
     "put_on_todo", "put_on_day", "drop_on_todo", "drop_on_day", "set_start", "clear_start", "tick_step",
-    "untick_step", "delete_step", "move_step", "move_to_next_day",
+    "untick_step", "delete_step", "set_step_icon", "move_step", "move_to_next_day",
     "start_timer", "stop_timer", "still_working", "stop_now",
     "save_minutes_spent", "undo", "use_usual", "keep_length"))
 
@@ -346,7 +346,7 @@ class Views:
             # them (10.7: not the task view's).
             return task in self.view_tasks() \
                 and self.fold(task) == ("unfolded" if name == "fold_steps" else "folded")
-        if name == "delete_step":
+        if name in ("delete_step", "set_step_icon"):
             return ui.task is not None and task in self.steps(ui.task)
         if name == "move_step":
             # 0.1: "only if the step and the step it was dropped before,
@@ -438,7 +438,7 @@ class Views:
                   "put_on_todo": 1, "put_on_day": 3, "set_start": 2,
                   "drop_on_todo": 2, "drop_on_day": 4,
                   "clear_start": 1, "tick_step": 1, "untick_step": 1,
-                  "delete_step": 1, "move_step": 2, "change_folder": 1,
+                  "delete_step": 1, "set_step_icon": 2, "move_step": 2, "change_folder": 1,
                   "move_to_next_day": 1, "start_timer": 1, "stop_timer": 1,
                   "undo": 3, "use_usual": 2, "keep_length": 1, "close_task": 1,
                   "close_note": 1, "set_day_count": 1, "open_panel": 1,
@@ -460,7 +460,7 @@ class Views:
                or name == "open_panel" and len(args) == 1 and (not isinstance(args[0], str)
                                             or items.to_date(args[0]) is None)
                # 3.3: the controls offer only these.
-               or name == "set_icon" and args[1] not in items.ICONS
+               or name in ("set_icon", "set_step_icon") and args[1] not in items.ICONS
                or name == "set_priority" and not items.is_int(args[1], 0, 4))
         if bad:
             raise ValueError("wrong arguments for %r: %r" % (name, args))

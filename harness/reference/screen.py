@@ -39,7 +39,8 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
         {"card": card, "title": field, "length": field,
          "start": time of day | None,
          "has_start_control": bool,                                 3.7
-         "steps": [{"step": id, "title": field, "ticked": bool}, ...],
+         "steps": [{"step": id, "title": field, "ticked": bool,
+                    "icon": name of 10.6}, ...],                     3.8
          "create_step": field},
      "panel_day": None, or the day of the open panel                5.3
      "panel": None, or the offers of the open panel                 5.3-5.5
@@ -62,7 +63,8 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
             "len_undo": "Changed from ... · Undo" | None,           7.5
             "len_undo_stamp": stamp | None,
             "fold": "folded" | "unfolded" | None,                   10.7
-            "steps": [{"step": id, "title": str, "ticked": bool}, ...]}
+            "steps": [{"step": id, "title": str, "ticked": bool,
+                       "icon": name of 10.6}, ...]}
                                     the steps of an unfolded card (4.3);
                                     [] when folded, with no step, and on
                                     the card of the task view
@@ -151,7 +153,8 @@ class Screen:
                     task, "len", self.len_undo_line(task) is not None),
                 "fold": fold,
                 "steps": [{"step": s, "title": self.value(s, "title"),
-                           "ticked": self.value(s, "done")}
+                           "ticked": self.value(s, "done"),
+                           "icon": self.value(s, "icon")}          # 10.6, 1.6
                           for s in self.steps(task)] if fold == "unfolded" else []}
 
     def _slot_stamp(self, task, field, offered=True):
@@ -209,7 +212,8 @@ class Screen:
                 "start": None if place is None else place["start"],
                 "has_start_control": place is not None,
                 "steps": [{"step": s, "title": self.field(step_title(s)),
-                           "ticked": self.value(s, "done")}
+                           "ticked": self.value(s, "done"),
+                           "icon": self.value(s, "icon")}
                           for s in self.steps(task)],
                 "create_step": self.field(CREATE_STEP)}
 

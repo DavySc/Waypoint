@@ -67,9 +67,9 @@ def test_unfold_and_fold(new=Install):
     a.press("unfold_steps", t)
     shown = card(a, t)
     assert shown["fold"] == "unfolded"
-    assert shown["steps"] == [{"step": s[0], "title": "A", "ticked": False},
-                              {"step": s[1], "title": "B", "ticked": True},
-                              {"step": s[2], "title": "C", "ticked": False}]
+    assert shown["steps"] == [{"step": s[0], "title": "A", "ticked": False, "icon": "task"},
+                              {"step": s[1], "title": "B", "ticked": True, "icon": "task"},
+                              {"step": s[2], "title": "C", "ticked": False, "icon": "task"}]
     # The step text stays; no edit is made.
     assert [x["text"] for x in shown["texts"]] == ["1/3"] and count(a) == n
     # 4.3: the order of the steps follows `pos`, the titles the stored values.
@@ -249,7 +249,8 @@ class FoldedCardShowsItsSteps(Install):
         shown = super().shown_card(task, in_view)
         if shown is not None and shown["fold"] == "folded":
             shown["steps"] = [{"step": s, "title": self.value(s, "title"),
-                               "ticked": self.value(s, "done")} for s in self.steps(task)]
+                               "ticked": self.value(s, "done"), "icon": self.value(s, "icon")}
+                              for s in self.steps(task)]
         return shown
 
 
