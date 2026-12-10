@@ -521,6 +521,57 @@ int main(int argc, char **argv)
             }
         }
     }
+    /* The task view of the task with steps, with each of its menus open,
+       then the "+" between two cards on hover and its field once clicked. */
+    {
+        static const char *const menus[5] = {"task-steps", "menu-icon", "menu-time", "menu-date",
+                                             "menu-prio"};
+        st.days_view = WPW_DAYS_ONE;
+        for (int k = 0; k < 5; k++) {
+            st.menu = k;
+            const wp_screen *s = wp_screen_now(core);
+            wpw_layout_build(&l, s, &st, W, H, &m);
+            char path[512];
+            snprintf(path, sizeof path, "%s/%02d-%s.png", argv[1], 11 + k, menus[k]);
+            draw(&l, false, path);
+            printf("preview: wrote %s\n", path);
+        }
+        st.menu = WPW_MENU_NONE;
+        const wp_screen *s = wp_screen_now(core);
+        wp_close_task(core, s->task != NULL ? s->task->task : (wp_id){{0}});
+        s = wp_screen_now(core);
+        wpw_layout_build(&l, s, &st, W, H, &m);
+        size_t b = 0;
+        int part = -1;
+        for (int p = 0; p < WP_PART_COUNT && part < 0; p++) {
+            if (s->days[0].parts[p].card_count >= 2) {
+                part = p;
+                b += 1;
+            } else {
+                b += s->days[0].parts[p].card_count + 1;
+            }
+        }
+        if (part >= 0 && b < l.band_count) {
+            st.hover = true;
+            st.hover_x = l.bands[b].x + l.bands[b].w / 2;
+            st.hover_y = l.bands[b].y + l.bands[b].h / 2;
+            wpw_layout_build(&l, s, &st, W, H, &m);
+            char path[512];
+            snprintf(path, sizeof path, "%s/16-hover-plus.png", argv[1]);
+            draw(&l, false, path);
+            printf("preview: wrote %s\n", path);
+            st.hover = false;
+            st.inserting = true;
+            st.insert_index = part;
+            st.insert_has_before = true;
+            st.insert_before = s->days[0].parts[part].cards[1].task;
+            wpw_layout_build(&l, s, &st, W, H, &m);
+            snprintf(path, sizeof path, "%s/17-insert-field.png", argv[1]);
+            draw(&l, false, path);
+            printf("preview: wrote %s\n", path);
+            st.inserting = false;
+        }
+    }
     /* The mouse over a To-do card: its "Today" and delete. */
     {
         wp_show_view(core, WP_VIEW_DAY);
@@ -528,26 +579,26 @@ int main(int argc, char **argv)
         if (s->group_count > 0) {
             st.dark = false;
             st.days_view = WPW_DAYS_ONE;
-            st.hovering = true;
-            st.hover = s->groups[0].cards[0].task;
+            st.todo_hovering = true;
+            st.todo_hover = s->groups[0].cards[0].task;
             wpw_layout_build(&l, s, &st, W, H, &m);
             char path[512];
-            snprintf(path, sizeof path, "%s/11-todo-hover.png", argv[1]);
+            snprintf(path, sizeof path, "%s/18-todo-hover.png", argv[1]);
             draw(&l, false, path);
             printf("preview: wrote %s\n", path);
-            st.hovering = false;
+            st.todo_hovering = false;
             /* A To-do task ticked: in "Done", folded, then open. */
             wp_tick(core, s->groups[s->group_count - 1].cards[0].task);
             s = wp_screen_now(core);
             st.todo_folded = WPW_TODO_FOLDED_AT_START;
             wpw_layout_build(&l, s, &st, W, H, &m);
-            snprintf(path, sizeof path, "%s/12-todo-done-folded.png", argv[1]);
+            snprintf(path, sizeof path, "%s/19-todo-done-folded.png", argv[1]);
             draw(&l, false, path);
             st.todo_folded = 0;
             wpw_layout_build(&l, s, &st, W, H, &m);
-            snprintf(path, sizeof path, "%s/13-todo-done-open.png", argv[1]);
+            snprintf(path, sizeof path, "%s/20-todo-done-open.png", argv[1]);
             draw(&l, false, path);
-            printf("preview: wrote 12, 13\n");
+            printf("preview: wrote 19, 20\n");
         }
     }
     /* WPW_PREVIEW_WIDTHS="400,640,900": the 3-days board and the Day view

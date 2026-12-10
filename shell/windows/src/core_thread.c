@@ -1,9 +1,57 @@
 #include "core_thread.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define THIRTY_SECONDS 30000
+
+/* Enter in the field of a "+" between two cards (ui.h): 3.2 creates the
+   task at the end of its part, then 3.6 drops it before the card the "+"
+   was over.  The drop is in the task's own part of its own day, so it
+   writes only `pos` and leaves no undo offer (7.1).  The new task is the
+   card of that part that was not there before. */
+static wp_status create_before(wp_core *core, const wpw_action *a)
+{
+    int d = a->field.index / WP_PART_COUNT, p = a->field.index % WP_PART_COUNT;
+    const wp_screen *s = wp_screen_now(core);
+    if (s == NULL || s->view != WP_VIEW_DAY || d < 0 || (size_t)d >= s->day_count ||
+        a->field.index < 0) {
+        return wp_field_enter(core, a->field);
+    }
+    wp_day day = s->days[d].day;
+    size_t n = s->days[d].parts[p].card_count;
+    wp_id *old = malloc((n + 1) * sizeof *old);
+    if (old == NULL) {
+        return WP_NO_MEMORY;
+    }
+    for (size_t i = 0; i < n; i++) {
+        old[i] = s->days[d].parts[p].cards[i].task;
+    }
+    wp_status st = wp_field_enter(core, a->field);
+    s = st == WP_OK ? wp_screen_now(core) : NULL;
+    const wp_id *made = NULL;
+    size_t found = 0;
+    if (s != NULL && (size_t)d < s->day_count && strcmp(s->days[d].day.text, day.text) == 0) {
+        const wp_part *pt = &s->days[d].parts[p];
+        for (size_t i = 0; i < pt->card_count; i++) {
+            bool seen = false;
+            for (size_t j = 0; j < n && !seen; j++) {
+                seen = strcmp(old[j].text, pt->cards[i].task.text) == 0;
+            }
+            if (!seen) {
+                made = &pt->cards[i].task;
+                found++;
+            }
+        }
+    }
+    if (found == 1) {
+        wp_id task = *made;
+        st = wp_drop_on_day(core, task, day, p, &a->id2);
+    }
+    free(old);
+    return st;
+}
 
 wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
 {
@@ -11,6 +59,9 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
     case WPW_ACT_FIELD_CHANGED:
         return wp_field_changed(core, a->field, a->text != NULL ? a->text : "", a->text2);
     case WPW_ACT_FIELD_ENTER:
+        if (a->field.kind == WP_FIELD_CREATE_TASK && a->flag) {
+            return create_before(core, a);
+        }
         return wp_field_enter(core, a->field);
     case WPW_ACT_SHOW_VIEW:
         return wp_show_view(core, (wp_view)a->n);

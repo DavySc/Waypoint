@@ -165,6 +165,23 @@ and draws the last screen it sent back. STYLE.md ARCH-3's six items:
   (`DaysView`, `Sidebar`); `screen_days()` in `ui.c` is the one place that
   reads the screen's days. The design's "Suggested tasks" under the list
   have no core feature yet and are not drawn.
+- **Task view and adding tasks as Davy's reference** (2026-12-10; the
+  canvas draws no Windows task view). The task view: a close button; the
+  title on a card with the task's icon, which opens the icon menu (10.6);
+  "Done" and the card's texts; a card of rows (Time of day, Date, Duration,
+  Start time when on a day, Priority) whose choices open in menus drawn
+  over the pane (`wpw_menu`): Time of day is "To-do" or a part of the
+  task's day (3.6), Date a month of days (3.6, in the task's part, or
+  Anytime from To-do) with "No date"; the steps on a card of their own
+  (tick, title, grip, remove, "Add a step"); "Delete task". A click outside
+  an open menu only closes it; Esc closes it too. A card's step text
+  ("k/n") is drawn on its own row after a bar, as on the canvas. Parts
+  have no "Add a task" row (the canvas has none): on hover a "+" shows on
+  the line between two cards and under the last, and "Nothing planned" is
+  one too; a click puts the part's create field (3.2) at that spot. Enter
+  there creates the task and then drops it before the card below
+  (`create_before` in `core_thread.c`: 3.2 then 3.6 in its own part,
+  which writes only `pos`, so no undo is offered).
 
 ## Not done yet
 
