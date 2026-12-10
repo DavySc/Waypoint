@@ -1,5 +1,6 @@
 """Reference for the lists and for where an undo offer is shown:
-SPEC.md section 4 (4.1, 4.2, 4.4; 4.3 is in steps.py) and 7.5.
+SPEC.md section 4 (4.1, 4.2, 4.4; 4.3 is in steps.py) and 7.5; the hand
+list of 3.6.
 
 A mixin for `Install` (install.py).  Everything is recomputed from the
 cache on each question.
@@ -19,7 +20,7 @@ class Lists:
             group = [t for t in self.task_ids()
                      if self.visible(t) and self.value(t, "place") is None
                      and self.value(t, "prio") == prio]
-            group.sort(key=lambda t: (self.value(t, "created"), t.encode()))
+            group.sort(key=lambda t: self._hand_key(t, self.value(t, "created")))
             if group:
                 out.append((heading, group))
         return out
@@ -30,13 +31,20 @@ class Lists:
         def order(task):
             place = self.value(task, "place")
             if place["start"] is not None:
-                return (0, place["start"], place["at"], task.encode())
-            return (1, 0, place["at"], task.encode())
+                return (0, (place["start"], place["at"], task.encode()))
+            return (1, self._hand_key(task, place["at"]))
 
         parts = [[], [], [], []]
         for task in self.tasks_on(day):
             parts[self.value(task, "place")["part"]].append(task)
         return [sorted(part, key=order) for part in parts]
+
+    def _hand_key(self, task, then):
+        """4.1, 4.2: first the tasks with `pos` > 0, by `pos`, then by
+        `then` (`created` or `place.at`), then id; then those with `pos` 0,
+        by `then`, then id."""
+        pos = self.value(task, "pos")
+        return (pos == 0, pos, then, task.encode())
 
     def card(self, task):
         """4.4: what the card of a task shows of its start time and its

@@ -22,6 +22,10 @@ named after the draft core API (`wp_tick` is "tick"):
     set_icon(task, icon)   set_priority(task, prio)             (3.3)
     tick(task)   untick(task)   delete_task(task)               (3.4, 3.5)
     put_on_todo(task)   put_on_day(task, day, part)             (3.6)
+    drop_on_todo(task, before)   drop_on_day(task, day, part, before)
+                                    a drag dropped before the card of
+                                    `before`, or at the end when it
+                                    is None                      (3.6)
     set_start(task, start)   clear_start(task)                  (3.7)
     tick_step(step)   untick_step(step)   delete_step(step)
     move_step(step, before)         before the step `before`, or
@@ -73,7 +77,7 @@ UNDO_FIELDS = ("place", "len", "deleted")
 # choose another folder ("Settings stays usable").
 EDITING = frozenset((
     "set_icon", "set_priority", "tick", "untick", "delete_task",
-    "put_on_todo", "put_on_day", "set_start", "clear_start", "tick_step",
+    "put_on_todo", "put_on_day", "drop_on_todo", "drop_on_day", "set_start", "clear_start", "tick_step",
     "untick_step", "delete_step", "move_step", "move_to_next_day",
     "start_timer", "stop_timer", "still_working", "stop_now",
     "save_minutes_spent", "undo", "use_usual", "keep_length"))
@@ -274,6 +278,14 @@ class Views:
             return ui.view == "day"
         if name in ("open_task", "put_on_todo", "put_on_day"):
             return self.card_shown(task)
+        if name in ("drop_on_todo", "drop_on_day"):
+            # 0.1: "only if the task it was dropped before, if it was not
+            # dropped at the end, is still a visible task on the target".
+            before = args[-1]
+            if before is None:
+                return self.card_shown(task)
+            day, part = (None, None) if name == "drop_on_todo" else args[1:3]
+            return self.card_shown(task) and before in self.target_list(day, part)
         if name in ("tick", "untick"):
             # 0.1: "a tick control that has become an un-tick control
             # does not" stand for the same action.
@@ -394,6 +406,7 @@ class Views:
         counts = {"show_view": 1, "open_task": 1, "open_note": 2, "set_icon": 2,
                   "set_priority": 2, "tick": 1, "untick": 1, "delete_task": 1,
                   "put_on_todo": 1, "put_on_day": 3, "set_start": 2,
+                  "drop_on_todo": 2, "drop_on_day": 4,
                   "clear_start": 1, "tick_step": 1, "untick_step": 1,
                   "delete_step": 1, "move_step": 2, "change_folder": 1,
                   "move_to_next_day": 1, "start_timer": 1, "stop_timer": 1,
@@ -407,8 +420,10 @@ class Views:
                or name == "undo" and args[1] not in UNDO_FIELDS
                or name == "move_step" and args[1] is not None
                and not isinstance(args[1], str)
-               or name == "put_on_day" and (items.to_date(args[1]) is None
-                                            or not items.is_int(args[2], 0, 4))
+               or name in ("put_on_day", "drop_on_day")
+               and (items.to_date(args[1]) is None or not items.is_int(args[2], 0, 4))
+               or name in ("drop_on_todo", "drop_on_day") and args[-1] is not None
+               and not isinstance(args[-1], str)
                or name == "set_start" and not items.is_int(args[1], 0, 1440)
                or name == "set_day_count" and args[0] not in DAY_COUNTS
                or name == "open_panel" and len(args) == 1 and (not isinstance(args[0], str)

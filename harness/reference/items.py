@@ -153,6 +153,7 @@ FIELDS = {
         "icon": (lambda v: isinstance(v, str) and v in ICONS, "task"),
         "prio": (lambda v: is_int(v, 0, 4), 0),
         "place": (_is_place, None),
+        "pos": (is_time, 0),
         "len": (lambda v: is_int(v, 0, 1441), 0),
         "done": (lambda v: v is None or is_time(v), None),
         "kept": (lambda v: is_int(v, 0, 1441), 0),
