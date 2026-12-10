@@ -137,7 +137,8 @@ start-time control.
 id and write `task`, `title`, and `pos` = 1 + the largest `pos` among the
 task's visible steps (at most 2^53 − 1), or 1 if there are none. Edit
 title (clean it; empty: do nothing). Tick / un-tick: `done = true /
-false`. Delete: `deleted = true`. **Move** a step to a new place in the
+false`, from the task view or from the card of the task while the card
+is unfolded (10.7); both are the same action. Delete: `deleted = true`. **Move** a step to a new place in the
 list of 4.3, given as "before step s" (s another visible step of the
 task) or "at the end": one edit that writes `pos` = 1, 2, 3, … to the task's visible
 steps, in their new order from first to last (1.12 step 1 drops the

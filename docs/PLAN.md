@@ -913,6 +913,50 @@ list change the task's priority (now it never does: the task goes to the
 nearest end of its own group)? (2) should the Undo of a move also take
 back the hand position it was given (now `pos` stays)?
 
+## Steps on cards
+
+Davy, 2026-12-10: a card shows its task's steps, folded or unfolded from
+the card, and a step can be ticked and un-ticked from the card.  SPEC
+changes: 0.1 (a fold control that has become an unfold control; a step's
+tick control on a card), 3.8 (tick / un-tick from an unfolded card, the
+same action), 10.1 (every start shows every card folded), 10.7 (steps on
+a card, the fold controls; the task view has neither).  This changes the
+frozen `waypoint.h` (one enum, one struct, three members at the end of
+`wp_card`, two functions; nothing else); the shells are told (below).
+
+The design (`design/canvas/Main.dc.html`, `Desktop.dc.html`; images
+`Main.png`, `Desktop.png`) shows a card with steps in one way only: a
+progress bar and "2 / 3 steps" under the card's texts, no list of steps.
+That is the folded card, so a card is folded by default; the rule book's
+step text "k/n" (10.7, text 4) stays what the folded card says (the
+design's README: the rule book decides every text; the bar is drawn from
+k and n).  No board shows an unfolded card: its layout is the shell's,
+inside the design's card.
+
+| # | Decision |
+|---|---|
+| D-S-1 | **Folding is view state.** Kept per task in memory only, like the open task view and the number of days (D-V-1): not written to the log, not synced, not stored by the shell.  Every start shows every card folded (10.1).  The state belongs to the task, not to the place of its card: the card stays unfolded when it is shown in the other view, on another day or in the To-do list beside the days, and when its last visible step goes and a new one comes.  Nothing but the two controls changes it (no navigation, no edit, no read pass); the core keeps the unfolded tasks in a growing list (`core/src/folds.c`) that only the controls change. |
+| D-S-2 | **What a card shows.** A card of a task with no visible step: no fold control, no steps (as before).  With at least one: `fold` says folded or unfolded; folded shows the step text "k/n" as before; unfolded shows that text too and, below, the visible steps of 4.3, each with its title (the stored title: a dirty step-title field of the task view does not change the card) and a tick control.  The card of the open task view (`wp_screen.task`) has neither: the task view lists the steps with all of 3.8.  No step control of the card other than tick / un-tick (no rename, delete, move, create). |
+| D-S-3 | **A tick from the card is the tick of 3.8.** `wp_tick_step` and `wp_untick_step` are pressed from the card as from the task view and write exactly the same edit (`done = true / false`), so lines, Undo (none) and 0.1 are as before; 0.1 now finds the step's tick control on an unfolded card of the view too.  No new function and no new event. |
+| D-S-4 | **API.** `wp_fold_steps(core, task)` and `wp_unfold_steps(core, task)`, `enum wp_fold { WP_FOLD_NONE, WP_FOLD_FOLDED, WP_FOLD_UNFOLDED }`, `struct wp_card_step { wp_id step; const char *title; bool ticked; }`, and at the end of `wp_card` the members `fold`, `steps`, `step_count` (`steps` NULL and `step_count` 0 unless unfolded).  Two functions, as `wp_tick`/`wp_untick`: 0.1 asks that a fold control that has become an unfold control does not act.  They act only while the task's card is in the view (the days shown, the To-do list) with that control; they make no edit, so they work in "Folder unavailable" mode, and like every control they commit a dirty field first (0.7) and close nothing.  A `task` that is not a task id is `WP_INVALID_ARGUMENT` (comment (D) unchanged: "not an id of the kind asked for"). |
+| D-S-5 | **Checks.** Reference: `Ui.unfolded`, `Views._control` (`fold_steps`, `unfold_steps`, the step's tick control on a card), `Screen.shown_card` (`fold`, `steps`); `harness/tests/test_card_steps.py` with its plants.  Core: `folds.c`, `screen.c` (`card_make`), `api_ui.c`.  Vectors (new phases, TEST-11): `screen` rows with unfolded cards, `api_ui` presses of the two controls and of a step's tick on a card.  Layer 3: the steps `fold` and `card_step` (steps.py), under the whole comparison and both scopes; the corpus changed, so the hints of every scope were measured again. |
+
+What a shell changes: nothing is required.  To show the feature: when
+`k->fold != WP_FOLD_NONE` draw a fold control that calls
+`wp_unfold_steps(core, k->task)` (folded) or `wp_fold_steps(core,
+k->task)` (unfolded); when unfolded draw `k->steps[0..k->step_count)`,
+each with its title and a tick control that calls `wp_tick_step` or
+`wp_untick_step` with `steps[i].step` as `ticked` says.  A shell that
+copies the screen copies `steps` and each `title` as it copies `texts`
+(the Windows `snapshot.c` does).  The stub core of `shell/windows/stub`
+gains the two functions (they do nothing there).
+
+Questions for Davy: (1) should the folding be kept across starts (stored
+by the shell, as the number of days is)? (2) should a card unfold by
+itself when its task gets its first step, or when a step is ticked from
+the task view? (3) should an unfolded card also offer rename or delete of
+a step, or only the tick (now only the tick)?
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a
