@@ -4,13 +4,17 @@ name: evidence
 # fuzzing, mutation testing, and one report built from the raw outputs only
 # (tools/evidence/evidence.py).  None of it is on the path of a PR: it runs after the harness
 # workflow has finished on main (every merge: the C checks' coverage, short fuzz runs, the report)
-# and in full after the nightly harness run or by hand (also the Python layers' coverage, longer
+# and in full every night (03:40 UTC) or by hand (also the Python layers' coverage, longer
 # fuzz runs, Mull).  At most a few runners at a time, so PR checks of other work keep theirs.
 on:
   workflow_run:
     workflows: [harness]
     types: [completed]
     branches: [main]
+  # Its own nightly full run: GitHub delays or drops scheduled runs under load, and on
+  # 2026-12-10 the harness workflow's nightly run did not come at all.
+  schedule:
+    - cron: "40 3 * * *"
   workflow_dispatch:
     inputs:
       full:
@@ -28,8 +32,8 @@ concurrency:
 
 env:
   SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-  # Full: by hand, or after the nightly run of the harness workflow.
-  FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.full) || github.event.workflow_run.event == 'schedule' }}
+  # Full: by hand, or the nightly schedule below.
+  FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.full) || github.event_name == 'schedule' }}
   LLVM: "18"
 
 jobs:
@@ -211,7 +215,7 @@ jobs:
     # H18b: Mull on core/src, run against every C check; a mutant counts as killed when any check
     # kills it.  Full runs only (hours).  Measured, not gated, until the equivalent-mutant list of
     # harness/mutation/equivalent.tsv is reviewed (H19).
-    if: (github.event_name == 'workflow_dispatch' && inputs.full) || github.event.workflow_run.event == 'schedule'
+    if: (github.event_name == 'workflow_dispatch' && inputs.full) || github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
@@ -298,7 +302,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           run=${{ github.event.workflow_run.id }}
-          if [ -z "$run" ]; then
+          if [ -z "$run" ]; then   # by hand or nightly: the newest finished harness run of the commit
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/harness.yml/runs?head_sha=$SHA&status=completed&per_page=1" \
                   --jq '.workflow_runs[0].id // empty')
           fi
@@ -350,7 +354,7 @@ jobs:
         run: |
           python tools/evidence/evidence.py build raw evidence/$SHA
           python tools/evidence/evidence.py verify raw evidence/$SHA
-          python - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          python - <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
           import json, os
           r = json.load(open(f"evidence/{os.environ['SHA']}/report.json"))
           print(f"## Gate report {os.environ['SHA'][:12]}\n")

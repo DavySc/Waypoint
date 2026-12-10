@@ -134,6 +134,44 @@ int main(void)
     CHECK(after == before + 1 && found);
     wpw_snapshot_free(s);
 
+    /* Enter in the field of a "+" between two cards (ui.h): the new task
+       lies between them, and no undo is on offer for it. */
+    n = post(b, WPW_ACT_SHOW_VIEW, WP_VIEW_DAY);
+    s = screen_after(b, &w, n);
+    int part = -1;
+    wp_id second;
+    memset(&second, 0, sizeof second);
+    for (int p = 0; s != NULL && p < WP_PART_COUNT && part < 0; p++) {
+        if (s->screen.days[0].parts[p].card_count >= 2) {
+            part = p;
+            second = s->screen.days[0].parts[p].cards[1].task;
+        }
+    }
+    CHECK(part >= 0);
+    wpw_snapshot_free(s);
+    memset(&a, 0, sizeof a);
+    a.kind = WPW_ACT_FIELD_CHANGED;
+    a.field.kind = WP_FIELD_CREATE_TASK;
+    a.field.index = part;
+    a.text = dup_str("Stretch");
+    wpw_bridge_post(b, &a);
+    memset(&a, 0, sizeof a);
+    a.kind = WPW_ACT_FIELD_ENTER;
+    a.field.kind = WP_FIELD_CREATE_TASK;
+    a.field.index = part;
+    a.flag = true;
+    a.id2 = second;
+    n = wpw_bridge_post(b, &a);
+    s = screen_after(b, &w, n);
+    CHECK(s != NULL && part >= 0 && s->screen.days[0].parts[part].card_count >= 3);
+    if (s != NULL && part >= 0 && s->screen.days[0].parts[part].card_count >= 3) {
+        const wp_part *pt = &s->screen.days[0].parts[part];
+        CHECK(strcmp(pt->cards[1].title, "Stretch") == 0);
+        CHECK(strcmp(pt->cards[2].task.text, second.text) == 0);
+        CHECK(s->screen.days[0].move_undo.text == NULL);
+    }
+    wpw_snapshot_free(s);
+
     post(b, WPW_ACT_QUIT, 0);
     wpw_core_thread_join(&t);
     wpw_bridge_free(b);
