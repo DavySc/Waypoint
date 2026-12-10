@@ -480,6 +480,7 @@ time (4.2); it is written only by 3.6 and 5.6.
 |---|---|---|
 | `task` | a string | `""` |
 | `title` | as for a task | `""` |
+| `icon` | as for a task | `"task"` |
 | `pos` | integer 0 ≤ pos < 2^53 | 0 |
 | `done` | `true` or `false` | `false` |
 | `deleted` | `true` or `false` | `false` |
@@ -586,7 +587,8 @@ start-time control.
 3.8 **Steps**. Create (clean the title; empty: do nothing): generate an
 id and write `task`, `title`, and `pos` = 1 + the largest `pos` among the
 task's visible steps (at most 2^53 − 1), or 1 if there are none. Edit
-title (clean it; empty: do nothing). Tick / un-tick: `done = true /
+title (clean it; empty: do nothing) or icon: write that field; the
+icon control offers only the icons of 10.6. Tick / un-tick: `done = true /
 false`, from the task view or from the card of the task while the card
 is unfolded (10.7); both are the same action. Delete: `deleted = true`. **Move** a step to a new place in the
 list of 4.3, given as "before step s" (s another visible step of the
@@ -990,7 +992,7 @@ null and whose measured minutes (6.4) are N ≥ 1, text 2 of 10.7 is:
 if `len > 0`, the length text followed by " · took N"; if `len = 0`,
 "took N". Measured minutes are shown nowhere else.
 
-10.6 **Icons.** The allowed `icon` values are exactly: `task`, `code`,
+10.6 **Icons.** The allowed `icon` values, of a task and of a step, are exactly: `task`, `code`,
 `cards`, `ask`, `run`, `home`, `mail`, `phone`, `shop`, `book`, `health`,
 `people`. Any other value is shown as `task` (1.6). The drawing for each
 name is in the design tokens file (`STACK.md`).
@@ -1013,7 +1015,7 @@ below, in this order, joined by " · " when more than one is present:
 is **folded** or **unfolded**, and has a control that unfolds a folded
 card and one that folds an unfolded card. A folded card shows its steps
 only as the step text above. An unfolded card also shows the task's
-visible steps in the order of 4.3, each with its title and a tick
+visible steps in the order of 4.3, each with its icon, its title and a tick
 control (ticked when `done` is true) for tick / un-tick of 3.8; it has
 no other control of 3.8. A card with no visible step has neither control
 and shows no steps. Folding is kept per task, in memory only, while the
@@ -1030,7 +1032,7 @@ the tick control, the timer control of 10.3, the large timer display, and
 the `len` line of 7.5), except the fold controls and the steps of an
 unfolded card, and in addition controls for 3.3 (title, icon,
 priority, length), 3.6 (the two controls named there), 3.7 (start time,
-only when the task is on a day), 3.5 (delete), and the task's steps (4.3) with the controls of 3.8. Nothing
+only when the task is on a day), 3.5 (delete), and the task's steps (4.3), each with its icon, with the controls of 3.8. Nothing
 else but an unfolded card shows steps. If the task stops being visible while its task view is
 open, the task view closes after that edit or read pass. A tap on a card
 anywhere but on one of its controls (the tick control, the timer control,

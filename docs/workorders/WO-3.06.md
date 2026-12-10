@@ -97,7 +97,7 @@ the tick control, the timer control of 10.3, the large timer display, and
 the `len` line of 7.5), except the fold controls and the steps of an
 unfolded card, and in addition controls for 3.3 (title, icon,
 priority, length), 3.6 (the two controls named there), 3.7 (start time,
-only when the task is on a day), 3.5 (delete), and the task's steps (4.3) with the controls of 3.8. Nothing
+only when the task is on a day), 3.5 (delete), and the task's steps (4.3), each with its icon, with the controls of 3.8. Nothing
 else but an unfolded card shows steps. If the task stops being visible while its task view is
 open, the task view closes after that edit or read pass. A tap on a card
 anywhere but on one of its controls (the tick control, the timer control,

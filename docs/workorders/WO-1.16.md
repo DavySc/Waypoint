@@ -69,6 +69,7 @@ time (4.2); it is written only by 3.6 and 5.6.
 |---|---|---|
 | `task` | a string | `""` |
 | `title` | as for a task | `""` |
+| `icon` | as for a task | `"task"` |
 | `pos` | integer 0 ≤ pos < 2^53 | 0 |
 | `done` | `true` or `false` | `false` |
 | `deleted` | `true` or `false` | `false` |
@@ -90,7 +91,7 @@ null and `len` 0, so 6.3 rule 2 ends such a timer.
 2.5 **Settings**, id `settings`. Field `budget`: an array of exactly 7
 integers 0–1440, index 0 = Monday. Default `[480,480,480,480,480,480,480]`.
 
-10.6 **Icons.** The allowed `icon` values are exactly: `task`, `code`,
+10.6 **Icons.** The allowed `icon` values, of a task and of a step, are exactly: `task`, `code`,
 `cards`, `ask`, `run`, `home`, `mail`, `phone`, `shop`, `book`, `health`,
 `people`. Any other value is shown as `task` (1.6). The drawing for each
 name is in the design tokens file (`STACK.md`).

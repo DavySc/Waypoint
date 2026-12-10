@@ -957,6 +957,43 @@ itself when its task gets its first step, or when a step is ticked from
 the task view? (3) should an unfolded card also offer rename or delete of
 a step, or only the tick (now only the tick)?
 
+## Step icons
+
+Davy, 2026-12-10: every step has an icon, shown beside its title in the
+task view's list of steps and in the steps of an unfolded card, as the
+task's icon is shown beside the task's title (his screenshot of the
+reference app, a task "Morning routine" with five steps, each with its
+own icon).  SPEC changes: 2.2 (the field `icon` of a step), 3.8 (edit a
+step's icon), 10.6 (the icon names are those of a task and of a step),
+10.7 (an unfolded card and the task view show each step's icon).  This
+changes the frozen `waypoint.h` (one function, one member at the end of
+`wp_card_step` and of `wp_step`; nothing else); the shells are told
+(below).
+
+| # | Decision |
+|---|---|
+| D-I-1 | **A step field `icon`, exactly as a task's.**  Allowed: one of the twelve names of 10.6; default `"task"`.  So a step line that writes no icon (every existing line), or writes a value that is not a name of 10.6, shows `task` (1.6), as for a task; a step has no "no icon".  It is written as any field is (1.12): a line with the write `[step, "icon", name]`, merged per field (S1-S4), with no Undo (steps have none, 3.8, U3).  Davy's screenshot draws emoji; the task's icon in it is drawn the same way, so a name of 10.6 drawn from the design tokens (`STACK.md`) is what both are, and no free text or emoji is stored. |
+| D-I-2 | **Set and clear: the edit of 3.8, as 3.3 is for a task.**  "Edit title or icon: write that field"; the step's icon control offers only the icons of 10.6.  Setting it back to `task` is how it is "cleared", as for a task (there is no other way to clear a task's icon either).  3.8 Create writes no `icon`: a new step shows `task` until the user picks one (the lines of a create are byte for byte what they were). |
+| D-I-3 | **Where it is shown and set.**  Shown: in the task view, beside each step's title field, as its icon control (as the task's icon in the task view); on an unfolded card, beside each step's title.  Set: only from the task view (10.7: the card keeps only the tick of a step, D-S-2).  0.1 needs no new words: the icon control of a step is shown while that step is a step of the open task view, as its delete control is. |
+| D-I-4 | **API.**  `wp_status wp_set_step_icon(wp_core *core, wp_id step, const char *icon)`, beside the other step actions of 3.8; at the end of `wp_card_step` and of `wp_step` the member `const char *icon` (a name of 10.6, never NULL).  As `wp_set_icon`: an icon that is not a name of 10.6, or a `step` that is not a step id, is `WP_INVALID_ARGUMENT` (comment (D) unchanged: "an icon that is not a name of 10.6", "`s` and 16 for a step"); it acts only while the step is a step of the open task view, and is disabled in "Folder unavailable" mode (an edit). |
+| D-I-5 | **Checks.** See "Checks of the step icons" below. |
+
+What a shell changes: nothing is required (`icon` is a new member at the
+end of two structs; a shell that does not read it draws what it drew).
+To show the feature: draw `steps[i].icon` of the task view and of an
+unfolded card with the icon drawing the task's card uses for its own
+`icon`; in the task view make it a control offering the twelve icons
+that calls `wp_set_step_icon(core, steps[i].step, name)`.  A shell that
+copies the screen copies the two `icon` pointers (they are static names
+in the core, but the stub core's are not).  The stub core of
+`shell/windows/stub` gains the function.
+
+Questions for Davy: (1) the twelve icons of 10.6 have nothing for "wake
+up", "brush teeth" or "drink water" in the screenshot: should the list
+grow (for tasks and steps alike), or should a step take any emoji? (2)
+should a new step start with its task's icon instead of `task`? (3)
+should the icon also be settable from an unfolded card?
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a

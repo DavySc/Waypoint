@@ -153,6 +153,7 @@ time (4.2); it is written only by 3.6 and 5.6.
 |---|---|---|
 | `task` | a string | `""` |
 | `title` | as for a task | `""` |
+| `icon` | as for a task | `"task"` |
 | `pos` | integer 0 ≤ pos < 2^53 | 0 |
 | `done` | `true` or `false` | `false` |
 | `deleted` | `true` or `false` | `false` |
@@ -168,7 +169,7 @@ field is its cache value if that is allowed, otherwise its default. Every
 rule in sections 2–11 that reads a field reads its effective value. The
 only places that use the raw cache value are 1.5, 1.12 step 1 and 7.2.
 
-10.6 **Icons.** The allowed `icon` values are exactly: `task`, `code`,
+10.6 **Icons.** The allowed `icon` values, of a task and of a step, are exactly: `task`, `code`,
 `cards`, `ask`, `run`, `home`, `mail`, `phone`, `shop`, `book`, `health`,
 `people`. Any other value is shown as `task` (1.6). The drawing for each
 name is in the design tokens file (`STACK.md`).
