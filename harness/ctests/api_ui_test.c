@@ -951,6 +951,22 @@ static void test_invalid_arguments(void)
         b.n = bad_counts[i];
         BAD(wp_set_day_count(core, bad_counts[i]));
     }
+    /* waypoint.h: an index outside 0..55 (WP_FIELD_CREATE_TASK) or 0..3
+       (WP_FIELD_CREATE_TODO, the priority of a To-do group, SPEC 4.1). */
+    static const int bad_task_inputs[] = {-1, WP_DAYS_MAX * WP_PART_COUNT, 99, -2000000000};
+    for (size_t i = 0; i < COUNT(bad_task_inputs); i++) {
+        b.n = bad_task_inputs[i];
+        BAD(wp_field_changed(core, (wp_field){WP_FIELD_CREATE_TASK, {{0}}, bad_task_inputs[i]}, "x",
+                             NULL));
+        BAD(wp_field_enter(core, (wp_field){WP_FIELD_CREATE_TASK, {{0}}, bad_task_inputs[i]}));
+    }
+    static const int bad_todo_inputs[] = {-1, WP_PRIO_COUNT, 5, 2000000000, -2000000000};
+    for (size_t i = 0; i < COUNT(bad_todo_inputs); i++) {
+        b.n = bad_todo_inputs[i];
+        BAD(wp_field_changed(core, (wp_field){WP_FIELD_CREATE_TODO, {{0}}, bad_todo_inputs[i]}, "x",
+                             NULL));
+        BAD(wp_field_enter(core, (wp_field){WP_FIELD_CREATE_TODO, {{0}}, bad_todo_inputs[i]}));
+    }
     /* 5.3: the day of a day total that is not a day. */
     for (size_t i = 0; i < args.day_count; i++) {
         b.n = (long)i;
