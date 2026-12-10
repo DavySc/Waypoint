@@ -1021,4 +1021,19 @@ KNOWN_MISSES = {
         "reachable, rare: it needs two of the three days shown over at once and the "
         "panel of one open while the day total of the other is tapped; test_views.py "
         "finds it",
+    # Step icons (docs/PLAN.md D-I-5) changed the corpus: three plants the
+    # earlier corpus found late (sequences 360 and later) it finds later still.
+    "test_fields.SaveWithoutTheCommitBefore":
+        "reachable, rare (not within the first 1000 sequences since step icons changed "
+        "the corpus): Save of the question of 6.5 while a field of the task view is "
+        "dirty; test_fields.py finds it",
+    "test_hand_order.PosOrdersTasksWithAStart":
+        "reachable, rare (not within the first 1000 sequences since step icons changed "
+        "the corpus): two tasks with a start time in one part whose `pos` and start "
+        "order differ; the M4 scope and test_hand_order.py find it",
+    "test_views.ANoteOfAnyTaskInTheTaskView":
+        "reachable, rare (not within the first 1000 sequences since step icons changed "
+        "the corpus): a task view is open, another card has a note to tap, and the event "
+        "says that note was tapped in the task view (the \"stray\" step); test_views.py "
+        "finds it",
 }

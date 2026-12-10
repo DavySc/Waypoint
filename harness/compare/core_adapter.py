@@ -135,7 +135,7 @@ class WpUndoOffer(Structure):
 
 
 class WpCardStep(Structure):
-    _fields_ = [("step", WpId), ("title", c_char_p), ("ticked", c_bool)]
+    _fields_ = [("step", WpId), ("title", c_char_p), ("ticked", c_bool), ("icon", c_char_p)]
 
 
 class WpCard(Structure):
@@ -158,7 +158,7 @@ class WpPart(Structure):
 
 
 class WpStep(Structure):
-    _fields_ = [("step", WpId), ("title", WpInput), ("ticked", c_bool)]
+    _fields_ = [("step", WpId), ("title", WpInput), ("ticked", c_bool), ("icon", c_char_p)]
 
 
 class WpShownDay(Structure):
@@ -436,7 +436,8 @@ def _card(card):
             else _stamp(card.length_undo.stamp),
             "fold": FOLDS[card.fold],
             "steps": [{"step": _id(card.steps[i].step), "title": from_c_text(card.steps[i].title),
-                       "ticked": bool(card.steps[i].ticked)} for i in range(card.step_count)]}
+                       "ticked": bool(card.steps[i].ticked),
+                       "icon": from_c_text(card.steps[i].icon)} for i in range(card.step_count)]}
 
 
 def _cards(pointer, count):
@@ -484,7 +485,8 @@ def screen_from_c(c):
                        "has_start_control": bool(c.task_has_start_control),
                        "steps": [{"step": _id(c.steps[i].step),
                                   "title": _input(c.steps[i].title),
-                                  "ticked": bool(c.steps[i].ticked)}
+                                  "ticked": bool(c.steps[i].ticked),
+                                  "icon": from_c_text(c.steps[i].icon)}
                                  for i in range(c.step_count)],
                        "create_step": _input(c.create_step)}
     if c.panel_open:
@@ -541,7 +543,8 @@ def screen_to_c(screen):
         out.fold = FOLDS.index(card["fold"])
         if card["steps"]:
             out.steps = array(WpCardStep, [WpCardStep(c_id(s["step"]), text(s["title"]),
-                                                      s["ticked"]) for s in card["steps"]])
+                                                      s["ticked"], text(s["icon"]))
+                                           for s in card["steps"]])
         out.step_count = len(card["steps"])
         return out
 
@@ -588,7 +591,8 @@ def screen_to_c(screen):
         c.create_step = c_input(task["create_step"])
         c.task_has_start_control = task["has_start_control"]
         c.task_start = -1 if task["start"] is None else task["start"]
-        c.steps = array(WpStep, [WpStep(c_id(s["step"]), c_input(s["title"]), s["ticked"])
+        c.steps = array(WpStep, [WpStep(c_id(s["step"]), c_input(s["title"]), s["ticked"],
+                                        text(s["icon"]))
                                  for s in task["steps"]])
         c.step_count = len(task["steps"])
     if screen["panel"] is not None:
@@ -669,6 +673,8 @@ PRESSES = {
     "tick_step": ("wp_tick_step", "task"),
     "untick_step": ("wp_untick_step", "task"),
     "delete_step": ("wp_delete_step", "task"),
+    "set_step_icon": ("wp_set_step_icon", lambda step, icon: (
+        WpId(step.encode("ascii")), icon.encode("ascii"))),
     "move_step": ("wp_move_step", lambda step, before: (
         WpId(step.encode("ascii")),
         None if before is None else ctypes.pointer(WpId(before.encode("ascii"))))),

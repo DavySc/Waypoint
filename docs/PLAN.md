@@ -994,6 +994,45 @@ grow (for tasks and steps alike), or should a step take any emoji? (2)
 should a new step start with its task's icon instead of `task`? (3)
 should the icon also be settable from an unfolded card?
 
+### Checks of the step icons
+
+Reference: the field `icon` of a step (`items.FIELDS`, default `task`),
+`set_step_icon` and its control in `Views._control` (a step of the open
+task view, not in "Folder unavailable" mode), `Screen.shown_card` and the
+task view (`icon` of each step); `harness/tests/test_step_icons.py` with
+seven plants.  Core: `record.c` (the step's `icon`), `values.c`,
+`actions.c` (`wp_actions_set_step_icon`, the icon write shared with
+3.3), `api_ui.c` (`wp_set_step_icon`), `screen.c` (`icon` of
+`wp_card_step` and `wp_step`).  Vectors (new phases, last in their
+generators, TEST-11): `actions` set_step_icon on states with step icons
+and with the faults of 1.12; `screen4` rows with step icons on unfolded
+cards and in the task view; an `api_ui4` script of the icon control, also
+where it is not shown and in "Folder unavailable" mode.  Layer 3: the
+step `step_icon` (weight 3; for a quarter of the presses the step's title
+is dirty first, so the commit of 0.7 comes before the icon is written; for
+the last `icon` the press waits while the task view closes and the card
+unfolds, where a step has no icon control), and two `odd` rows (a step's
+icon written elsewhere, allowed and not allowed), under the whole
+comparison and both scopes.  `core_adapter` maps the two `icon` members
+and the press.  The corpus changed, so the hints of every scope were
+measured again (every plant from sequence 0, budget 1000).  Every plant of
+test_step_icons.py is found by the whole comparison and both scopes.  Off
+the known misses, now found: under M3
+`test_views.FolderErrorGoneWhenNothingIsInput` and
+`test_card_steps.FoldIsAToggle`; under M4
+`test_fields.NothingClosesBetweenTheCommitAndTheAction`,
+`test_hand_order.PosThenId`,
+`test_hand_order.WaitedDropBeforeAMissingTaskGoesToTheEnd` and
+`test_views.MoveBeforeAStepThatIsGone`.  On them, with the reason
+(CHECK-CHANGE): in the whole comparison
+`test_fields.SaveWithoutTheCommitBefore`,
+`test_hand_order.PosOrdersTasksWithAStart` and
+`test_views.ANoteOfAnyTaskInTheTaskView` (each found by its own test
+file; so they leave the M3 list, which holds only plants the whole
+comparison finds); under M4 `test_views.MoveFromTheFirstDay` and
+`test_views.DeleteOnTheCard` (found by the whole comparison and
+test_views.py).
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a

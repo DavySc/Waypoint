@@ -140,6 +140,7 @@ VOCABULARY = {
     "delete_step": (3, ("d", 4)),
     "move_step": (3, ("d", 4, 4)),
     "card_step": (3, ("d", 8, 4)),
+    "step_icon": (3, ("d", 4, len(items.ICONS) + 1)),
     "folder": (2, ("d", len(PATHS) + 1)),
     "move": (4, ("d", 4)),
     "start": (6, ("d", 8)),
@@ -176,7 +177,7 @@ VOCABULARY = {
     "rival": (4, ("d", 8, 8, 4)),
     "conflict": (2, ("d", 8)),
     "damage": (2, ("d", 6)),
-    "odd": (7, ("d", 36, 8)),
+    "odd": (7, ("d", 38, 8)),
     "litter": (2, ("d", 5)),
     "copy": (3, ("d", len(PATHS), 7)),
     # stopped edits (1.12 steps 2, 3, 5, 6) and other faults
@@ -698,6 +699,29 @@ class Resolver:
         step = yield from self._a_step(d, n, lambda s: s["ticked"])
         if step is not None:
             yield ("press", d, "untick_step", step["step"])
+
+    def _step_icon(self, d, n, icon):
+        """3.8 (docs/PLAN.md D-I-2, D-I-3): the icon control of the n-th
+        step of the task view.  For the last `icon` the press had to wait
+        while the task view was closed and the card unfolded: the step is
+        on the card with its tick control only (0.1: it does nothing).
+        For a quarter of the others the step's title is dirty first, so
+        its commit comes before the icon is written (0.7)."""
+        step = yield from self._a_step(d, n)
+        if step is None:
+            return
+        if icon < len(items.ICONS) and icon % 4 == n:
+            field = ("step_title", step["step"])
+            self.typed[d] = field
+            yield ("field_changed", d, field, "Renamed %d" % icon)
+        if icon == len(items.ICONS):
+            task = self.screens[d]["task"]["card"]["task"]
+            other = items.ICONS[(items.ICONS.index(step["icon"]) + 1) % len(items.ICONS)]
+            yield ("press", d, "close_task", task)
+            yield ("press", d, "unfold_steps", task)
+            yield ("press", d, "set_step_icon", step["step"], other)
+            return
+        yield ("press", d, "set_step_icon", step["step"], items.ICONS[icon])
 
     def _delete_step(self, d, n):
         step = yield from self._a_step(d, n)
@@ -1723,6 +1747,9 @@ class Resolver:
              for field, value in (("created", now), ("title", "Same start %d" % k),
                                   ("place", {"day": today, "part": items.part_of(600), "start": 600,
                                              "at": now + 5 - 5 * k}))],
+            # a step's icon (2.2, D-I-1): allowed, and values that are not (shown as `task`)
+            pair([(one, "pos", 1), (one, "icon", "home")], [(two, "pos", 2), (two, "icon", "Home")]),
+            pair([(one, "icon", 3)], [(two, "icon", "people"), (two, "done", True)]),
         )
         yield ("append", d, REMOTE_LOG, self._line(d, table[which]))
         yield ("read_pass", d)

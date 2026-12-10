@@ -86,7 +86,7 @@ SAMPLE_ARGS = {
     "undo": (TASK, "len", [5, 0, "0123456789abcdef"]), "use_usual": (TASK, 30),
     "keep_length": (TASK,), "close_task": (TASK,), "close_note": (TASK,),
     "open_panel": ("2026-12-08",), "set_day_count": (3,), "fold_steps": (TASK,),
-    "unfold_steps": (TASK,)}
+    "unfold_steps": (TASK,), "set_step_icon": (STEP, "book")}
 
 
 def test_every_event_has_a_function_in_the_header():
@@ -97,7 +97,7 @@ def test_every_event_has_a_function_in_the_header():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 39 and controls == set(ca.PRESSES)
+    assert len(controls) == 40 and controls == set(ca.PRESSES)
     assert views.EDITING <= controls
     app = Device(App).start()
     for name, (function, convert) in ca.PRESSES.items():
