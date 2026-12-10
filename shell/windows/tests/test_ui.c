@@ -375,9 +375,9 @@ int main(void)
        control once, none on another, each takes a click at its centre;
        a second line only when the window is narrow. */
     s = wp_screen_now(core);
-    for (int side = 0; side < 2; side++) {
+    for (int docked = 0; docked < 2; docked++) {
         for (int v = 0; v < WPW_DAYS_COUNT; v++) {
-            st.sidebar = side;
+            st.sidebar = docked;
             st.drawer = false;
             st.days_view = v;
             for (int iw = WPW_MIN_CLIENT_W; iw <= 1700; iw += 3) {
