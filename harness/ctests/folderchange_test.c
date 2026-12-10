@@ -442,11 +442,11 @@ static void test_same_names(void)
     wp_fake_mkdir(&dev, NEW);
     wp_fake_deliver(wp_fake_folder_find(&dev, NEW), a.store.own, (const uint8_t *)"x\n", 2);
     {
-        char c0[64];
-        copy_name(c0, sizeof c0, a.store.own, T, 0);
+        char e0[64];
+        copy_name(e0, sizeof e0, a.store.own, T, 0);
         e = run(&a, NEW, T);
-        vec_check(e == WP_ERR_OK && a.store.exit == WP_RESTART && file_in(&dev, NEW, c0) &&
-                      file_in(&dev, NEW, c0)->len == 0,
+        vec_check(e == WP_ERR_OK && a.store.exit == WP_RESTART && file_in(&dev, NEW, e0) &&
+                      file_in(&dev, NEW, e0)->len == 0,
                   NULL, "3.10", "an empty log under a .from- name was not carried over");
         vec_check(file_in(&dev, NEW, a.store.own) && file_in(&dev, NEW, a.store.own)->len == 2,
                   NULL, "3.10", "the same-name file of F was changed");
