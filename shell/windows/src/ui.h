@@ -102,6 +102,10 @@ typedef enum wpw_days_view {
     WPW_DAYS_AGENDA,  /* Agenda: a row per day, its parts side by side */
     WPW_DAYS_COUNT
 } wpw_days_view;
+/* The number of days the core shows for each (wp_set_day_count, 10.2):
+   Day 1, 3 days 3, Agenda two weeks, scrolling. */
+enum { WPW_THREE_DAYS = 3, WPW_AGENDA_DAYS = WP_DAYS_MAX };
+int wpw_days_view_count(int view);
 /* Drag and drop (3.6, 3.8; drag.h).  A card or a step that can be picked
    up, and a place it can be dropped on, as the layout found them. */
 typedef struct wpw_drag_source {

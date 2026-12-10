@@ -691,6 +691,7 @@
 "test_views.AnotherViewKeepsTheNote": 23,
 "test_views.AnotherViewKeepsThePanel": 6,
 "test_views.AnotherViewKeepsTheTaskView": 3,
+"test_views.AtMostThreeDays": 201,
 "test_views.BannerInLowercase": 0,
 "test_views.CanEditInFolderUnavailableMode": 0,
 "test_views.CardsOfAPartInIdOrder": 0,

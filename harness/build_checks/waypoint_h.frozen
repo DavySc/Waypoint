@@ -548,7 +548,7 @@ enum
 {
 WP_DAYS_MAX
 =
-3
+14
 }
 ;
 typedef

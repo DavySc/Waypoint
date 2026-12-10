@@ -926,10 +926,13 @@ static void smoke(void)
         a.kind = WPW_ACT_SHOW_VIEW;
         a.n = WP_VIEW_DAY;
         break;
-    case 6: /* 3 days, then Agenda: three days, two layouts */
+    case 6: /* 3 days, then Agenda's two weeks */
+        a.kind = WPW_ACT_SET_DAY_COUNT;
+        a.n = WPW_THREE_DAYS;
+        break;
     case 7:
         a.kind = WPW_ACT_SET_DAY_COUNT;
-        a.n = WP_DAYS_MAX;
+        a.n = WPW_AGENDA_DAYS;
         break;
     default:
         g.exit_code = 0;
@@ -1046,14 +1049,15 @@ static void toggle_sidebar(void)
     InvalidateRect(g.hwnd, NULL, FALSE);
 }
 
-/* The core shows 1 day for Day, 3 for 3 days and Agenda (wp_set_day_count;
-   the shell keeps the choice and sets it after wp_open). */
+/* The core shows 1 day for Day, 3 for 3 days, 14 for Agenda
+   (wpw_days_view_count, wp_set_day_count; the shell keeps the choice and
+   sets it after wp_open). */
 static void post_day_count(void)
 {
     wpw_action a;
     memset(&a, 0, sizeof a);
     a.kind = WPW_ACT_SET_DAY_COUNT;
-    a.n = g.st.days_view == WPW_DAYS_ONE ? 1 : WP_DAYS_MAX;
+    a.n = wpw_days_view_count(g.st.days_view);
     post(&a);
 }
 
@@ -1062,7 +1066,7 @@ static void set_days_view(int view)
     if (view < 0 || view >= WPW_DAYS_COUNT || view == g.st.days_view) {
         return;
     }
-    bool count = (view == WPW_DAYS_ONE) != (g.st.days_view == WPW_DAYS_ONE);
+    bool count = wpw_days_view_count(view) != wpw_days_view_count(g.st.days_view);
     g.st.days_view = view;
     if (count) {
         post_day_count();

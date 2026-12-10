@@ -52,7 +52,7 @@ struct wp_core {
     wp_host host;
     wp_view view;
     long day;       /* the Day view's day, the first shown */
-    int day_count;  /* 1 or 3 (wp_set_day_count) */
+    int day_count;  /* 1, 3 or 14 (wp_set_day_count) */
     long panel_day; /* the day whose offers the panel lists */
     long today;
     int open_task; /* index, or -1 */
@@ -761,7 +761,7 @@ wp_status wp_close_task(wp_core *c, wp_id task)
 
 wp_status wp_set_day_count(wp_core *c, int count)
 {
-    if (count != 1 && count != WP_DAYS_MAX) {
+    if (count != 1 && count != 3 && count != WP_DAYS_MAX) {
         return WP_INVALID_ARGUMENT;
     }
     if (count != c->day_count) {

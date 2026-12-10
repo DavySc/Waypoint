@@ -73,7 +73,7 @@ typedef enum wp_status {
     /* An argument that no control or field can give (STYLE.md MEM-4):
        an enum value outside its enum, a `prio` outside 0..3, an icon
        that is not a name of 10.6, a part outside 0..3, a number of
-       days other than 1 and 3 (wp_set_day_count), a `wp_day` that
+       days other than 1, 3 and 14 (wp_set_day_count), a `wp_day` that
        is not a day of 1970-01-01..9999-12-31, a `start` outside
        0..1439, a NULL text where text is asked for; a `wp_id` with no
        NUL in its array, or that is not an id of the kind asked for (`t`
@@ -81,7 +81,7 @@ typedef enum wp_status {
        `before` of wp_move_step, wp_drop_on_todo and wp_drop_on_day
        included); a `wp_stamp` whose `d` is not
        16 lowercase hex digits and a NUL; in a wp_field, a weekday
-       outside 0..6 (WP_FIELD_BUDGET), an `index` outside 0..11
+       outside 0..6 (WP_FIELD_BUDGET), an `index` outside 0..55
        (WP_FIELD_CREATE_TASK), an `item` that is not a step id
        (WP_FIELD_STEP_TITLE), or neither all zero nor a task id
        (WP_FIELD_TITLE, WP_FIELD_LENGTH, WP_FIELD_CREATE_STEP).  A
@@ -239,8 +239,8 @@ typedef struct wp_day {
 
 enum { WP_PART_ANYTIME = 0, WP_PART_MORNING, WP_PART_AFTERNOON, WP_PART_EVENING, WP_PART_COUNT };
 
-/* The most days the Day view shows at once (10.2: 1 or 3). */
-enum { WP_DAYS_MAX = 3 };
+/* The most days the Day view shows at once (10.2: 1, 3 or 14). */
+enum { WP_DAYS_MAX = 14 };
 
 /* ---- Fields (0.7) ---------------------------------------------------------- */
 
@@ -324,7 +324,7 @@ wp_status wp_show_view(wp_core *core, wp_view view);
 wp_status wp_show_previous_day(wp_core *core);
 wp_status wp_show_next_day(wp_core *core);
 wp_status wp_show_today(wp_core *core);
-/* 10.2: the number of days the Day view shows, 1 or 3; a control of the
+/* 10.2: the number of days the Day view shows, 1, 3 or 14; a control of the
    Day view.  Every start shows 1 (10.1): the shell keeps the user's
    choice and sets it again right after wp_open.  Changing it closes the
    task view, the panel and an opened note, as going to another day. */
@@ -518,7 +518,7 @@ typedef struct wp_screen {
     bool can_edit;      /* false: every control that edits is disabled */
 
     /* WP_VIEW_DAY (10.2): the days shown, first the Day view's day;
-       `day_count` is the number set (1 or 3), less only where the days
+       `day_count` is the number set (1, 3 or 14), less only where the days
        after the first would pass 9999-12-31.  Unset in the other views. */
     wp_shown_day days[WP_DAYS_MAX];
     size_t day_count;

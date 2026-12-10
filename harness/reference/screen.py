@@ -22,7 +22,8 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
                     "create": field}, ... four of them]},
      "next_days": None, or in the Day view the days after the first,
                     each as "day": [] with one day shown, two with
-                    three (fewer only before 9999-12-31)            10.2
+                    three, 13 with 14 (fewer only before
+                    9999-12-31)                                     10.2
      "todo": None, or in the To-do view and beside the days in the
              Day view                                               4.1
         {"moved": undo line | None,

@@ -645,11 +645,16 @@ static void drop_part(ctx *c, wpw_rect r, wp_day day, int part)
 /* ---- Views -------------------------------------------------------------- */
 
 /* One day of the Day screen, as the views draw it: the screen's days
-   (1, or 3 for 3 days and Agenda), first the Day view's day. */
+   (1, 3 for 3 days, 14 for Agenda), first the Day view's day. */
 typedef struct day_col {
     int index; /* on the screen: its fields are index * 4 + part */
     const wp_shown_day *d;
 } day_col;
+
+int wpw_days_view_count(int view)
+{
+    return view == WPW_DAYS_AGENDA ? WPW_AGENDA_DAYS : view == WPW_DAYS_THREE ? WPW_THREE_DAYS : 1;
+}
 
 static size_t screen_days(const wp_screen *s, day_col *out)
 {

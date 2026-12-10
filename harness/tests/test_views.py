@@ -186,7 +186,7 @@ def test_three_days(new=Install):
     there = task(a, 2, "There", WEDNESDAY, 2)
     beyond = task(a, 3, "Beyond", "2026-12-10", 0)
     assert days_shown(a) == [MONDAY]                    # 10.1: one day
-    for bad in ((0,), (2,), (4,), ("3",), ()):
+    for bad in ((0,), (2,), (4,), (7,), (15,), ("3",), ()):
         with pytest.raises(ValueError):
             a.press("set_day_count", *bad)
     later(a, a.press, "open_task", here)
@@ -232,6 +232,36 @@ def test_three_days(new=Install):
     assert days_shown(a) == ["9999-12-29", "9999-12-30", "9999-12-31"]
     assert count(a) == 0
 
+
+def test_two_weeks(new=Install):
+    # covers: 10.2
+    a = install(new)
+    last_task = task(a, 1, "Last", "2026-12-20", 3)
+    beyond = task(a, 2, "Beyond", "2026-12-21", 0)
+    later(a, a.press, "set_day_count", 14)
+    shown = a.screen()
+    days = days_shown(a)
+    assert len(days) == 14 and days[:3] == [MONDAY, TUESDAY, WEDNESDAY]
+    assert days[-1] == "2026-12-20"
+    last_day = shown["next_days"][12]
+    assert (last_day["weekday"], last_day["date"]) == ("Sunday", "20 December 2026")
+    assert [c["task"] for c in last_day["parts"][3]["cards"]] == [last_task]
+    later(a, a.press, "open_task", beyond)              # not shown: nothing
+    assert on_top(a) == (None, False, None)
+    later(a, a.press, "open_task", last_task)
+    assert on_top(a) == (last_task, False, None)
+    later(a, a.press, "set_day_count", 14)              # the number set: nothing
+    assert on_top(a) == (last_task, False, None)
+    later(a, a.press, "set_day_count", 3)               # closes the task view
+    assert on_top(a) == (None, False, None) and len(days_shown(a)) == 3
+    later(a, a.press, "set_day_count", 14)
+    later(a, a.press, "show_next_day")
+    assert days_shown(a)[-1] == "2026-12-21"
+    # Up to 9999-12-31 and no further.
+    a = install(new, "9999-12-28")
+    later(a, a.press, "set_day_count", 14)
+    assert days_shown(a) == ["9999-12-28", "9999-12-29", "9999-12-30", "9999-12-31"]
+    assert count(a) == 0
 
 def test_moved_lines_of_three_days(new=Install):
     # covers: 7.5, 10.2
@@ -1177,7 +1207,7 @@ TESTS = [test_start, test_day_names, test_previous_day_next_day_and_today, test_
          test_controls_of_the_task_view,
          test_undo_controls, test_midnight, test_midnight_leaves_what_is_open,
          test_midnight_that_no_event_saw, test_when_the_screen_next_changes,
-         test_three_days, test_moved_lines_of_three_days, test_the_panel_of_a_day]
+         test_three_days, test_two_weeks, test_moved_lines_of_three_days, test_the_panel_of_a_day]
 
 
 @pytest.mark.parametrize("test", TESTS, ids=[t.__name__ for t in TESTS])
@@ -2300,6 +2330,11 @@ class AlwaysOneDay(Install):
         return super().shown_days()[:1]
 
 
+class AtMostThreeDays(Install):
+    def shown_days(self):
+        return super().shown_days()[:3]
+
+
 class ThreeDaysPastTheEnd(Install):
     def shown_days(self):
         days = [self.ui.day]
@@ -2376,6 +2411,7 @@ PLANTED = [
     (TodoCardsBesideTheDayHaveNoControls, test_open_and_close_a_task_view),
     (AlwaysOneDay, test_three_days),
     (ThreeDaysPastTheEnd, test_three_days),
+    (AtMostThreeDays, test_two_weeks),
     (NextMovesByTheDaysShown, test_three_days),
     (DayCountKeepsWhatIsOpen, test_three_days),
     (DayCountInEveryView, test_three_days),

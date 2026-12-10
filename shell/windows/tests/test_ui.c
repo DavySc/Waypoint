@@ -177,42 +177,45 @@ int main(void)
     CHECK(add_todo != NULL && at_centre(&l, add_todo) == add_todo);
     st.drawer = false;
 
-    /* 3 days and Agenda on the core's three days: in 3 days each part of
-       each day shown has its field (index day * 4 + part); Agenda has none
-       (Desktop.dc.html draws no "Add a task" row there).  Each day shown has
-       its own panel; 3 days drops the days that do not fit (fit.h), Agenda
-       keeps all three. */
-    CHECK(wp_set_day_count(core, WP_DAYS_MAX) == WP_OK);
-    const wp_screen *s3 = wp_screen_now(core);
-    CHECK(s3->day_count == WP_DAYS_MAX);
+    /* 3 days on the core's three days, Agenda on its two weeks: in 3 days
+       each part of each day shown has its field (index day * 4 + part);
+       Agenda has none (Desktop.dc.html draws no "Add a task" row there).
+       Each day shown has its own panel; 3 days drops the days that do not
+       fit (fit.h), Agenda keeps them all, a row each, and scrolls. */
+    CHECK(wpw_days_view_count(WPW_DAYS_ONE) == 1 && wpw_days_view_count(WPW_DAYS_THREE) == 3 &&
+          wpw_days_view_count(WPW_DAYS_AGENDA) == 14 && (int)WPW_AGENDA_DAYS == (int)WP_DAYS_MAX);
     for (int v = WPW_DAYS_THREE; v <= WPW_DAYS_AGENDA; v++) {
         st.days_view = v;
+        CHECK(wp_set_day_count(core, wpw_days_view_count(v)) == WP_OK);
+        const wp_screen *s3 = wp_screen_now(core);
+        CHECK(s3->day_count == (size_t)wpw_days_view_count(v));
         const float ws[3] = {1600, W, 700};
-        const int days_shown[2][3] = {{3, 3, 1}, {3, 3, 3}};
+        const int days_shown[2][3] = {{3, 3, 1}, {14, 14, 14}};
         for (int k = 0; k < 3; k++) {
-            /* Tall enough that no field is cut off below. */
-            wpw_layout_build(&l, s3, &st, ws[k], 4 * H, &M);
-            sound(&l, ws[k], 4 * H);
+            /* Tall enough that nothing is cut off below. */
+            const float tall = v == WPW_DAYS_AGENDA ? 12 * H : 4 * H;
+            wpw_layout_build(&l, s3, &st, ws[k], tall, &M);
+            sound(&l, ws[k], tall);
             /* No create field until a "+" is clicked: an empty part's
                "Nothing planned" is one (field index day * 4 + part), a
                part with cards has a band over each line between them and
                one under the last (ui.c show_band). */
-            int seen = 0;
+            long long seen = 0;
             for (size_t i = 0; i < l.hit_count; i++) {
                 CHECK(!(l.hits[i].kind == WPW_HIT_FIELD &&
                         l.hits[i].field.kind == WP_FIELD_CREATE_TASK));
                 if (l.hits[i].kind == WPW_HIT_INSERT) {
-                    seen |= 1 << l.hits[i].action.n;
+                    seen |= 1LL << l.hits[i].action.n;
                 }
             }
             int n = days_shown[v - WPW_DAYS_THREE][k];
             size_t want_bands = 0;
-            int empty = 0;
+            long long empty = 0;
             for (int d = 0; d < n && v != WPW_DAYS_AGENDA; d++) {
                 for (int p = 0; p < WP_PART_COUNT; p++) {
                     size_t cc = s3->days[d].parts[p].card_count;
                     want_bands += cc + 1;
-                    empty |= cc == 0 ? 1 << (4 * d + p) : 0;
+                    empty |= cc == 0 ? 1LL << (4 * d + p) : 0;
                 }
             }
             CHECK(seen == empty);
@@ -231,6 +234,16 @@ int main(void)
                 CHECK((ph != NULL) == s3->days[d].day_line.tappable);
             }
             CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_PANEL) == panels);
+        }
+        if (v == WPW_DAYS_AGENDA) {
+            /* Two weeks do not fit a window: the column scrolls to the last. */
+            wpw_layout_build(&l, s3, &st, W, H, &M);
+            sound(&l, W, H);
+            CHECK(l.content_height > l.view_height);
+            st.scroll = l.content_height - l.view_height;
+            wpw_layout_build(&l, s3, &st, W, H, &M);
+            sound(&l, W, H);
+            st.scroll = 0;
         }
     }
     CHECK(wp_set_day_count(core, 2) == WP_INVALID_ARGUMENT);
