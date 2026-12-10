@@ -375,6 +375,7 @@
 "test_views.AnotherDayKeepsTheTaskView": 6,
 "test_views.AnotherViewKeepsThePanel": 48,
 "test_views.AnotherViewKeepsTheTaskView": 4,
+"test_views.AtMostThreeDays": 212,
 "test_views.BannerInLowercase": 0,
 "test_views.CanEditInFolderUnavailableMode": 0,
 "test_views.CardsOfAPartInIdOrder": 4,

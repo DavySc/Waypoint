@@ -305,6 +305,7 @@
 "test_views.AlwaysOneDay": 5,
 "test_views.AnotherDayKeepsTheTaskView": 1,
 "test_views.AnotherViewKeepsTheTaskView": 2,
+"test_views.AtMostThreeDays": 153,
 "test_views.BannerInLowercase": 0,
 "test_views.CanEditInFolderUnavailableMode": 0,
 "test_views.CardsOfAPartInIdOrder": 0,
