@@ -83,9 +83,12 @@ int main(void)
     want = (wpw_fit_want){900, 800, true, false, false, 3};
     f = wpw_fit_compute(&want, WPW_TOPBAR_H);
     CHECK(f.sidebar_mode == WPW_SIDE_DOCKED && f.days == 2);
-    want.w = 640;
+    want.w = 700;
     f = wpw_fit_compute(&want, WPW_TOPBAR_H);
     CHECK(f.sidebar_mode == WPW_SIDE_DOCKED && f.days == 1);
+    want.w = 660; /* a column fits beside it, the top bar does not */
+    f = wpw_fit_compute(&want, WPW_TOPBAR_H);
+    CHECK(f.sidebar_mode == WPW_SIDE_HIDDEN && f.days == 2);
     want.w = 500;
     f = wpw_fit_compute(&want, WPW_TOPBAR_H);
     CHECK(f.sidebar_mode == WPW_SIDE_HIDDEN && f.days == 1 && f.main.w == 500);

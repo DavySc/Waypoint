@@ -27,8 +27,7 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
-#define W 1280
-#define H 900
+static int W = 1280, H = 900;
 
 static FT_Library ft;
 static cairo_font_face_t *faces[WPW_F_COUNT];
@@ -515,6 +514,34 @@ int main(int argc, char **argv)
             }
         }
     }
+    /* WPW_PREVIEW_WIDTHS="400,640,900": the 3-days board and the Day view
+       at each of those window widths (fit.h, the narrow top bar). */
+    const char *widths = getenv("WPW_PREVIEW_WIDTHS");
+    wp_show_view(core, WP_VIEW_DAY);
+    if (wp_screen_now(core)->task != NULL) {
+        wp_close_task(core, wp_screen_now(core)->task->task);
+    }
+    for (const char *p = widths; p != NULL && *p != 0;) {
+        int w = atoi(p);
+        for (int v = 0; v < 3 && w > 0; v++) {
+            W = w;
+            st.dark = false;
+            st.days_view = v;
+            st.drawer = false;
+            const wp_screen *s = wp_screen_now(core);
+            wpw_layout_build(&l, s, &st, (float)W, (float)H, &m);
+            char path[512];
+            snprintf(path, sizeof path, "%s/w%04d-%s.png", argv[1], w,
+                     v == 0   ? "day"
+                     : v == 1 ? "three"
+                              : "agenda");
+            draw(&l, false, path);
+            printf("preview: wrote %s\n", path);
+        }
+        p = strchr(p, ',');
+        p = p != NULL ? p + 1 : NULL;
+    }
+    W = 1280;
     wpw_layout_free(&l);
     wp_close(core);
     return 0;

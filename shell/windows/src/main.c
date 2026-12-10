@@ -224,7 +224,7 @@ static void relayout(void)
                          g.height, &m);
         /* Keep scrolling inside the content, then lay out again if it moved. */
         max = g.layout.content_height - g.layout.view_height;
-        float pmax = g.layout.pane_height - (g.height - WPW_TOPBAR_H);
+        float pmax = g.layout.pane_height - g.layout.pane.h;
         float smax = g.layout.side_height - g.layout.sidebar.h;
         float s = g.st.scroll > max ? max : g.st.scroll;
         float p = g.st.pane_scroll > pmax ? pmax : g.st.pane_scroll;
@@ -982,10 +982,22 @@ static void resized(void)
 }
 
 /* The smallest window: in pixels at the window's DPI. */
+/* The smallest window: a client area of WPW_MIN_CLIENT_W x _H DIPs
+   (fit.h) plus the frame at the window's DPI. */
+typedef BOOL(WINAPI *adjust_for_dpi)(LPRECT, DWORD, BOOL, DWORD, UINT);
+
 static void min_track(POINT *p)
 {
-    p->x = px(560);
-    p->y = px(420);
+    RECT r = {0, 0, px(WPW_MIN_CLIENT_W), px(WPW_MIN_CLIENT_H)};
+    DWORD style = (DWORD)GetWindowLongW(g.hwnd, GWL_STYLE);
+    DWORD ex = (DWORD)GetWindowLongW(g.hwnd, GWL_EXSTYLE);
+    FARPROC proc = GetProcAddress(GetModuleHandleW(L"user32.dll"), "AdjustWindowRectExForDpi");
+    adjust_for_dpi adjust = (adjust_for_dpi)(void (*)(void))proc;
+    if (adjust == NULL || !adjust(&r, style, FALSE, ex, (UINT)(g.dpi + 0.5f))) {
+        AdjustWindowRectEx(&r, style, FALSE, ex); /* before Windows 10 1607 */
+    }
+    p->x = r.right - r.left;
+    p->y = r.bottom - r.top;
 }
 
 /* Only once the window was shown: --smoke and an exit before the first
