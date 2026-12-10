@@ -164,9 +164,6 @@ def _m3_app(new_app):
 
         def own_run(self):              # no timer: no question time in next_change
             return None
-
-        def undo_expiry(self):          # no Undo in M3: no slot time (7.4) in next_change
-            return None
     WithoutLaterFeatures.__name__ = new_app.__name__
     return WithoutLaterFeatures
 
@@ -397,7 +394,6 @@ KNOWN_MISSES = {
     "test_lists.DeletedLineShowsTheOldest": _UNDO,
     "test_lists.MovedLineWhileTheSlotIsFull": _UNDO,
     "test_lists.DeletedLineWithTheTitleAtTheDelete": _UNDO,
-    "test_lists.DeletedLineAfterMidnight": _UNDO,
     "test_screen.NoLenUndoOnTheCard": _UNDO,
     "test_views.UndoOfAnyStamp": _UNDO,
     "test_views.MovedLineOnEveryDay": _UNDO,

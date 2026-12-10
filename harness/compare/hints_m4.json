@@ -31,7 +31,7 @@
 "compare.StepsWithEqualPosNewestFirst": 11,
 "compare.TitleNotTrimmedAfterTheCut": 29,
 "compare.TodoGroupsOrderedById": 0,
-"compare.UndoCanBeUndone": 1,
+"compare.UndoCanBeUndone": 0,
 "compare.UndoForAMoveInsideTheDay": 6,
 "compare.UndoKeepsItsSlotWhenTheWriteIsDropped": 19,
 "compare.UndoOfferOutlivesAnotherWrite": 12,
