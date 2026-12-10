@@ -393,6 +393,10 @@ wp_status wp_tick_step(wp_core *core, wp_id step);
 wp_status wp_untick_step(wp_core *core, wp_id step);
 wp_status wp_delete_step(wp_core *core, wp_id step);
 wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before);
+/* 3.8: the icon control of a step of the open task view (wp_step.icon;
+   docs/PLAN.md "Step icons", D-I-2 to D-I-4).  As wp_set_icon for a task:
+   `icon` is a name of 10.6; the control offers only those. */
+wp_status wp_set_step_icon(wp_core *core, wp_id step, const char *icon);
 /* 3.10.  A tap on "Change" in Settings is a user action of its own
    (it commits a dirty field, 0.7, and ends "Cannot use this folder");
    the shell then shows its folder picker.  A picker the user cancels is
@@ -475,12 +479,13 @@ typedef enum wp_timer_control { WP_TIMER_NONE = 0, WP_TIMER_START, WP_TIMER_STOP
    visible step, or it is the card of the task view; no fold control. */
 typedef enum wp_fold { WP_FOLD_NONE = 0, WP_FOLD_FOLDED, WP_FOLD_UNFOLDED } wp_fold;
 
-/* A step on an unfolded card (10.7): its stored title and a tick control
-   (a tap is wp_tick_step, or wp_untick_step when `ticked`). */
+/* A step on an unfolded card (10.7): its stored title, a tick control
+   (a tap is wp_tick_step, or wp_untick_step when `ticked`) and its icon. */
 typedef struct wp_card_step {
     wp_id step;
     const char *title;
     bool ticked;
+    const char *icon; /* a name of 10.6 (2.2); drawn as wp_card.icon */
 } wp_card_step;
 
 typedef struct wp_card {
@@ -520,6 +525,7 @@ typedef struct wp_step {
     wp_id step;
     wp_input title; /* WP_FIELD_STEP_TITLE of this step */
     bool ticked;
+    const char *icon; /* a name of 10.6 (2.2): its icon control, wp_set_step_icon */
 } wp_step;
 
 /* A day of the Day view (10.2). */
