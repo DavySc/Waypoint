@@ -283,7 +283,6 @@ KNOWN_MISSES = {
     "test_fields.MinutesSpentKeptAfterTheQuestion": _QUESTION,
     "test_fields.QuestionShownInFolderUnavailableMode": _QUESTION,
     "test_fields.SaveAcceptsMoreThanElapsed": _QUESTION,
-    "test_fields.SaveWithoutTheCommitBefore": _QUESTION,
     "test_lists.LenLineInPlainMinutes": _QUESTION,
     "test_lists.LenLineZeroAsMinutes": _QUESTION,
     "test_screen.QuestionInOtherWords": _QUESTION,
@@ -422,6 +421,18 @@ KNOWN_MISSES = {
     "test_views.NoteTapOfAnyNote": _NOTE,
     # The design views (docs/PLAN.md D-V-1, D-V-3): the panel of a day
     # among three, Move from it, and the moved lines of each day.
+    # The hand order (docs/PLAN.md D-O-5, D-O-7): the moved lines of a drop.
+    "test_hand_order.ReorderHasUndo": _UNDO,
+    "test_hand_order.UndoOfPlaceAlsoResetsPos": _UNDO,
+    "test_hand_order.PosThenId":
+        "reachable, rare (not within the first 1000 sequences of the M3 corpus; sequence "
+        "1161 finds it): two tasks of one list with the same `pos` (written elsewhere, or "
+        "kept through 3.3 or 3.7) whose old key and id order differ; the M4 scope, the "
+        "whole comparison and test_hand_order.py find it",
+    "test_fields.NothingClosesBetweenTheCommitAndTheAction":
+        "reachable, rare (not within the first 4000 sequences of the M3 corpus since the "
+        "hand order changed it): a commit before Delete that a refresh would have "
+        "followed by closing the task view; the whole comparison finds it",
     "test_views.PanelOfTheFirstDayOnly": _PANEL,
     "test_views.PanelOfAnyDay": _PANEL,
     "test_views.MoveFromTheFirstDay": _PANEL,
@@ -447,11 +458,19 @@ M4_KNOWN_MISSES = dict(
     **{
         "test_views.OpeningANoteKeepsThePanel": _NOTE,
         "test_screen.TextsAsObjects": _PLAIN,
-        "test_fields.NothingClosesBetweenTheCommitAndTheAction":
+        "compare.TheRunningTaskIsOffered":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
+            "the hand order changed it; sequence 1438 finds it): a run of this install "
+            "written elsewhere for a task the panel would offer; the whole comparison "
+            "finds it",
+        "test_hand_order.PosOrdersTasksWithAStart":
             "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
-            "sequence 1221 finds it): a commit before Delete that a refresh would have "
-            "followed by closing the task view; the M3 scope (hints_m3.json) and the "
-            "whole comparison find it",
+            "sequence 1046 finds it): two tasks with a start time in one part whose `pos` "
+            "and start order differ; the whole comparison and test_hand_order.py find it",
+        "test_fields.NothingClosesBetweenTheCommitAndTheAction":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus): a "
+            "commit before Delete that a refresh would have followed by closing the task "
+            "view; the whole comparison finds it",
     })
 
 
