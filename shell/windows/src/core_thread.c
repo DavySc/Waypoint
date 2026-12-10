@@ -24,7 +24,9 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
     case WPW_ACT_CLOSE_TASK:
         return wp_close_task(core, a->id);
     case WPW_ACT_OPEN_PANEL:
-        return wp_open_panel(core);
+        return wp_open_panel(core, a->day);
+    case WPW_ACT_SET_DAY_COUNT:
+        return wp_set_day_count(core, a->n);
     case WPW_ACT_CLOSE_PANEL:
         return wp_close_panel(core);
     case WPW_ACT_OPEN_NOTE:
@@ -127,10 +129,13 @@ static void publish(state *st)
     if (s->task != NULL && s->task->timer_display != NULL) {
         st->ticking = true;
     }
-    for (size_t p = 0; p < WP_PART_COUNT && !st->ticking; p++) {
-        for (size_t i = 0; i < s->parts[p].card_count; i++) {
-            if (s->parts[p].cards[i].timer_display != NULL) {
-                st->ticking = true;
+    for (size_t d = 0; d < s->day_count && !st->ticking; d++) {
+        const wp_part *parts = s->days[d].parts;
+        for (size_t p = 0; p < WP_PART_COUNT; p++) {
+            for (size_t i = 0; i < parts[p].card_count; i++) {
+                if (parts[p].cards[i].timer_display != NULL) {
+                    st->ticking = true;
+                }
             }
         }
     }

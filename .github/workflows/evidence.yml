@@ -35,7 +35,9 @@ env:
 jobs:
   coverage-c:
     # H16: the core built with clang source-based coverage (line, branch, MC/DC) and every C check
-    # run on it; the same build's shared library for the Python layers below.
+    # run on it; the same build's shared library for the Python layers below.  Not after a
+    # harness run that was cancelled (a newer push to main replaced it).
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -160,6 +162,7 @@ jobs:
     # H18: libFuzzer on the line parser (1.3) and value validation (1.6), clang with ASan and
     # UBSan; the committed corpus replayed by gcc with sanitizers too (STYLE.md TEST-4).  Any crash
     # fails this job.  New inputs are kept as an artifact: commit the ones worth keeping.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -273,7 +276,7 @@ jobs:
   report:
     # H17: one report from the raw outputs above and of the harness run of the same commit.
     needs: [coverage-c, coverage-py, fuzz, mutation]
-    if: always()
+    if: always() && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -322,7 +325,6 @@ jobs:
           for f in art/fuzz-*/fuzz/*.log; do cp "$f" raw/fuzz/; done
           for f in art/mutation-*/mutation/*.json; do cp "$f" raw/mutation/; done
           python tools/evidence/evidence.py facts raw/facts.json
-          find raw -type d -empty -delete
       - name: Merge the profiles, per layer and all together
         run: |
           shopt -s globstar nullglob
@@ -342,6 +344,8 @@ jobs:
             LLVM_COV=llvm-cov-$LLVM python tools/evidence/evidence.py coverage --layer all \
               --profdata all.profdata --out raw/coverage/all.json.gz $bins
           fi
+          # A folder left empty is an input this run does not have; the report lists those.
+          find raw -type d -empty -delete
       - name: Build the report, and check that the raw outputs give exactly it
         run: |
           python tools/evidence/evidence.py build raw evidence/$SHA

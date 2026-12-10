@@ -71,7 +71,7 @@ int main(void)
 {
     const char *names[] = {"task", "code", "cards",  "ask",    "run",   "home", "mail",  "phone",
                            "shop", "book", "health", "people", "check", "plus", "clock", "sunrise",
-                           "sun",  "moon", "x",      "left",   "right", "down"};
+                           "sun",  "moon", "x",      "left",   "right", "down", "grip"};
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
         const char *d = wpw_icon_path(names[i]);
         bool ok;

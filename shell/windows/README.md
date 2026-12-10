@@ -11,7 +11,7 @@ ctest --test-dir build/shell
 cmake -S shell/windows -B build/win -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/mingw-w64.cmake \
       -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++   # waypoint.exe, cross-built
 cmake -S shell/windows -B build/msvc && cmake --build build/msvc --config Release   # on Windows
-waypoint.exe --smoke DIR   # clicks through every view, writes DIR\01-day.png ... 06-day-dark.png
+waypoint.exe --smoke DIR   # clicks through every view, writes DIR\01-day.png ... 08-agenda.png
 waypoint.exe --install     # Start Menu + Startup shortcuts; run again from a newer zip to update
 waypoint.exe --uninstall   # removes those; never the data
 ```
@@ -51,6 +51,8 @@ fields a user types in, so the run also checks that input reaches the core.
 |---|---|---|
 | `src/main.c` | UI | Window, event loop, the text field, clicks, the smoke test |
 | `src/ui.c` | UI | Layout: screen + size → display list and hit areas. No Windows; tested on Linux |
+| `src/fit.c` | UI | What fits at a window size: sidebar, pane, how many day columns, the minimum size. Tested on Linux |
+| `src/drag.c` | UI | Drag and drop: press, drag distance, the drop under the cursor and the action it posts (3.6, 3.8), the ghost and highlight. Tested on Linux (`tests/test_drag.c`) |
 | `src/render.cpp` | UI | Direct2D/DirectWrite drawing of the display list; PNG for the smoke test |
 | `src/icons.c` | UI | Icon paths (SVG subset) and their parser |
 | `src/core_thread.c` | core | Opens the core, applies actions, runs the timed calls, puts screens |
@@ -152,6 +154,17 @@ and draws the last screen it sent back. STYLE.md ARCH-3's six items:
 - **Theme** light by default; the sun or moon button swaps it and the
   choice is kept in `HKCU\Software\Waypoint` (`Dark`). The title bar and
   the window's edge take the app's background (Windows 11).
+- **To-do beside the day, and Day / 3 days / Agenda** (Davy 2026-12-09,
+  "Yes, beside the day"; the design decides). The Day screen carries the
+  To-do list, shown in a sidebar on the left (docked when it fits, else a
+  drawer over the day: `fit.h`); its cards have no tick, as in the design.
+  The view switch lays out the Day screen's days: Day is the one column,
+  3 days a column per day (as many as fit), Agenda a row per day with its
+  four parts side by side. Which of the three, and whether the sidebar
+  shows, are the shell's own choices, kept in `HKCU\Software\Waypoint`
+  (`DaysView`, `Sidebar`); `screen_days()` in `ui.c` is the one place that
+  reads the screen's days. The design's "Suggested tasks" under the list
+  have no core feature yet and are not drawn.
 
 ## Not done yet
 
@@ -159,3 +172,14 @@ Dragging cards (3.6 by drag; the task view's controls do the same) and
 moving steps (3.8); the large timer
 display and Start/Stop (with M5); design tokens generated from one file
 (STACK.md); keyboard navigation between controls.
+
+## Resizing
+
+The window draws inside `WM_SIZE` (`RedrawWindow` with `RDW_UPDATENOW`), so
+during a live resize the frame and the content move together; the class
+background brush is the theme's background, which is what Windows shows in
+a strip a resize uncovers before the app drew it; the render target presents
+without waiting for the vertical blank (the window manager composes anyway);
+text measurements are remembered (`render.cpp`, a 4096-slot table), since a
+layout at every step of a drag measures the same texts again. What shows at
+which width is `fit.h`'s four rules; the design draws only 1280 and 1600.

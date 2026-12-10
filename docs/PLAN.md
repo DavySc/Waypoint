@@ -906,10 +906,7 @@ the pointer was over in that target (NULL below the last card), instead of
 controls.  The order of `cards` in the screen is already the new order;
 nothing else in `wp_screen` changed.  The stub core of
 `shell/windows/stub` gains the two functions (with a simpler hand order of
-its own) and the members of the design views it had not followed yet, so
-that it compiles against the header again; the Windows shell's own
-sources (`shell/windows/src`) still use the members from before the design
-views and are the Windows thread's to move.
+its own).
 
 Questions for Davy: (1) should a drop onto another group of the To-do
 list change the task's priority (now it never does: the task goes to the

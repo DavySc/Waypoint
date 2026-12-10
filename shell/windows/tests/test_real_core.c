@@ -110,9 +110,9 @@ static void type(wpw_bridge *b, wp_field_kind kind, int index, const char *text)
 static const wp_card *card_titled(const wp_screen *s, const char *title)
 {
     for (int p = 0; p < WP_PART_COUNT; p++) {
-        for (size_t i = 0; i < s->parts[p].card_count; i++) {
-            if (strcmp(s->parts[p].cards[i].title, title) == 0) {
-                return &s->parts[p].cards[i];
+        for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+            if (strcmp(s->days[0].parts[p].cards[i].title, title) == 0) {
+                return &s->days[0].parts[p].cards[i];
             }
         }
     }
@@ -150,7 +150,7 @@ int main(void)
     CHECK(s != NULL && s->status == WP_OK);
     CHECK(s->screen.view == WP_VIEW_DAY && s->screen.can_edit);
     for (int p = 0; p < WP_PART_COUNT; p++) {
-        CHECK(s->screen.parts[p].card_count == 0);
+        CHECK(s->screen.days[0].parts[p].card_count == 0);
     }
     lay_out(&s->screen);
     wpw_snapshot_free(s);
@@ -160,8 +160,8 @@ int main(void)
     type(t.bridge, WP_FIELD_CREATE_TASK, WP_PART_AFTERNOON, "Call the bank");
     s = screen_after(t.bridge, &w, last);
     CHECK(s != NULL && s->status == WP_OK);
-    CHECK(s->screen.parts[WP_PART_MORNING].card_count == 1);
-    CHECK(s->screen.parts[WP_PART_AFTERNOON].card_count == 1);
+    CHECK(s->screen.days[0].parts[WP_PART_MORNING].card_count == 1);
+    CHECK(s->screen.days[0].parts[WP_PART_AFTERNOON].card_count == 1);
     const wp_card *k = card_titled(&s->screen, "Write the weekly plan");
     CHECK(k != NULL);
     wp_id task = k->task;

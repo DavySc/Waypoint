@@ -36,6 +36,8 @@
 #include "bridge.h"
 #include "core_thread.h"
 #include "desk.h"
+#include "drag.h"
+#include "fit.h"
 #include "host_win.h"
 #include "render.h"
 #include "resource.h"
@@ -46,6 +48,10 @@
 #define EDIT_ID 100
 #define SMOKE_TIMER 1
 #define WATCH_TIMER 2
+#define DRAG_TIMER 3 /* scrolls while a drag is held near an edge */
+#define DRAG_TIMER_MS 30
+#define DRAG_EDGE 48.0f /* DIPs from the top or bottom of a column */
+#define DRAG_SCROLL_MAX 18.0f
 #define WATCH_QUIET_MS 250 /* a burst of folder changes becomes one read pass */
 #define CLASS_NAME WPW_WINDOW_CLASS
 
@@ -60,6 +66,7 @@ typedef struct app {
     WNDPROC edit_proc;
     HFONT edit_font;
     HBRUSH edit_brush;
+    HBRUSH bg_brush; /* the window class's: what a resize uncovers first */
     wpw_render *render;
     wpw_bridge *bridge;
     wpw_core_thread core;
@@ -218,15 +225,22 @@ static void relayout(void)
         /* Keep scrolling inside the content, then lay out again if it moved. */
         max = g.layout.content_height - g.layout.view_height;
         float pmax = g.layout.pane_height - (g.height - WPW_TOPBAR_H);
+        float smax = g.layout.side_height - g.layout.sidebar.h;
         float s = g.st.scroll > max ? max : g.st.scroll;
         float p = g.st.pane_scroll > pmax ? pmax : g.st.pane_scroll;
+        float d = g.st.side_scroll > smax ? smax : g.st.side_scroll;
         s = s < 0 ? 0 : s;
         p = p < 0 ? 0 : p;
-        if (s == g.st.scroll && p == g.st.pane_scroll) {
+        d = d < 0 ? 0 : d;
+        if (s == g.st.scroll && p == g.st.pane_scroll && d == g.st.side_scroll) {
             break;
         }
         g.st.scroll = s;
         g.st.pane_scroll = p;
+        g.st.side_scroll = d;
+    }
+    if (g.layout.sidebar_docked) {
+        g.st.drawer = false; /* the window grew: it docks, and stays so (fit.h) */
     }
 }
 
@@ -442,6 +456,8 @@ static void pick_folder(void)
 }
 
 static void toggle_theme(void);
+static void toggle_sidebar(void);
+static void set_days_view(int view);
 
 static void click(float x, float y)
 {
@@ -480,9 +496,138 @@ static void click(float x, float y)
     case WPW_HIT_THEME:
         toggle_theme();
         break;
+    case WPW_HIT_SIDEBAR:
+        toggle_sidebar();
+        break;
+    case WPW_HIT_DAYS:
+        set_days_view(h->delta);
+        break;
     case WPW_HIT_FIELD:
     case WPW_HIT_START:
         break;
+    }
+}
+
+/* ---- Drag and drop (drag.h) ---------------------------------------------- */
+
+static float dip(int pixels)
+{
+    return (float)pixels * 96.0f / g.dpi;
+}
+
+/* The drag distance of the system, in DIPs. */
+static float drag_distance(void)
+{
+    int cx = GetSystemMetrics(SM_CXDRAG);
+    float d = cx > 0 ? dip(cx) : WPW_DRAG_DISTANCE;
+    return d > 0 ? d : WPW_DRAG_DISTANCE;
+}
+
+static void drag_cursor(void)
+{
+    SetCursor(LoadCursorW(NULL, g.layout.drop_ok ? IDC_SIZEALL : IDC_NO));
+}
+
+/* Ends a drag without a drop: Esc, a lost capture, the item gone. */
+static void drag_stop(void)
+{
+    bool dragging = g.st.drag.phase == WPW_DRAG_DRAGGING;
+    wpw_drag_cancel(&g.st.drag);
+    KillTimer(g.hwnd, DRAG_TIMER);
+    wpw_drag_overlay(&g.layout, &g.st.drag);
+    if (GetCapture() == g.hwnd) {
+        ReleaseCapture();
+    }
+    if (dragging) {
+        InvalidateRect(g.hwnd, NULL, FALSE);
+    }
+}
+
+static void press(float x, float y)
+{
+    if (g.snap != NULL && wpw_drag_press(&g.st.drag, &g.layout, x, y)) {
+        SetCapture(g.hwnd); /* the release comes here even off the window */
+        return;
+    }
+    click(x, y);
+}
+
+static void drag_to(float x, float y)
+{
+    bool was = g.st.drag.phase == WPW_DRAG_DRAGGING;
+    if (!wpw_drag_move(&g.st.drag, x, y, drag_distance())) {
+        return;
+    }
+    if (!was) {
+        if (g.focus != FOCUS_NONE) {
+            unfocus();
+        }
+        SetTimer(g.hwnd, DRAG_TIMER, DRAG_TIMER_MS, NULL);
+    }
+    wpw_drag_overlay(&g.layout, &g.st.drag);
+    drag_cursor();
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+static void release(void)
+{
+    KillTimer(g.hwnd, DRAG_TIMER);
+    wpw_action a = g.layout.drop_action;
+    float x = g.st.drag.press_x, y = g.st.drag.press_y;
+    wpw_drag_end end = wpw_drag_release(&g.st.drag, &g.layout);
+    if (GetCapture() == g.hwnd) {
+        ReleaseCapture();
+    }
+    if (end == WPW_DRAG_END_NONE) {
+        return;
+    }
+    wpw_drag_overlay(&g.layout, &g.st.drag);
+    if (end == WPW_DRAG_END_CLICK) {
+        click(x, y);
+        return;
+    }
+    if (end == WPW_DRAG_END_DROP) {
+        a.text = NULL;
+        a.text2 = NULL;
+        post(&a);
+    }
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+/* Held near the top or the bottom of the main column or the pane: scroll
+   it, faster nearer the edge, so a card reaches a part out of view. */
+static void drag_scroll(void)
+{
+    if (g.st.drag.phase != WPW_DRAG_DRAGGING) {
+        KillTimer(g.hwnd, DRAG_TIMER);
+        return;
+    }
+    float x = g.st.drag.x, y = g.st.drag.y;
+    bool in_pane = g.layout.pane.w > 0 && x >= g.layout.pane.x;
+    float top = in_pane ? g.layout.pane.y : g.height - g.layout.view_height;
+    float d = 0;
+    if (y < top + DRAG_EDGE) {
+        d = -(top + DRAG_EDGE - y) / DRAG_EDGE * DRAG_SCROLL_MAX;
+    } else if (y > g.height - DRAG_EDGE) {
+        d = (y - (g.height - DRAG_EDGE)) / DRAG_EDGE * DRAG_SCROLL_MAX;
+    }
+    if (d < -DRAG_SCROLL_MAX) {
+        d = -DRAG_SCROLL_MAX;
+    }
+    if (d > DRAG_SCROLL_MAX) {
+        d = DRAG_SCROLL_MAX;
+    }
+    if (d == 0) {
+        return;
+    }
+    float *scroll = in_pane ? &g.st.pane_scroll : &g.st.scroll;
+    float before = *scroll;
+    *scroll += d;
+    relayout();
+    if (*scroll != before) {
+        place_edit();
+        drag_cursor();
+        InvalidateRect(g.hwnd, NULL, FALSE);
     }
 }
 
@@ -520,16 +665,19 @@ static void take_screen(void)
         g.st.pane_scroll = 0;
     }
     if (old == NULL || old->view != s->screen.view ||
-        strcmp(old->day.text, s->screen.day.text) != 0) {
+        strcmp(old->days[0].day.text, s->screen.days[0].day.text) != 0) {
         g.st.scroll = 0;
     }
     if (s->screen.view == WP_VIEW_DAY) {
-        g.st.last_day = s->screen.day;
+        g.st.last_day = s->screen.days[0].day;
     }
     wpw_snapshot_free(g.snap);
     g.snap = s;
     wpw_watch_arm(&g.watch, s->watch_folder);
     relayout();
+    if (g.layout.drag_lost) {
+        drag_stop(); /* the dragged card or step left the screen */
+    }
     place_edit();
     InvalidateRect(g.hwnd, NULL, FALSE);
     /* Shown only now: a second process that the core sends away (1.13)
@@ -571,7 +719,7 @@ static size_t day_cards(const wp_screen *s)
 {
     size_t n = 0;
     for (int p = 0; p < WP_PART_COUNT; p++) {
-        n += s->parts[p].card_count;
+        n += s->days[0].parts[p].card_count;
     }
     return n;
 }
@@ -611,8 +759,8 @@ static void smoke(void)
     if (smoke_seed(&g.snap->screen)) {
         return;
     }
-    static const wchar_t *const names[] = {L"day",  L"task",     L"panel",
-                                           L"todo", L"settings", L"day-dark"};
+    static const wchar_t *const names[] = {L"day",      L"task",     L"panel",      L"todo",
+                                           L"settings", L"day-dark", L"three-dark", L"agenda"};
     int n = (int)(sizeof names / sizeof names[0]);
     if (g.smoke_step >= n) {
         return;
@@ -621,7 +769,10 @@ static void smoke(void)
     swprintf(path, MAX_PATH, L"%ls\\%02d-%ls.png", g.smoke_dir, g.smoke_step + 1,
              names[g.smoke_step]);
     wpw_measure m = wpw_render_measure(g.render);
-    g.st.dark = g.smoke_step == 5;
+    g.st.dark = g.smoke_step == 5 || g.smoke_step == 6;
+    g.st.days_view = g.smoke_step == 6   ? WPW_DAYS_THREE
+                     : g.smoke_step == 7 ? WPW_DAYS_AGENDA
+                                         : WPW_DAYS_ONE;
     wpw_layout_build(&g.layout, &g.snap->screen, &g.st, 1280, 900, &m);
     if (g.layout.failed || !wpw_render_png(g.render, &g.layout, 1280, 900, 1.0f, g.st.dark, path)) {
         say(L"smoke: could not draw %ls\n", path);
@@ -635,26 +786,29 @@ static void smoke(void)
     wpw_action a;
     memset(&a, 0, sizeof a);
     switch (g.smoke_step) {
-    case 1: /* open the first task that has steps, else the first card */
+    case 1: { /* open the first task that has steps, else the first card */
         a.kind = WPW_ACT_OPEN_TASK;
+        const wp_part *parts = s->days[0].parts;
         for (int p = WP_PART_COUNT - 1; p >= 0; p--) {
-            if (s->parts[p].card_count > 0) {
-                a.id = s->parts[p].cards[0].task;
+            if (parts[p].card_count > 0) {
+                a.id = parts[p].cards[0].task;
             }
         }
         for (int p = 0; p < WP_PART_COUNT; p++) {
-            for (size_t i = 0; i < s->parts[p].card_count; i++) {
-                const wp_text *t = s->parts[p].cards[i].texts;
-                for (size_t k = 0; k < s->parts[p].cards[i].text_count; k++) {
+            for (size_t i = 0; i < parts[p].card_count; i++) {
+                const wp_text *t = parts[p].cards[i].texts;
+                for (size_t k = 0; k < parts[p].cards[i].text_count; k++) {
                     if (strchr(t[k].text, '/') != NULL) {
-                        a.id = s->parts[p].cards[i].task;
+                        a.id = parts[p].cards[i].task;
                     }
                 }
             }
         }
         break;
+    }
     case 2:
         a.kind = WPW_ACT_OPEN_PANEL;
+        a.day = s->days[0].day;
         break;
     case 3:
         a.kind = WPW_ACT_SHOW_VIEW;
@@ -667,6 +821,11 @@ static void smoke(void)
     case 5:
         a.kind = WPW_ACT_SHOW_VIEW;
         a.n = WP_VIEW_DAY;
+        break;
+    case 6: /* 3 days, then Agenda: three days, two layouts */
+    case 7:
+        a.kind = WPW_ACT_SET_DAY_COUNT;
+        a.n = WP_DAYS_MAX;
         break;
     default:
         g.exit_code = 0;
@@ -716,6 +875,15 @@ static void apply_theme(void)
         DeleteObject(g.edit_brush);
     }
     g.edit_brush = CreateSolidBrush(theme_colour(WPW_C_CARD));
+    /* What Windows fills a newly uncovered strip with during a resize,
+       before the app has drawn it: the app's own background, so the edge
+       of a growing window never flashes white or black. */
+    HBRUSH old = g.bg_brush;
+    g.bg_brush = CreateSolidBrush(theme_colour(WPW_C_BG));
+    SetClassLongPtrW(g.hwnd, GCLP_HBRBACKGROUND, (LONG_PTR)g.bg_brush);
+    if (old != NULL) {
+        DeleteObject(old);
+    }
 }
 
 static void toggle_theme(void)
@@ -732,6 +900,74 @@ static void toggle_theme(void)
     if (g.edit != NULL) {
         InvalidateRect(g.edit, NULL, TRUE);
     }
+}
+
+/* The sidebar and the view switch: the shell's own choices (the core
+   gives the days), kept in the registry beside the theme. */
+static DWORD pref(const wchar_t *name, DWORD fallback)
+{
+    DWORD v = fallback, size = sizeof v;
+    if (g.smoke_dir == NULL && RegGetValueW(HKEY_CURRENT_USER, THEME_KEY, name, RRF_RT_REG_DWORD,
+                                            NULL, &v, &size) != ERROR_SUCCESS) {
+        v = fallback;
+    }
+    return v;
+}
+
+static void set_pref(const wchar_t *name, DWORD v)
+{
+    if (g.smoke_dir == NULL) {
+        RegSetKeyValueW(HKEY_CURRENT_USER, THEME_KEY, name, REG_DWORD, &v, sizeof v);
+    }
+}
+
+static void load_prefs(void)
+{
+    g.st.sidebar = pref(L"Sidebar", 1) != 0;
+    DWORD v = pref(L"DaysView", WPW_DAYS_ONE);
+    g.st.days_view = v < (DWORD)WPW_DAYS_COUNT ? (int)v : WPW_DAYS_ONE;
+}
+
+static void toggle_sidebar(void)
+{
+    wpw_fit_want want = {
+        .w = g.width, .h = g.height, .sidebar = g.st.sidebar, .drawer = g.st.drawer, .days = 1};
+    want.pane = g.layout.pane.w > 0;
+    wpw_fit_toggle_sidebar(&want);
+    g.st.sidebar = want.sidebar;
+    g.st.drawer = want.drawer;
+    set_pref(L"Sidebar", g.st.sidebar ? 1 : 0);
+    relayout();
+    place_edit();
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+/* The core shows 1 day for Day, 3 for 3 days and Agenda (wp_set_day_count;
+   the shell keeps the choice and sets it after wp_open). */
+static void post_day_count(void)
+{
+    wpw_action a;
+    memset(&a, 0, sizeof a);
+    a.kind = WPW_ACT_SET_DAY_COUNT;
+    a.n = g.st.days_view == WPW_DAYS_ONE ? 1 : WP_DAYS_MAX;
+    post(&a);
+}
+
+static void set_days_view(int view)
+{
+    if (view < 0 || view >= WPW_DAYS_COUNT || view == g.st.days_view) {
+        return;
+    }
+    bool count = (view == WPW_DAYS_ONE) != (g.st.days_view == WPW_DAYS_ONE);
+    g.st.days_view = view;
+    if (count) {
+        post_day_count();
+    }
+    g.st.scroll = 0;
+    set_pref(L"DaysView", (DWORD)view);
+    relayout();
+    place_edit();
+    InvalidateRect(g.hwnd, NULL, FALSE);
 }
 
 static void resized(void)
@@ -791,13 +1027,20 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND:
         return 1;
     case WM_SIZE:
+        if (wp == SIZE_MINIMIZED) {
+            return 0; /* a client area of 0 x 0: nothing to lay out */
+        }
         /* Maximize and restore send no WM_EXITSIZEMOVE; a drag sends many
            WM_SIZE, so only a change of the maximized state saves. */
-        if (wp != SIZE_MINIMIZED && (wp == SIZE_MAXIMIZED) != g.maximized) {
+        if ((wp == SIZE_MAXIMIZED) != g.maximized) {
             g.maximized = wp == SIZE_MAXIMIZED;
             save_placement();
         }
         resized();
+        /* Draw now, not when the queue empties: during a live resize the
+           frame and the content then move together.  The whole window,
+           because the layout moved, also when it shrank. */
+        RedrawWindow(hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
         return 0;
     case WM_DPICHANGED: {
         g.dpi = (float)HIWORD(wp);
@@ -824,8 +1067,35 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WPW_MSG_TEST_PASSES:
         return (LRESULT)g.watch_passes;
     case WM_LBUTTONDOWN:
-        click((float)GET_X_LPARAM(lp) * 96.0f / g.dpi, (float)GET_Y_LPARAM(lp) * 96.0f / g.dpi);
+        press(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
         return 0;
+    case WM_MOUSEMOVE:
+        if (g.st.drag.phase != WPW_DRAG_NONE && (wp & MK_LBUTTON)) {
+            drag_to(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        if (g.st.drag.phase != WPW_DRAG_NONE) {
+            drag_to(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
+            release();
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        if ((HWND)lp != hwnd && g.st.drag.phase != WPW_DRAG_NONE) {
+            drag_stop();
+        }
+        return 0;
+    case WM_CANCELMODE:
+        if (g.st.drag.phase != WPW_DRAG_NONE) {
+            drag_stop();
+        }
+        break;
+    case WM_KEYDOWN:
+        if (wp == VK_ESCAPE && g.st.drag.phase != WPW_DRAG_NONE) {
+            drag_stop();
+            return 0;
+        }
+        break;
     case WM_MOUSEWHEEL: {
         POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(hwnd, &p);
@@ -833,15 +1103,24 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         float d = -(float)GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA * 60.0f;
         if (g.layout.pane.w > 0 && x >= g.layout.pane.x) {
             g.st.pane_scroll += d;
+        } else if (g.layout.sidebar.w > 0 && x < g.layout.sidebar.x + g.layout.sidebar.w) {
+            g.st.side_scroll += d;
         } else {
             g.st.scroll += d;
         }
         relayout();
         place_edit();
+        if (g.st.drag.phase == WPW_DRAG_DRAGGING) {
+            drag_cursor();
+        }
         InvalidateRect(hwnd, NULL, FALSE);
         return 0;
     }
     case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT && g.st.drag.phase == WPW_DRAG_DRAGGING) {
+            drag_cursor();
+            return TRUE;
+        }
         if (LOWORD(lp) == HTCLIENT) {
             POINT p;
             GetCursorPos(&p);
@@ -851,6 +1130,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             LPCWSTR c = IDC_ARROW;
             if (h != NULL) {
                 c = h->kind == WPW_HIT_FIELD || h->kind == WPW_HIT_START ? IDC_IBEAM : IDC_HAND;
+            } else {
+                /* A step's grip (drag.h): nothing to click, something to move. */
+                wpw_drag probe;
+                if (wpw_drag_press(&probe, &g.layout, (float)p.x * 96.0f / g.dpi,
+                                   (float)p.y * 96.0f / g.dpi)) {
+                    c = IDC_SIZEALL;
+                }
             }
             SetCursor(LoadCursorW(NULL, c));
             return TRUE;
@@ -879,6 +1165,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     case WM_TIMER:
+        if (wp == DRAG_TIMER) {
+            drag_scroll();
+            return 0;
+        }
         if (wp == WATCH_TIMER) {
             KillTimer(hwnd, WATCH_TIMER);
             g.watch_passes++;
@@ -999,8 +1289,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         g.dpi = (float)GetDeviceCaps(screen, LOGPIXELSX);
         ReleaseDC(NULL, screen);
     }
-    g.hwnd = CreateWindowExW(0, CLASS_NAME, L"Waypoint", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                             CW_USEDEFAULT, px(1280), px(900), NULL, NULL, inst, NULL);
+    g.hwnd =
+        CreateWindowExW(0, CLASS_NAME, L"Waypoint", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                        CW_USEDEFAULT, CW_USEDEFAULT, px(1280), px(900), NULL, NULL, inst, NULL);
     if (g.hwnd == NULL) {
         return fail(L"Cannot create the window.");
     }
@@ -1029,6 +1320,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
                              (HMENU)(INT_PTR)EDIT_ID, inst, NULL);
     g.edit_proc = (WNDPROC)SetWindowLongPtrW(g.edit, GWLP_WNDPROC, (LONG_PTR)edit_proc);
     make_edit_font();
+    load_prefs();
     apply_theme();
     wpw_layout_init(&g.layout);
     resized();
@@ -1046,6 +1338,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g.core_running = wpw_core_thread_start(&g.core);
     if (!g.core_running) {
         return fail(L"Cannot start the core thread.");
+    }
+    if (g.st.days_view != WPW_DAYS_ONE) {
+        post_day_count(); /* the core starts with one day */
     }
     if (g.smoke_dir != NULL) {
         wchar_t families[512];
@@ -1095,6 +1390,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     }
     if (g.edit_brush != NULL) {
         DeleteObject(g.edit_brush);
+    }
+    if (g.bg_brush != NULL) {
+        DeleteObject(g.bg_brush);
     }
     if (smoke_log != NULL) {
         say(L"smoke: exit %d\n", g.exit_code);

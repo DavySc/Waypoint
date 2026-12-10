@@ -73,7 +73,7 @@ fun DayView(s: Screen, onAdd: () -> Unit) {
                         line.text, Theme.type.bodyBold, colourOf(line.colour),
                         Modifier
                             .testTag("dayline")
-                            .let { if (line.tappable) it.clickable { CoreBridge.post(Act.OPEN_PANEL) } else it },
+                            .let { if (line.tappable) it.clickable { CoreBridge.post(Action(Act.OPEN_PANEL, day = s.day)) } else it },
                         decoration = if (line.tappable) TextDecoration.Underline else null,
                     )
                 }
@@ -91,7 +91,7 @@ fun DayView(s: Screen, onAdd: () -> Unit) {
         Panel(s)
         Gap()
     }
-    UndoLine(s.moveUndo, Modifier.padding(horizontal = 2.dp), tag = "undo:move")
+    UndoLine(s.dayMoveUndo, Modifier.padding(horizontal = 2.dp), tag = "undo:move")
     s.parts.forEachIndexed { i, part ->
         Column(
             Modifier

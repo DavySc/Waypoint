@@ -9,7 +9,7 @@ import java.nio.ByteOrder
  * tests/golden/screen.bin pins them (test_codec.c, ScreenCodecTest).
  */
 object ScreenCodec {
-    const val VERSION = 1
+    const val VERSION = 2
 
     class FormatException(message: String) : Exception(message)
 
@@ -76,11 +76,17 @@ object ScreenCodec {
             val view = i32()
             val banner = strOrNull()
             val canEdit = bool()
-            val day = str()
-            val weekday = strOrNull()
-            val date = strOrNull()
-            val dayLine = text()
-            val parts = List(PART_COUNT) { Part(str(), list { card() }, input()) }
+            val days = list {
+                ShownDay(
+                    day = str(),
+                    weekday = strOrNull(),
+                    date = strOrNull(),
+                    dayLine = text(),
+                    parts = List(PART_COUNT) { Part(str(), list { card() }, input()) },
+                    moveUndo = undo(),
+                )
+            }
+            if (days.size > DAYS_MAX) throw FormatException("${days.size} days")
             val groups = list { Group(str(), list { card() }) }
             val createTodo = input()
             val moveUndo = undo()
@@ -102,6 +108,7 @@ object ScreenCodec {
                 )
             } else null
             val panelOpen = bool()
+            val panelDay = str()
             val offers = list { Offer(str(), str(), str(), list { text() }, bool()) }
             val noteUse = strOrNull()
             val noteKeep = strOrNull()
@@ -112,9 +119,8 @@ object ScreenCodec {
             val nextChange = i64()
             if (b.remaining() != 0) throw FormatException("${b.remaining()} bytes left over")
             return Screen(
-                view, banner, canEdit, day, weekday, date, dayLine, parts, groups, createTodo,
-                moveUndo, budgets, folder, damaged, clockWarning, folderError, deleteUndo, task,
-                panelOpen, offers, noteUse, noteKeep, noteTask, noteMinutes, question,
+                view, banner, canEdit, days, groups, createTodo, moveUndo, budgets, folder, damaged,
+                clockWarning, folderError, deleteUndo, task, panelOpen, panelDay, offers, noteUse, noteKeep, noteTask, noteMinutes, question,
                 minutesSpent, nextChange,
             )
         }
