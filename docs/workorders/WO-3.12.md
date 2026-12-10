@@ -57,6 +57,9 @@ the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
+a drop of a task at a position (3.6) only if the task it was dropped
+before, if it was not dropped at the end, is still a visible task on the
+target, in that part of that day or on the To-do list;
 a "Use N" control (8.5) only with the same N; a day total (5.3) only
 of the same day; a control that closes a
 task view or a note only if it would close the same task's view or note); otherwise it is not carried
@@ -135,20 +138,45 @@ anywhere but on one of its controls (the tick control, the timer control,
 the "Undo" control of 7.5) or on the text of a tappable note (8.4) opens
 the task's task view.
 
-3.6 **Put a task somewhere** (done tasks too). There are two ways: by
+3.6 **Put a task somewhere** (done tasks too). The **targets** are the
+To-do list and each part `p` of each day `D`. There are two ways: by
 dragging the card onto a target, wherever the design canvas shows the
-card and the target on one screen; and from the task view (10.7), which
-has a "To-do" control and a control that puts the task on a chosen day
-(1970-01-01 to 9999-12-31) and part. Both do exactly this:
+card and the target on one screen, where it is dropped at a **position**:
+before a card of the target (the card of another task, or its own), or
+at the target's end; and from the task view (10.7), which has a "To-do"
+control and a control that puts the task on a chosen day (1970-01-01 to
+9999-12-31) and part, with no position. The task's **new place**:
 
-- onto the To-do list: `place = null`;
-- onto part `p` of day `D`: if the task is already on `D` in part `p`, do
-  nothing; otherwise `place = {day: D, part: p, start: s, at: now}` where
+- the To-do list: `null`;
+- part `p` of day `D`: if the task is already on `D` in part `p`, its
+  place as it is; otherwise `{day: D, part: p, start: s, at: now}` where
   `s` is the task's current `start` if that is not null and
   `partOf(start) = p`, else `null`.
 
-Tasks cannot be reordered by hand inside a part or inside a To-do group;
-the order is 4.1–4.2.
+The task is **already there** when it is on the To-do list and the
+target is the To-do list, or it is on `D` in part `p` and the target is
+part `p` of `D`. Its **hand list** is the visible tasks other than
+itself that are on the To-do list with the task's `prio` (its group,
+4.1), or, for part `p` of `D`, that are on `D` in part `p` with `start`
+null; in the order of 4.1 or 4.2. Then:
+
+- With no position, or when the new place has a start time: if the task
+  is already there, do nothing; otherwise write `place` = the new place,
+  then `pos = 0`.
+- With a position, when the new place has no start time: the task goes
+  into its hand list right after the tasks of that list that the target
+  shows before the card it was dropped before (after all of them when it
+  was dropped at the end). If the task is already there and the list
+  with it is in the order it had, do nothing. Otherwise one edit writes
+  `place` = the new place, unless the task is already there, then `pos`
+  = 1, 2, 3, … to the tasks of the new hand list from first to last
+  (1.12 step 1 drops the unchanged ones).
+
+So a task with a start time keeps its place in the order by `start`
+(4.2), and a drop never changes `prio`: dropped before a card of
+another group of the To-do list, or before a task with a start time,
+the task goes to the nearest end of its own hand list. 3.3 and 3.7
+leave `pos` as it is.
 
 3.7 **Set a start time** `s` on a task that is on a day: `place` with
 `start = s`, `part = partOf(s)`, `day` and `at` unchanged. **Clear** it:

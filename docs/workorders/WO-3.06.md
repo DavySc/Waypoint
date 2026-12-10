@@ -79,13 +79,16 @@ breaks and tabs included) is replaced by U+0020.
 
 4.1 To-do list: visible tasks with `place = null`, in groups under the
 headings "High", "Medium", "Low", "No priority" (`prio` 3, 2, 1, 0);
-inside a group by `created` ascending, then id. A group with no task is
-not shown.
+inside a group first the tasks with `pos` > 0, by `pos` ascending, then
+`created` ascending, then id; then the tasks with `pos` = 0, by
+`created` ascending, then id. A group with no task is not shown.
 
 4.2 A day: visible tasks with `place.day` = that day, in parts 0, 1, 2, 3.
 Inside a part: first tasks with a start time, by `start` ascending, then
-`place.at` ascending, then id; then tasks without one, by `place.at`
-ascending, then id. Done tasks keep their position.
+`place.at` ascending, then id; then tasks without one: first those with
+`pos` > 0, by `pos` ascending, then `place.at` ascending, then id; then
+those with `pos` = 0, by `place.at` ascending, then id. Done tasks keep
+their position.
 
 4.3 Steps of a task: visible steps by `pos` ascending, then id.
 

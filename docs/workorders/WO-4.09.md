@@ -47,6 +47,9 @@ the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
+a drop of a task at a position (3.6) only if the task it was dropped
+before, if it was not dropped at the end, is still a visible task on the
+target, in that part of that day or on the To-do list;
 a "Use N" control (8.5) only with the same N; a day total (5.3) only
 of the same day; a control that closes a
 task view or a note only if it would close the same task's view or note); otherwise it is not carried
@@ -70,10 +73,12 @@ its day is offered any more.
 
 5.6 The panel is recomputed after every edit and every read pass. A tap on
 Move acts only if the task is still offered at that moment; then it writes
-`place = {day: D + 1, part: unchanged, start: null, at: now}`.
+`place = {day: D + 1, part: unchanged, start: null, at: now}`, then
+`pos = 0`.
 
 7.3 Undo is one edit writing the field back to `before`; it empties the
-slot, also when 1.12 step 1 drops the write.
+slot, also when 1.12 step 1 drops the write. (An Undo of `place` leaves
+`pos` as it is.)
 
 7.5 Where an offer is shown. `len`, only while the task is visible: on
 the task's card, "Changed from N · Undo" (N = `before` as text, 0.4; when

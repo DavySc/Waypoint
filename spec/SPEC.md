@@ -24,6 +24,9 @@ the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
+a drop of a task at a position (3.6) only if the task it was dropped
+before, if it was not dropped at the end, is still a visible task on the
+target, in that part of that day or on the To-do list;
 a "Use N" control (8.5) only with the same N; a day total (5.3) only
 of the same day; a control that closes a
 task view or a note only if it would close the same task's view or note); otherwise it is not carried
@@ -455,6 +458,7 @@ members listed, no more and no fewer, each with an allowed value.
 | `icon` | one of the icon names (10.6) | `"task"` |
 | `prio` | integer: 0 none, 1 low, 2 medium, 3 high | 0 |
 | `place` | `null`, or an object `{"day": day, "part": integer 0–3, "start": null or time of day, "at": time}` in which, if `start` is not null, `part` is `partOf(start)` | `null` |
+| `pos` | integer 0 ≤ pos < 2^53: the hand position (3.6); 0 = none | 0 |
 | `len` | integer 0–1440: planned minutes, 0 = no planned length | 0 |
 | `done` | `null` or a time | `null` |
 | `kept` | integer 0–1440; see 8.5 | 0 |
@@ -464,7 +468,9 @@ members listed, no more and no fewer, each with an allowed value.
 1 morning, 2 afternoon, 3 evening. `partOf(start)` is 1 for 0–719, 2 for
 720–1079, 3 for 1080–1439. `at` is the "now" of the last action of 3.2,
 3.6 or 5.6 that placed the task; 3.7 does not change it. Day, part and start are one value, so a start time can never
-exist without a day on any device.
+exist without a day on any device. `pos` orders the task by hand inside
+its To-do group (4.1), or inside its part of a day while it has no start
+time (4.2); it is written only by 3.6 and 5.6.
 
 2.2 **Step**, id `s` + 16 hex.
 
@@ -530,20 +536,45 @@ priority control only 0–3.
 3.5 **Delete** a task: write `deleted = true`; timer rule. No confirmation
 is asked.
 
-3.6 **Put a task somewhere** (done tasks too). There are two ways: by
+3.6 **Put a task somewhere** (done tasks too). The **targets** are the
+To-do list and each part `p` of each day `D`. There are two ways: by
 dragging the card onto a target, wherever the design canvas shows the
-card and the target on one screen; and from the task view (10.7), which
-has a "To-do" control and a control that puts the task on a chosen day
-(1970-01-01 to 9999-12-31) and part. Both do exactly this:
+card and the target on one screen, where it is dropped at a **position**:
+before a card of the target (the card of another task, or its own), or
+at the target's end; and from the task view (10.7), which has a "To-do"
+control and a control that puts the task on a chosen day (1970-01-01 to
+9999-12-31) and part, with no position. The task's **new place**:
 
-- onto the To-do list: `place = null`;
-- onto part `p` of day `D`: if the task is already on `D` in part `p`, do
-  nothing; otherwise `place = {day: D, part: p, start: s, at: now}` where
+- the To-do list: `null`;
+- part `p` of day `D`: if the task is already on `D` in part `p`, its
+  place as it is; otherwise `{day: D, part: p, start: s, at: now}` where
   `s` is the task's current `start` if that is not null and
   `partOf(start) = p`, else `null`.
 
-Tasks cannot be reordered by hand inside a part or inside a To-do group;
-the order is 4.1–4.2.
+The task is **already there** when it is on the To-do list and the
+target is the To-do list, or it is on `D` in part `p` and the target is
+part `p` of `D`. Its **hand list** is the visible tasks other than
+itself that are on the To-do list with the task's `prio` (its group,
+4.1), or, for part `p` of `D`, that are on `D` in part `p` with `start`
+null; in the order of 4.1 or 4.2. Then:
+
+- With no position, or when the new place has a start time: if the task
+  is already there, do nothing; otherwise write `place` = the new place,
+  then `pos = 0`.
+- With a position, when the new place has no start time: the task goes
+  into its hand list right after the tasks of that list that the target
+  shows before the card it was dropped before (after all of them when it
+  was dropped at the end). If the task is already there and the list
+  with it is in the order it had, do nothing. Otherwise one edit writes
+  `place` = the new place, unless the task is already there, then `pos`
+  = 1, 2, 3, … to the tasks of the new hand list from first to last
+  (1.12 step 1 drops the unchanged ones).
+
+So a task with a start time keeps its place in the order by `start`
+(4.2), and a drop never changes `prio`: dropped before a card of
+another group of the To-do list, or before a task with a start time,
+the task goes to the nearest end of its own hand list. 3.3 and 3.7
+leave `pos` as it is.
 
 3.7 **Set a start time** `s` on a task that is on a day: `place` with
 `start = s`, `part = partOf(s)`, `day` and `at` unchanged. **Clear** it:
@@ -601,13 +632,16 @@ applied is the case of the known limit on lost own lines in section 1.
 
 4.1 To-do list: visible tasks with `place = null`, in groups under the
 headings "High", "Medium", "Low", "No priority" (`prio` 3, 2, 1, 0);
-inside a group by `created` ascending, then id. A group with no task is
-not shown.
+inside a group first the tasks with `pos` > 0, by `pos` ascending, then
+`created` ascending, then id; then the tasks with `pos` = 0, by
+`created` ascending, then id. A group with no task is not shown.
 
 4.2 A day: visible tasks with `place.day` = that day, in parts 0, 1, 2, 3.
 Inside a part: first tasks with a start time, by `start` ascending, then
-`place.at` ascending, then id; then tasks without one, by `place.at`
-ascending, then id. Done tasks keep their position.
+`place.at` ascending, then id; then tasks without one: first those with
+`pos` > 0, by `pos` ascending, then `place.at` ascending, then id; then
+those with `pos` = 0, by `place.at` ascending, then id. Done tasks keep
+their position.
 
 4.3 Steps of a task: visible steps by `pos` ascending, then id.
 
@@ -643,7 +677,8 @@ would be N over" (N = −dst). The Move button is primary (blue) when
 
 5.6 The panel is recomputed after every edit and every read pass. A tap on
 Move acts only if the task is still offered at that moment; then it writes
-`place = {day: D + 1, part: unchanged, start: null, at: now}`.
+`place = {day: D + 1, part: unchanged, start: null, at: now}`, then
+`pos = 0`.
 
 | | Guarantee (all on one device, at the moment of the move) | |
 |---|---|---|
@@ -805,7 +840,8 @@ install, takes the offer away; a later write of the same value takes it
 away because its stamp differs.
 
 7.3 Undo is one edit writing the field back to `before`; it empties the
-slot, also when 1.12 step 1 drops the write.
+slot, also when 1.12 step 1 drops the write. (An Undo of `place` leaves
+`pos` as it is.)
 
 7.4 Slots live in memory only: never on disk, never in the log. They are
 gone when the app closes, and all are emptied when the local date changes.
@@ -824,7 +860,7 @@ task's effective `title`.
 |---|---|---|
 | U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write. Not after an edit to that field failed in step 5 or 6 of 1.12 and its line, once in the log, could later not be read (the known limit on lost own lines in section 1) | checked, including another write with the same stamp |
 | U2 | An Undo whose edit was written and applied (steps 5 and 6 of 1.12 succeeded), or whose write step 1 dropped, restores exactly the value before that change, touches no other field, and is then no longer on offer | checked, except an Undo whose write step 1 dropped, which the model cannot reach; the model also checks that every Undo on offer in it can be taken, up to the model's write limit, and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.1, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
-| U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit was written and applied (steps 5 and 6 of 1.12 succeeded), Undo for it is on offer. Creating a task and `place` changes within a day give no Undo | checked, except creating a task, which is not in the model |
+| U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit was written and applied (steps 5 and 6 of 1.12 succeeded), Undo for it is on offer. Creating a task, `place` changes within a day and the hand order (`pos`, 3.6) give no Undo | checked, except creating a task, which is not in the model |
 | U4 | After the app closes or the date changes, no Undo is on offer | checked; the model also checks that closing or a date change empties something whenever a slot is filled (`ExpireLive`), a check on the model |
 
 ## 8. "Usually"

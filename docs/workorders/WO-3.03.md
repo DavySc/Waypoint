@@ -133,6 +133,7 @@ members listed, no more and no fewer, each with an allowed value.
 | `icon` | one of the icon names (10.6) | `"task"` |
 | `prio` | integer: 0 none, 1 low, 2 medium, 3 high | 0 |
 | `place` | `null`, or an object `{"day": day, "part": integer 0–3, "start": null or time of day, "at": time}` in which, if `start` is not null, `part` is `partOf(start)` | `null` |
+| `pos` | integer 0 ≤ pos < 2^53: the hand position (3.6); 0 = none | 0 |
 | `len` | integer 0–1440: planned minutes, 0 = no planned length | 0 |
 | `done` | `null` or a time | `null` |
 | `kept` | integer 0–1440; see 8.5 | 0 |
@@ -142,7 +143,9 @@ members listed, no more and no fewer, each with an allowed value.
 1 morning, 2 afternoon, 3 evening. `partOf(start)` is 1 for 0–719, 2 for
 720–1079, 3 for 1080–1439. `at` is the "now" of the last action of 3.2,
 3.6 or 5.6 that placed the task; 3.7 does not change it. Day, part and start are one value, so a start time can never
-exist without a day on any device.
+exist without a day on any device. `pos` orders the task by hand inside
+its To-do group (4.1), or inside its part of a day while it has no start
+time (4.2); it is written only by 3.6 and 5.6.
 
 2.2 **Step**, id `s` + 16 hex.
 

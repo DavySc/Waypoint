@@ -69,6 +69,7 @@ bool wp_newvalue_step_order(size_t n, size_t from, size_t before, size_t *order)
 | `icon` | one of the icon names (10.6) | `"task"` |
 | `prio` | integer: 0 none, 1 low, 2 medium, 3 high | 0 |
 | `place` | `null`, or an object `{"day": day, "part": integer 0–3, "start": null or time of day, "at": time}` in which, if `start` is not null, `part` is `partOf(start)` | `null` |
+| `pos` | integer 0 ≤ pos < 2^53: the hand position (3.6); 0 = none | 0 |
 | `len` | integer 0–1440: planned minutes, 0 = no planned length | 0 |
 | `done` | `null` or a time | `null` |
 | `kept` | integer 0–1440; see 8.5 | 0 |
@@ -78,27 +79,54 @@ bool wp_newvalue_step_order(size_t n, size_t from, size_t before, size_t *order)
 1 morning, 2 afternoon, 3 evening. `partOf(start)` is 1 for 0–719, 2 for
 720–1079, 3 for 1080–1439. `at` is the "now" of the last action of 3.2,
 3.6 or 5.6 that placed the task; 3.7 does not change it. Day, part and start are one value, so a start time can never
-exist without a day on any device.
+exist without a day on any device. `pos` orders the task by hand inside
+its To-do group (4.1), or inside its part of a day while it has no start
+time (4.2); it is written only by 3.6 and 5.6.
 
 3.3 **Edit** title (clean it; empty: do nothing), icon, priority, or length
 (integer minutes; values below 0 become 0, above 1440 become 1440): write
 that field. The icon control offers only the icons of 10.6 and the
 priority control only 0–3.
 
-3.6 **Put a task somewhere** (done tasks too). There are two ways: by
+3.6 **Put a task somewhere** (done tasks too). The **targets** are the
+To-do list and each part `p` of each day `D`. There are two ways: by
 dragging the card onto a target, wherever the design canvas shows the
-card and the target on one screen; and from the task view (10.7), which
-has a "To-do" control and a control that puts the task on a chosen day
-(1970-01-01 to 9999-12-31) and part. Both do exactly this:
+card and the target on one screen, where it is dropped at a **position**:
+before a card of the target (the card of another task, or its own), or
+at the target's end; and from the task view (10.7), which has a "To-do"
+control and a control that puts the task on a chosen day (1970-01-01 to
+9999-12-31) and part, with no position. The task's **new place**:
 
-- onto the To-do list: `place = null`;
-- onto part `p` of day `D`: if the task is already on `D` in part `p`, do
-  nothing; otherwise `place = {day: D, part: p, start: s, at: now}` where
+- the To-do list: `null`;
+- part `p` of day `D`: if the task is already on `D` in part `p`, its
+  place as it is; otherwise `{day: D, part: p, start: s, at: now}` where
   `s` is the task's current `start` if that is not null and
   `partOf(start) = p`, else `null`.
 
-Tasks cannot be reordered by hand inside a part or inside a To-do group;
-the order is 4.1–4.2.
+The task is **already there** when it is on the To-do list and the
+target is the To-do list, or it is on `D` in part `p` and the target is
+part `p` of `D`. Its **hand list** is the visible tasks other than
+itself that are on the To-do list with the task's `prio` (its group,
+4.1), or, for part `p` of `D`, that are on `D` in part `p` with `start`
+null; in the order of 4.1 or 4.2. Then:
+
+- With no position, or when the new place has a start time: if the task
+  is already there, do nothing; otherwise write `place` = the new place,
+  then `pos = 0`.
+- With a position, when the new place has no start time: the task goes
+  into its hand list right after the tasks of that list that the target
+  shows before the card it was dropped before (after all of them when it
+  was dropped at the end). If the task is already there and the list
+  with it is in the order it had, do nothing. Otherwise one edit writes
+  `place` = the new place, unless the task is already there, then `pos`
+  = 1, 2, 3, … to the tasks of the new hand list from first to last
+  (1.12 step 1 drops the unchanged ones).
+
+So a task with a start time keeps its place in the order by `start`
+(4.2), and a drop never changes `prio`: dropped before a card of
+another group of the To-do list, or before a task with a start time,
+the task goes to the nearest end of its own hand list. 3.3 and 3.7
+leave `pos` as it is.
 
 3.7 **Set a start time** `s` on a task that is on a day: `place` with
 `start = s`, `part = partOf(s)`, `day` and `at` unchanged. **Clear** it:

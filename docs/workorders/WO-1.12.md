@@ -55,6 +55,9 @@ the same action on the same item (a tick control that has become an
 un-tick control does not; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
+a drop of a task at a position (3.6) only if the task it was dropped
+before, if it was not dropped at the end, is still a visible task on the
+target, in that part of that day or on the To-do list;
 a "Use N" control (8.5) only with the same N; a day total (5.3) only
 of the same day; a control that closes a
 task view or a note only if it would close the same task's view or note); otherwise it is not carried
