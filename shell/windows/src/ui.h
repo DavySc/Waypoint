@@ -150,6 +150,11 @@ typedef struct wpw_ui_state {
     bool drawer;       /* it is open over the main column */
     float side_scroll; /* of the sidebar */
     wpw_drag drag;
+    /* The field being typed in (main.c's edit control lies over it): it
+       is drawn with the design's focus ring and without its own text or
+       placeholder, which the edit control shows instead. */
+    bool typing;
+    wp_field typing_field;
 } wpw_ui_state;
 
 typedef struct wpw_measure {

@@ -230,6 +230,38 @@ int main(void)
     st.days_view = WPW_DAYS_ONE;
     st.sidebar = false;
 
+    /* Typing in a part's "Add a task" row: its placeholder goes (the edit
+       control shows the text) and the row gets the accent focus ring. */
+    {
+        size_t adds = 0, rings = 0;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        for (size_t i = 0; i < l.op_count; i++) {
+            adds += l.ops[i].kind == WPW_OP_TEXT && strcmp(l.ops[i].text, "Add a task") == 0;
+            rings += l.ops[i].kind == WPW_OP_STROKE && l.ops[i].colour == WPW_C_ACCENT;
+        }
+        st.typing = true;
+        st.typing_field = (wp_field){WP_FIELD_CREATE_TASK, {{0}}, 1};
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        sound(&l, W, H);
+        size_t adds2 = 0, rings2 = 0;
+        for (size_t i = 0; i < l.op_count; i++) {
+            adds2 += l.ops[i].kind == WPW_OP_TEXT && strcmp(l.ops[i].text, "Add a task") == 0;
+            rings2 += l.ops[i].kind == WPW_OP_STROKE && l.ops[i].colour == WPW_C_ACCENT;
+        }
+        CHECK(adds > 0 && adds2 == adds - 1);
+        CHECK(rings2 == rings + 1);
+        /* The field is still there to type in. */
+        const wpw_hit *fh = NULL;
+        for (size_t i = 0; i < l.hit_count; i++) {
+            if (l.hits[i].kind == WPW_HIT_FIELD && l.hits[i].field.kind == WP_FIELD_CREATE_TASK &&
+                l.hits[i].field.index == 1) {
+                fh = &l.hits[i];
+            }
+        }
+        CHECK(fh != NULL);
+        st.typing = false;
+    }
+
     /* The task view of the task with steps. */
     wp_open_task(core, s->days[0].parts[2].cards[0].task);
     s = wp_screen_now(core);

@@ -45,6 +45,7 @@
 #include "wtf8.h"
 
 #define WM_APP_SCREEN (WM_APP + 1)
+#define WM_APP_RELAYOUT (WM_APP + 16) /* after unfocus(): callers may still hold hits */
 #define EDIT_ID 100
 #define SMOKE_TIMER 1
 #define WATCH_TIMER 2
@@ -294,6 +295,10 @@ static bool same_field(wp_field a, wp_field b)
 static void unfocus(void)
 {
     g.focus = FOCUS_NONE;
+    if (g.st.typing) {
+        g.st.typing = false;
+        PostMessageW(g.hwnd, WM_APP_RELAYOUT, 0, 0);
+    }
     ShowWindow(g.edit, SW_HIDE);
     SetFocus(g.hwnd);
 }
@@ -346,6 +351,12 @@ static void focus_hit(const wpw_hit *h)
     g.field = h->field;
     g.start_task = h->action.id;
     set_edit_text(h->content != NULL ? h->content : "");
+    /* The layout draws the field typed in without its own text (ui.h);
+       `h` is the old layout's, so nothing reads it after this. */
+    g.st.typing = g.focus == FOCUS_FIELD;
+    g.st.typing_field = g.field;
+    relayout();
+    InvalidateRect(g.hwnd, NULL, FALSE);
     place_edit();
     if (g.focus != FOCUS_NONE) {
         SetFocus(g.edit);
@@ -1021,6 +1032,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         g.hwnd = hwnd; /* messages come before CreateWindowExW returns */
     }
     switch (msg) {
+    case WM_APP_RELAYOUT:
+        relayout();
+        place_edit();
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
     case WM_APP_SCREEN:
         take_screen();
         if (g.smoke_dir != NULL) {
