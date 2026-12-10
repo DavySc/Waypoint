@@ -131,6 +131,7 @@ VOCABULARY = {
     "delete": (2, ("d", 8)),
     "todo": (2, ("d", 8)),
     "put": (5, ("d", 8, len(DAYS), 4)),
+    "drop": (5, ("d", 16, 14, 6, 8)),
     "set_start": (3, ("d", 8, len(STARTS))),
     "clear_start": (1, ("d", 8)),
     "tick_step": (3, ("d", 4)),
@@ -156,7 +157,7 @@ VOCABULARY = {
     "noted": (5, ("d", 2, 5, 11, len(SAMPLE_MINUTES))),
     "panel": (3, ("d", 6, 8)),
     "edge": (1, ("d", 2, 2)),
-    "waited": (8, ("d", 12, 8, 4, 2, "t")),
+    "waited": (8, ("d", 13, 8, 4, 2, "t")),
     # read passes, 30-second ticks, clocks
     # covers: 0.1, 0.2, 1.7, 1.14, 6.3, 6.5, 7.4, 9.1
     "pass": (3, ("d",)),
@@ -561,6 +562,58 @@ class Resolver:
         card = self._card(d, n)
         if card is not None:
             yield ("press", d, "put_on_day", card["task"], self.day(d, day), part)
+
+    def _drop(self, d, n, target, place, then):
+        """3.6: a card is dragged onto a target on the same screen and
+        dropped before one of its cards, or at its end (`place` 5).  The
+        cards and targets are the days shown and the To-do list beside them
+        or in its view; `target` 0 is the target the card is on, so that
+        reordering by hand is frequent.  `then` 0-4: nothing more; 5: its
+        task view sets a start time (3.7); 6: the task view of a card the
+        target showed before the drop clears its start time (3.7), so a
+        task given a start after an earlier drop comes back to a hand
+        position the drop may have given another task too; 7: its
+        priority (3.3).  3.3 and 3.7 leave `pos`, so tasks with a start
+        and a hand position, and tasks with the same `pos` in one list,
+        come about (4.1, 4.2)."""
+        screen = self.screens[d]
+        if screen.get("view") == "settings":
+            yield ("press", d, "show_view", ("day", "todo")[n % 2])
+            screen = self.screens[d]
+        targets = [(day["day"], p, [c["task"] for c in part["cards"]])
+                   for day in shown_days(screen) for p, part in enumerate(day["parts"])]
+        if screen.get("todo"):
+            targets.append((None, None, [c["task"] for group in screen["todo"]["groups"]
+                                         for c in group["cards"]]))
+        task = pick([t for _, _, cards in targets for t in cards], n)
+        if task is None:
+            return
+        if target == 0:
+            to = next(t for t in targets if task in t[2])
+        else:
+            to = pick(targets, target - 1)
+        day, part, cards = to
+        before = None if place == 5 or not cards else pick(cards, place)
+        if day is None:
+            yield ("press", d, "drop_on_todo", task, before)
+        else:
+            yield ("press", d, "drop_on_day", task, day, part, before)
+        if then < 5:
+            return
+        if then == 6:
+            task = pick(cards, n + place) or task
+        view = self.screens[d].get("task")
+        if not view or view["card"]["task"] != task:
+            yield ("press", d, "open_task", task)
+            view = self.screens[d].get("task")
+        if not view or view["card"]["task"] != task:
+            return
+        if then == 5:
+            yield ("press", d, "set_start", task, STARTS[(n + place) % len(STARTS)])
+        elif then == 6:
+            yield ("press", d, "clear_start", task)
+        else:
+            yield ("press", d, "set_priority", task, (n + place) % 4)
 
     def _set_start(self, d, n, start):
         task = yield from self._open(d, n)
@@ -1067,6 +1120,19 @@ class Resolver:
                 writes += [(new, "task", task), (new, "title", "%s %d" % (text or "Step", k)),
                            (new, "pos", (1, 1, LIMIT - 1, 10, 9)[(a + k) % 5]),
                            (new, "done", k == 1)]
+            if b >= 4:                  # and hand positions (3.6), tied too, in one list
+                screen = self.screens[d]
+                lists = [[c["task"] for c in part["cards"]]
+                         for day in shown_days(screen) for part in day["parts"]]
+                if screen.get("todo"):
+                    lists += [[c["task"] for c in group["cards"]]
+                              for group in screen["todo"]["groups"]]
+                mates = next(([t for t in cards if t != task] for cards in lists
+                              if task in cards), [])
+                other = pick(mates, a) or pick(self.tasks, a + b)
+                writes.append((task, "pos", (1, 1, LIMIT - 1, 10, 9)[a % 5]))
+                if other is not None and other != task:
+                    writes.append((other, "pos", (1, 1, LIMIT - 1, 10, 9)[(a + b) % 5]))
         elif what == 11:                # budgets (2.5), allowed or not
             writes = [("settings", "budget",
                        ([LENGTHS[a]] * 7, [0] * 7, [480] * 6, [60, 120, 180, 240, 300, 360, 1440],
@@ -1859,6 +1925,24 @@ class Resolver:
             if op[3] is None:
                 return None
             return op, [(op[3], "len", LENGTHS[n])]
+        if what == 12:                  # a task is dropped before a card (3.6)
+            screen = self.screens[d]
+            targets = [(day["day"], p, [c["task"] for c in part["cards"]])
+                       for day in shown_days(screen) for p, part in enumerate(day["parts"])]
+            if screen.get("todo"):
+                targets.append((None, None, [c["task"] for group in screen["todo"]["groups"]
+                                             for c in group["cards"]]))
+            targets = [t for t in targets if t[2]]
+            to = pick(targets, n)
+            task = pick([t for _, _, cards in targets for t in cards], n // 2)
+            if to is None or task is None:
+                return None
+            day, part, cards = to
+            before = pick(cards, n // 4)
+            gone = before if n % 2 else task
+            op = ("press", d, "drop_on_todo", task, before) if day is None else \
+                ("press", d, "drop_on_day", task, day, part, before)
+            return op, [[(gone, "deleted", True)], [(gone, "place", None)]][n // 2 % 2]
         # what == 9: a control of the task view
         task = yield from self._open(d, n)
         if task is None:

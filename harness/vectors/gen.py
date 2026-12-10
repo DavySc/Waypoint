@@ -1890,14 +1890,16 @@ def _lists_install(rng):
     return _w2_install(writes)
 
 
-def _lists_task_text(inst, t):
+def _lists_task_text(inst, t, with_pos=False):
     place = inst.value(t, "place")
     place_text = "-" if place is None else "%s/%d/%d/%d" % (
         place["day"], place["part"], -1 if place["start"] is None else place["start"], place["at"])
     done = inst.value(t, "done")
-    return ":".join((t, str(inst.value(t, "created")), str(inst.value(t, "prio")),
-                     "1" if inst.visible(t) else "0", place_text,
-                     "0" if done is None else "1"))
+    fields = (t, str(inst.value(t, "created")), str(inst.value(t, "prio")),
+              "1" if inst.visible(t) else "0", place_text, "0" if done is None else "1")
+    if with_pos:
+        fields += (str(inst.value(t, "pos")),)
+    return ":".join(fields)
 
 
 def _id_list(ids):
@@ -1950,6 +1952,29 @@ def gen_lists(rows):
                                           "1" if inst.step_visible(s) else "0"))
         want_steps = "|".join(_id_list(inst.steps(t)) for t in tids)
         rows.append(("steps", str(len(tids)), ";".join(srecs) or "-", want_steps or "-"))
+    # The hand order (3.6, docs/PLAN.md D-O-1): tasks with `pos`, the task's seventh field.  A
+    # new phase goes last (TEST-11).
+    hand = random.Random(4061)
+    for number in range(400):
+        inst = _lists_install(hand)
+        for t in inst.task_ids():
+            if hand.random() < 0.6:
+                inst.apply_line(_lists_pos_line(t, hand.choice([0, 1, 1, 2, 3, 5, 2 ** 53 - 1])))
+        tids = inst.task_ids()
+        arranged = list(tids)
+        if number % 2:
+            hand.shuffle(arranged)
+        text = ";".join(_lists_task_text(inst, t, True) for t in arranged) or "-"
+        todo = {h: g for h, g in inst.todo_list()}
+        rows.append(("todo", text,
+                     "|".join(_id_list(todo.get(h, [])) for _, h in ref_lists.TODO_GROUPS)))
+        for day in LISTS_DAYS:
+            rows.append(("day", day, text, "|".join(_id_list(p) for p in inst.day_parts(day))))
+
+
+def _lists_pos_line(task, pos):
+    return framed_line(b'{"l":99,"c":0,"d":"0123456789abcdef","w":[["%s","pos",%d]]}'
+                       % (task.encode(), pos))
 
 
 # ---- newvalue (WO-3.07): 1.12 step 4, 3.3, 3.6, 3.7, 3.8, 3.9 ---------------------------
@@ -2065,6 +2090,46 @@ def gen_newvalue(rows):
                 same = new == old
                 rows.append(("step_order", str(n), str(frm), str(before),
                              "-" if same else ",".join(str(ids.index(s)) for s in new)))
+    # 3.6 a drop at a position (docs/PLAN.md D-O-2): n cards of a part, some with a start (not
+    # in the hand list), the task's own card among them or not, dropped before each card or at
+    # the end; the new hand list as card indices, n for the task, through drop_on_day.
+    day = "2026-12-08"
+    hand_rng = random.Random(4062)
+    for n in range(0, 7):
+        for _ in range(12 if n else 1):
+            timed = [hand_rng.random() < 0.3 for _ in range(n)]
+            self_at = hand_rng.choice(list(range(n)) + [n, n]) if n else 0
+            if self_at < n:
+                timed[self_at] = False
+            for before in range(n + 1):
+                task = "t%016x" % 99
+                ids = ["t%016x" % (k + 1) for k in range(n)]
+                writes = [(task, "title", "x")]
+                for k, tid in enumerate(ids):
+                    tid = task if k == self_at else tid
+                    ids[k] = tid
+                    writes += [(tid, "title", "x"),
+                               (tid, "place", {"day": day, "part": 1,
+                                               "start": 600 if timed[k] else None,
+                                               "at": 10 + k})]
+                    if hand_rng.random() < 0.4:
+                        writes.append((tid, "pos", hand_rng.choice([1, 2, 3])))
+                inst = _w2_install(writes)
+                shown = inst.day_parts(day)[1]
+                assert sorted(shown) == sorted(ids), (shown, ids)
+                n_edits = len(inst.edits)
+                inst.clock = FakeClock(now_ms=50)
+                inst.drop_on_day(task, day, 1, None if before == n else shown[before])
+                hand = "".join("0" if inst.value(t, "place")["start"] is not None else "1"
+                               for t in shown) or "-"
+                me = shown.index(task) if task in shown else n
+                if len(inst.edits) == n_edits:
+                    want = "-"
+                else:
+                    after = [t for t in inst.day_parts(day)[1]
+                             if inst.value(t, "place")["start"] is None]
+                    want = ",".join(str(n if t == task else shown.index(t)) for t in after)
+                rows.append(("hand_order", str(n), hand, str(me), str(before), want))
 
 
 # ---- Wave 3 of M3 (WO-3.08, WO-3.09) -----------------------------------------------------
@@ -2395,6 +2460,43 @@ def gen_actions(rows):
     m4 = random.Random(405)
     _m4_targeted(rows, m4)
     _m4_random(m4, rows, 260)
+    # The hand order (3.6, 5.6, docs/PLAN.md "Hand order"): states with `pos`, drops at a
+    # position and the puts with none.
+    _o_rows(rows, random.Random(4063))
+
+
+def _o_rows(rows, rng):
+    for n in range(320):
+        writes = _w3_state_writes(rng)
+        for t in W3_TASKS:
+            if rng.random() < 0.5:
+                writes.append((t, "pos", rng.choice([0, 1, 2, 3, 2 ** 53 - 1])))
+        lines, inst = _w3_lines(writes)
+        action = ("drop_on_day", "drop_on_todo", "put_on_day", "put_on_todo")[n % 4]
+        task = rng.choice(W3_TASKS + W3_TASKS + [W3_MISSING_TASK])
+        before = rng.choice(W3_TASKS + [None, None, task, W3_MISSING_TASK])
+        if action == "drop_on_day":
+            place = inst.value(task, "place")
+            day = place["day"] if place and rng.random() < 0.6 else rng.choice(W3_DAYS)
+            part = place["part"] if place and rng.random() < 0.6 else rng.randrange(4)
+            shown = inst.target_list(day, part)
+            if shown and rng.random() < 0.7:
+                before = rng.choice(shown + [None])
+            tokens, args = [task, day, str(part), before or "null"], [task, day, part, before]
+        elif action == "drop_on_todo":
+            shown = inst.target_list(None, None)
+            if shown and rng.random() < 0.7:
+                before = rng.choice(shown + [None])
+            tokens, args = [task, before or "null"], [task, before]
+        elif action == "put_on_day":
+            place = inst.value(task, "place")
+            day = place["day"] if place and rng.random() < 0.5 else rng.choice(W3_DAYS)
+            part = place["part"] if place and rng.random() < 0.5 else rng.randrange(4)
+            tokens, args = [task, day, str(part)], [task, day, part]
+        else:
+            tokens, args = [task], [task]
+        fault = rng.choice([None] * 8 + W3_FAULTS[:-1])
+        _a_row(rows, action, args, tokens, lines, None, W3_NOW, fault, b"")
 
 
 # ---- the slots and Move and Undo in the actions (WO-4.05): 5.6, 7.1, 7.3 -----------------

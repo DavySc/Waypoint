@@ -433,6 +433,25 @@ static void test_same_names(void)
                   file_in(&dev, NEW, a.store.own)->len == 0,
               NULL, "3.10", "an empty log was not carried over");
     end_setup(&dev, &a);
+
+    /* An empty log whose name F already has with other bytes: copied under its .from- name, as an
+       empty file (3.10 step 2: every log is copied, also an empty one). */
+    new_device_at(&dev, true);
+    memset(&a, 0, sizeof a);
+    app_start(&a, &dev, 0, 0);
+    wp_fake_mkdir(&dev, NEW);
+    wp_fake_deliver(wp_fake_folder_find(&dev, NEW), a.store.own, (const uint8_t *)"x\n", 2);
+    {
+        char e0[64];
+        copy_name(e0, sizeof e0, a.store.own, T, 0);
+        e = run(&a, NEW, T);
+        vec_check(e == WP_ERR_OK && a.store.exit == WP_RESTART && file_in(&dev, NEW, e0) &&
+                      file_in(&dev, NEW, e0)->len == 0,
+                  NULL, "3.10", "an empty log under a .from- name was not carried over");
+        vec_check(file_in(&dev, NEW, a.store.own) && file_in(&dev, NEW, a.store.own)->len == 2,
+                  NULL, "3.10", "the same-name file of F was changed");
+    }
+    end_setup(&dev, &a);
 }
 
 /* ---- a source that cannot be read ---------------------------------------------------------- */

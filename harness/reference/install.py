@@ -237,20 +237,80 @@ class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
         self._act(now, [(task, "deleted", True)] + self._timer_rule(task, now))
 
     def put_on_todo(self, task):
-        """3.6."""
-        self._act(self.now(), [(task, "place", None)])
+        """3.6, with no position (the task view's "To-do" control)."""
+        self._put(task, None, None, False, None)
 
     def put_on_day(self, task, day, part):
-        """3.6."""
+        """3.6, with no position."""
+        self._put(task, day, part, False, None)
+
+    def drop_on_todo(self, task, before):
+        """3.6: a drop on the To-do list before the card of `before`, or
+        at its end when `before` is None."""
+        self._put(task, None, None, True, before)
+
+    def drop_on_day(self, task, day, part, before):
+        """3.6: a drop on part `part` of `day` before the card of `before`,
+        or at the part's end when `before` is None."""
+        self._put(task, day, part, True, before)
+
+    def target_list(self, day, part):
+        """3.6: the cards a target shows, in order: the To-do list (all
+        its groups, 4.1) when `day` is None, else part `part` of `day`
+        (4.2)."""
+        if day is None:
+            return [t for _, group in self.todo_list() for t in group]
+        return self.day_parts(day)[part]
+
+    def _put(self, task, day, part, positioned, before):
+        """3.6.  `day` None is the To-do list."""
         place = self.value(task, "place")
-        if place is not None and place["day"] == day and place["part"] == part:
+        if day is None:
+            there = place is None
+            new = None
+        else:
+            there = place is not None and place["day"] == day and place["part"] == part
+            if there:
+                new = place
+            else:
+                start = place["start"] if place is not None else None
+                if start is not None and items.part_of(start) != part:
+                    start = None
+                new = {"day": day, "part": part, "start": start, "at": None}
+        if not positioned or (new is not None and new["start"] is not None):
+            if there:
+                return
+            now = self.now()
+            if new is not None:
+                new["at"] = now
+            self._act(now, [(task, "place", new), (task, "pos", 0)])
             return
-        start = place["start"] if place is not None else None
-        if start is not None and items.part_of(start) != part:
-            start = None
+        shown = self.target_list(day, part)
+        prio = self.value(task, "prio")
+        if day is None:
+            def in_hand(t):
+                return self.value(t, "prio") == prio
+        else:
+            def in_hand(t):
+                return self.value(t, "place")["start"] is None
+        hand = [t for t in shown if t != task and in_hand(t)]
+        if before is None:
+            k = len(hand)
+        else:
+            if before not in shown:
+                return                  # 0.1: not carried out
+            k = len([t for t in shown[:shown.index(before)] if t != task and in_hand(t)])
+        order = hand[:k] + [task] + hand[k:]
+        if there and order == [t for t in shown if t == task or in_hand(t)]:
+            return
         now = self.now()
-        self._act(now, [(task, "place",
-                         {"day": day, "part": part, "start": start, "at": now})])
+        writes = []
+        if not there:
+            if new is not None:
+                new["at"] = now
+            writes.append((task, "place", new))
+        writes += [(t, "pos", n + 1) for n, t in enumerate(order)]
+        self._act(now, writes)
 
     def set_start(self, task, start):
         """3.7.  `start` is a time of day, or None to clear it."""
@@ -333,4 +393,5 @@ class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
         now = self.now()
         self._act(now, [(task, "place",
                          {"day": items.day_after(day), "part": place["part"],
-                          "start": None, "at": now})])
+                          "start": None, "at": now}),
+                        (task, "pos", 0)])

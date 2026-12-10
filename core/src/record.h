@@ -27,6 +27,7 @@ typedef struct wp_task_rec {
     const char *icon; /* static: wp_values_icon_name */
     int prio;         /* 0..3 */
     wp_place place;
+    int64_t pos;     /* 0 <= pos < 2^53: the hand position (3.6); 0 none */
     int len;         /* 0..1440 */
     bool done;       /* `done` is not null */
     int64_t done_at; /* its time when done, else 0 */

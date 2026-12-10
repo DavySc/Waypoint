@@ -8,7 +8,8 @@
      steps NTASKS STEPS LISTS           4.3; LISTS: one "ids" per task, joined by '|'
      label_part I HEX, label_group PRIO HEX, label_priority PRIO HEX|-,
      label_fixed NAME HEX, label_steps DONE TOTAL HEX
-   A task is "id:created:prio:visible:place:done" (place "-" or "day/part/start/at"), a step
+   A task is "id:created:prio:visible:place:done" (place "-" or "day/part/start/at"), with
+   ":pos" after it in the rows of the hand order (3.6, docs/PLAN.md D-O-1), a step
    "id:task_index:pos:visible" (task_index "-" for none); ids are joined by ','. */
 // covers: 0.3, 4.1, 4.2, 4.3, 10.2, 10.7
 #include "buf.h"
@@ -98,7 +99,8 @@ static void parse_tasks(const vec_file *v, const char *text)
         if (next)
             *next++ = '\0';
         char *f[8];
-        if (task_n == MAX_RECS || split(p, ':', f, 8) != 6)
+        int fields = task_n == MAX_RECS ? 0 : split(p, ':', f, 8);
+        if (fields != 6 && fields != 7)
             vec_die("%s:%ld: bad task", v->path, v->number);
         wp_task_rec *t = &tasks[task_n++];
         memset(t, GARBAGE, sizeof *t);
@@ -108,6 +110,7 @@ static void parse_tasks(const vec_file *v, const char *text)
         t->visible = to_long(f[3]) != 0;
         t->done = to_long(f[5]) != 0;
         t->done_at = t->done ? 9 : 0;
+        t->pos = fields == 7 ? to_long(f[6]) : 0;
         if (strcmp(f[4], "-") != 0) {
             char day[11];
             int part, start;

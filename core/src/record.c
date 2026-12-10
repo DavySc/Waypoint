@@ -97,6 +97,7 @@ void wp_record_task_init(wp_task_rec *task, const char id[18])
     task->place.part = 0;
     task->place.start = -1;
     task->place.at = 0;
+    task->pos = 0;
     task->len = 0;
     task->done = false;
     task->done_at = 0;
@@ -151,6 +152,8 @@ wp_err wp_record_task_set(wp_task_rec *task, const uint8_t *field, size_t field_
         task->prio = (int)int_of(doc, node);
     } else if (FIELD_IS("place")) {
         place_set(&task->place, doc, node);
+    } else if (FIELD_IS("pos")) {
+        task->pos = int_of(doc, node);
     } else if (FIELD_IS("len")) {
         task->len = (int)int_of(doc, node);
     } else if (FIELD_IS("done")) {

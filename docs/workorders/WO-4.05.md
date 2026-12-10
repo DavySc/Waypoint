@@ -87,14 +87,16 @@ edit wrote nothing for the field, the slot is left as it is. Undo itself
 does not fill a slot.
 
 7.3 Undo is one edit writing the field back to `before`; it empties the
-slot, also when 1.12 step 1 drops the write.
+slot, also when 1.12 step 1 drops the write. (An Undo of `place` leaves
+`pos` as it is.)
 
 7.4 Slots live in memory only: never on disk, never in the log. They are
 gone when the app closes, and all are emptied when the local date changes.
 
 5.6 The panel is recomputed after every edit and every read pass. A tap on
 Move acts only if the task is still offered at that moment; then it writes
-`place = {day: D + 1, part: unchanged, start: null, at: now}`.
+`place = {day: D + 1, part: unchanged, start: null, at: now}`, then
+`pos = 0`.
 
 9.1 When the local date changes while the app is open: "today" moves, undo
 slots are emptied (7.4), and everything shown is recomputed with the new

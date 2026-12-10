@@ -879,6 +879,40 @@ a create input of day `i` is `index = i * WP_PART_COUNT + p`; call
 Day/3 days/Agenda switch (Agenda passes 3). The stub core of
 `shell/windows/stub` follows the same members.
 
+## Hand order (after M4)
+
+Davy, 2026-12-09: tasks can be put in order by hand, by drag and drop,
+inside a part of a day and inside a group of the To-do list.  SPEC
+changes: 0.1 (a drop that had to wait), 2.1 (the field `pos`), 3.6 (a
+drop at a position, the hand list), 4.1 and 4.2 (the order with `pos`),
+5.6 (`pos = 0`), 7.3 (Undo of `place` leaves `pos`), U3 (no Undo for the
+hand order).  This changes the frozen `waypoint.h` (two functions added,
+nothing else); the shells are told (below).
+
+| # | Decision |
+|---|---|
+| D-O-1 | **A task field `pos`, as a step has.** Integer 0 ≤ pos < 2^53, default 0 = no hand position.  It is a field of its own, not a member of `place`: a reorder rewrites the `pos` of several tasks in one edit, and a `place` write for each of them would empty their Undo slots (7.1: a `place` write on the same day empties the slot), so moving one card would take the "Moved ... · Undo" of another away; and an optional member would make the 4-member `place` of every existing line a second form of the same value.  Old lines have no `pos`, so existing data sorts exactly as before. |
+| D-O-2 | **The order (4.1, 4.2).** Inside a To-do group, and among the tasks without a start time of a part: first those with `pos` > 0 by `pos`, then by the old key (`created`, `place.at`), then id; then those with `pos` 0 by the old key, then id.  So a task that arrives later (3.2, 3.6 with no position, 5.6) comes after the ones put in order by hand, and ties of two devices that reordered at once are broken as before.  Tasks with a start time stay sorted by `start`; `pos` does not count for them. |
+| D-O-3 | **A drop (3.6).** The **hand list** is the visible tasks of the task's group (same `prio`) on the To-do list, or the tasks without start of that part.  A drop before card B (or at the end) puts the task right after the hand-list tasks the target shows before B; one edit writes `place` (unless the task is already there) and then `pos` = 1, 2, 3, ... to the whole new hand list, as 3.8 does for steps (1.12 step 1 drops the unchanged ones).  A drop that leaves place and order as they were does nothing.  Before a card of another group or of a task with a start, the task goes to the nearest end of its own hand list: a drop never changes `prio` or `start`.  A task whose new place has a start time is put as with no position. |
+| D-O-4 | **No position: the task view's controls and Move.** `wp_put_on_todo`, `wp_put_on_day` (3.6) and 5.6 write `place` and then `pos = 0` when the place changes, so a task that changes place lands after the hand-ordered tasks, as a newcomer.  For a task with `pos` 0 the second write is dropped by 1.12 step 1: lines are byte for byte what they were (every existing vector holds).  Already there: nothing, so the task view's "To-do" control no longer resets anything on a task already on the To-do list.  3.3 (priority) and 3.7 (start) leave `pos`: a task taken off a start time comes back to its hand position. |
+| D-O-5 | **Undo (U3 kept).** `pos` has no Undo slot; a reorder inside a day gives no Undo and leaves every slot as it was (no `place` is written).  A drop onto another day or to/from the To-do list fills the `place` slot as before; its Undo writes `place` only and leaves `pos` (7.3), so the task goes back to its day at the hand position it was given, or after the hand-ordered tasks there when it had none. |
+| D-O-6 | **API.** `wp_drop_on_todo(core, task, const wp_id *before)` and `wp_drop_on_day(core, task, day, part, const wp_id *before)`; `before` NULL is the end.  The shell passes the card under the pointer and the target, nothing else: the core works the position out from the order of 4.1/4.2.  0.1: the drop acts only while `before` is a visible task on that target (like `wp_move_step`); the dragged card must be shown as for `wp_put_on_day`.  A `before` that is not a task id is `WP_INVALID_ARGUMENT`. |
+| D-O-7 | **Checks.** Reference: `Install._put`, `drop_on_*`, `target_list`, `Lists._hand_key`; `harness/tests/test_hand_order.py` with its plants.  Core: `values.c` (`pos`), `record`, `lists.c`, `newvalue.c` `wp_newvalue_hand_order`, `actions.c` `wp_actions_put`, `api_ui.c`.  Vectors (new phases, TEST-11): `lists` rows with `pos`, `newvalue` `hand_order` from the reference's `drop_on_day`, `actions` drops and puts on states with `pos`.  Layer 3: the step `drop` (steps.py; weight 5) under both scopes, with a start time set or cleared or a priority after it; a drop that had to wait (`waited`); hand positions written elsewhere, tied in one list (`remote`).  The corpus changed, so the hints of every scope were measured again.  Not found within the budget, and listed with the reason: under M3 `ReorderHasUndo` and `UndoOfPlaceAlsoResetsPos` (the moved lines are M4), `PosThenId` and `NothingClosesBetweenTheCommitAndTheAction` (rare); under M4 `PosOrdersTasksWithAStart` and `compare.TheRunningTaskIsOffered` (rare); in the whole comparison `test_steps.PosNotCapped`, `PosCappedTooLow`, `test_fields.SaveWithoutTheCommitBefore` and `test_views.FolderErrorGoneWhenNothingIsInput`, found before at sequences 105 to 455 and now after 1000 (CHECK-CHANGE). |
+
+What a shell changes: on a drop, call `wp_drop_on_day(core, task, day,
+part, &before)` or `wp_drop_on_todo(core, task, &before)` with the card
+the pointer was over in that target (NULL below the last card), instead of
+`wp_put_on_day` / `wp_put_on_todo`; keep those two for the task view's
+controls.  The order of `cards` in the screen is already the new order;
+nothing else in `wp_screen` changed.  The stub core of
+`shell/windows/stub` gains the two functions (with a simpler hand order of
+its own).
+
+Questions for Davy: (1) should a drop onto another group of the To-do
+list change the task's priority (now it never does: the task goes to the
+nearest end of its own group)? (2) should the Undo of a move also take
+back the hand position it was given (now `pos` stays)?
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a

@@ -326,13 +326,108 @@ wp_err wp_actions_delete_task(const wp_act *a, const wp_id *task, wp_act_result 
     return act_set_raw(a, task, "deleted", "true", result);
 }
 
-wp_err wp_actions_put_on_todo(const wp_act *a, const wp_id *task, wp_act_result *result)
+/* The cards target `to` shows (3.6): the whole To-do list (4.1) or one part of a day (4.2), as
+   indices into the snapshot's tasks, in a->arena. */
+static wp_err act_target(const wp_act *a, const wp_actions_target *to, const size_t **shown,
+                         size_t *n)
 {
-    return act_set_raw(a, task, "place", "null", result);
+    const wp_items *it = a->items;
+    if (!to->on_day) {
+        wp_lists_group groups[4];
+        wp_err e = wp_lists_todo(it->tasks, it->task_count, a->arena, groups);
+        if (e != WP_ERR_OK)
+            return e;
+        /* The groups are runs of one array, prio 3 first (lists.c). */
+        *shown = groups[0].task;
+        *n = groups[0].count + groups[1].count + groups[2].count + groups[3].count;
+        return WP_ERR_OK;
+    }
+    wp_lists_part parts[4];
+    wp_err e = wp_lists_day(it->tasks, it->task_count, to->day, a->arena, parts);
+    if (e != WP_ERR_OK)
+        return e;
+    *shown = parts[to->part].task;
+    *n = parts[to->part].count;
+    return WP_ERR_OK;
 }
 
-wp_err wp_actions_put_on_day(const wp_act *a, const wp_id *task, wp_date day, int part,
-                             wp_act_result *result)
+/* 3.6, a drop at a position whose new place has no start: the writes of `place` (when
+   `write_place`) and of `pos` for the new hand list.  *same: nothing to do. */
+static wp_err act_hand(const wp_act *a, const wp_id *task, const wp_actions_target *to,
+                       const wp_id *before, bool write_place, const wp_place *next,
+                       wp_act_result *result)
+{
+    const wp_items *it = a->items;
+    const size_t ti = wp_items_task(it, (const uint8_t *)task->text, 17);
+    const size_t *shown = NULL;
+    size_t n = 0;
+    wp_err e = act_target(a, to, &shown, &n);
+    if (e != WP_ERR_OK)
+        return e;
+    bool *hand = wp_arena_alloc(a->arena, (n + 1) * sizeof *hand);
+    size_t *order = wp_arena_alloc(a->arena, (n + 1) * sizeof *order);
+    act_write *w = wp_arena_alloc(a->arena, (n + 2) * sizeof *w);
+    if (hand == NULL || order == NULL || w == NULL)
+        return WP_ERR_NO_MEMORY;
+    const int prio = ti == SIZE_MAX ? 0 : it->tasks[ti].prio;
+    size_t self = n, at = before == NULL ? n : SIZE_MAX;
+    for (size_t i = 0; i < n; i++) {
+        const wp_task_rec *t = &it->tasks[shown[i]];
+        hand[i] = to->on_day ? t->place.start < 0 : t->prio == prio;
+        if (shown[i] == ti)
+            self = i;
+        if (before != NULL && strcmp(t->id.text, before->text) == 0)
+            at = i;
+    }
+    size_t count = 0;
+    if (at == SIZE_MAX || !wp_newvalue_hand_order(n, hand, self, at, order, &count)) {
+        act_nothing(result); /* 0.1: the card it was dropped before is gone */
+        return WP_ERR_OK;
+    }
+    wp_buf vals;
+    wp_buf_init(&vals);
+    size_t m = 0;
+    if (write_place) {
+        w[m] = (act_write){*task, 17, "place", {vals.len, 0}};
+        e = wp_newvalue_place_json(&vals, next);
+        w[m].value.len = vals.len - w[m].value.off;
+        m++;
+    }
+    for (size_t j = 0; j < count && e == WP_ERR_OK; j++) {
+        w[m] = (act_write){
+            order[j] == n ? *task : it->tasks[shown[order[j]]].id, 17, "pos", {vals.len, 0}};
+        e = wp_json_write_int(&vals, (int64_t)j + 1);
+        w[m].value.len = vals.len - w[m].value.off;
+        m++;
+    }
+    if (e == WP_ERR_OK)
+        e = act_edit(a, w, m, &vals, (act_mode){true, false}, result);
+    wp_buf_free(&vals);
+    return e;
+}
+
+/* The writes `place`, then `pos = 0` (3.6 with no position, 5.6). */
+static wp_err act_place_and_pos0(const wp_act *a, const wp_id *task, const wp_place *place,
+                                 wp_act_result *result)
+{
+    wp_buf vals;
+    wp_buf_init(&vals);
+    act_write w[2];
+    w[0] = (act_write){*task, 17, "place", {0, 0}};
+    wp_err e = wp_newvalue_place_json(&vals, place);
+    w[0].value.len = vals.len;
+    w[1] = (act_write){*task, 17, "pos", {vals.len, 0}};
+    if (e == WP_ERR_OK)
+        e = wp_buf_append_byte(&vals, '0');
+    w[1].value.len = vals.len - w[1].value.off;
+    if (e == WP_ERR_OK)
+        e = act_edit(a, w, 2, &vals, (act_mode){true, false}, result);
+    wp_buf_free(&vals);
+    return e;
+}
+
+wp_err wp_actions_put(const wp_act *a, const wp_id *task, const wp_actions_target *to,
+                      bool positioned, const wp_id *before, wp_act_result *result)
 {
     bool ok;
     wp_err e = act_read(a, result, &ok);
@@ -340,13 +435,35 @@ wp_err wp_actions_put_on_day(const wp_act *a, const wp_id *task, wp_date day, in
         return e;
     wp_place current = act_place(a, task);
     wp_place next;
-    bool same;
-    wp_newvalue_put_on_day(&current, day, part, a->now, &same, &next);
-    if (same) {
-        act_nothing(result);
-        return WP_ERR_OK;
+    memset(&next, 0, sizeof next);
+    next.start = -1;
+    bool there = !current.on_day;
+    if (to->on_day) {
+        wp_newvalue_put_on_day(&current, to->day, to->part, a->now, &there, &next);
+        if (there)
+            next = current;
     }
-    return act_set_place(a, task, &next, result);
+    if (!positioned || next.start >= 0) {
+        if (there) {
+            act_nothing(result);
+            return WP_ERR_OK;
+        }
+        return act_place_and_pos0(a, task, &next, result);
+    }
+    return act_hand(a, task, to, before, !there, &next, result);
+}
+
+wp_err wp_actions_put_on_todo(const wp_act *a, const wp_id *task, wp_act_result *result)
+{
+    const wp_actions_target to = {false, {0, 0, 0}, 0};
+    return wp_actions_put(a, task, &to, false, NULL, result);
+}
+
+wp_err wp_actions_put_on_day(const wp_act *a, const wp_id *task, wp_date day, int part,
+                             wp_act_result *result)
+{
+    const wp_actions_target to = {true, day, part};
+    return wp_actions_put(a, task, &to, false, NULL, result);
 }
 
 wp_err wp_actions_set_start(const wp_act *a, const wp_id *task, int start, wp_act_result *result)
@@ -545,7 +662,7 @@ wp_err wp_actions_move_to_next_day(const wp_act *a, const wp_id *task, wp_date d
         return WP_ERR_OK;
     }
     wp_place place = {true, next, it->tasks[ti].place.part, -1, a->now};
-    return act_set_place(a, task, &place, result);
+    return act_place_and_pos0(a, task, &place, result);
 }
 
 wp_err wp_actions_undo(const wp_act *a, const wp_id *task, wp_undo_field field,

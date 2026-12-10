@@ -38,4 +38,16 @@ int64_t wp_newvalue_step_pos(const int64_t *pos, size_t n);
    unspecified. */
 bool wp_newvalue_step_order(size_t n, size_t from, size_t before, size_t *order);
 
+/* 3.6, a drop at a position: the n cards a target shows (indices 0..n-1,
+   in the order of 4.1 or 4.2); hand[i] true when card i is in the task's
+   hand list (hand[self] is not looked at); `self` the index of the task's
+   own card, or n when the target does not show it; `before` the index of
+   the card it was dropped before, or n for the end.  Writes the new hand
+   list to order[0..*count): card indices, with n standing for the task,
+   and returns true; returns false when the task's card is shown and the
+   new list is the old one (then order[] is unspecified).  order has room
+   for n + 1. */
+bool wp_newvalue_hand_order(size_t n, const bool *hand, size_t self, size_t before, size_t *order,
+                            size_t *count);
+
 #endif /* WP_NEWVALUE_H */

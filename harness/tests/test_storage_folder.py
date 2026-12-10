@@ -136,6 +136,21 @@ def test_a_same_name_file_that_cannot_be_read(new_app=App):
     assert new.files.get("%s.from-%d-0.log" % (OTHER, d.clock.now())) == old.files[B]
 
 
+def test_an_empty_log_is_copied_under_its_from_name(new_app=App):
+    # covers: 3.10
+    # Step 2 copies every log: an empty one too, also under a `.from-`
+    # name; the copy is a file with no bytes.
+    d, app, task = device(new_app)
+    old, new = d.folder, d.disk.folders[NEW]
+    old.deliver(C, b"")
+    new.deliver(C, line(1, 0, THIRD, "theirs", 1))          # different bytes
+    new.deliver(B, b"")                                     # B is not empty
+    now = d.clock.now()
+    assert app.change_folder(NEW) == RESTART
+    assert new.files.get("%s.from-%d-0.log" % (THIRD, now)) == b""
+    assert new.files.get("%s.from-%d-0.log" % (OTHER, now)) == old.files[B]
+
+
 def test_logs_that_cannot_be_read_are_left_out(new_app=App):
     # covers: 3.10
     d, app, task = device(new_app)
@@ -318,6 +333,12 @@ class NamesTheCopyAfterTheWholeName(App):
         return to_name
 
 
+class LeavesOutAnEmptyLogUnderAFromName(App):
+    def _copy_name(self, target, there, name, data, now):
+        to_name = super()._copy_name(target, there, name, data, now)
+        return None if to_name not in (None, name) and not data else to_name
+
+
 class CopiesEveryFile(App):
     def change_folder(self, path):
         result = super().change_folder(path)
@@ -413,6 +434,7 @@ PLANTED = [
     (CopiesIdenticalFilesToo, test_files_of_the_same_name),
     (AlwaysTakesK0, test_files_of_the_same_name),
     (NamesTheCopyAfterTheWholeName, test_files_of_the_same_name),
+    (LeavesOutAnEmptyLogUnderAFromName, test_an_empty_log_is_copied_under_its_from_name),
     (UnreadableCountsAsIdentical, test_a_same_name_file_that_cannot_be_read),
     (GivesUpOnAnUnreadableLog, test_logs_that_cannot_be_read_are_left_out),
     (DropsTheCache, test_logs_that_cannot_be_read_are_left_out),
