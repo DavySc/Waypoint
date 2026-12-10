@@ -10,9 +10,14 @@
  *                               to DIR, exits 0 (README.md)
  *   waypoint.exe --install      Start Menu and Startup shortcuts (install.c)
  *   waypoint.exe --uninstall
+ *   waypoint.exe --probe        exits with WPW_PROBE_EXIT: the updater's
+ *                               check that a downloaded exe starts
+ *   waypoint.exe --update-fetch DIR --as TAG   the update check (updater.c)
  *
  * For tests only: --data DIR runs the app with its app-private storage in
- * DIR\Waypoint; --install-root DIR installs into DIR (tests/test_desktop.c).
+ * DIR\Waypoint; --install-root DIR installs into DIR; with --data,
+ * "--as TAG" makes the app take TAG as its own release tag
+ * (tests/test_desktop.c).
  */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -42,7 +47,14 @@
 #include "render.h"
 #include "resource.h"
 #include "ui.h"
+#include "update.h"
 #include "wtf8.h"
+
+/* The release tag of this build (update.h), set by CI for the builds it
+   publishes; other builds have none and never update. */
+#ifndef WPW_RELEASE
+#define WPW_RELEASE ""
+#endif
 
 #define WM_APP_SCREEN (WM_APP + 1)
 #define WM_APP_RELAYOUT (WM_APP + 16) /* after unfocus(): callers may still hold hits */
@@ -50,6 +62,9 @@
 #define SMOKE_TIMER 1
 #define WATCH_TIMER 2
 #define DRAG_TIMER 3 /* scrolls while a drag is held near an edge */
+#define UPDATE_TIMER 4
+#define UPDATE_FIRST_MS (60 * 1000)        /* the first check, after start */
+#define UPDATE_EVERY_MS (24 * 3600 * 1000) /* then daily */
 #define DRAG_TIMER_MS 30
 #define DRAG_EDGE 48.0f /* DIPs from the top or bottom of a column */
 #define DRAG_SCROLL_MAX 18.0f
@@ -102,6 +117,12 @@ typedef struct app {
     bool maximized;
     int hover_band;      /* wpw_layout_band under the pointer, or -1 */
     bool tracking_leave; /* TrackMouseEvent asked for WM_MOUSELEAVE */
+    /* Updates (updater.c): this build's tag, the update folder, the check
+       running now, and Restart was clicked. */
+    char release[WPW_UPDATE_TAG_CAP];
+    wchar_t update_dir[MAX_PATH + 32];
+    HANDLE update_check;
+    bool restart;
 } app;
 
 static app g;
@@ -604,6 +625,13 @@ static void click(float x, float y)
         relayout();
         place_edit();
         InvalidateRect(g.hwnd, NULL, FALSE);
+        break;
+    case WPW_HIT_RESTART:
+        PostMessageW(g.hwnd, WPW_MSG_TEST_RESTART, 0, 0);
+        break;
+    case WPW_HIT_LATER:
+        g.st.update_ready = false; /* it is put in at the next start */
+        relayout_paint();
         break;
     case WPW_HIT_FIELD:
     case WPW_HIT_START:
@@ -1350,11 +1378,22 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             post_kind(WPW_ACT_FOLDER_CHANGED); /* 1.8: a file in the folder changed */
             return 0;
         }
+        if (wp == UPDATE_TIMER) {
+            SetTimer(hwnd, UPDATE_TIMER, UPDATE_EVERY_MS, NULL);
+            if (g.update_check == NULL) {
+                g.update_check = wpw_update_spawn(g.update_dir, g.release);
+            }
+            return 0;
+        }
         if (wp == SMOKE_TIMER) {
             say(L"smoke: timed out at step %d\n", g.smoke_step);
             g.exit_code = 2;
             DestroyWindow(hwnd);
         }
+        return 0;
+    case WPW_MSG_TEST_RESTART:
+        g.restart = true; /* the end of wWinMain puts the new build in */
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
         return 0;
     case WM_CLOSE:
         save_placement();
@@ -1371,6 +1410,56 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 /* ---- Start and end -------------------------------------------------------- */
 
+/* This build's release tag into g.release: WPW_RELEASE, or under --data
+   the test hook "--as TAG" anywhere on the line.  False on a --as that is
+   not a valid tag. */
+static bool release_tag(wchar_t **argv, int argc)
+{
+    snprintf(g.release, sizeof g.release, "%s", WPW_RELEASE);
+    bool test = false;
+    for (int i = 1; argv != NULL && i < argc; i++) {
+        test = test || wcscmp(argv[i], L"--data") == 0 || wcscmp(argv[i], L"--update-fetch") == 0;
+    }
+    for (int i = 1; test && i + 1 < argc; i++) {
+        if (wcscmp(argv[i], L"--as") != 0) {
+            continue;
+        }
+        size_t len = wcslen(argv[i + 1]);
+        if (len >= sizeof g.release) {
+            return false;
+        }
+        for (size_t k = 0; k <= len; k++) {
+            g.release[k] = argv[i + 1][k] < 128 ? (char)argv[i + 1][k] : '?';
+        }
+        return wpw_update_tag_valid(g.release);
+    }
+    return true;
+}
+
+/* The update check ended: a newer build is ready to go in. */
+static void update_checked(void)
+{
+    DWORD code = 0;
+    GetExitCodeProcess(g.update_check, &code);
+    CloseHandle(g.update_check);
+    g.update_check = NULL;
+    if (code == WPW_UPDATE_EXIT_READY && !g.st.update_ready) {
+        g.st.update_ready = true;
+        relayout_paint();
+    }
+}
+
+/* Starts `exe` as this process was started: under --data with that, so
+   a test's run stays in its folder. */
+static void relaunch(const wchar_t *exe)
+{
+    wchar_t args[MAX_PATH + 16] = L"";
+    if (g.data_root != NULL && g.smoke_dir == NULL) {
+        swprintf(args, sizeof args / sizeof args[0], L"--data \"%ls\"", g.data_root);
+    }
+    wpw_update_launch(exe, args);
+}
+
 static const void *resource(int id, size_t *size)
 {
     HRSRC r = FindResourceW(NULL, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
@@ -1383,9 +1472,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     (void)prev;
     (void)cmd;
-    SetCurrentProcessExplicitAppUserModelID(WPW_AUMID);
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv != NULL && argc == 2 && wcscmp(argv[1], L"--probe") == 0) {
+        LocalFree(argv);
+        return WPW_PROBE_EXIT;
+    }
+    if (!release_tag(argv, argc)) {
+        LocalFree(argv);
+        return WPW_UPDATE_EXIT_FAILED;
+    }
+    if (argv != NULL && argc == 5 && wcscmp(argv[1], L"--update-fetch") == 0) {
+        int code = wpw_update_fetch(argv[2], g.release);
+        LocalFree(argv);
+        return code;
+    }
+    SetCurrentProcessExplicitAppUserModelID(WPW_AUMID);
     if (argv != NULL && argc >= 2 &&
         (wcscmp(argv[1], L"--install") == 0 || wcscmp(argv[1], L"--uninstall") == 0)) {
         const wchar_t *root = argc >= 4 && wcscmp(argv[2], L"--install-root") == 0 ? argv[3] : NULL;
@@ -1425,6 +1527,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         }
         swprintf(g.placement_path, sizeof g.placement_path / sizeof g.placement_path[0],
                  L"%ls\\window", private_dir);
+        swprintf(g.update_dir, sizeof g.update_dir / sizeof g.update_dir[0], L"%ls\\update",
+                 private_dir);
+    }
+    /* A newer build downloaded earlier goes in before anything opens:
+       this process ends and the new exe starts in its place. */
+    bool updates = g.smoke_dir == NULL && g.update_dir[0] != L'\0' && g.release[0] != '\0';
+    wchar_t new_exe[1024];
+    if (updates && wpw_update_apply(g.update_dir, g.release, new_exe)) {
+        if (instance_mutex != NULL) {
+            CloseHandle(instance_mutex);
+        }
+        relaunch(new_exe);
+        LocalFree(argv);
+        return 0;
     }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 
@@ -1525,20 +1641,37 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
             (int)g.dpi);
         SetTimer(g.hwnd, SMOKE_TIMER, 60000, NULL);
     }
+    if (updates) {
+        SetTimer(g.hwnd, UPDATE_TIMER, UPDATE_FIRST_MS, NULL);
+    }
     /* Not shown yet: the first screen shows the window (take_screen). */
 
-    /* The event loop, which also waits for changes in the folder (1.8,
-       WIN-5: one handle).  A change (re)starts a short timer, so a burst
-       (a sync tool's temp file, then its rename) is one read pass. */
+    /* The event loop, which also waits for changes in the folder (1.8)
+       and for the update check to end (WIN-5: two handles at most).  A
+       change (re)starts a short timer, so a burst (a sync tool's temp
+       file, then its rename) is one read pass. */
     for (bool running = true; running;) {
-        HANDLE h = g.watch.handle;
-        DWORD n = h != NULL ? 1 : 0;
-        DWORD r = MsgWaitForMultipleObjectsEx(n, &h, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (n == 1 && r == WAIT_OBJECT_0) {
+        HANDLE hs[2];
+        DWORD n = 0;
+        int watch = -1, check = -1;
+        if (g.watch.handle != NULL) {
+            watch = (int)n;
+            hs[n++] = g.watch.handle;
+        }
+        if (g.update_check != NULL) {
+            check = (int)n;
+            hs[n++] = g.update_check;
+        }
+        DWORD r = MsgWaitForMultipleObjectsEx(n, hs, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (watch >= 0 && r == WAIT_OBJECT_0 + (DWORD)watch) {
             wpw_watch_next(&g.watch);
             if (IsWindow(g.hwnd)) {
                 SetTimer(g.hwnd, WATCH_TIMER, WATCH_QUIET_MS, NULL);
             }
+            continue;
+        }
+        if (check >= 0 && r == WAIT_OBJECT_0 + (DWORD)check) {
+            update_checked();
             continue;
         }
         MSG msg;
@@ -1575,8 +1708,21 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         fclose(smoke_log);
     }
     wpw_watch_free(&g.watch);
+    if (g.update_check != NULL) {
+        CloseHandle(g.update_check); /* it ends on its own */
+    }
     if (instance_mutex != NULL) {
         CloseHandle(instance_mutex);
+    }
+    /* Restart: the core is closed and this process holds nothing; the
+       newer build goes in (or, when that fails, this one starts again). */
+    if (g.restart) {
+        wchar_t self[1024];
+        bool updated = updates && wpw_update_apply(g.update_dir, g.release, self);
+        DWORD n = updated ? 1 : GetModuleFileNameW(NULL, self, 1024);
+        if (n > 0 && n < 1024) {
+            relaunch(self);
+        }
     }
     LocalFree(argv);
     CoUninitialize();

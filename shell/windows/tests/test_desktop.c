@@ -11,7 +11,10 @@
  * and brings the first window back (1.13), also when only the lock file
  * says so; another install runs beside it; the window's place and size
  * come back, and a damaged or off-screen place gives the default (1.2);
- * --install, an update while the installed copy runs, and --uninstall. */
+ * --install, an update while the installed copy runs, and --uninstall;
+ * the updater's swap (updater.c): a downloaded build goes in at the next
+ * start and on Restart, and one that is not newer or does not match its
+ * SHA-256 is dropped while the app starts as it was. */
 #define COBJMACROS
 #ifndef UNICODE
 #define UNICODE
@@ -19,6 +22,7 @@
 #include "check.h"
 #include "desk.h"
 
+#include <bcrypt.h>
 #include <objbase.h>
 #include <propidl.h>
 #include <shlobj.h>
@@ -516,6 +520,195 @@ static void test_install(const wchar_t *base, const wchar_t *data)
     CHECK(tree_hash(private_dir, 1469598103934665603ULL) == before);
 }
 
+/* ---- The updater's swap -------------------------------------------------- */
+
+#define OLD_TAG L"windows-20000101-0000-0000000"
+#define NEW_TAG "windows-29991231-2359-fffffff"
+
+static bool sha256_hex(const wchar_t *file, char hex[65])
+{
+    HANDLE f = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    BCRYPT_ALG_HANDLE alg = NULL;
+    BCRYPT_HASH_HANDLE h = NULL;
+    bool ok = BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, 0)) &&
+              BCRYPT_SUCCESS(BCryptCreateHash(alg, &h, NULL, 0, NULL, 0, 0));
+    static unsigned char buf[65536];
+    DWORD n = 0;
+    while (ok && ReadFile(f, buf, sizeof buf, &n, NULL) && n > 0) {
+        ok = BCRYPT_SUCCESS(BCryptHashData(h, buf, n, 0));
+    }
+    unsigned char sum[32];
+    ok = ok && BCRYPT_SUCCESS(BCryptFinishHash(h, sum, 32, 0));
+    if (h != NULL) {
+        BCryptDestroyHash(h);
+    }
+    if (alg != NULL) {
+        BCryptCloseAlgorithmProvider(alg, 0);
+    }
+    CloseHandle(f);
+    for (int i = 0; ok && i < 32; i++) {
+        snprintf(hex + 2 * i, 3, "%02x", sum[i]);
+    }
+    return ok;
+}
+
+/* `file` ends with `mark`. */
+static bool ends_with(const wchar_t *file, const char *mark)
+{
+    HANDLE f = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    char got[32] = {0};
+    DWORD n = 0, len = (DWORD)strlen(mark);
+    LARGE_INTEGER back;
+    back.QuadPart = -(LONGLONG)len;
+    bool ok = SetFilePointerEx(f, back, NULL, FILE_END) && ReadFile(f, got, len, &n, NULL) &&
+              n == len && memcmp(got, mark, len) == 0;
+    CloseHandle(f);
+    return ok;
+}
+
+/* A downloaded build in DIR: this exe with `mark` after it (a PE runs
+   with bytes after its end), and next.txt naming it as `tag`, with its
+   SHA-256, or a wrong one. */
+static bool stage(const wchar_t *dir, const char *mark, const char *tag, bool right_sum)
+{
+    wchar_t next[CAP], note[CAP];
+    path(next, dir, L"next.exe");
+    path(note, dir, L"next.txt");
+    if (!CopyFileW(exe, next, FALSE)) {
+        return false;
+    }
+    HANDLE f = CreateFileW(next, FILE_APPEND_DATA, 0, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD n = 0;
+    bool ok = f != INVALID_HANDLE_VALUE && WriteFile(f, mark, (DWORD)strlen(mark), &n, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        CloseHandle(f);
+    }
+    char hex[65], text[128];
+    ok = ok && sha256_hex(next, hex);
+    if (!right_sum) {
+        hex[0] = hex[0] == '0' ? '1' : '0';
+    }
+    snprintf(text, sizeof text, "%s %s\n", tag, hex);
+    return ok && write_text(note, text);
+}
+
+/* A window of the app shown by any process; its process in *p. */
+static HWND wait_any_shown(HANDLE *p, DWORD ms)
+{
+    for (DWORD t = 0; t < ms; t += 50) {
+        HWND h = FindWindowW(WPW_WINDOW_CLASS, NULL);
+        if (h != NULL && IsWindowVisible(h)) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            *p = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            return *p != NULL ? h : NULL;
+        }
+        Sleep(50);
+    }
+    fprintf(stderr, "no window of the app within %lu ms\n", (unsigned long)ms);
+    return NULL;
+}
+
+static bool image_is(HANDLE p, const wchar_t *want)
+{
+    wchar_t got[CAP];
+    DWORD n = CAP;
+    return QueryFullProcessImageNameW(p, 0, got, &n) &&
+           CompareStringOrdinal(got, -1, want, -1, TRUE) == CSTR_EQUAL;
+}
+
+static bool close_any(HWND h, HANDLE p)
+{
+    PostMessageW(h, WM_CLOSE, 0, 0);
+    bool ok = WaitForSingleObject(p, 15000) == WAIT_OBJECT_0;
+    CloseHandle(p);
+    return ok;
+}
+
+static void test_update(const wchar_t *base, const wchar_t *data)
+{
+    wchar_t dir[CAP], app[CAP], update[CAP], next[CAP], note[CAP], args[CAP];
+    path(dir, base, L"app");
+    CreateDirectoryW(base, NULL);
+    CreateDirectoryW(dir, NULL);
+    path(app, dir, L"Waypoint.exe");
+    CHECK(CopyFileW(exe, app, FALSE));
+    swprintf(update, CAP, L"%ls\\Waypoint", data);
+    CreateDirectoryW(update, NULL);
+    swprintf(update, CAP, L"%ls\\Waypoint\\update", data);
+    CreateDirectoryW(update, NULL);
+    path(next, update, L"next.exe");
+    path(note, update, L"next.txt");
+    swprintf(args, CAP, L"--data \"%ls\" --as " OLD_TAG, data);
+
+    /* --probe answers at once, with no window; --as takes only a tag. */
+    CHECK(run(app, L"--probe") == WPW_PROBE_EXIT);
+    CHECK(run(app, L"--update-fetch x --as windows-latest") == WPW_UPDATE_EXIT_FAILED);
+
+    /* At start: the newer build goes in, and starts in place of this one,
+       which shows nothing. */
+    CHECK(stage(update, "WPW-NEXT-1", NEW_TAG, true));
+    PROCESS_INFORMATION pi;
+    long code = -1;
+    CHECK(start(app, args, &pi));
+    CHECK(ends_unseen(&pi, 30000, &code) && code == 0);
+    HANDLE p = NULL;
+    HWND h = wait_any_shown(&p, 30000);
+    CHECK(h != NULL);
+    CHECK(ends_with(app, "WPW-NEXT-1"));
+    CHECK(!exists(next) && !exists(note));
+    if (h != NULL) {
+        CHECK(image_is(p, app));
+        CHECK(close_any(h, p));
+    }
+
+    /* On Restart: the window closes (the core with it), the newer build
+       goes in and starts. */
+    h = NULL;
+    CHECK(start(app, args, &pi));
+    h = wait_shown(&pi, 30000);
+    CHECK(h != NULL);
+    CHECK(stage(update, "WPW-NEXT-2", NEW_TAG, true));
+    if (h != NULL) {
+        PostMessageW(h, WPW_MSG_TEST_RESTART, 0, 0);
+        CHECK(finish(&pi, 15000) == 0);
+        h = wait_any_shown(&p, 30000);
+        CHECK(h != NULL);
+        CHECK(ends_with(app, "WPW-NEXT-2"));
+        CHECK(!exists(next) && !exists(note));
+        if (h != NULL) {
+            CHECK(image_is(p, app));
+            CHECK(close_any(h, p));
+        }
+    } else {
+        finish(&pi, 0);
+    }
+
+    /* A download that does not match its SHA-256, or is not newer, is
+       dropped, and this build starts as it was. */
+    const char *tags[2] = {NEW_TAG, "windows-19991231-2359-0000000"};
+    for (int i = 0; i < 2; i++) {
+        CHECK(stage(update, "WPW-NEXT-3", tags[i], i == 1));
+        CHECK(start(app, args, &pi));
+        h = wait_shown(&pi, 30000);
+        CHECK(h != NULL);
+        CHECK(!exists(next) && !exists(note));
+        CHECK(ends_with(app, "WPW-NEXT-2"));
+        if (h != NULL) {
+            CHECK(close_app(h, &pi));
+        } else {
+            finish(&pi, 0);
+        }
+    }
+}
+
 int wmain(int argc, wchar_t **argv)
 {
     if (argc < 2 || GetFullPathNameW(argv[1], CAP, exe, NULL) == 0) {
@@ -532,9 +725,10 @@ int wmain(int argc, wchar_t **argv)
     CreateDirectoryW(tmp, NULL);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 
-    wchar_t d[6][CAP];
-    const wchar_t *names[] = {L"watch", L"instance", L"other", L"flash", L"place", L"install"};
-    for (int i = 0; i < 6; i++) {
+    wchar_t d[8][CAP];
+    const wchar_t *names[] = {L"watch", L"instance", L"other",  L"flash",
+                              L"place", L"install",  L"update", L"update-data"};
+    for (int i = 0; i < 8; i++) {
         path(d[i], tmp, names[i]);
         CreateDirectoryW(d[i], NULL); /* --data DIR must exist, as --smoke DIR */
     }
@@ -543,6 +737,7 @@ int wmain(int argc, wchar_t **argv)
     test_no_flash(d[3]);
     test_placement(d[4]);
     test_install(d[5], d[0]);
+    test_update(d[6], d[7]);
 
     CoUninitialize();
     CHECK_DONE();

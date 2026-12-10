@@ -25,6 +25,10 @@ plant() {  # $1 stem to replace, $2 C source of the plant
 # The UI calls the core directly, and calls the core thread's apply.
 plant main 'int wp_tick(void); int main_plant(void) { return wp_tick(); }' 'calls the core: wp_tick'
 plant ui 'int wpw_core_apply(void); int ui_plant(void) { return wpw_core_apply(); }' 'calls core-thread wpw_core_apply'
+# update.c may use the core's JSON parser, and nothing else of the core;
+# no other UI file may use it.
+plant update 'int wp_tick(void); int update_plant(void) { return wp_tick(); }' 'calls the core: wp_tick'
+plant updater 'int wp_json_parse(void); int updater_plant(void) { return wp_json_parse(); }' 'calls the core: wp_json_parse'
 # The core thread calls the layout.
 plant core_thread 'void wpw_layout_build(void); void wpw_core_thread_start(void) { wpw_layout_build(); } void wpw_core_thread_join(void) {}' 'calls UI wpw_layout_build'
 echo "thread_check plants: ok"

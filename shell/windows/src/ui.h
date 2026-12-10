@@ -68,6 +68,8 @@ typedef enum wpw_hit_kind {
     WPW_HIT_SIDEBAR,     /* the sidebar button: the To-do list beside the day */
     WPW_HIT_DAYS,        /* the view switch: `delta` is a wpw_days_view */
     WPW_HIT_FOLD,        /* a To-do group's heading: fold or open it, `delta` its wpw_todo_bit */
+    WPW_HIT_RESTART,     /* the update toast: close, put the new build in, start it */
+    WPW_HIT_LATER,       /* the update toast goes; the new build goes in at the next start */
 } wpw_hit_kind;
 
 typedef struct wpw_hit {
@@ -198,6 +200,9 @@ typedef struct wpw_ui_state {
     /* The To-do groups shown folded, heading only (SPEC 4.1 lets an
        interface fold them): bits of wpw_todo_bit.  Done starts folded. */
     unsigned todo_folded;
+    /* A newer build is downloaded and checked (main.c, updater.c): the
+       update toast shows. */
+    bool update_ready;
 } wpw_ui_state;
 
 /* The bit of a To-do group (by its heading) in wpw_ui_state.todo_folded. */

@@ -1865,41 +1865,70 @@ static float top_bar(ctx *c, float x0, float w)
    column.  The design draws none; as desktop task apps show it (Asana,
    Fibery, ClickUp on Mobbin): a card in the app's colours, the whole text,
    and Undo as a button of its own beside it. */
-static void toast(ctx *c, float x0, float w, float h, const wp_undo_offer *u)
+/* A toast centred at the bottom of the main column, its foot at `foot`:
+   `head`, then `n` (0 to 2) buttons, the first one the accent's when
+   `primary`.  The buttons' places go to `out`; returns the toast's top. */
+static float toast_box(ctx *c, float x0, float w, float foot, const char *head,
+                       const char *const *controls, size_t n, bool primary, wpw_rect *out)
 {
-    const char *sep = strstr(u->text, WP_TEXT_SEPARATOR);
-    const char *head = sep != NULL ? copy_text(c, u->text, (size_t)(sep - u->text)) : u->text;
-    const char *control = sep != NULL ? sep + strlen(WP_TEXT_SEPARATOR) : NULL;
-    const float pad = 18, bh = 34, th = 56;
-    float cw = control != NULL ? width(c, WPW_F_BODY_BOLD, control) + 32.0f : 0;
+    const float pad = 18, bh = 34, th = 56, gap = 8;
+    float cw[2] = {0, 0}, all = 0;
+    for (size_t i = 0; i < n; i++) {
+        cw[i] = width(c, WPW_F_BODY_BOLD, controls[i]) + 32.0f;
+        all += (i == 0 ? 16 : gap) + cw[i];
+    }
     float hw = width(c, WPW_F_BODY, head);
-    float room = w - 48 - 2 * pad - (control != NULL ? cw + 16 : 0);
+    float room = w - 48 - 2 * pad - all;
     if (room > 520) {
         room = 520;
     }
     if (hw > room) {
         hw = room > 0 ? room : 0;
     }
-    float tw = pad + hw + (control != NULL ? 16 + cw : 0) + pad - 6;
+    float tw = pad + hw + all + pad - (n > 0 ? 6 : 0);
     float x = x0 + (w - tw) / 2;
-    float y = h - th - 24;
+    float y = foot - th;
     wpw_rect box = {x, y, tw, th};
     fill(c, (wpw_rect){x, y + 2, tw, th}, WPW_C_EDGE, 14); /* a soft edge below, as a shadow */
     fill(c, box, WPW_C_CARD, 14);
     stroke(c, box, WPW_C_EDGE, 14, 1.0f, false);
     text(c, (wpw_rect){x + pad, y, hw + 2, th}, head, WPW_F_BODY, WPW_C_TEXT, 0);
-    if (control != NULL) {
-        float bx = x + tw - pad + 6 - cw - 6;
-        pill(c, bx, y + (th - bh) / 2, bh, control, false, false);
-        if (c->s->can_edit) {
-            wpw_hit *hh = act(c, (wpw_rect){bx, y + (th - bh) / 2, cw, bh}, WPW_ACT_UNDO);
-            if (hh != NULL) {
-                hh->action.id = u->task;
-                hh->action.undo_field = u->field;
-                hh->action.stamp = u->stamp;
-            }
+    float bx = x + pad + hw + 10;
+    for (size_t i = 0; i < n; i++) {
+        pill(c, bx, y + (th - bh) / 2, bh, controls[i], false, primary && i == 0);
+        out[i] = (wpw_rect){bx, y + (th - bh) / 2, cw[i], bh};
+        bx += cw[i] + gap;
+    }
+    return y;
+}
+
+/* "Deleted ... · Undo" (7.5): the head, and the control as a button. */
+static float toast(ctx *c, float x0, float w, float foot, const wp_undo_offer *u)
+{
+    const char *sep = strstr(u->text, WP_TEXT_SEPARATOR);
+    const char *head = sep != NULL ? copy_text(c, u->text, (size_t)(sep - u->text)) : u->text;
+    const char *control = sep != NULL ? sep + strlen(WP_TEXT_SEPARATOR) : NULL;
+    wpw_rect b;
+    float top = toast_box(c, x0, w, foot, head, &control, control != NULL ? 1 : 0, false, &b);
+    if (control != NULL && c->s->can_edit) {
+        wpw_hit *hh = act(c, b, WPW_ACT_UNDO);
+        if (hh != NULL) {
+            hh->action.id = u->task;
+            hh->action.undo_field = u->field;
+            hh->action.stamp = u->stamp;
         }
     }
+    return top;
+}
+
+/* A newer build is downloaded (updater.c): the shell's own toast. */
+static void update_toast(ctx *c, float x0, float w, float foot)
+{
+    static const char *const controls[2] = {"Restart", "Later"};
+    wpw_rect b[2];
+    toast_box(c, x0, w, foot, "A new version of Waypoint is ready", controls, 2, true, b);
+    hit(c, WPW_HIT_RESTART, b[0]);
+    hit(c, WPW_HIT_LATER, b[1]);
 }
 
 void wpw_layout_init(wpw_layout *l)
@@ -2047,8 +2076,12 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
         unclip(&c, w, h);
     }
 
+    float foot = h - 24;
     if (s->delete_undo.text != NULL) {
-        toast(&c, mainr.x, mainr.w, h, &s->delete_undo);
+        foot = toast(&c, mainr.x, mainr.w, foot, &s->delete_undo) - 12;
+    }
+    if (st->update_ready) {
+        update_toast(&c, mainr.x, mainr.w, foot);
     }
     l->base_ops = l->op_count;
     wpw_drag_overlay(l, &st->drag);
