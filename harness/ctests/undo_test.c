@@ -196,8 +196,8 @@ static bool undo_equal(const wp_undo_slots *a, const wp_undo_slots *b)
 }
 
 /* Slots of `a` and `b` equal for every pair but (task, field). */
-static bool undo_equal_but(const state *s, const wp_undo_slots *a, const wp_undo_slots *b, const wp_id *task,
-                           wp_undo_field field)
+static bool undo_equal_but(const state *s, const wp_undo_slots *a, const wp_undo_slots *b,
+                           const wp_id *task, wp_undo_field field)
 {
     for (size_t t = 0; t <= s->count; t++) {
         wp_id id = t < s->count ? make_id(s->ids[t]) : *task;
@@ -555,6 +555,44 @@ static void run_step(const vec_file *v, state *s, long step)
         check_copy(v, s);
 }
 
+/* 7.4: a slot goes once the clock is WP_UNDO_MS past its stamp's l
+   (wp_undo_expire_old), and wp_undo_next_expiry says when the next goes. */
+static void check_ageing(void)
+{
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_undo_slots u;
+    wp_undo_init(&u, (wp_date){2026, 12, 10});
+    vec_check(wp_undo_next_expiry(&u) == INT64_MAX, NULL, "7.4", "next expiry with no slot");
+    const char *ids[3] = {"t0000000000000003", "t0000000000000001", "t0000000000000002"};
+    const int64_t ls[3] = {5000, 1000, 1000};
+    for (int i = 0; i < 3; i++) {
+        wp_id task = make_id(ids[i]);
+        wp_stamp stamp = {ls[i], 0, "0123456789abcdef"};
+        vec_check(wp_undo_note(&u, &task, i == 2 ? WP_UNDO_DELETED : WP_UNDO_LENGTH,
+                               (const uint8_t *)"0", 1, (const uint8_t *)"30", 2, &stamp, false,
+                               arena) == WP_ERR_OK,
+                  NULL, "7.1", "note");
+    }
+    vec_check(u.count == 3 && wp_undo_next_expiry(&u) == 1000 + WP_UNDO_MS, NULL, "7.4",
+              "next expiry is the least l + WP_UNDO_MS");
+    wp_undo_expire_old(&u, 1000 + WP_UNDO_MS - 1);
+    vec_check(u.count == 3, NULL, "7.4", "a slot went before its time");
+    wp_undo_expire_old(&u, 1000 + WP_UNDO_MS);
+    wp_id left = make_id(ids[0]);
+    vec_check(u.count == 1 && wp_undo_find(&u, &left, WP_UNDO_LENGTH) != NULL &&
+                  wp_undo_next_expiry(&u) == 5000 + WP_UNDO_MS,
+              NULL, "7.4", "the two slots of l 1000 did not go, or the other did");
+    wp_undo_expire_old(&u, 0); /* the clock went back: nothing goes */
+    vec_check(u.count == 1, NULL, "7.4", "a slot went when the clock went back");
+    wp_undo_expire_old(&u, INT64_C(1) << 52);
+    vec_check(u.count == 0 && u.slots.len == 0 && wp_undo_next_expiry(&u) == INT64_MAX, NULL, "7.4",
+              "the last slot did not go");
+    wp_undo_free(&u);
+    wp_arena_free(arena);
+}
+
 static void check_basics(void)
 {
     vec_check(strcmp(wp_undo_field_name(WP_UNDO_PLACE), "place") == 0 &&
@@ -575,6 +613,7 @@ static void check_basics(void)
     wp_undo_free(&c);
     wp_undo_free(&u);
     wp_undo_free(NULL);
+    check_ageing();
 }
 
 int main(int argc, char **argv)

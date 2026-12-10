@@ -80,6 +80,7 @@ typedef struct wpw_hit {
     bool enabled;
     bool number;
     wpw_font font;
+    wpw_colour bg; /* what lies under the field's text: the edit control's background */
     /* WPW_HIT_MENU, WPW_HIT_MONTH */
     int delta;
     bool in_menu; /* part of an open menu: a click elsewhere only closes it */

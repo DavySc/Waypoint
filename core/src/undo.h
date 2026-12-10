@@ -32,6 +32,19 @@ wp_err wp_undo_copy(const wp_undo_slots *from, wp_undo_slots *to);
    undo->day = today.  Cannot fail. */
 void wp_undo_expire(wp_undo_slots *undo, wp_date today);
 
+/* 7.4: an undo slot is emptied once the clock (0.1, as wp_hlc_now reads
+   it) is at least WP_UNDO_MS past the `l` of the slot's stamp. */
+#define WP_UNDO_MS 10000
+
+/* 7.4: empty every slot whose stamp's `l` + WP_UNDO_MS <= `now`.  Cannot
+   fail. */
+void wp_undo_expire_old(wp_undo_slots *undo, int64_t now);
+
+/* The clock time at which the next slot is emptied by
+   wp_undo_expire_old: the least `l` + WP_UNDO_MS; INT64_MAX when there is
+   no slot. */
+int64_t wp_undo_next_expiry(const wp_undo_slots *undo);
+
 /* "place", "len", "deleted": the field's name in the log. */
 const char *wp_undo_field_name(wp_undo_field field);
 

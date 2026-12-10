@@ -977,6 +977,11 @@ def test_undo_controls(new=Install):
 def test_midnight(new=Install):
     # covers: 9.1, 7.4, 5.3, 10.2, U4
     a, t1, t2, x = over(new)
+    # Undo slots live 10 seconds (7.4): the changes are made just before
+    # midnight, the length of t1 again too.
+    a.clock.advance(DAY - a.now() % DAY - 5000)
+    later(a, a.set_length, t1, 0)
+    later(a, a.set_length, t1, 300)
     gone = task(a, 5, "Gone", MONDAY, 2)
     later(a, a.put_on_day, x, TUESDAY, 3)
     later(a, a.delete, gone)
@@ -1054,12 +1059,19 @@ def test_midnight_that_no_event_saw(new=Install):
 
 
 def test_when_the_screen_next_changes(new=Install):
-    # covers: 6.5, 10.4
-    # The question of 6.5 comes by itself; the screen says when.
+    # covers: 6.5, 10.4, 7.4
+    # The question of 6.5 comes by itself, and an undo slot goes 10
+    # seconds after its edit (7.4); the screen says when.
     a = install(new)
     t = task(a, 1, "One", MONDAY, 1)
     later(a, a.set_length, t, 30)
-    assert a.screen()["next_change"] is None
+    # 7.4: the undo of the length goes 10 seconds after the edit.
+    expiry = a.screen()["next_change"]
+    assert expiry is not None and a.undo_offered(t, "len")
+    a.clock.jump_to(expiry - 1)
+    assert a.undo_offered(t, "len") and a.screen()["next_change"] == expiry
+    a.clock.advance(1)
+    assert not a.undo_offered(t, "len") and a.screen()["next_change"] is None
     later(a, a.press, "start_timer", t)
     start = a.own_run()["start"]
     assert a.screen()["next_change"] == start + 60 * M      # T = max(2 x 30, 30 + 30)

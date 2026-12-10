@@ -571,7 +571,9 @@ typedef struct wp_screen {
        question of 6.5 comes (the running timer's `start` plus T, or the
        snooze, in minutes), while it is not shown and the app is not in
        "Folder unavailable" mode; and, in Settings, the moment the line
-       of 1.14 goes (`L` - 600000), while it is shown.  INT64_MAX while
+       of 1.14 goes (`L` - 600000), while it is shown; and the moment
+       the next undo slot is emptied (7.4: the least `l` of a slot's
+       stamp + 10000), while there is a slot.  INT64_MAX while
        the clock reads out of range (0.1: time stands at 0).  Not in it: the
        seconds of `timer_display` (above) and the local date (see
        wp_time_passed).  The shell calls wp_time_passed when its clock
@@ -595,7 +597,7 @@ const wp_screen *wp_screen_now(wp_core *core);
    system tells it).  The core then applies what happens by itself: at a
    change of the local date the undo slots are emptied and the offers of
    a day now in the past go (9.1, 7.4), also when the clock goes back
-   again before the next call.  No edit is made (9.1). */
+   again before the next call; undo slots 10 seconds old go (7.4).  No edit is made (9.1). */
 wp_status wp_time_passed(wp_core *core);
 
 #ifdef __cplusplus

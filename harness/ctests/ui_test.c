@@ -768,9 +768,10 @@ static void test_sweep_case(const sweep_case *c, bool in_sqlite)
                       c->name, k, dirty, dirty_after);
             /* D-M3-5: the field that was committed is clean, whichever step ran out of memory
                (SQLite: step 6, the line is in the log and not yet applied). */
-            vec_check(wp_fields_dirty(&q.core->fields, c->field) == NULL, NULL, "0.7",
-                      "%s: %s allocation %ld failing after the edit: the committed field is still dirty",
-                      c->name, in_sqlite ? "SQLite" : "core", k);
+            vec_check(
+                wp_fields_dirty(&q.core->fields, c->field) == NULL, NULL, "0.7",
+                "%s: %s allocation %ld failing after the edit: the committed field is still dirty",
+                c->name, in_sqlite ? "SQLite" : "core", k);
         } else {
             /* Not made: nothing changed (what was dirty is, with its content). */
             vec_check(strcmp(dirty, dirty_before) == 0, NULL, "0.7",
@@ -843,8 +844,7 @@ static void test_out_of_memory(void)
              "45", false, mk(WP_FIELD_CREATE_STEP, NULL, 0), "z", true, true),
     };
 #undef CASE
-    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++)
-    {
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         test_sweep_case(&cases[i], false);
         test_sweep_case(&cases[i], true);
     }
@@ -1002,39 +1002,59 @@ static void test_date_change(void)
     vec_check(core->undo.count == 0, NULL, "7.4", "a fresh core has undo slots");
     set_len(core, "45");
     vec_check(core->undo.count == 1 && len_slot_is(core, "30", "45"), NULL, "7.1",
-              "the edit of the length left %zu slots, the len slot is not {30, 45}", core->undo.count);
+              "the edit of the length left %zu slots, the len slot is not {30, 45}",
+              core->undo.count);
 
-    /* The same local date: the slots stay (7.4). */
-    q.dev.now_ms += 3600000;
+    /* The same local date, less than 10 seconds on: the slots stay (7.4). */
+    q.dev.now_ms += WP_UNDO_MS - 1;
     vec_check(wp_thirty_seconds_passed(core) == WP_OK && wp_time_passed(core) == WP_OK &&
                   wp_folder_changed(core) == WP_OK,
               NULL, "7.4", "calls on the same day");
     check_today(core, 2027, 1, 15, "the same day");
     vec_check(core->undo.count == 1 && len_slot_is(core, "30", "45"), NULL, "7.4",
               "the slots were emptied with no change of the date");
+    const wp_screen *sc = wp_screen_now(core);
+    vec_check(sc != NULL && sc->next_change == 1800000000000 + WP_UNDO_MS, NULL, "7.4",
+              "next_change is not when the slot goes");
+
+    /* 10 seconds after the edit: the slot goes (7.4). */
+    q.dev.now_ms += 1;
+    vec_check(wp_time_passed(core) == WP_OK, NULL, "7.4", "wp_time_passed 10 seconds on");
+    vec_check(core->undo.count == 0, NULL, "7.4", "the slot outlived its 10 seconds");
+    sc = wp_screen_now(core);
+    vec_check(sc != NULL && sc->next_change == INT64_MAX, NULL, "7.4",
+              "next_change with no slot left");
 
     /* The date changes between two calls: one call later the slots are empty, today has moved and
-       the view has not (9.1: no edit is made either). */
+       the view has not (9.1: no edit is made either).  The edit is 5 seconds before midnight
+       (1800057600000 is 2027-01-16 00:00). */
+    q.dev.now_ms = 1800057595000;
+    set_len(core, "47");
+    vec_check(core->undo.count == 1 && len_slot_is(core, "45", "47"), NULL, "7.1",
+              "setup: the slot before midnight is not {45, 47}");
     size_t own = own_len(&q);
-    q.dev.now_ms = 1800086400000;
+    q.dev.now_ms = 1800057600000;
     vec_check(wp_thirty_seconds_passed(core) == WP_OK, NULL, "9.1", "the call after midnight");
     check_today(core, 2027, 1, 16, "the day after");
     vec_check(core->undo.count == 0 && len_slot(core) == NULL, NULL, "7.4",
               "the slots are not emptied by the change of the date (%zu left)", core->undo.count);
-    vec_check(core->ui.view == WP_VIEW_DAY && wp_day_compare(core->ui.day, (wp_date){2026, 12, 8}) == 0 &&
-                  core->ui.task_open,
+    vec_check(core->ui.view == WP_VIEW_DAY &&
+                  wp_day_compare(core->ui.day, (wp_date){2026, 12, 8}) == 0 && core->ui.task_open,
               NULL, "9.1", "the date change moved the view");
     vec_check(own_len(&q) == own, NULL, "9.1", "the date change made an edit");
 
     /* Again, by the offset of the local time (the clock stays), seen by wp_time_passed alone. */
+    q.dev.now_ms = 1800086400000; /* 2027-01-16 08:00 */
+    vec_check(wp_time_passed(core) == WP_OK, NULL, "9.1", "the same day, 8 hours on");
     set_len(core, "50");
-    vec_check(core->undo.count == 1 && len_slot_is(core, "45", "50"), NULL, "7.1",
-              "the slot after midnight is not {45, 50}");
+    vec_check(core->undo.count == 1 && len_slot_is(core, "47", "50"), NULL, "7.1",
+              "the slot after midnight is not {47, 50}");
     q.dev.utc_offset_min = 960;
-    vec_check(wp_time_passed(core) == WP_OK, NULL, "9.1", "wp_time_passed after the offset changed");
+    vec_check(wp_time_passed(core) == WP_OK, NULL, "9.1",
+              "wp_time_passed after the offset changed");
     check_today(core, 2027, 1, 17, "the offset moved the date");
-    vec_check(core->undo.count == 0, NULL, "7.4", "wp_time_passed left %zu slots after a date change",
-              core->undo.count);
+    vec_check(core->undo.count == 0, NULL, "7.4",
+              "wp_time_passed left %zu slots after a date change", core->undo.count);
 
     /* The date goes back (the clock was set back): it changed, so the slots go too. */
     set_len(core, "55");
@@ -1191,7 +1211,8 @@ int main(int argc, char **argv)
             }
         }
         vec_check(panels > 300 && closed > 30 && kept > 30, NULL, "5.3",
-                  "%ld panel rows, %ld that close the panel, %ld that keep it", panels, closed, kept);
+                  "%ld panel rows, %ld that close the panel, %ld that keep it", panels, closed,
+                  kept);
     }
 #endif
     test_invalid_arguments();

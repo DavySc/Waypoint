@@ -36,6 +36,7 @@ import collections
 import re
 
 from harness.reference import items
+from harness.reference.install import UNDO_MS
 from harness.reference.line import Invalid, crc32, equal, parse_line
 from harness.sim import view
 from harness.sim.adapter import NO_LOCAL_DATA, RESTART
@@ -257,7 +258,16 @@ class Checker:
 
     def _still_offered(self, d, b, key, c):
         return (c["session"] == d.session and c["day"] == d.today()
+                and not self._aged(d, c)
                 and b.shown.get(key) == (c["stamp"], c["bytes"]))
+
+    @staticmethod
+    def _aged(d, c):
+        """7.4: the slot went once the clock read 10 seconds past its
+        stamp's l; a clock that goes back later does not bring it back."""
+        if d.now() >= c["stamp"][0] + UNDO_MS:
+            c["aged"] = True
+        return c.get("aged", False)
 
     # ---- around a call ---------------------------------------------------------
 
@@ -929,11 +939,12 @@ class Checker:
                 if change is None and b.lost_own:
                     continue            # U1 is not claimed after a lost own line
                 if change is None or change["session"] != d.session \
-                        or change["day"] != today:
+                        or change["day"] != today or self._aged(d, change):
                     raise Failure("U4" if change is not None else "U1",
                                   "device %d: Undo of %s.%s is on offer; %s"
                                   % (d.index, task, field,
-                                     "the app was closed or the date changed since"
+                                     "the app was closed, the date changed or 10 "
+                                     "seconds passed since"
                                      if change is not None else
                                      "it is not the user's own latest change here"))
                 if not b.lost_own:

@@ -67,7 +67,8 @@ typedef struct app {
     WNDPROC edit_proc;
     HFONT edit_font;
     HBRUSH edit_brush;
-    HBRUSH bg_brush; /* the window class's: what a resize uncovers first */
+    wpw_colour edit_bg; /* what lies under the edit control: edit_brush is of this colour */
+    HBRUSH bg_brush;    /* the window class's: what a resize uncovers first */
     wpw_render *render;
     wpw_bridge *bridge;
     wpw_core_thread core;
@@ -317,6 +318,8 @@ static void make_edit_font(void)
     SendMessageW(g.edit, WM_SETFONT, (WPARAM)g.edit_font, TRUE);
 }
 
+static COLORREF theme_colour(wpw_colour k);
+
 /* Puts the edit control over the hit area of the focused field, with the
    screen's content when nothing the user did is still waiting (0.7: the
    core owns the content; a number field's is filtered by it). */
@@ -336,6 +339,14 @@ static void place_edit(void)
     if (found == NULL || !found->enabled) {
         unfocus();
         return;
+    }
+    if (g.edit_bg != found->bg) {
+        g.edit_bg = found->bg;
+        if (g.edit_brush != NULL) {
+            DeleteObject(g.edit_brush);
+        }
+        g.edit_brush = CreateSolidBrush(theme_colour(g.edit_bg));
+        InvalidateRect(g.edit, NULL, TRUE);
     }
     int x = px(found->r.x + 12), y = px(found->r.y + 1);
     int w = px(found->r.w - 24), h = px(found->r.h - 2);
@@ -981,7 +992,7 @@ static void apply_theme(void)
     if (g.edit_brush != NULL) {
         DeleteObject(g.edit_brush);
     }
-    g.edit_brush = CreateSolidBrush(theme_colour(WPW_C_CARD));
+    g.edit_brush = CreateSolidBrush(theme_colour(g.edit_bg));
     /* What Windows fills a newly uncovered strip with during a resize,
        before the app has drawn it: the app's own background, so the edge
        of a growing window never flashes white or black. */
@@ -1287,7 +1298,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CTLCOLOREDIT: {
         HDC dc = (HDC)wp;
         uint32_t t = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_TEXT];
-        uint32_t b = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_CARD];
+        uint32_t b = WPW_THEME[g.st.dark ? 1 : 0][g.edit_bg];
         SetTextColor(dc, RGB((t >> 16) & 0xFF, (t >> 8) & 0xFF, t & 0xFF));
         SetBkColor(dc, RGB((b >> 16) & 0xFF, (b >> 8) & 0xFF, b & 0xFF));
         return (LRESULT)g.edit_brush;
