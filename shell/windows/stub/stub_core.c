@@ -25,6 +25,7 @@
 typedef struct stub_step {
     wp_id id;
     char title[TEXT_CAP];
+    char icon[16];
     bool done;
     bool deleted;
 } stub_step;
@@ -209,6 +210,7 @@ static void add_step(wp_core *c, stub_task *t, const char *title, bool done)
     stub_step *s = &t->steps[t->step_count++];
     s->id = new_id(c, 's');
     snprintf(s->title, sizeof s->title, "%s", title);
+    snprintf(s->icon, sizeof s->icon, "%s", "task");
     s->done = done;
 }
 
@@ -487,8 +489,8 @@ static void build(wp_core *c)
         size_t n = 0;
         for (size_t i = 0; i < t->step_count; i++) {
             if (!t->steps[i].deleted) {
-                c->steps[n++] =
-                    (wp_step){t->steps[i].id, {t->steps[i].title, true}, t->steps[i].done};
+                c->steps[n++] = (wp_step){
+                    t->steps[i].id, {t->steps[i].title, true}, t->steps[i].done, t->steps[i].icon};
             }
         }
         s->steps = c->steps;
@@ -1017,6 +1019,18 @@ wp_status wp_delete_step(wp_core *c, wp_id step)
     stub_step *s = find_step(c, step);
     if (s != NULL) {
         s->deleted = true;
+    }
+    return WP_OK;
+}
+
+wp_status wp_set_step_icon(wp_core *c, wp_id step, const char *icon)
+{
+    stub_step *s = find_step(c, step);
+    if (icon == NULL) {
+        return WP_INVALID_ARGUMENT;
+    }
+    if (s != NULL) {
+        snprintf(s->icon, sizeof s->icon, "%s", icon);
     }
     return WP_OK;
 }

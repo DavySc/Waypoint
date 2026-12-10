@@ -106,7 +106,8 @@ int main(void)
     wpw_snapshot_free(e);
     /* An unfolded card's steps (10.7) and their titles are copied too. */
     char title[] = "outline";
-    wp_card_step step = {{"s0000000000000001"}, title, true};
+    char step_icon[] = "home";
+    wp_card_step step = {{"s0000000000000001"}, title, true, step_icon};
     wp_card card;
     memset(&card, 0, sizeof card);
     card.title = "Frames";
@@ -118,14 +119,17 @@ int main(void)
     empty.day_count = 1;
     e = wpw_snapshot_copy(&empty, 0);
     title[0] = 'X';
+    step_icon[0] = 'X';
     const wp_card *copied = e != NULL ? &e->screen.days[0].parts[1].cards[0] : NULL;
     CHECK(copied != NULL && copied->fold == WP_FOLD_UNFOLDED && copied->step_count == 1);
     if (copied != NULL && copied->step_count == 1) {
         CHECK(copied->steps != &step && copied->steps[0].ticked);
         CHECK(strcmp(copied->steps[0].title, "outline") == 0 && copied->steps[0].title != title);
         CHECK(strcmp(copied->steps[0].step.text, "s0000000000000001") == 0);
+        CHECK(strcmp(copied->steps[0].icon, "home") == 0 && copied->steps[0].icon != step_icon);
         inside(e, copied->steps, 1 << 20);
         inside(e, copied->steps[0].title, 1 << 20);
+        inside(e, copied->steps[0].icon, 1 << 20);
     }
     wpw_snapshot_free(e);
     memset(&empty, 0, sizeof empty);
