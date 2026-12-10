@@ -226,7 +226,7 @@ wp_status wp_show_today(wp_core *core)
 wp_status wp_set_day_count(wp_core *core, int count)
 {
     bool go;
-    wp_status status = ui_start(core, count == 1 || count == 3, &go);
+    wp_status status = ui_start(core, count == 1 || count == 3 || count == 14, &go);
     if (!go)
         return status;
     return ui_leave_views(core,

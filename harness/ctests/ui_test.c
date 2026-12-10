@@ -604,7 +604,7 @@ static void test_invalid_arguments(void)
     bad[nb++] = mk(WP_FIELD_BUDGET, NULL, 7);
     bad[nb++] = mk(WP_FIELD_BUDGET, NULL, 1000000);
     bad[nb++] = mk(WP_FIELD_CREATE_TASK, NULL, -1);
-    bad[nb++] = mk(WP_FIELD_CREATE_TASK, NULL, 12); /* WP_DAYS_MAX * WP_PART_COUNT (D-V-4) */
+    bad[nb++] = mk(WP_FIELD_CREATE_TASK, NULL, 56); /* WP_DAYS_MAX * WP_PART_COUNT (D-V-4) */
     bad[nb++] = mk(WP_FIELD_CREATE_TASK, NULL, 1000000);
     bad[nb++] = mk(WP_FIELD_STEP_TITLE, NULL, 0);                /* all zero is not a step id */
     bad[nb++] = mk(WP_FIELD_STEP_TITLE, T1, 0);                  /* a task id */

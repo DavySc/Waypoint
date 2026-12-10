@@ -944,8 +944,8 @@ static void test_invalid_arguments(void)
         }
     b.n = 99;
     BAD(wp_show_view(core, (wp_view)99));
-    /* 10.2: a number of days other than 1 and 3. */
-    static const int bad_counts[] = {-1, 0, 2, 4, 99, 2000000000};
+    /* 10.2: a number of days other than 1, 3 and 14. */
+    static const int bad_counts[] = {-1, 0, 2, 4, 7, 13, 15, 99, 2000000000};
     for (size_t i = 0; i < COUNT(bad_counts); i++) {
         b.n = bad_counts[i];
         BAD(wp_set_day_count(core, bad_counts[i]));

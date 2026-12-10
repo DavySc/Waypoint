@@ -462,9 +462,10 @@ class Resolver:
         screen = self.screens[d]
         if VIEWS[n] == "day" and screen.get("view") == "day":
             # Already there: the Day view's other control, the number of
-            # days (10.2), from one to three and back.  (A step of its own
-            # would change every sequence of the corpus.)
-            yield ("press", d, "set_day_count", 1 if screen.get("next_days") else 3)
+            # days (10.2), from one to three to fourteen and back.  (A step
+            # of its own would change every sequence of the corpus.)
+            shown = len(screen.get("next_days") or []) + 1
+            yield ("press", d, "set_day_count", {1: 3, 3: 14}.get(shown, 1))
         else:
             yield ("press", d, "show_view", VIEWS[n])
 

@@ -461,7 +461,9 @@ int main(int argc, char **argv)
             wp_show_view(core, WP_VIEW_DAY);
         }
         if (step == 6) {
-            wp_set_day_count(core, WP_DAYS_MAX);
+            wp_set_day_count(core, WPW_THREE_DAYS);
+        } else if (step == 7) {
+            wp_set_day_count(core, WPW_AGENDA_DAYS);
         }
         s = wp_screen_now(core);
         st.dark = step == 5 || step == 6;

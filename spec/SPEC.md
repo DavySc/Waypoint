@@ -127,7 +127,7 @@ this commit before it is made all the same. So at
 most one field that edits an existing value is dirty at a time.
 
 A dirty create input or 6.5 field is left alone by other user actions.
-The create-task inputs (one per part of each of the three places for a
+The create-task inputs (one per part of each of the fourteen places for a
 day in the Day view, 10.2, and one for the To-do list) belong to their
 place on the screen, not to the day shown: each keeps its content while
 another day, number of days or view is shown, and Enter creates the task
@@ -915,13 +915,13 @@ first run, whatever else is stored. Every start of the app,
 the first and the one after a folder change included, opens the Day view
 on today, showing one day.
 
-10.2 **Views.** Day view: one day (4.2), or three days in a row, each
+10.2 **Views.** Day view: one day (4.2), or three or fourteen days in a row, each
 with its day line (5.2; "day total" in 5.3 is the same line), and the
 To-do list (4.1) beside them; controls for the previous day, the next day
-and "Today", and a control that sets the number of days shown, 1 or 3 (an
+and "Today", and a control that sets the number of days shown, 1, 3 or 14 (an
 interface may set the user's last choice with it right after the start).
 The first day shown is the Day view's day, the others are the days after
-it, up to 9999-12-31; the Day view has a place for each of the three, in
+it, up to 9999-12-31; the Day view has a place for each of the fourteen, in
 order. "Previous day" and "next day" move the first day by one day;
 "Today" makes today the first day. Days from 1970-01-01 to 9999-12-31 can
 be reached and no others. Each day shown is named by two texts: its weekday (0.1), and

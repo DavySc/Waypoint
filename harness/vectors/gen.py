@@ -1606,7 +1606,7 @@ def gen_views(rows):
         for _ in range(40):
             r = rng.random()
             if r < 0.15:
-                ops.append(("set_day_count", (rng.choice((1, 3)),)))
+                ops.append(("set_day_count", (rng.choice((1, 3, 14)),)))
             elif r < 0.35:
                 ops.append(("open_panel", (rng.choice(VIEW_DAYS + [first]),)))
             else:
