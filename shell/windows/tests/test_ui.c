@@ -221,6 +221,28 @@ int main(void)
         st.hovering = false;
         wpw_layout_build(&l, s, &st, W, H, &M);
     }
+    /* Each group's heading folds it (SPEC 4.1 lets an interface fold a
+       group): folded, its cards are gone from the sidebar, and the count
+       under "To-do" stays. */
+    {
+        CHECK(count(&l, WPW_HIT_FOLD, 0) == s->group_count);
+        const wpw_hit *fold = NULL;
+        for (size_t i = 0; i < l.hit_count && fold == NULL; i++) {
+            fold = l.hits[i].kind == WPW_HIT_FOLD ? &l.hits[i] : NULL;
+        }
+        CHECK(fold != NULL && fold->delta == (int)wpw_todo_bit(s->groups[0].heading));
+        CHECK(at_centre(&l, fold) == fold);
+        size_t open_before = count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK);
+        st.todo_folded = (unsigned)fold->delta;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        sound(&l, W, H);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK) ==
+              open_before - s->groups[0].card_count);
+        st.todo_folded = 0;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        CHECK(wpw_todo_bit("High") == 1u && wpw_todo_bit("Done") == WPW_TODO_FOLDED_AT_START);
+        CHECK(wpw_todo_bit("Someday") == 0 && wpw_todo_bit(NULL) == 0);
+    }
     /* Too narrow to dock: hidden, then a drawer over the day on top of it. */
     wpw_layout_build(&l, s, &st, 520, H, &M);
     sound(&l, 520, H);

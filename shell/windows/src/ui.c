@@ -794,7 +794,25 @@ static const char *group_mark(const char *heading)
     return strcmp(heading, "High") == 0     ? "prio-high"
            : strcmp(heading, "Medium") == 0 ? "prio-medium"
            : strcmp(heading, "Low") == 0    ? "prio-low"
+           : strcmp(heading, "Done") == 0   ? "check"
                                             : NULL;
+}
+
+unsigned wpw_todo_bit(const char *heading)
+{
+    static const char *const names[] = {"High", "Medium", "Low", "No priority", "Done"};
+    for (unsigned i = 0; heading != NULL && i < sizeof names / sizeof names[0]; i++) {
+        if (strcmp(heading, names[i]) == 0) {
+            return 1u << i;
+        }
+    }
+    return 0;
+}
+
+/* "Done" (4.1): the tasks ticked today, not counted as things to do. */
+static bool is_done_group(const wp_group *g)
+{
+    return g->heading != NULL && strcmp(g->heading, "Done") == 0;
 }
 
 /* The quick controls of the To-do card under the mouse, over the right
@@ -839,22 +857,33 @@ static float todo_list(ctx *c, float x, float y, float w)
     }
     for (size_t g = 0; g < s->group_count; g++) {
         const wp_group *grp = &s->groups[g];
-        /* "▲ HIGH (1)" (Desktop.dc.html): the priority's mark and count. */
+        /* "▲ HIGH (1) ^" (Desktop.dc.html, and Davy's To-do look): the
+           priority's mark, its count, and the chevron that folds it. */
         const char *mark = group_mark(grp->heading);
         char head[64];
         snprintf(head, sizeof head, "%s (%zu)", grp->heading != NULL ? grp->heading : "",
                  grp->card_count);
         const char *ht = copy_text(c, head, strlen(head));
+        unsigned bit = wpw_todo_bit(grp->heading);
+        bool folded = (c->st->todo_folded & bit) != 0;
         float mw = mark != NULL ? 18.0f : 0.0f;
-        float hw = width(c, WPW_F_CAPS, ht) + 24 + mw;
-        fill(c, (wpw_rect){x, y, hw, 24}, group_colour(grp->heading), 12);
+        float hw = width(c, WPW_F_CAPS, ht) + 24 + mw + (bit != 0 ? 18.0f : 0.0f);
+        wpw_rect pill_r = {x, y, hw, 24};
+        fill(c, pill_r, group_colour(grp->heading), 12);
         if (mark != NULL) {
             icon(c, (wpw_rect){x + 10, y + 5, 14, 14}, mark, WPW_C_TEXT);
         }
         text(c, (wpw_rect){x + 12 + mw, y + 2, hw - 12 - mw, 20}, ht, WPW_F_CAPS, WPW_C_TEXT,
              WPW_TEXT_UPPER);
+        if (bit != 0) {
+            icon(c, (wpw_rect){x + hw - 24, y + 5, 14, 14}, folded ? "down" : "up", WPW_C_TEXT);
+            wpw_hit *fh = hit(c, WPW_HIT_FOLD, pill_r);
+            if (fh != NULL) {
+                fh->delta = (int)bit;
+            }
+        }
         y += 24 + 6;
-        for (size_t i = 0; i < grp->card_count; i++) {
+        for (size_t i = 0; !folded && i < grp->card_count; i++) {
             size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
             /* The group's heading already names the priority, so the
                card leaves it out (Desktop.dc.html: "1 h", not "High · 1 h"). */
@@ -871,6 +900,11 @@ static float todo_list(ctx *c, float x, float y, float w)
             stroke(c, (wpw_rect){x, y, w, h}, WPW_C_EDGE, WPW_RADIUS, 1.0f, false);
             y += h + 6;
         }
+        /* A folded group's cards are still on the To-do list for a drop (drag.h): kept
+           without a place, as cards scrolled out of view are. */
+        for (size_t i = 0; folded && i < grp->card_count; i++) {
+            drag_card(c, (wpw_rect){x, y, 0, 0}, &grp->cards[i], true, (wp_day){{0}}, 0);
+        }
         y += 12;
     }
     return y;
@@ -885,7 +919,7 @@ static float todo_sidebar(ctx *c, float x, float y, float w)
     y += 28;
     size_t n = 0;
     for (size_t g = 0; g < s->group_count; g++) {
-        n += s->groups[g].card_count;
+        n += is_done_group(&s->groups[g]) ? 0 : s->groups[g].card_count;
     }
     char count[64];
     snprintf(count, sizeof count, "%zu %s", n, n == 1 ? S_WITHOUT_DAY_1 : S_WITHOUT_DAY);

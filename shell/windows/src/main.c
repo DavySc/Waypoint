@@ -468,6 +468,7 @@ static void pick_folder(void)
 }
 
 static void toggle_theme(void);
+static void set_pref(const wchar_t *name, DWORD v);
 static void toggle_sidebar(void);
 static void set_days_view(int view);
 
@@ -513,6 +514,13 @@ static void click(float x, float y)
         break;
     case WPW_HIT_DAYS:
         set_days_view(h->delta);
+        break;
+    case WPW_HIT_FOLD:
+        g.st.todo_folded ^= (unsigned)h->delta;
+        set_pref(L"TodoFolded", g.st.todo_folded);
+        relayout();
+        place_edit();
+        InvalidateRect(g.hwnd, NULL, FALSE);
         break;
     case WPW_HIT_FIELD:
     case WPW_HIT_START:
@@ -958,6 +966,7 @@ static void load_prefs(void)
     g.st.sidebar = pref(L"Sidebar", 1) != 0;
     DWORD v = pref(L"DaysView", WPW_DAYS_ONE);
     g.st.days_view = v < (DWORD)WPW_DAYS_COUNT ? (int)v : WPW_DAYS_ONE;
+    g.st.todo_folded = pref(L"TodoFolded", WPW_TODO_FOLDED_AT_START) & 0x1f;
 }
 
 static void toggle_sidebar(void)

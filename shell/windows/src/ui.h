@@ -63,6 +63,7 @@ typedef enum wpw_hit_kind {
     WPW_HIT_THEME,       /* the theme button: light and dark swap (the shell's own) */
     WPW_HIT_SIDEBAR,     /* the sidebar button: the To-do list beside the day */
     WPW_HIT_DAYS,        /* the view switch: `delta` is a wpw_days_view */
+    WPW_HIT_FOLD,        /* a To-do group's heading: fold or open it, `delta` its wpw_todo_bit */
 } wpw_hit_kind;
 
 typedef struct wpw_hit {
@@ -159,7 +160,14 @@ typedef struct wpw_ui_state {
        shows its quick controls, "Today" and delete. */
     bool hovering;
     wp_id hover;
+    /* The To-do groups shown folded, heading only (SPEC 4.1 lets an
+       interface fold them): bits of wpw_todo_bit.  Done starts folded. */
+    unsigned todo_folded;
 } wpw_ui_state;
+
+/* The bit of a To-do group (by its heading) in wpw_ui_state.todo_folded. */
+unsigned wpw_todo_bit(const char *heading);
+#define WPW_TODO_FOLDED_AT_START (1u << 4) /* "Done" */
 
 typedef struct wpw_measure {
     void *ctx;

@@ -536,6 +536,18 @@ int main(int argc, char **argv)
             draw(&l, false, path);
             printf("preview: wrote %s\n", path);
             st.hovering = false;
+            /* A To-do task ticked: in "Done", folded, then open. */
+            wp_tick(core, s->groups[s->group_count - 1].cards[0].task);
+            s = wp_screen_now(core);
+            st.todo_folded = WPW_TODO_FOLDED_AT_START;
+            wpw_layout_build(&l, s, &st, W, H, &m);
+            snprintf(path, sizeof path, "%s/12-todo-done-folded.png", argv[1]);
+            draw(&l, false, path);
+            st.todo_folded = 0;
+            wpw_layout_build(&l, s, &st, W, H, &m);
+            snprintf(path, sizeof path, "%s/13-todo-done-open.png", argv[1]);
+            draw(&l, false, path);
+            printf("preview: wrote 12, 13\n");
         }
     }
     /* WPW_PREVIEW_WIDTHS="400,640,900": the 3-days board and the Day view

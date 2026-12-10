@@ -111,6 +111,17 @@ int
 day
 )
 ;
+int64_t
+(
+*
+today_start_ms
+)
+(
+void
+*
+ctx
+)
+;
 }
 wp_clock
 ;
