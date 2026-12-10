@@ -801,6 +801,20 @@ wp_status wp_close_note(wp_core *c, wp_id task)
     return WP_OK;
 }
 
+/* 10.7: the stub's cards have no fold control (WP_FOLD_NONE); these do nothing
+   here (docs/PLAN.md "Steps on cards"). */
+wp_status wp_fold_steps(wp_core *c, wp_id task)
+{
+    (void)c, (void)task;
+    return WP_OK;
+}
+
+wp_status wp_unfold_steps(wp_core *c, wp_id task)
+{
+    (void)c, (void)task;
+    return WP_OK;
+}
+
 static stub_task *task_of(wp_core *c, wp_id id)
 {
     int i = find(c, id);
