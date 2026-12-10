@@ -43,6 +43,7 @@ typedef struct stub_task {
     bool done;
     bool deleted;
     long created;
+    long pos; /* the hand position (3.6); 0: none */
     stub_step steps[MAX_STEPS];
     size_t step_count;
 } stub_task;
@@ -50,17 +51,19 @@ typedef struct stub_task {
 struct wp_core {
     wp_host host;
     wp_view view;
-    long day; /* the Day view's day */
+    long day;      /* the Day view's first day */
+    int day_count; /* the days shown, 1 or 3 (10.2) */
     long today;
     int open_task; /* index, or -1 */
     bool panel_open;
+    long panel_day;
     stub_task tasks[MAX_TASKS];
     size_t task_count;
     long next_id;
     long clock;
     int budget[7];
     /* Field contents the shell reported. */
-    char create_part[WP_PART_COUNT][TEXT_CAP];
+    char create_part[WP_DAYS_MAX * WP_PART_COUNT][TEXT_CAP];
     char create_todo[TEXT_CAP];
     char create_step[TEXT_CAP];
     char task_title[TEXT_CAP];
@@ -71,7 +74,7 @@ struct wp_core {
     long moved_from;
     /* The screen and the texts it points to, rebuilt per call. */
     wp_screen screen;
-    wp_card cards[WP_PART_COUNT][MAX_TASKS];
+    wp_card cards[WP_DAYS_MAX][WP_PART_COUNT][MAX_TASKS];
     wp_card todo_cards[4][MAX_TASKS];
     wp_group groups[4];
     wp_card task_card;
@@ -340,7 +343,56 @@ static int by_order(const void *a, const void *b)
     if (xs == 0 && x->start != y->start) {
         return x->start - y->start;
     }
+    if (xs == 1 && x->pos != y->pos) {
+        /* 4.2: by hand first, by `pos` */
+        return x->pos == 0 ? 1 : y->pos == 0 ? -1 : (x->pos > y->pos) - (x->pos < y->pos);
+    }
     return (x->created > y->created) - (x->created < y->created);
+}
+
+/* 4.1 inside a group. */
+static int by_hand(const void *a, const void *b)
+{
+    const stub_task *x = *(const stub_task *const *)a;
+    const stub_task *y = *(const stub_task *const *)b;
+    if (x->pos != y->pos) {
+        return x->pos == 0 ? 1 : y->pos == 0 ? -1 : (x->pos > y->pos) - (x->pos < y->pos);
+    }
+    return (x->created > y->created) - (x->created < y->created);
+}
+
+/* The tasks a target shows, in order: part `part` of `day`, or the To-do
+   group of `prio` when day < 0. */
+static size_t target_tasks(wp_core *c, long day, int part, int prio, stub_task **list)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < c->task_count; i++) {
+        stub_task *t = &c->tasks[i];
+        if (visible(t) && t->day == day && (day < 0 ? t->prio == prio : t->part == part)) {
+            list[n++] = t;
+        }
+    }
+    qsort((void *)list, n, sizeof list[0], day < 0 ? by_hand : by_order);
+    return n;
+}
+
+static void day_line(wp_core *c, wp_shown_day *sd, long day)
+{
+    int f = free_of(c, day);
+    bool any = false;
+    for (size_t i = 0; i < c->task_count; i++) {
+        any = any || offered(c, &c->tasks[i], day);
+    }
+    if (f > 0) {
+        sd->day_line = (wp_text){fmt(c, "%s free", minutes(c, f)), WP_COLOUR_PLAIN, false};
+    } else if (f == 0) {
+        sd->day_line = (wp_text){"Fits exactly", WP_COLOUR_PLAIN, false};
+    } else {
+        sd->day_line = (wp_text){fmt(c, "%s over", minutes(c, -f)), WP_COLOUR_AMBER, any};
+    }
+    if (!any && c->panel_day == day) {
+        c->panel_open = false;
+    }
 }
 
 static void build(wp_core *c)
@@ -353,53 +405,49 @@ static void build(wp_core *c)
     s->next_change = INT64_MAX;
 
     if (c->view == WP_VIEW_DAY) {
-        s->day = day_text(c->day);
-        int y, m, d;
-        civil_from_days(c->day, &y, &m, &d);
-        s->weekday = WEEKDAYS[weekday(c->day)];
-        s->date = fmt(c, "%d %s %d", d, MONTHS[m - 1], y);
-        int f = free_of(c, c->day);
-        bool any = false;
-        for (size_t i = 0; i < c->task_count; i++) {
-            any = any || offered(c, &c->tasks[i], c->day);
+        bool panel_shown = false;
+        for (int i = 0; i < c->day_count; i++) {
+            const long day = c->day + i;
+            wp_shown_day *sd = &s->days[i];
+            sd->day = day_text(day);
+            int y, m, d;
+            civil_from_days(day, &y, &m, &d);
+            sd->weekday = WEEKDAYS[weekday(day)];
+            sd->date = fmt(c, "%d %s %d", d, MONTHS[m - 1], y);
+            day_line(c, sd, day);
+            panel_shown = panel_shown || c->panel_day == day;
+            for (int p = 0; p < WP_PART_COUNT; p++) {
+                stub_task *list[MAX_TASKS];
+                size_t n = target_tasks(c, day, p, 0, list);
+                for (size_t k = 0; k < n; k++) {
+                    make_card(c, &c->cards[i][p][k], list[k]);
+                }
+                sd->parts[p].heading = PARTS[p];
+                sd->parts[p].cards = c->cards[i][p];
+                sd->parts[p].card_count = n;
+                sd->parts[p].create = (wp_input){c->create_part[i * WP_PART_COUNT + p], true};
+            }
+            if (c->moved_task >= 0 && visible(&c->tasks[c->moved_task]) && c->moved_from == day) {
+                const stub_task *t = &c->tasks[c->moved_task];
+                const char *to = t->day < 0 ? "To-do" : WEEKDAYS[weekday(t->day)];
+                sd->move_undo.text = fmt(c, "Moved %s to %s" WP_TEXT_SEPARATOR "Undo", t->title, to);
+                sd->move_undo.task = t->id;
+                sd->move_undo.field = WP_UNDO_PLACE;
+            }
         }
-        if (f > 0) {
-            s->day_line = (wp_text){fmt(c, "%s free", minutes(c, f)), WP_COLOUR_PLAIN, false};
-        } else if (f == 0) {
-            s->day_line = (wp_text){"Fits exactly", WP_COLOUR_PLAIN, false};
-        } else {
-            s->day_line = (wp_text){fmt(c, "%s over", minutes(c, -f)), WP_COLOUR_AMBER, any};
-        }
-        if (!any) {
+        s->day_count = (size_t)c->day_count;
+        if (!panel_shown) {
             c->panel_open = false;
         }
-        for (int p = 0; p < WP_PART_COUNT; p++) {
-            const stub_task *list[MAX_TASKS];
-            size_t n = 0;
-            for (size_t i = 0; i < c->task_count; i++) {
-                const stub_task *t = &c->tasks[i];
-                if (visible(t) && t->day == c->day && t->part == p) {
-                    list[n++] = t;
-                }
-            }
-            qsort((void *)list, n, sizeof list[0], by_order);
-            for (size_t i = 0; i < n; i++) {
-                make_card(c, &c->cards[p][i], list[i]);
-            }
-            s->parts[p].heading = PARTS[p];
-            s->parts[p].cards = c->cards[p];
-            s->parts[p].card_count = n;
-            s->parts[p].create = (wp_input){c->create_part[p], true};
-        }
+    }
+    if (c->view == WP_VIEW_DAY || c->view == WP_VIEW_TODO) {
     } else if (c->view == WP_VIEW_TODO) {
         size_t g = 0;
         for (int prio = 3; prio >= 0; prio--) {
-            size_t n = 0;
-            for (size_t i = 0; i < c->task_count; i++) {
-                const stub_task *t = &c->tasks[i];
-                if (visible(t) && t->day < 0 && t->prio == prio) {
-                    make_card(c, &c->todo_cards[g][n++], t);
-                }
+            stub_task *list[MAX_TASKS];
+            size_t n = target_tasks(c, -1, 0, prio, list);
+            for (size_t i = 0; i < n; i++) {
+                make_card(c, &c->todo_cards[g][i], list[i]);
             }
             if (n > 0) {
                 c->groups[g] = (wp_group){PRIOS[prio], c->todo_cards[g], n};
@@ -416,9 +464,8 @@ static void build(wp_core *c)
         s->folder = "C:\\Users\\you\\Waypoint\\logs";
     }
 
-    if (c->moved_task >= 0 && visible(&c->tasks[c->moved_task]) &&
-        ((c->view == WP_VIEW_DAY && c->moved_from == c->day) ||
-         (c->view == WP_VIEW_TODO && c->moved_from < 0))) {
+    if (c->moved_task >= 0 && visible(&c->tasks[c->moved_task]) && c->view != WP_VIEW_SETTINGS &&
+        c->moved_from < 0) {
         const stub_task *t = &c->tasks[c->moved_task];
         const char *to = t->day < 0 ? "To-do" : WEEKDAYS[weekday(t->day)];
         s->move_undo.text = fmt(c, "Moved %s to %s" WP_TEXT_SEPARATOR "Undo", t->title, to);
@@ -456,11 +503,12 @@ static void build(wp_core *c)
 
     if (c->panel_open && c->view == WP_VIEW_DAY) {
         size_t n = 0;
-        const char *wd = WEEKDAYS[weekday(c->day)];
-        const char *next = WEEKDAYS[weekday(c->day + 1)];
+        const long pd = c->panel_day;
+        const char *wd = WEEKDAYS[weekday(pd)];
+        const char *next = WEEKDAYS[weekday(pd + 1)];
         for (size_t i = 0; i < c->task_count; i++) {
             const stub_task *t = &c->tasks[i];
-            if (!offered(c, t, c->day)) {
+            if (!offered(c, t, pd)) {
                 continue;
             }
             wp_offer *o = &c->offers[n++];
@@ -468,8 +516,8 @@ static void build(wp_core *c)
             o->task = t->id;
             o->title = t->title;
             o->length = minutes(c, t->len);
-            int src = free_of(c, c->day) + t->len;
-            int dst = free_of(c, c->day + 1) - t->len;
+            int src = free_of(c, pd) + t->len;
+            int dst = free_of(c, pd + 1) - t->len;
             if (src > 0) {
                 o->lines[0] = (wp_text){fmt(c, "%s then has %s free", wd, minutes(c, src)),
                                         WP_COLOUR_PLAIN, false};
@@ -488,6 +536,7 @@ static void build(wp_core *c)
             o->primary = src >= 0 && dst >= 0;
         }
         s->panel_open = true;
+        s->panel_day = day_text(pd);
         s->offers = c->offers;
         s->offer_count = n;
     }
@@ -519,6 +568,7 @@ wp_status wp_open(const wp_host *host, wp_core **core)
     }
     c->today = days_from_civil(y, m, d);
     c->day = c->today;
+    c->day_count = 1;
     c->open_task = -1;
     c->deleted_task = -1;
     c->moved_task = -1;
@@ -563,7 +613,8 @@ static char *field_text(wp_core *c, wp_field f)
     case WP_FIELD_BUDGET:
         return f.index >= 0 && f.index < 7 ? c->budget_text[f.index] : NULL;
     case WP_FIELD_CREATE_TASK:
-        return f.index >= 0 && f.index < WP_PART_COUNT ? c->create_part[f.index] : NULL;
+        return f.index >= 0 && f.index < WP_DAYS_MAX * WP_PART_COUNT ? c->create_part[f.index]
+                                                                     : NULL;
     case WP_FIELD_CREATE_TODO:
         return c->create_todo;
     case WP_FIELD_CREATE_STEP:
@@ -606,8 +657,10 @@ wp_status wp_field_enter(wp_core *c, wp_field f)
 {
     switch (f.kind) {
     case WP_FIELD_CREATE_TASK:
-        if (f.index >= 0 && f.index < WP_PART_COUNT && c->create_part[f.index][0] != '\0') {
-            add(c, c->day, f.index, c->create_part[f.index], "task", 0, -1, 0);
+        if (f.index >= 0 && f.index < c->day_count * WP_PART_COUNT &&
+            c->create_part[f.index][0] != '\0') {
+            add(c, c->day + f.index / WP_PART_COUNT, f.index % WP_PART_COUNT,
+                c->create_part[f.index], "task", 0, -1, 0);
             c->create_part[f.index][0] = '\0';
         }
         break;
@@ -691,6 +744,18 @@ wp_status wp_show_today(wp_core *c)
     return go_day(c, c->today);
 }
 
+wp_status wp_set_day_count(wp_core *c, int count)
+{
+    if (count != 1 && count != 3) {
+        return WP_INVALID_ARGUMENT;
+    }
+    if (c->view == WP_VIEW_DAY && count != c->day_count) {
+        c->day_count = count;
+        close_overlays(c);
+    }
+    return WP_OK;
+}
+
 wp_status wp_open_task(wp_core *c, wp_id task)
 {
     int i = find(c, task);
@@ -710,10 +775,17 @@ wp_status wp_close_task(wp_core *c, wp_id task)
     return WP_OK;
 }
 
-wp_status wp_open_panel(wp_core *c)
+wp_status wp_open_panel(wp_core *c, wp_day day)
 {
-    c->panel_open = true;
-    c->open_task = -1;
+    long d = parse_day(day);
+    if (d < 0) {
+        return WP_INVALID_ARGUMENT;
+    }
+    if (c->view == WP_VIEW_DAY && d >= c->day && d < c->day + c->day_count) {
+        c->panel_open = true;
+        c->panel_day = d;
+        c->open_task = -1;
+    }
     return WP_OK;
 }
 
@@ -806,6 +878,7 @@ wp_status wp_put_on_todo(wp_core *c, wp_id task)
         moved(c, i, c->tasks[i].day);
         c->tasks[i].day = -1;
         c->tasks[i].start = -1;
+        c->tasks[i].pos = 0;
     }
     return WP_OK;
 }
@@ -830,7 +903,65 @@ wp_status wp_put_on_day(wp_core *c, wp_id task, wp_day day, int part)
     t->day = d;
     t->part = part;
     t->start = -1;
+    t->pos = 0;
     return WP_OK;
+}
+
+/* 3.6, a drag: put the task on the target, then number its hand list
+   (the To-do group of its priority, or the tasks of the part with no
+   start) with the task before `before`, or at the end.  Simpler than the
+   rule book: a drop with a start or onto another group goes to the end. */
+static wp_status drop(wp_core *c, wp_id task, long d, int part, const wp_id *before)
+{
+    int i = find(c, task);
+    if (i < 0) {
+        return WP_OK;
+    }
+    stub_task *t = &c->tasks[i];
+    if (d < 0) {
+        wp_put_on_todo(c, task);
+    } else if (t->day != d || t->part != part) {
+        if (t->day != d) {
+            moved(c, i, t->day);
+        }
+        t->day = d;
+        t->part = part;
+        t->start = -1;
+    }
+    if (t->start >= 0) {
+        return WP_OK;
+    }
+    stub_task *list[MAX_TASKS];
+    size_t n = target_tasks(c, d, part, t->prio, list);
+    long pos = 1;
+    bool placed = false;
+    for (size_t k = 0; k < n; k++) {
+        if (before != NULL && strcmp(list[k]->id.text, before->text) == 0) {
+            t->pos = pos++;
+            placed = true;
+        }
+        if (list[k] != t && list[k]->start < 0) {
+            list[k]->pos = pos++;
+        }
+    }
+    if (!placed) {
+        t->pos = pos;
+    }
+    return WP_OK;
+}
+
+wp_status wp_drop_on_todo(wp_core *c, wp_id task, const wp_id *before)
+{
+    return drop(c, task, -1, 0, before);
+}
+
+wp_status wp_drop_on_day(wp_core *c, wp_id task, wp_day day, int part, const wp_id *before)
+{
+    long d = parse_day(day);
+    if (d < 0 || part < 0 || part >= WP_PART_COUNT) {
+        return WP_INVALID_ARGUMENT;
+    }
+    return drop(c, task, d, part, before);
 }
 
 wp_status wp_set_start(wp_core *c, wp_id task, int start)
@@ -903,10 +1034,11 @@ wp_status wp_change_folder(wp_core *c, const char *folder)
 wp_status wp_move_to_next_day(wp_core *c, wp_id task)
 {
     int i = find(c, task);
-    if (i >= 0 && offered(c, &c->tasks[i], c->day)) {
+    if (i >= 0 && c->panel_open && offered(c, &c->tasks[i], c->panel_day)) {
         moved(c, i, c->tasks[i].day);
         c->tasks[i].day++;
         c->tasks[i].start = -1;
+        c->tasks[i].pos = 0;
     }
     return WP_OK;
 }
