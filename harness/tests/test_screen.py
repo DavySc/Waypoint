@@ -96,8 +96,9 @@ def test_card(new=Install):
     assert card(a, t)["len_undo"] == "Changed from no length · Undo"
     later(a, a.put_on_todo, t)
     later(a, a.press, "show_view", "todo")
-    assert a.screen()["todo"]["groups"] == [{"heading": "No priority",
-                                             "cards": [a.shown_card(t)]}]
+    assert a.screen()["todo"]["groups"][3] == {"heading": "No priority",
+                                               "cards": [a.shown_card(t)],
+                                               "create": field("")}
     assert a.shown_card(t)["texts"] == [text("30 min"), text("guess", GREY)]
 
 
@@ -261,7 +262,7 @@ def test_task_view(new=Install):
     later(a, a.press, "open_task", t)
     shown = a.screen()
     assert shown["view"] == "todo" and shown["task"] is not None
-    assert shown["task"]["card"] == shown["todo"]["groups"][0]["cards"][0]
+    assert shown["task"]["card"] == shown["todo"]["groups"][3]["cards"][0]
     assert shown["task"]["card"]["task"] == t
 
 
@@ -417,9 +418,12 @@ def test_the_whole_screen(new=Install):
     expected["day"]["moved"] = expected["deleted"] = None
     assert a.screen() == dict(expected, task=task_view, note=note, question=question)
     later(a, a.press, "show_view", "todo")
-    todo = {"moved": None, "create": field(""),
-            # 4.1: ticked today, so in "Done", the last ticked first.
-            "groups": [{"heading": "Done", "cards": [
+    todo = {"moved": None,
+            # 4.1: the four priority groups, each with its input, always;
+            # ticked today, so in "Done", the last ticked first.
+            "groups": [{"heading": h, "cards": [], "create": field("")}
+                       for h in ("High", "Medium", "Low", "No priority")]
+            + [{"heading": "Done", "create": None, "cards": [
                 {"task": tid(n), "icon": "task", "title": "write report", "ticked": True,
                  "priority": None, "texts": [text("took 20 min")], "timer": None,
                  "timer_display": None, "len_undo": None, "len_undo_stamp": None}

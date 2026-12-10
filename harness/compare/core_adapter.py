@@ -126,6 +126,7 @@ class WpInput(Structure):
     _fields_ = [("content", c_char_p), ("enabled", c_bool)]
 
 
+
 class WpStamp(Structure):
     _fields_ = [("l", c_int64), ("c", c_int64), ("d", c_char * 17)]
 
@@ -144,7 +145,7 @@ class WpCard(Structure):
 
 class WpGroup(Structure):
     _fields_ = [("heading", c_char_p), ("cards", POINTER(WpCard)),
-                ("card_count", c_size_t)]
+                ("card_count", c_size_t), ("prio", c_int), ("create", WpInput)]
 
 
 class WpPart(Structure):
@@ -172,7 +173,6 @@ class WpScreen(Structure):
         ("view", c_int), ("banner", c_char_p), ("can_edit", c_bool),
         ("days", WpShownDay * DAYS_MAX), ("day_count", c_size_t),
         ("groups", POINTER(WpGroup)), ("group_count", c_size_t),
-        ("create_todo", WpInput),
         ("move_undo", WpUndoOffer),
         ("budgets", WpInput * 7), ("folder", c_char_p),
         ("damaged_lines", c_char_p), ("clock_warning", c_char_p),
@@ -464,9 +464,10 @@ def screen_from_c(c):
         out["todo"] = {"moved": _undo(c.move_undo),
                        "groups": [{"heading": from_c_text(c.groups[i].heading),
                                    "cards": _cards(c.groups[i].cards,
-                                                   c.groups[i].card_count)}
-                                  for i in range(c.group_count)],
-                       "create": _input(c.create_todo)}
+                                                   c.groups[i].card_count),
+                                   "create": _input(c.groups[i].create)
+                                   if c.groups[i].prio >= 0 else None}
+                                  for i in range(c.group_count)]}
     if view == "settings":
         out["settings"] = {"budgets": [_input(b) for b in c.budgets],
                            "folder": from_c_text(c.folder),
@@ -561,11 +562,11 @@ def screen_to_c(screen):
     if todo:
         c.move_undo = c_undo(todo["moved"], 0)
         groups = []
-        for group in todo["groups"]:
+        for group, prio in zip(todo["groups"], (3, 2, 1, 0, -1)):
             cards = array(WpCard, [c_card(card) for card in group["cards"]])
-            groups.append(WpGroup(text(group["heading"]), cards, len(group["cards"])))
+            create = c_input(group["create"]) if group["create"] is not None else WpInput(b"", False)
+            groups.append(WpGroup(text(group["heading"]), cards, len(group["cards"]), prio, create))
         c.groups, c.group_count = array(WpGroup, groups), len(groups)
-        c.create_todo = c_input(todo["create"])
     if settings:
         for i, each in enumerate(settings["budgets"]):
             c.budgets[i] = c_input(each)
@@ -607,8 +608,8 @@ def screen_to_c(screen):
 def field_to_c(field):
     """A field of reference/fields.py as a `wp_field`."""
     kind, which = field
-    if kind == "create_task" and which == "todo":
-        return WpField(FIELD_KINDS.index("create_todo"), WpId(), 0)
+    if kind == "create_task" and isinstance(which, str):       # "todo0" ... "todo3"
+        return WpField(FIELD_KINDS.index("create_todo"), WpId(), int(which[4:]))
     if kind in ("step_title", "title", "length", "create_step"):
         # a field of the task view, named with its task (fields.py)
         return WpField(FIELD_KINDS.index(kind), id_to_c(which), 0)

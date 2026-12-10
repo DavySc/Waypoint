@@ -228,8 +228,9 @@ class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
 
     # ---- user actions (section 3) ---------------------------------------
 
-    def create_task(self, text, day=None, part=None):
-        """3.2.  Returns the new id, or None when the text is empty."""
+    def create_task(self, text, day=None, part=None, prio=0):
+        """3.2: on the To-do list with priority `prio`, or in part `part`
+        of `day`.  Returns the new id, or None when the text is empty."""
         title = items.clean_title(items.entered_text(text))
         if title == "":
             return None
@@ -239,6 +240,8 @@ class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
         if day is not None:
             writes.append((task, "place",
                            {"day": day, "part": part, "start": None, "at": now}))
+        if prio > 0:
+            writes.append((task, "prio", prio))
         self._act(now, writes, creating=True)
         return task
 

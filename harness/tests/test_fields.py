@@ -526,9 +526,9 @@ def test_create_task_inputs(new=Install):
     for p in range(4):
         a.field_changed(create_task(p), "part %d" % p)
     a.field_changed(create_task(4), "not shown: nothing")      # one day shown
-    a.field_changed(create_task("todo"), "for the list")
+    a.field_changed(create_task("todo0"), "for the list")
     later(a, a.press, "show_view", "todo")
-    assert a.screen()["todo"]["create"] == field("for the list")
+    assert a.screen()["todo"]["groups"][3]["create"] == field("for the list")
     a.field_changed(create_task(1), "not shown: nothing")
     later(a, a.press, "show_view", "settings")
     later(a, a.press, "show_view", "day")
@@ -554,18 +554,35 @@ def test_create_task_inputs(new=Install):
                                             "at": a.now()})
     # One created in the To-do list's input gets no `place`.
     later(a, a.press, "show_view", "todo")
-    assert a.screen()["todo"]["create"] == field("for the list")
+    assert a.screen()["todo"]["groups"][3]["create"] == field("for the list")
     a.rng.force((7).to_bytes(8, "big"))
-    later(a, a.field_enter, create_task("todo"))
+    later(a, a.field_enter, create_task("todo0"))
     assert last(a) == [(tid(7), "created", a.now()), (tid(7), "title", "for the list")]
-    assert a.screen()["todo"]["create"] == field("")
-    assert [c["title"] for c in a.screen()["todo"]["groups"][0]["cards"]] == ["for the list"]
+    assert a.screen()["todo"]["groups"][3]["create"] == field("")
+    assert [c["title"] for c in a.screen()["todo"]["groups"][3]["cards"]] == ["for the list"]
     assert a.ui.dirty == {create_task(1): "part 1", create_task(3): "part 3"}
     # White space only: nothing is created and the input is empty again.
-    a.field_changed(create_task("todo"), " \t ")
-    assert a.screen()["todo"]["create"] == field("   ")
-    later(a, a.field_enter, create_task("todo"))
-    assert count(a) == 3 and a.screen()["todo"]["create"] == field("")
+    a.field_changed(create_task("todo0"), " \t ")
+    assert a.screen()["todo"]["groups"][3]["create"] == field("   ")
+    later(a, a.field_enter, create_task("todo0"))
+    assert count(a) == 3 and a.screen()["todo"]["groups"][3]["create"] == field("")
+    # Each priority group has its own input (4.1); one created there gets
+    # the group's priority, written after the title (3.2).
+    a.field_changed(create_task("todo3"), "urgent")
+    a.field_changed(create_task("todo1"), "some day")
+    assert [g["create"]["content"] for g in a.screen()["todo"]["groups"]] == \
+        ["urgent", "", "some day", ""]
+    a.rng.force((8).to_bytes(8, "big"))
+    later(a, a.field_enter, create_task("todo3"))
+    assert last(a) == [(tid(8), "created", a.now()), (tid(8), "title", "urgent"),
+                       (tid(8), "prio", 3)]
+    a.rng.force((9).to_bytes(8, "big"))
+    later(a, a.field_enter, create_task("todo1"))
+    assert last(a)[2] == (tid(9), "prio", 1)
+    assert [[c["title"] for c in g["cards"]] for g in a.screen()["todo"]["groups"]] == \
+        [["urgent"], [], ["some day"], ["for the list"]]
+    a.field_changed(create_task("todo4"), "no such group: nothing")
+    assert create_task("todo4") not in a.ui.dirty
 
 
 def test_create_task_inputs_of_three_days(new=Install):
@@ -702,7 +719,7 @@ def test_minutes_spent_field(new=Install):
     a.field_changed(MINUTES_SPENT, "about 45 min")
     assert a.screen()["question"]["minutes_spent"] == field("45")
     later(a, a.press, "show_view", "todo")
-    later(a, a.field_changed, create_task("todo"), "x")
+    later(a, a.field_changed, create_task("todo0"), "x")
     assert count(a) == 2 and a.screen()["question"] is not None
     assert a.screen()["question"]["minutes_spent"] == field("45")
     # 0.7: "Enter in it does nothing".
@@ -714,7 +731,7 @@ def test_minutes_spent_field(new=Install):
     assert last(a) == [("g%016x" % 9, "seg", {"task": t, "by": ID, "start": start,
                                               "end": start + 45 * M}),
                        ("r" + ID, "run", None)]
-    assert a.screen()["question"] is None and a.ui.dirty == {create_task("todo"): "x"}
+    assert a.screen()["question"] is None and a.ui.dirty == {create_task("todo0"): "x"}
 
     # A value above the elapsed minutes: no edit, the question stays, the
     # field is empty.
@@ -831,17 +848,17 @@ def test_fields_in_folder_unavailable_mode(new=App):
     assert a.screen()["settings"]["budgets"] == [field("480", False)] * 7
     a.field_changed(budget(0), "12")
     later(a, a.press, "show_view", "todo")
-    assert a.screen()["todo"]["create"] == off
-    a.field_changed(create_task("todo"), "12")
+    assert a.screen()["todo"]["groups"][3]["create"] == off
+    a.field_changed(create_task("todo0"), "12")
     assert a.ui.dirty == {}
     # The mode ends: enabled again, with nothing in them.
     folder(a).available = True
     a.thirty_seconds_passed()
     shown = a.screen()
-    assert shown["banner"] is None and shown["todo"]["create"] == field("")
+    assert shown["banner"] is None and shown["todo"]["groups"][3]["create"] == field("")
     assert shown["question"]["minutes_spent"] == field("") and count(a) == before
-    a.field_changed(create_task("todo"), "12")
-    assert a.screen()["todo"]["create"] == field("12")
+    a.field_changed(create_task("todo0"), "12")
+    assert a.screen()["todo"]["groups"][3]["create"] == field("12")
 
 
 def test_closing_the_app_discards_every_field(new=App):
@@ -849,7 +866,7 @@ def test_closing_the_app_discards_every_field(new=App):
     a = install(new)
     a.field_changed(create_task(1), "new task")
     later(a, a.press, "show_view", "todo")
-    a.field_changed(create_task("todo"), "another")
+    a.field_changed(create_task("todo0"), "another")
     a.private.release_lock()
     again = type(a)(a.clock, a.rng, a.private, a.disk)
     assert again.ui.dirty == {} and again.screen()["view"] == "day"
@@ -1206,8 +1223,21 @@ class CreateInAnytime(Install):
 
 
 class TodoInputPutsTheTaskOnTheDay(Install):
-    def create_task(self, text, day=None, part=None):
+    def create_task(self, text, day=None, part=None, prio=0):
         return super().create_task(text, self.ui.day, part or 0)
+
+
+class TodoInputWithoutItsPriority(Install):
+    def create_task(self, text, day=None, part=None, prio=0):
+        return super().create_task(text, day, part)
+
+
+class TodoInputOfAnyName(Install):
+    def field_shown(self, field):
+        kind, which = field
+        if kind == "create_task" and isinstance(which, str) and which.startswith("todo"):
+            return self.ui.view in ("todo", "day")
+        return super().field_shown(field)
 
 
 class CreateInputsEmptiedWithTheView(Install):
@@ -1698,6 +1728,8 @@ PLANTED = [
     (ThreeDaysShareTheInputsOfOneDay, test_create_task_inputs_of_three_days),
     (CreateInAnytime, test_create_task_inputs_of_three_days),
     (TodoInputPutsTheTaskOnTheDay, test_create_task_inputs),
+    (TodoInputWithoutItsPriority, test_create_task_inputs),
+    (TodoInputOfAnyName, test_create_task_inputs),
     (CreateInputsEmptiedWithTheView, test_create_task_inputs),
     (CreateInputsEmptiedWithTheDay, test_create_task_inputs),
     (CreateInputKeepsItsContentAfterEnter, test_create_task_inputs),

@@ -243,12 +243,13 @@ static wp_err act_set_place(const wp_act *a, const wp_id *task, const wp_place *
 }
 
 wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, wp_date day,
-                              int part, wp_act_result *result)
+                              int part, int prio, wp_act_result *result)
 {
+    WP_ASSERT(prio >= 0 && prio <= 3 && (part < 0 || prio == 0));
     wp_buf clean, vals;
     wp_buf_init(&clean);
     wp_buf_init(&vals);
-    act_write w[3];
+    act_write w[4];
     size_t n = 0;
     wp_err e = wp_title_clean(&clean, text, len);
     if (e != WP_ERR_OK || clean.len == 0) {
@@ -271,6 +272,13 @@ wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, 
         wp_place place = {true, day, part, -1, a->now};
         w[n] = (act_write){id, 17, "place", {vals.len, 0}};
         if ((e = wp_newvalue_place_json(&vals, &place)) != WP_ERR_OK)
+            goto done;
+        w[n].value.len = vals.len - w[n].value.off;
+        n++;
+    }
+    if (prio > 0) {
+        w[n] = (act_write){id, 17, "prio", {vals.len, 0}};
+        if ((e = wp_json_write_int(&vals, prio)) != WP_ERR_OK)
             goto done;
         w[n].value.len = vals.len - w[n].value.off;
         n++;

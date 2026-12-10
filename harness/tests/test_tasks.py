@@ -12,6 +12,7 @@ from harness.reference import items
 from harness.reference.install import Install
 from harness.reference.storage import App
 from harness.tests.lists_kit import (
+    shown_groups,
     MONDAY, SUNDAY, TUESDAY, count, install, last, later, log, raw, step, task, wrote)
 
 
@@ -29,7 +30,7 @@ def test_create_a_task_in_the_todo_view(new=Install):
     assert count(a) == 1
     assert wrote(a, now, 0, [(t, "created", now), (t, "title", "Write the report")])
     assert a.value(t, "place") is None and a.visible(t)
-    assert a.todo_list() == [("No priority", [t])]
+    assert shown_groups(a.todo_list()) == [("No priority", [t])]
     # Fields it did not write have their defaults.
     assert [a.value(t, f) for f in ("icon", "prio", "len", "done", "kept", "deleted")] == \
         ["task", 0, 0, None, 0, False]
@@ -54,7 +55,7 @@ def test_create_a_task_in_a_part_of_a_day(new=Install):
         # Creating fills no undo slot (7.1).
         assert not a.undo_offered(t, "place")
         assert a.moved_line(None) is None and a.moved_line(TUESDAY) is None
-    assert count(a) == 4 and a.todo_list() == []
+    assert count(a) == 4 and shown_groups(a.todo_list()) == []
 
 
 def test_create_with_an_empty_title_does_nothing(new=Install):
@@ -198,7 +199,7 @@ def test_delete_a_task(new=Install):
     assert count(a) == before + 1
     # A task on the To-do list.
     later(a, a.delete, todo)
-    assert last(a) == [(todo, "deleted", True)] and a.todo_list() == []
+    assert last(a) == [(todo, "deleted", True)] and shown_groups(a.todo_list()) == []
     assert a.visible(keep)
 
 

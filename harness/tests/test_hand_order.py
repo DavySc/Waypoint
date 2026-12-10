@@ -13,6 +13,7 @@ from harness.reference.install import Install
 from harness.reference.line import Number
 from harness.reference.storage import App
 from harness.tests.lists_kit import (
+    shown_groups,
     MONDAY, TUESDAY, count, install, last, later, raw, task)
 
 
@@ -30,21 +31,21 @@ def test_pos_orders_the_todo_groups(new=Install):
     # covers: 2.1, 4.1
     a = install(new)
     t1, t2, t3, t4, t5 = (task(a, n) for n in (1, 2, 3, 4, 5))
-    assert a.todo_list() == [("No priority", [t1, t2, t3, t4, t5])]
+    assert shown_groups(a.todo_list()) == [("No priority", [t1, t2, t3, t4, t5])]
     # First `pos` > 0 by `pos`, then `created`, then id; then `pos` 0 by `created`.
     raw(a, t4, "pos", 2)
     raw(a, t2, "pos", 7)
     raw(a, t5, "pos", 2)
-    assert a.todo_list() == [("No priority", [t4, t5, t2, t1, t3])]
+    assert shown_groups(a.todo_list()) == [("No priority", [t4, t5, t2, t1, t3])]
     raw(a, t5, "created", 1)
-    assert a.todo_list() == [("No priority", [t5, t4, t2, t1, t3])]
+    assert shown_groups(a.todo_list()) == [("No priority", [t5, t4, t2, t1, t3])]
     # A `pos` that is not allowed is 0 (1.6).
     for bad in (-1, 2 ** 53, "1", None, Number("1.0")):
         raw(a, t4, "pos", bad)
-        assert a.todo_list() == [("No priority", [t5, t2, t1, t3, t4])]
+        assert shown_groups(a.todo_list()) == [("No priority", [t5, t2, t1, t3, t4])]
     # Each group on its own.
     later(a, a.set_priority, t2, 3)
-    assert a.todo_list() == [("High", [t2]), ("No priority", [t5, t1, t3, t4])]
+    assert shown_groups(a.todo_list()) == [("High", [t2]), ("No priority", [t5, t1, t3, t4])]
 
 
 def test_pos_orders_tasks_without_a_start(new=Install):
@@ -145,22 +146,22 @@ def test_drop_on_the_todo_list(new=Install):
         later(a, a.set_priority, t, 3)
     for t in (l1, l2):
         later(a, a.set_priority, t, 1)
-    assert a.todo_list() == [("High", [h1, h2, h3]), ("Low", [l1, l2])]
+    assert shown_groups(a.todo_list()) == [("High", [h1, h2, h3]), ("Low", [l1, l2])]
     later(a, a.drop_on_todo, h3, h1)
-    assert a.todo_list() == [("High", [h3, h1, h2]), ("Low", [l1, l2])]
+    assert shown_groups(a.todo_list()) == [("High", [h3, h1, h2]), ("Low", [l1, l2])]
     assert last(a) == [(h3, "pos", 1), (h1, "pos", 2), (h2, "pos", 3)]
     # Before a card of a lower group: the end of its own; of a higher: the start.
     later(a, a.drop_on_todo, h3, l1)
-    assert a.todo_list() == [("High", [h1, h2, h3]), ("Low", [l1, l2])]
+    assert shown_groups(a.todo_list()) == [("High", [h1, h2, h3]), ("Low", [l1, l2])]
     later(a, a.drop_on_todo, l2, h2)
-    assert a.todo_list() == [("High", [h1, h2, h3]), ("Low", [l2, l1])]
+    assert shown_groups(a.todo_list()) == [("High", [h1, h2, h3]), ("Low", [l2, l1])]
     assert a.value(l2, "prio") == 1
     # From a day: `place = null`, then the hand list of its own group.
     day = task(a, 6, "x", MONDAY, 1)
     later(a, a.set_priority, day, 1)
     later(a, a.drop_on_todo, day, l1)
     assert last(a) == [(day, "place", None), (day, "pos", 2), (l1, "pos", 3)]
-    assert a.todo_list() == [("High", [h1, h2, h3]), ("Low", [l2, day, l1])]
+    assert shown_groups(a.todo_list()) == [("High", [h1, h2, h3]), ("Low", [l2, day, l1])]
     none = task(a, 7, "x", MONDAY, 1)
     later(a, a.drop_on_todo, none, l1)
     assert last(a) == [(none, "place", None), (none, "pos", 1)]

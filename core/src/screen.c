@@ -244,16 +244,26 @@ static wp_err todo_make(sctx *c, wp_screen *out)
                              c->arena, groups);
     if (e != WP_ERR_OK)
         return e;
+    /* 4.1: the priority groups always, "Done" (prio -1) when it has a task. */
     size_t shown = 0;
     for (int g = 0; g < WP_LISTS_TODO_GROUPS; g++)
-        shown += groups[g].count > 0;
+        shown += groups[g].prio >= 0 || groups[g].count > 0;
     wp_group *list = wp_arena_alloc(c->arena, shown * sizeof *list);
     if (!list)
         return WP_ERR_NO_MEMORY;
     size_t n = 0;
     for (int g = 0; g < WP_LISTS_TODO_GROUPS; g++) {
-        if (groups[g].count == 0)
+        if (groups[g].prio < 0 && groups[g].count == 0)
             continue;
+        if (groups[g].prio >= 0) {
+            wp_field create = {WP_FIELD_CREATE_TODO, {{0}}, groups[g].prio};
+            e = input_make(c, create, &list[n].create);
+            if (e != WP_ERR_OK)
+                return e;
+        } else {
+            list[n].create = (wp_input){"", false};
+        }
+        list[n].prio = groups[g].prio;
         list[n].heading =
             groups[g].prio < 0 ? wp_labels_done_group() : wp_labels_group(groups[g].prio);
         e = cards_make(c, groups[g].task, groups[g].count, &list[n].cards);
@@ -271,8 +281,7 @@ static wp_err todo_make(sctx *c, wp_screen *out)
     if (e != WP_ERR_OK)
         return e;
     out->move_undo = undo_offer(&moved);
-    wp_field create = {WP_FIELD_CREATE_TODO, {{0}}, 0};
-    return input_make(c, create, &out->create_todo);
+    return WP_ERR_OK;
 }
 
 static wp_err settings_make(sctx *c, wp_screen *out)

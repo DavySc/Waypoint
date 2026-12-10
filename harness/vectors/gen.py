@@ -2839,7 +2839,9 @@ def _f_text(field):
     """A reference field as the tsv writes it: kind:item:index."""
     kind, which = field
     if kind == "create_task":
-        return "create_todo:-:0" if which == "todo" else "create_task:-:%d" % which
+        if isinstance(which, str):                 # "todo0" ... "todo3"
+            return "create_todo:-:%s" % which[4:]
+        return "create_task:-:%d" % which
     if kind in ("title", "length", "create_step"):
         return "%s:%s:0" % (kind, "-" if which is None else which)
     if kind == "step_title":
@@ -2852,7 +2854,7 @@ def _f_text(field):
 def _f_parse(text):
     kind, item, index = text.split(":")
     if kind == "create_todo":
-        return ("create_task", "todo")
+        return ("create_task", "todo" + index)
     if kind == "create_task":
         return ("create_task", int(index))
     if kind == "budget":
@@ -2870,7 +2872,7 @@ def _f_garbage(field, rng):
     kind, item, index = text.split(":")
     if kind in ("budget", "create_task", "create_todo", "minutes_spent"):
         item = rng.choice(["-", F_GARBAGE_ITEM])
-    if kind in ("title", "length", "step_title", "create_step", "create_todo", "minutes_spent"):
+    if kind in ("title", "length", "step_title", "create_step", "minutes_spent"):
         index = rng.choice(["0", "0", "3"])
     return "%s:%s:%s" % (kind, item, index)
 
@@ -2892,8 +2894,9 @@ def _f_universe(ui_task, tasks):
         out += [(kind, t) for t in tasks]
     out += [("step_title", s) for s in W3_STEPS + [W3_MISSING_STEP]]
     out += [("budget", w) for w in range(7)]
-    out += [("create_task", p) for p in range(4)] + [("create_task", "todo"),
-                                                      ("minutes_spent", None)]
+    out += [("create_task", p) for p in range(4)] + [("create_task", "todo%d" % q)
+                                                     for q in range(4)]
+    out += [("minutes_spent", None)]
     return out
 
 
@@ -3132,8 +3135,8 @@ def _project(s):
         out["next_days"] = [day(d) for d in s["next_days"]]
     if s["todo"] is not None:
         t = s["todo"]
-        out["todo"] = {"create": t["create"],
-                       "groups": [{"heading": g["heading"], "cards": [_s_card(c) for c in g["cards"]]}
+        out["todo"] = {"groups": [{"heading": g["heading"], "create": g["create"],
+                                   "cards": [_s_card(c) for c in g["cards"]]}
                                   for g in t["groups"]]}
     if s["settings"] is not None:
         out["settings"] = s["settings"]
@@ -3505,7 +3508,7 @@ def gen_ui(rows):
     mine = {"title": ("title", None), "length": ("length", None), "step_title": ("step_title", step),
             "budget": ("budget", 3)}
     typed = {"title": "New title", "length": "45", "step_title": "Renamed", "budget": "120"}
-    others = [("create_step", None), ("create_task", 1), ("create_task", "todo"), ("budget", 5),
+    others = [("create_step", None), ("create_task", 1), ("create_task", "todo3"), ("budget", 5),
               ("title", None), ("length", None)]
     faults = [None, "behind", "failappend", "failflush", "cachefail", "limit", "unavail"]
     number = 1000
@@ -3534,9 +3537,9 @@ def gen_ui(rows):
                 elif follow == "pass":
                     q.pass_(W3_NOW + 1)
                 else:
-                    q.chg(("create_step", None) if name != "budget" else ("create_task", "todo"),
+                    q.chg(("create_step", None) if name != "budget" else ("create_task", "todo0"),
                           "later", None, W3_NOW, b"\x03" * 8)
-                    q.ent(("create_step", None) if name != "budget" else ("create_task", "todo"),
+                    q.ent(("create_step", None) if name != "budget" else ("create_task", "todo0"),
                           W3_NOW + 2, b"\x04" * 8)
                 if fault in ("unavail", "failappend", "failflush"):
                     if fault == "unavail":
@@ -3823,7 +3826,7 @@ def gen_api_ui(rows):
                 q.pass_(W3_NOW)         # the mode of 1.10 is entered by the pass that finds it
             if dirty:
                 field = ("title", None) if open_task else ("budget", 2) if view == "settings" \
-                    else ("create_task", 1) if view == "day" else ("create_task", "todo")
+                    else ("create_task", 1) if view == "day" else ("create_task", "todo0")
                 if field[0] == "title":
                     q.chg(field, "Dirty title", None, W3_NOW, b"\x01" * 8)
                 else:
@@ -3842,7 +3845,7 @@ def gen_api_ui(rows):
             q.pass_(W3_NOW)
         if dirty:
             field = ("title", None) if open_task else ("budget", 2) if view == "settings" \
-                else ("create_task", 1) if view == "day" else ("create_task", "todo")
+                else ("create_task", 1) if view == "day" else ("create_task", "todo0")
             q.chg(field, "Dirty title" if field[0] == "title" else
                   "12" if field[0] == "budget" else "Typed", None, W3_NOW, b"\x01" * 8)
         q.fault("ferr")
@@ -4696,8 +4699,8 @@ def _project4(s):
         out["next_days"] = [day(d) for d in s["next_days"]]
     if s["todo"] is not None:
         t = s["todo"]
-        out["todo"] = {"create": t["create"], "moved": t["moved"],
-                       "groups": [{"heading": g["heading"],
+        out["todo"] = {"moved": t["moved"],
+                       "groups": [{"heading": g["heading"], "create": g["create"],
                                    "cards": [_s4_card(c) for c in g["cards"]]}
                                   for g in t["groups"]]}
     if s["settings"] is not None:
@@ -5392,8 +5395,8 @@ def _a4_scripts(rows, number):
     stamp = tuple(q.app._slots()[first, "place"][2])
     q.chg(("create_task", 6), "Made on Friday", None, t0 + 5, b"\x06" * 8)
     q.ent(("create_task", 6), t0 + 5, b"\x06" * 8)
-    q.chg(("create_task", "todo"), "On the list", None, t0 + 6, b"\x07" * 8)
-    q.ent(("create_task", "todo"), t0 + 6, b"\x07" * 8)
+    q.chg(("create_task", "todo2"), "On the list", None, t0 + 6, b"\x07" * 8)
+    q.ent(("create_task", "todo2"), t0 + 6, b"\x07" * 8)
     q.screen(t0 + 6)
     q.press("undo", [first, "place", stamp], [_a4_tok(stamp)], t0 + 7, b"\x08" * 8)
     assert q.app.value(first, "place")["day"] == today
