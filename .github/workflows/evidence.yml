@@ -255,6 +255,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           mkdir -p mutation logs
+          set +e
           i=0
           for t in build/mull/harness/ctests/*_test; do
             if [ $((i % 4)) -eq "$SHARD" ]; then
@@ -263,8 +264,15 @@ jobs:
               MULL_CONFIG=$PWD/harness/mutation/mull.yml timeout 3600 \
                 mull-runner-$MULL_LLVM --allow-surviving --timeout 60000 --workers 4 \
                 --reporters Elements --reporters IDE --report-dir mutation --report-name "$name" \
-                "$t" "$PWD/build/mull/vectors" > "logs/$name.log" 2>&1 ||
-                echo "mull-runner on $name ended with $? (see logs/$name.log)"
+                "$t" "$PWD/build/mull/vectors" > "logs/$name.log" 2>&1
+              status=$?
+              # The score line in the job log; the start and end of the log when it failed
+              # (124: the hour ran out, and no report was written for this check).
+              grep -E "Mutation score|Surviving mutants|mutants" "logs/$name.log" | tail -3
+              if [ $status -ne 0 ]; then
+                echo "mull-runner on $name ended with $status"
+                head -20 "logs/$name.log"; echo ...; tail -20 "logs/$name.log"
+              fi
             fi
             i=$((i + 1))
           done
