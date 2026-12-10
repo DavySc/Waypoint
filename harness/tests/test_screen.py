@@ -67,7 +67,7 @@ def test_card(new=Install):
     assert card(a, t) == {"task": t, "icon": "task", "title": "Write the report",
                           "ticked": False, "priority": None, "texts": [],
                           "timer": "start", "timer_display": None, "len_undo": None,
-                          "len_undo_stamp": None}
+                          "len_undo_stamp": None, "fold": None, "steps": []}
     # Only a visible task has a card.
     assert a.shown_card(tid(9)) is None
     raw(a, tid(9), "len", 5)
@@ -222,7 +222,8 @@ def test_task_view(new=Install):
     later(a, a.tick_step, s1)
     shown = a.screen()["task"]
     # Everything the card shows, and its fields, start time and steps.
-    assert shown == {"card": card(a, t),
+    # The task view's card has no fold control and no steps (10.7).
+    assert shown == {"card": dict(card(a, t), fold=None),
                      "title": field("Report"), "length": field("60"),
                      "start": None, "has_start_control": True,
                      "steps": [{"step": s2, "title": field("step 2"), "ticked": False},
@@ -322,19 +323,19 @@ def test_the_whole_screen(new=Install):
                   text("1/2")],
         "timer": "start", "timer_display": None,
         "len_undo": "Changed from no length · Undo",
-        "len_undo_stamp": list(a.entry(report, "len"))}
+        "len_undo_stamp": list(a.entry(report, "len")), "fold": "folded", "steps": []}
     call_card = {
         "task": call, "icon": "task", "title": "Call the bank", "ticked": False,
         "priority": None, "texts": [text("Now · 29 min over", AMBER)],
         "timer": "stop", "timer_display": "%d:%02d" % (gone_ms // M, gone_ms % M // 1000),
         "len_undo": "Changed from no length · Undo",
-        "len_undo_stamp": list(a.entry(call, "len"))}
+        "len_undo_stamp": list(a.entry(call, "len")), "fold": None, "steps": []}
     big_card = {
         "task": big, "icon": "task", "title": "Clear the attic", "ticked": False,
         "priority": None, "texts": [text("6 h 40"), text("guess", GREY)],
         "timer": "start", "timer_display": None,
         "len_undo": "Changed from no length · Undo",
-        "len_undo_stamp": list(a.entry(big, "len"))}
+        "len_undo_stamp": list(a.entry(big, "len")), "fold": None, "steps": []}
     expected = {
         "view": "day", "banner": None, "can_edit": True,
         "day": {
@@ -388,7 +389,7 @@ def test_the_whole_screen(new=Install):
     later(a, a.press, "open_task", report)
     later(a, a.press, "open_note", report, True)
     a.field_changed(TITLE, "Write the report")
-    task_view = {"card": report_card, "title": field("Write the report"),
+    task_view = {"card": dict(report_card, fold=None), "title": field("Write the report"),
                  "length": field("90"), "start": None, "has_start_control": True,
                  "steps": [{"step": sid(1), "title": field("outline"), "ticked": True},
                            {"step": sid(2), "title": field("draft"), "ticked": False}],
@@ -408,7 +409,8 @@ def test_the_whole_screen(new=Install):
             "groups": [{"heading": "No priority", "cards": [
                 {"task": tid(n), "icon": "task", "title": "write report", "ticked": True,
                  "priority": None, "texts": [text("took 20 min")], "timer": None,
-                 "timer_display": None, "len_undo": None, "len_undo_stamp": None}
+                 "timer_display": None, "len_undo": None, "len_undo_stamp": None,
+                 "fold": None, "steps": []}
                 for n in (100, 101, 102)]}]}
     assert a.screen() == dict(expected, day=None, next_days=None, view="todo", todo=todo,
                               question=question)
@@ -493,8 +495,8 @@ def test_on_the_app(test):
 def cards_with(change):
     """A plant that changes every card shown."""
     class Planted(Install):
-        def shown_card(self, task):
-            shown = super().shown_card(task)
+        def shown_card(self, task, in_view=True):
+            shown = super().shown_card(task, in_view)
             if shown is not None:
                 change(self, shown)
             return shown

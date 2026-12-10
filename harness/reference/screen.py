@@ -60,7 +60,12 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
             "timer": "start" | "stop" | None,                       10.3
             "timer_display": "M:SS" | None,                         10.4
             "len_undo": "Changed from ... · Undo" | None,           7.5
-            "len_undo_stamp": stamp | None}
+            "len_undo_stamp": stamp | None,
+            "fold": "folded" | "unfolded" | None,                   10.7
+            "steps": [{"step": id, "title": str, "ticked": bool}, ...]}
+                                    the steps of an unfolded card (4.3);
+                                    [] when folded, with no step, and on
+                                    the card of the task view
     undo line = {"task": id, "text": "... · Undo", "stamp": stamp}
     stamp = [l, c, d]: the stamp of the slot an "Undo" control offers
             (7.1).  It is not drawn; a shell reports it back with a tap
@@ -126,11 +131,13 @@ class Screen:
             texts.append(text("%d/%d" % (done, len(steps))))
         return texts
 
-    def shown_card(self, task):
+    def shown_card(self, task, in_view=True):
         """10.7: everything the card of a visible task shows, or None for
-        a task that has no card."""
+        a task that has no card.  `in_view` False: the card of the task
+        view, which has no fold control and no steps."""
         if not self.visible(task):
             return None
+        fold = self.fold(task) if in_view else None
         return {"task": task,
                 "icon": self.value(task, "icon"),                   # 10.6, 1.6
                 "title": self.value(task, "title"),
@@ -141,7 +148,11 @@ class Screen:
                 "timer_display": self.timer_display(task),
                 "len_undo": self.len_undo_line(task),
                 "len_undo_stamp": self._slot_stamp(
-                    task, "len", self.len_undo_line(task) is not None)}
+                    task, "len", self.len_undo_line(task) is not None),
+                "fold": fold,
+                "steps": [{"step": s, "title": self.value(s, "title"),
+                           "ticked": self.value(s, "done")}
+                          for s in self.steps(task)] if fold == "unfolded" else []}
 
     def _slot_stamp(self, task, field, offered=True):
         """7.1: the stamp of an offer's slot as plain data, or None."""
@@ -192,7 +203,7 @@ class Screen:
     def _task_view(self):
         task = self.ui.task
         place = self.value(task, "place")
-        return {"card": self.shown_card(task),
+        return {"card": self.shown_card(task, in_view=False),
                 "title": self.field(TITLE),
                 "length": self.field(LENGTH),
                 "start": None if place is None else place["start"],
