@@ -129,38 +129,69 @@ static void outline(wpw_layout *l, wpw_rect r, wpw_colour colour, float width, b
     }
 }
 
-/* Where a step dropped at `y` goes: the index among the steps of the
-   step it goes before, `n` for the end.  The steps are the step sources,
-   top to bottom. */
-static size_t step_slot(const wpw_layout *l, float y, size_t *n, size_t *self, const wpw_drag *d)
+static bool same_text(const char *a, const char *b)
 {
-    size_t slot = SIZE_MAX;
-    *n = 0;
-    *self = SIZE_MAX;
-    for (size_t i = 0; i < l->source_count; i++) {
-        const wpw_drag_source *s = &l->sources[i];
-        if (!s->step) {
-            continue;
-        }
-        if (same_id(s->id, d->id)) {
-            *self = *n;
-        }
-        if (slot == SIZE_MAX && y < s->whole.y + s->whole.h / 2) {
-            slot = *n;
-        }
-        (*n)++;
-    }
-    return slot == SIZE_MAX ? *n : slot;
+    return a == NULL || b == NULL ? a == b : strcmp(a, b) == 0;
 }
 
-static const wpw_drag_source *nth_step(const wpw_layout *l, size_t k)
+/* Does source `s` belong to the list of drop `p`: the steps, the cards of
+   the To-do list, or the cards of that part of that day; and lying in the
+   drop's columns (a day of 3 days, the sidebar or the To-do view). */
+static bool in_list(const wpw_drop *p, const wpw_drag_source *s)
 {
-    for (size_t i = 0; i < l->source_count; i++) {
-        if (l->sources[i].step && k-- == 0) {
-            return &l->sources[i];
-        }
+    if (s->whole.x + s->whole.w / 2 < p->r.x || s->whole.x + s->whole.w / 2 >= p->r.x + p->r.w) {
+        return false;
     }
-    return NULL;
+    switch (p->kind) {
+    case WPW_DROP_STEPS:
+        return s->step;
+    case WPW_DROP_TODO:
+        return !s->step && s->on_todo;
+    case WPW_DROP_PART:
+        return !s->step && !s->on_todo && s->part == p->part &&
+               strcmp(s->day.text, p->day.text) == 0;
+    }
+    return false;
+}
+
+/* Where an item dropped at `y` on `p` goes: before the list's `slot`-th
+   item, or at the end (slot = n).  `self`: the dragged item's index in
+   the list, SIZE_MAX when it is not in it.  `before`, `last`: the item at
+   the slot and the list's last item, or NULL. */
+typedef struct slot {
+    size_t slot, n, self;
+    const wpw_drag_source *before, *last;
+} slot;
+
+static slot find_slot(const wpw_layout *l, const wpw_drop *p, const wpw_drag *d,
+                      const wpw_drag_source *dragged, float y)
+{
+    slot r = {SIZE_MAX, 0, SIZE_MAX, NULL, NULL};
+    for (size_t i = 0; i < l->source_count; i++) {
+        const wpw_drag_source *s = &l->sources[i];
+        if (!in_list(p, s)) {
+            continue;
+        }
+        /* A drop never changes the priority (3.6): on the To-do list the
+           task stays in its group, so only that group's cards count, and
+           above or below the group means its nearest end. */
+        if (p->kind == WPW_DROP_TODO && !same_text(s->prio, dragged->prio)) {
+            continue;
+        }
+        if (same_id(s->id, d->id) && r.self == SIZE_MAX) {
+            r.self = r.n;
+        }
+        if (r.slot == SIZE_MAX && y < s->whole.y + s->whole.h / 2) {
+            r.slot = r.n;
+            r.before = s;
+        }
+        r.last = s;
+        r.n++;
+    }
+    if (r.slot == SIZE_MAX) {
+        r.slot = r.n;
+    }
+    return r;
 }
 
 /* The drop under the cursor that takes this kind of item, topmost. */
@@ -194,45 +225,47 @@ void wpw_drag_overlay(wpw_layout *l, const wpw_drag *d)
     const wpw_drop *p = drop_at(l, d);
     wpw_action *a = &l->drop_action;
     float bar_y = -1;
-    if (p != NULL && p->kind == WPW_DROP_TODO && !s->on_todo) {
-        a->kind = WPW_ACT_PUT_ON_TODO;
-        a->id = s->id;
-        l->drop_ok = true;
-    } else if (p != NULL && p->kind == WPW_DROP_PART &&
-               (s->on_todo || strcmp(s->day.text, p->day.text) != 0 || s->part != p->part)) {
-        /* 3.6: a task already in that part of that day stays as it is. */
-        a->kind = WPW_ACT_PUT_ON_DAY;
-        a->id = s->id;
-        a->day = p->day;
-        a->n = p->part;
-        l->drop_ok = true;
-    } else if (p != NULL && p->kind == WPW_DROP_STEPS) {
-        size_t n, self;
-        size_t slot = step_slot(l, d->y, &n, &self, d);
-        /* 3.8: moving a step to the place it has does nothing. */
-        if (self != SIZE_MAX && slot != self && slot != self + 1) {
-            a->kind = WPW_ACT_MOVE_STEP;
+    wpw_rect bar_of = s->whole;
+    if (p != NULL) {
+        slot k = find_slot(l, p, d, s, d->y);
+        /* Dropped where it is: nothing changes (3.6, 3.8). */
+        bool same = k.self != SIZE_MAX && (k.slot == k.self || k.slot == k.self + 1);
+        if (!same) {
             a->id = s->id;
-            const wpw_drag_source *before = slot < n ? nth_step(l, slot) : NULL;
-            a->flag = before != NULL;
-            if (before != NULL) {
-                a->id2 = before->id;
-                bar_y = before->whole.y - 3;
-            } else {
-                const wpw_drag_source *last = nth_step(l, n - 1);
-                bar_y = last->whole.y + last->whole.h + 3;
+            a->flag = k.before != NULL;
+            if (k.before != NULL) {
+                a->id2 = k.before->id;
+            }
+            a->kind = p->kind == WPW_DROP_STEPS  ? WPW_ACT_MOVE_STEP
+                      : p->kind == WPW_DROP_TODO ? WPW_ACT_DROP_ON_TODO
+                                                 : WPW_ACT_DROP_ON_DAY;
+            if (p->kind == WPW_DROP_PART) {
+                a->day = p->day;
+                a->n = p->part;
             }
             l->drop_ok = true;
+            /* The marker between two items, when the list has any. */
+            float gap = p->kind == WPW_DROP_PART ? 0.0f : 3.0f;
+            if (k.before != NULL) {
+                bar_y = k.before->whole.y - gap;
+                bar_of = k.before->whole;
+            } else if (k.last != NULL) {
+                bar_y = k.last->whole.y + k.last->whole.h + gap;
+                bar_of = k.last->whole;
+            }
         }
     }
 
     /* Where it comes from, dashed; where it goes, in the accent. */
-    outline(l, s->whole, WPW_C_LINE, 1.5f, true);
+    if (s->r.w > 0) {
+        outline(l, s->r, WPW_C_LINE, 1.5f, true);
+    }
     if (l->drop_ok) {
-        if (bar_y >= 0) {
-            push(l, WPW_OP_FILL, (wpw_rect){s->whole.x, bar_y - 1.5f, s->whole.w, 3}, WPW_C_ACCENT);
-        } else {
+        if (p->kind != WPW_DROP_STEPS) {
             outline(l, p->r, WPW_C_ACCENT, 2.0f, false);
+        }
+        if (bar_y >= 0) {
+            push(l, WPW_OP_FILL, (wpw_rect){bar_of.x, bar_y - 1.5f, bar_of.w, 3}, WPW_C_ACCENT);
         }
     }
 

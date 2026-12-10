@@ -47,6 +47,10 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
         return wp_put_on_todo(core, a->id);
     case WPW_ACT_PUT_ON_DAY:
         return wp_put_on_day(core, a->id, a->day, a->n);
+    case WPW_ACT_DROP_ON_TODO:
+        return wp_drop_on_todo(core, a->id, a->flag ? &a->id2 : NULL);
+    case WPW_ACT_DROP_ON_DAY:
+        return wp_drop_on_day(core, a->id, a->day, a->n, a->flag ? &a->id2 : NULL);
     case WPW_ACT_SET_START:
         return wp_set_start(core, a->id, a->n);
     case WPW_ACT_CLEAR_START:
