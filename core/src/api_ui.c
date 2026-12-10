@@ -395,10 +395,10 @@ static wp_status ui_drop(wp_core *core, const wp_id *task, const wp_actions_targ
                          const wp_id *before, bool valid)
 {
     bool go;
-    wp_status status = ui_start(
-        core,
-        valid && wp_api_values_task_id(task) && (before == NULL || wp_api_values_task_id(before)),
-        &go);
+    wp_status status = ui_start(core,
+                                valid && wp_api_values_task_id(task) &&
+                                    (before == NULL || wp_api_values_task_id(before)),
+                                &go);
     if (!go)
         return status;
     wp_err e = WP_ERR_OK;

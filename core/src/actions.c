@@ -394,8 +394,8 @@ static wp_err act_hand(const wp_act *a, const wp_id *task, const wp_actions_targ
         m++;
     }
     for (size_t j = 0; j < count && e == WP_ERR_OK; j++) {
-        w[m] = (act_write){order[j] == n ? *task : it->tasks[shown[order[j]]].id, 17, "pos",
-                           {vals.len, 0}};
+        w[m] = (act_write){
+            order[j] == n ? *task : it->tasks[shown[order[j]]].id, 17, "pos", {vals.len, 0}};
         e = wp_json_write_int(&vals, (int64_t)j + 1);
         w[m].value.len = vals.len - w[m].value.off;
         m++;
