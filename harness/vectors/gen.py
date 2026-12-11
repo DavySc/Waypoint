@@ -5660,6 +5660,39 @@ def _a7_scripts(rows, number):
     q.screen(t0 + k[0])
     q.end()
 
+    # D-R-15: a rule and no day (written by two installs at once) is a task of the To-do list
+    # that keeps its rule; put on a day it is a series from that day; back when its place is
+    # null again.
+    lines = _m4_lines(writes + [(a1, "place", None),
+                                (a1, "repeat", {"every": "day", "until": None}),
+                                (x(today), "occ", {"task": a1, "day": today}),
+                                (x(today), "done", 7)])
+    q = _Api4Seq(rows, number + 2, lines, None, "todo", today, None)
+    q.stamps = []
+    k[0] = 0
+    q.screen(t0)
+    press("unfold_steps", a1)
+    press("open_task", a1)
+    press("set_repeat", a1, "week")             # no repeat control on the To-do list
+    press("tick_step", s1)                      # its own steps
+    q.screen(t0 + k[0])
+    press("put_on_day", a1, days[1], 2)         # a series from tomorrow; its view closes
+    q.screen(t0 + k[0])
+    press("show_view", "day")
+    press("set_day_count", 3)
+    q.screen(t0 + k[0])
+    press("unfold_steps", x(days[1]))
+    press("open_task", x(days[2]))
+    press("set_repeat", x(days[2]), None)
+    q.screen(t0 + k[0])
+    for line in _m4_lines([(a1, "place", None)], range(t0 + 100)):     # newer than the edits here
+        q.deliver(line)
+    q.pass_(t0 + k[0])
+    q.screen(t0 + k[0])
+    press("show_view", "todo")
+    q.screen(t0 + k[0])
+    q.end()
+
 
 def _a6_scripts(rows, number):
     """Step icons (3.8, 0.1, 0.7, 1.10; docs/PLAN.md D-I-2, D-I-3): the icon control of a step,
