@@ -28,8 +28,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.PointerEventPass
-import android.util.Log
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.offset
@@ -355,27 +353,18 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
                 .fillMaxWidth()
                 .dropCard(drag, zone, card.task, order)
                 .dragCard(drag, card, from, s.canEdit && !done, buzz)
-                .pointerInput(card.task) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val e = awaitPointerEvent(PointerEventPass.Final)
-                            e.changes.forEach {
-                                Log.d("waypoint", "card ${card.task} ${e.type} ${it.position} consumed=${it.isConsumed}")
-                            }
-                        }
-                    }
-                }
                 .pointerInput(card.task, s.canEdit) {
-                    Log.d("waypoint", "swipe input canEdit=${s.canEdit}")
                     if (!s.canEdit) return@pointerInput
                     detectHorizontalDragGestures(
-                        onDragStart = { Log.d("waypoint", "swipe start ${card.task}") },
                         onDragEnd = {
-                            Log.d("waypoint", "swipe end $swipe of $rowWidth")
-                            if (swipe < -rowWidth / 3) CoreBridge.post(Act.DELETE_TASK, card.task)
+                            if (swipe < -rowWidth / 3) {
+                                // The core deletes only the open task (10.2): open it, then delete.
+                                CoreBridge.post(Act.OPEN_TASK, card.task)
+                                CoreBridge.post(Act.DELETE_TASK, card.task)
+                            }
                             swipe = 0f
                         },
-                        onDragCancel = { Log.d("waypoint", "swipe cancel $swipe"); swipe = 0f },
+                        onDragCancel = { swipe = 0f },
                     ) { change, dx ->
                         change.consume()
                         swipe = (swipe + dx).coerceIn(-rowWidth, 0f)
