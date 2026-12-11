@@ -1,0 +1,219 @@
+"""Reference for the suggested tasks: SPEC.md 4.5 and 3.11.
+
+A mixin for `Install` (install.py).  The suggestions are recomputed from
+the cache on each question; the page and the added tasks are memory only
+(kept in `ui`, views.py `Ui`).
+"""
+
+import datetime
+
+from harness.reference import items
+from harness.reference.usually import title_key
+
+RECENT = 28                     # 4.5: the recent days
+WEEKDAY_DAYS = 3                # 4.5 kind 2: at least 3 recent days
+PART_DAYS = 4                   # 4.5 kind 3: at least 4 recent days
+PAGE = 3                        # 4.5: pages of three
+PART_REASONS = {1: "Usual in the morning", 2: "Usual in the afternoon",
+                3: "Usual in the evening"}
+HEADING = "Suggested tasks"
+LINE = "From your own history"
+
+
+def recent_days(today):
+    """4.5: the 28 days before `today` that exist (from 1970-01-01)."""
+    date = items.to_date(today)
+    out = []
+    for back in range(1, RECENT + 1):
+        if date.toordinal() - back < items.FIRST_DAY.toordinal():
+            break
+        out.append(items.to_day(date - datetime.timedelta(days=back)))
+    return out
+
+
+class Suggest:
+
+    # ---- the memory-only state -------------------------------------------
+
+    def _suggest_state(self):
+        """The page and the added tasks, forgotten when the local date has
+        changed (9.1)."""
+        ui = self.ui
+        if ui.suggest_day != self.today():
+            ui.suggest_day = self.today()
+            ui.suggest_page = 0
+            ui.suggest_added = []
+        return ui
+
+    def _counting(self):
+        """4.5: the added tasks that count, as (task, key)."""
+        return [(t, k) for t, k in self._suggest_state().suggest_added
+                if self.visible(t) and self.value(t, "place") is None
+                and self.value(t, "done") is None and self.key(t) == k]
+
+    # ---- the candidates ----------------------------------------------------
+
+    def _history(self, recent):
+        """4.5: the history tasks."""
+        return [t for t in self.task_ids()
+                if self.visible(t) and self.value(t, "done") is not None
+                and self.value(t, "place") is not None
+                and self.value(t, "place")["day"] in recent]
+
+    def _latest(self, tasks):
+        """4.5: the greatest place.day, then done, then id."""
+        return max(tasks, key=lambda t: (self.value(t, "place")["day"],
+                                         self.value(t, "done"), t.encode()))
+
+    def _taken(self, today):
+        """4.5: the keys that are taken."""
+        counting = {t for t, _ in self._counting()}
+        start = self.today_start()
+        taken = set()
+        for t in self.task_ids():
+            if not self.visible(t) or t in counting:
+                continue
+            place, done = self.value(t, "place"), self.value(t, "done")
+            on_list = place is None and (done is None or done >= start)
+            if on_list or (place is not None and place["day"] >= today):
+                taken.add(self.key(t))
+        return taken
+
+    def candidates(self):
+        """4.5: [{"title", "icon", "len", "reason", "key"}, ...] in order."""
+        today = self.today()
+        recent = set(recent_days(today))
+        out = []
+
+        # 1. Next steps.
+        created_by_key = {}
+        counting = {t for t, _ in self._counting()}
+        for t in self.task_ids():
+            if self.visible(t) and t not in counting:
+                k = self.key(t)
+                created_by_key[k] = max(created_by_key.get(k, -1), self.value(t, "created"))
+        nexts = []
+        for x in self.task_ids():
+            if not self.visible(x) or self.value(x, "done") is not None:
+                continue
+            place = self.value(x, "place")
+            if place is not None and place["day"] != today and place["day"] not in recent:
+                continue
+            steps = self.steps(x)
+            open_steps = [s for s in steps if not self.value(s, "done")]
+            if not open_steps or len(open_steps) == len(steps):
+                continue
+            title = self.value(open_steps[0], "title")
+            key = title_key(title)
+            if created_by_key.get(key, -1) > self.value(x, "created"):
+                continue
+            nexts.append((x, title, key))
+        nexts.sort(key=lambda e: (-self.value(e[0], "created"), e[0].encode()))
+        for x, title, key in nexts:
+            out.append({"title": title, "icon": self.value(x, "icon"), "len": 0,
+                        "reason": "Next step of " + self.value(x, "title"), "key": key})
+
+        history = self._history(recent)
+
+        # 2. Weekdays.
+        weekdays = [items.weekday(today)]
+        if items.day_after(today) is not None:
+            weekdays.append(items.weekday(items.day_after(today)))
+        for w in weekdays:
+            by_key = {}
+            for t in history:
+                if items.weekday(self.value(t, "place")["day"]) == w:
+                    by_key.setdefault(self.key(t), []).append(t)
+            found = []
+            for k, tasks in by_key.items():
+                days = len({self.value(t, "place")["day"] for t in tasks})
+                if days >= WEEKDAY_DAYS:
+                    found.append((-days, k.encode(), k, self._latest(tasks)))
+            for _, _, k, t in sorted(found):
+                out.append({"title": self.value(t, "title"), "icon": self.value(t, "icon"),
+                            "len": self.value(t, "len"), "reason": "Usual on %ss" % w,
+                            "key": k})
+
+        # 3. Parts.
+        by_part = {}
+        for t in history:
+            part = self.value(t, "place")["part"]
+            if part > 0:
+                by_part.setdefault((self.key(t), part), []).append(t)
+        found = []
+        for (k, part), tasks in by_part.items():
+            days = len({self.value(t, "place")["day"] for t in tasks})
+            if days >= PART_DAYS:
+                found.append((-days, part, k.encode(), k, self._latest(tasks)))
+        for _, part, _, k, t in sorted(found):
+            out.append({"title": self.value(t, "title"), "icon": self.value(t, "icon"),
+                        "len": self.value(t, "len"), "reason": PART_REASONS[part], "key": k})
+        return out
+
+    def suggestions(self):
+        """4.5: the candidates without the taken keys and the repeats."""
+        taken = self._taken(self.today())
+        seen = set()
+        out = []
+        for c in self.candidates():
+            if c["key"] in taken or c["key"] in seen:
+                continue
+            seen.add(c["key"])
+            out.append(c)
+        return out
+
+    def _page(self, n):
+        """4.5: the page, set to 0 when 3 x page is not below n."""
+        ui = self._suggest_state()
+        if PAGE * ui.suggest_page >= n:
+            ui.suggest_page = 0
+        return ui.suggest_page
+
+    def shown_suggestions(self):
+        """4.5: the suggestions of the page shown, each with "added"."""
+        all_ = self.suggestions()
+        page = self._page(len(all_))
+        added = {k for _, k in self._counting()}
+        return [dict(s, added=s["key"] in added)
+                for s in all_[PAGE * page:PAGE * page + PAGE]]
+
+    def suggestion_shown(self, title, reason, added):
+        """0.1: a suggestion with the key of `title` and `reason` is on the
+        page shown, added or not as `added` says."""
+        key = title_key(items.entered_text(title)) if isinstance(title, str) else None
+        return any(s["key"] == key and s["reason"] == reason and s["added"] == added
+                   for s in self.shown_suggestions())
+
+    # ---- the controls (3.11, 4.5) ------------------------------------------
+
+    def add_suggestion(self, title, reason):
+        """3.11: add the shown suggestion with the key of `title`."""
+        key = title_key(title)
+        s = next(s for s in self.shown_suggestions()
+                 if s["key"] == key and s["reason"] == reason)
+        now = self.now()
+        task = "t" + self.rng.bytes(8).hex()
+        writes = [(task, "created", now), (task, "title", s["title"]),
+                  (task, "icon", s["icon"]), (task, "len", s["len"])]
+        outcome = self._act(now, writes, creating=True, fill_slots=False)
+        if outcome == "written":
+            self._suggest_state().suggest_added.append((task, key))
+        return task
+
+    def take_back_suggestion(self, title, reason):
+        """3.11: delete every added task that counts with that key."""
+        key = title_key(title)
+        tasks = sorted((t for t, k in self._counting() if k == key), key=str.encode)
+        now = self.now()
+        writes = []
+        for t in tasks:
+            writes += [(t, "deleted", True)] + self._timer_rule(t, now)
+        self._act(now, writes)
+
+    def show_other_suggestions(self):
+        """4.5: the next page, or 0 after the last; the added tasks go."""
+        n = len(self.suggestions())
+        ui = self._suggest_state()
+        s = self._page(n)
+        ui.suggest_page = s + 1 if PAGE * (s + 1) < n else 0
+        ui.suggest_added = []

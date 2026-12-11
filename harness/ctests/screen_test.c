@@ -438,6 +438,9 @@ static void row(const vec_file *v, long number)
     if (m4)
         vec_die("%s:%ld: a screen4 row without the M4 screen", v->path, v->number);
 #endif
+    wp_suggest_state suggest; /* 4.5: page 0, nothing added (suggest_test.c checks the rest) */
+    wp_suggest_state_init(&suggest, in.today);
+    in.suggest = &suggest;
     const char *want = vec_str(v, json);
 
     wp_arena *arena;
@@ -532,6 +535,9 @@ static void direct_state(state *s, wp_screen_in *in, const char *lines_hex, cons
     wp_undo_init(&direct_undo, (wp_date){2026, 12, 8});
     in->undo = &direct_undo;
     in->today = direct_undo.day;
+    static wp_suggest_state direct_suggest; /* 4.5: page 0, nothing added */
+    wp_suggest_state_init(&direct_suggest, in->today);
+    in->suggest = &direct_suggest;
 #endif
 }
 

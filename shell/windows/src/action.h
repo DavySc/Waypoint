@@ -57,6 +57,9 @@ typedef enum wpw_action_kind {
        as the host's clock reads it when it applies the action, so a tap
        just after midnight goes on the new day. */
     WPW_ACT_PUT_ON_TODAY,
+    WPW_ACT_ADD_SUGGESTION,         /* text = title, text2 = reason (3.11, 4.5) */
+    WPW_ACT_TAKE_BACK_SUGGESTION,   /* text = title, text2 = reason (3.11) */
+    WPW_ACT_SHOW_OTHER_SUGGESTIONS, /* 4.5 */
     /* Host events, not user actions. */
     WPW_ACT_FOLDER_CHANGED, /* a file in the folder changed (1.8) */
     WPW_ACT_TIME_PASSED,    /* the date, zone or clock changed */

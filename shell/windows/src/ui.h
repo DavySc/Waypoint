@@ -78,6 +78,7 @@ typedef struct wpw_hit {
     wpw_rect r;
     wpw_action action; /* text and text2 are always NULL here */
     const char *arg;
+    const char *arg2; /* WPW_HIT_ACTION: copied into action.text2 */
     /* WPW_HIT_FIELD */
     wp_field field;
     const char *content;

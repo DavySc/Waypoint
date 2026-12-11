@@ -110,6 +110,22 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok)
     }
     if (store->unavailable)
         wp_fields_discard_all(&core->fields);
+    /* 4.5, 9.1: the page and the added tasks of another date go; a page past the last is 0. */
+    wp_suggest_state_today(&core->suggest, core->today);
+    if (core->suggest.page > 0) {
+        const wp_suggest_item *list = NULL;
+        size_t count = 0;
+        e = wp_suggest_list(core->items.tasks, core->items.task_count, core->items.steps,
+                            core->items.step_count, core->today, core->today_start,
+                            core->suggest.added, core->suggest.added_count, store->arena, &list,
+                            &count);
+        if (e != WP_ERR_OK) {
+            *ok = false;
+            return e;
+        }
+        if (WP_SUGGESTED_PAGE * core->suggest.page >= count)
+            core->suggest.page = 0;
+    }
     wp_ui *ui = &core->ui;
     if (ui->task_open) {
         size_t t =

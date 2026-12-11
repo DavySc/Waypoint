@@ -37,6 +37,10 @@ named after the draft core API (`wp_tick` is "tick"):
     undo(task, field, stamp)        "place", "len" or "deleted" (7.3)
     use_usual(task, n)   keep_length(task)   of the note of `task`,
                                     "Use N" with its N           (8.5)
+    add_suggestion(title, reason)   take_back_suggestion(title, reason)
+                                    the "+" or the check of a
+                                    suggested task                (3.11)
+    show_other_suggestions()        the next page of them        (4.5)
 
 An action can have had to wait for a read pass or another action (0.1):
 the press then names a control of an earlier screen.  It is carried out
@@ -80,7 +84,8 @@ EDITING = frozenset((
     "put_on_todo", "put_on_day", "drop_on_todo", "drop_on_day", "set_start", "clear_start", "tick_step",
     "untick_step", "delete_step", "move_step", "move_to_next_day",
     "start_timer", "stop_timer", "still_working", "stop_now",
-    "save_minutes_spent", "undo", "use_usual", "keep_length"))
+    "save_minutes_spent", "undo", "use_usual", "keep_length",
+    "add_suggestion", "take_back_suggestion"))
 
 
 def day_before(day):
@@ -102,11 +107,17 @@ class Ui:
         # 3.10: "Cannot use this folder" is shown in Settings until the
         # user's next action, whatever that action does.
         self.folder_error = None
+        # 4.5: the page of suggested tasks and the added tasks, (task,
+        # key), memory only; forgotten when the date changes (9.1).
+        self.suggest_day = day
+        self.suggest_page = 0
+        self.suggest_added = []
 
     def clone(self):
         other = Ui(self.day)
         other.__dict__.update(self.__dict__)
         other.dirty = dict(self.dirty)
+        other.suggest_added = list(self.suggest_added)
         return other
 
 
@@ -185,6 +196,7 @@ class Views:
             return
         ui = self.ui
         self._slots()                   # emptied when the date has changed
+        self._page(len(self.suggestions()))     # 4.5, 9.1
         if ui.task is not None and not self.visible(ui.task):
             self._close_task()
         if ui.panel is not None and not self.panel_offers():
@@ -341,6 +353,14 @@ class Views:
             # 0.1: "an 'Undo' control only with the same slot stamp".
             stamp = self._undo_control(task, args[1])
             return stamp is not None and stamp == args[2]
+        if name in ("add_suggestion", "take_back_suggestion"):
+            # 0.1: "the control of a suggested task only for a suggestion
+            # with the same key and reason that is still shown on the
+            # page, added or not as it was".
+            return ui.view in ("day", "todo") and self.suggestion_shown(
+                args[0], args[1], name == "take_back_suggestion")
+        if name == "show_other_suggestions":
+            return ui.view in ("day", "todo") and bool(self.suggestions())
         if name == "use_usual":
             # 0.1: "a 'Use N' control (8.5) only with the same N".
             return ui.note is not None and ui.note == (task, args[1])
@@ -411,7 +431,8 @@ class Views:
                   "delete_step": 1, "move_step": 2, "change_folder": 1,
                   "move_to_next_day": 1, "start_timer": 1, "stop_timer": 1,
                   "undo": 3, "use_usual": 2, "keep_length": 1, "close_task": 1,
-                  "close_note": 1, "set_day_count": 1, "open_panel": 1}
+                  "close_note": 1, "set_day_count": 1, "open_panel": 1,
+                  "add_suggestion": 2, "take_back_suggestion": 2}
         if name == "open_note" and len(args) == 1:
             args = args + (False,)
         if len(args) != counts.get(name, 0) and len(args) not in Views.SHORT.get(name, ()):
@@ -426,6 +447,8 @@ class Views:
                and not isinstance(args[-1], str)
                or name == "set_start" and not items.is_int(args[1], 0, 1440)
                or name == "set_day_count" and args[0] not in DAY_COUNTS
+               or name in ("add_suggestion", "take_back_suggestion")
+               and not (isinstance(args[0], str) and isinstance(args[1], str))
                or name == "open_panel" and len(args) == 1 and (not isinstance(args[0], str)
                                             or items.to_date(args[0]) is None)
                # 3.3: the controls offer only these.

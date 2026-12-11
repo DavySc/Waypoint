@@ -27,7 +27,9 @@ before, if it was not dropped at the end, are still visible steps of the task;
 a drop of a task at a position (3.6) only if the task it was dropped
 before, if it was not dropped at the end, is still a visible task on the
 target, in that part of that day or on the To-do list;
-a "Use N" control (8.5) only with the same N; a day total (5.3) only
+a "Use N" control (8.5) only with the same N; the control of a
+suggested task (4.5, 3.11) only for a suggestion with the same key and
+reason that is still shown on the page, added or not as it was; a day total (5.3) only
 of the same day; a control that closes a
 task view or a note only if it would close the same task's view or note); otherwise it is not carried
 out at all. The commit of 0.7
@@ -632,6 +634,17 @@ install's cache, and reach other installs only if that log gets into `F`
 some other way. A line of the own log that was left out before it was
 applied is the case of the known limit on lost own lines in section 1.
 
+3.11 **Add a suggested task** (4.5), with the "+" control of a
+suggestion that is not added: generate an id and write `created = now`,
+`title`, `icon` and `len` of the suggestion (so the task goes on the
+To-do list, with no priority; 1.12 step 1 drops an `icon` of `"task"`
+and a `len` of 0). When steps 5 and 6 of 1.12 succeeded, the new task,
+with the key of its title, becomes an added task (4.5). **Take it
+back**, with the control of a suggestion that is added: one edit that
+deletes (3.5) every added task that counts and has the suggestion's
+key, in order of id (so the line "Deleted <title> · Undo" of 7.5 is
+offered).
+
 ## 4. Lists
 
 4.1 To-do list: visible tasks with `place = null` and `done = null`, in
@@ -659,6 +672,71 @@ their position.
 
 4.4 A card shows the start time only when `start` is not null, and the
 length only when `len > 0`.
+
+4.5 **Suggested tasks.** `T` is today. The **recent days** are the 28
+days before `T` (`T` − 28 to `T` − 1). A **history task** is a visible
+task with `done` not null whose `place.day` is a recent day; the
+**latest** of a set of history tasks is the one with the greatest
+`place.day`, then the greatest `done`, then the greatest id. Keys are
+those of 8.1; the key of a text is computed as that of a title.
+
+Recent days before 1970-01-01 do not exist and hold no task.
+
+The **added tasks** are a list kept in memory only of task ids, each
+with a key, emptied when the app starts, when the local date changes
+(9.1) and by the "Show other suggestions" control (below); 3.11 adds to
+it. An added task **counts** while it is visible, its `place` is null,
+its `done` is null and the key of its title equals its key in the list. A key
+is **taken** when a visible task with that key that is not an added task
+that counts is on the To-do list (4.1, "Done" included) or has
+`place.day` ≥ `T`.
+
+The **candidates** are, in this order, each a title, an icon, a length
+and a reason:
+
+1. Next steps: for each visible task `X` with `done` null that has a
+   visible step with `done` true and one with `done` false, and whose
+   `place` is null or whose `place.day` is `T` or a recent day; in order
+   of `X`'s `created` descending, then id: the title of its first
+   visible step with `done` false (4.3), `X`'s icon, length 0, reason
+   "Next step of <X's title>". Such a candidate is left out when a
+   visible task with the key of its title, other than an added task that
+   counts, has a `created` greater than `X`'s `created`.
+2. Weekdays: for `W` the weekday of `T`, then of the day after `T` (only
+   the first when `T` is 9999-12-31); for each key `K` with history
+   tasks on at least 3 recent days whose weekday is `W`, ordered by that
+   number of days descending, then by `K` (bytes, ascending): the title,
+   icon and `len` of the latest history task with key `K` on a recent
+   day whose weekday is `W`, reason "Usual on <W>s" ("Usual on
+   Sundays").
+3. Parts: for each key `K` and part `p` of 1–3 such that history tasks
+   with key `K` are in part `p` on at least 4 recent days, ordered by
+   that number of days descending, then `p` ascending, then `K`: the
+   title, icon and `len` of the latest history task with key `K` in part
+   `p`, reason "Usual in the morning", "Usual in the afternoon" or
+   "Usual in the evening".
+
+The **suggestions** are the candidates in that order, leaving out a
+candidate whose title's key is taken or is the key of an earlier
+candidate kept. A suggestion is **added** when an added task that counts
+has its title's key; its control then takes it back (3.11), otherwise
+it adds it.
+
+The suggestions are recomputed whenever what is shown is (after every
+edit and read pass). They are shown in pages of three: page `k` shows
+suggestions 3`k` to 3`k` + 2. The **page** is a number kept in memory
+only, 0 when the app starts and when the local date changes; whenever 3
+× page is not below the number of suggestions, the page is set to 0.
+The "Show other suggestions" control, with `n` the number of
+suggestions and `s` the page before it acts: sets the page to `s` + 1
+if 3(`s` + 1) < `n`, else to 0; then empties the added tasks. It is not
+an edit and makes no change to the items; it stays enabled in "Folder
+unavailable" mode (1.10), where the controls of 3.11 are disabled.
+Wherever the To-do list is shown (10.2), and while
+there is at least one suggestion, it is followed by the heading
+"Suggested tasks", the line "From your own history", the "Show other
+suggestions" control, and the suggestions of the page shown, each with
+its icon, title, reason and its control.
 
 ## 5. Does the day fit (`WaypointMove.tla`)
 
@@ -840,7 +918,8 @@ one of these fields (the write survived 1.12 step 1), the slot is set to
 `before` = the field's effective value just before the edit, `after` = the
 value written, `stamp` = the edit's stamp. One exception: a `place` write
 that does not change the task's day (both `null`, or both the same `day`)
-empties the slot instead; so does a `place` write made by 3.2. If the
+empties the slot instead; so does a `place` write made by 3.2. The
+edit of 3.11 that adds a suggested task fills and empties no slot. If the
 edit wrote nothing for the field, the slot is left as it is. Undo itself
 does not fill a slot.
 
@@ -877,7 +956,7 @@ task's effective `title`.
 |---|---|---|
 | U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write. Not after an edit to that field failed in step 5 or 6 of 1.12 and its line, once in the log, could later not be read (the known limit on lost own lines in section 1) | checked, including another write with the same stamp |
 | U2 | An Undo whose edit was written and applied (steps 5 and 6 of 1.12 succeeded), or whose write step 1 dropped, restores exactly the value before that change, touches no other field, and is then no longer on offer | checked, except an Undo whose write step 1 dropped, which the model cannot reach; the model also checks that every Undo on offer in it can be taken, up to the model's write limit, and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.1, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
-| U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit was written and applied (steps 5 and 6 of 1.12 succeeded), Undo for it is on offer. Creating a task, `place` changes within a day and the hand order (`pos`, 3.6) give no Undo | checked, except creating a task, which is not in the model |
+| U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit was written and applied (steps 5 and 6 of 1.12 succeeded), Undo for it is on offer. Creating a task (3.2, 3.11), `place` changes within a day and the hand order (`pos`, 3.6) give no Undo | checked, except creating a task, which is not in the model |
 | U4 | After the app closes or the date changes, no Undo is on offer | checked; the model also checks that closing or a date change empties something whenever a slot is filled (`ExpireLive`), a check on the model |
 
 ## 8. "Usually"
@@ -915,7 +994,8 @@ becomes the running card.
 ## 9. Midnight
 
 9.1 When the local date changes while the app is open: "today" moves, undo
-slots are emptied (7.4), and everything shown is recomputed with the new
+slots are emptied (7.4), the added tasks of 4.5 are forgotten and its
+page is 0, and everything shown is recomputed with the new
 "today" (so offers of 5.3 on a day now in the past go away). No edit is
 made and the view does not change day.
 
@@ -971,7 +1051,8 @@ unless the note was tapped in that task view. Closing the task view
 closes a note opened in it. Whatever closes the task view, the panel or
 a note in this paragraph closes it as if the user had. Each part of each day shown and
 each priority group of the To-do list have an input for creating a task
-(3.2); one created in a To-do group's input gets no `place`. To-do view: 4.1. Settings:
+(3.2); one created in a To-do group's input gets no `place`. Under the
+To-do list, in both views, the suggested tasks of 4.5. To-do view: 4.1. Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
 
 10.3 **Timer control.** The **running card** is the card of the task this
@@ -1028,7 +1109,7 @@ the tick control, the timer control of 10.3, the large timer display, and
 the `len` line of 7.5), and in addition controls for 3.3 (title, icon,
 priority, length), 3.6 (the two controls named there), 3.7 (start time,
 only when the task is on a day), 3.5 (delete), and the task's steps (4.3) with the controls of 3.8. Nothing
-else shows steps. If the task stops being visible while its task view is
+else shows steps, except the title a suggestion of 4.5 takes from one. If the task stops being visible while its task view is
 open, the task view closes after that edit or read pass. A tap on a card
 anywhere but on one of its controls (the tick control, the timer control,
 the "Undo" control of 7.5) or on the text of a tappable note (8.4) opens

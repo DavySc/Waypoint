@@ -148,6 +148,11 @@ class WpGroup(Structure):
                 ("card_count", c_size_t), ("prio", c_int), ("create", WpInput)]
 
 
+class WpSuggestion(Structure):
+    _fields_ = [("title", c_char_p), ("icon", c_char_p), ("reason", c_char_p),
+                ("added", c_bool)]
+
+
 class WpPart(Structure):
     _fields_ = [("heading", c_char_p), ("cards", POINTER(WpCard)),
                 ("card_count", c_size_t), ("create", WpInput)]
@@ -174,6 +179,7 @@ class WpScreen(Structure):
         ("days", WpShownDay * DAYS_MAX), ("day_count", c_size_t),
         ("groups", POINTER(WpGroup)), ("group_count", c_size_t),
         ("move_undo", WpUndoOffer),
+        ("suggestions", POINTER(WpSuggestion)), ("suggestion_count", c_size_t),
         ("budgets", WpInput * 7), ("folder", c_char_p),
         ("damaged_lines", c_char_p), ("clock_warning", c_char_p),
         ("folder_error", c_char_p),
@@ -196,7 +202,7 @@ STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
            "wp_input": WpInput, "wp_stamp": WpStamp, "wp_undo_offer": WpUndoOffer, "wp_card": WpCard,
            "wp_group": WpGroup, "wp_part": WpPart, "wp_shown_day": WpShownDay,
            "wp_step": WpStep,
-           "wp_offer": WpOffer, "wp_screen": WpScreen}
+           "wp_offer": WpOffer, "wp_suggestion": WpSuggestion, "wp_screen": WpScreen}
 
 
 # ---- text ---------------------------------------------------------------------
@@ -467,7 +473,12 @@ def screen_from_c(c):
                                                    c.groups[i].card_count),
                                    "create": _input(c.groups[i].create)
                                    if c.groups[i].prio >= 0 else None}
-                                  for i in range(c.group_count)]}
+                                  for i in range(c.group_count)],
+                       "suggested": [{"title": from_c_text(c.suggestions[i].title),
+                                      "icon": from_c_text(c.suggestions[i].icon),
+                                      "reason": from_c_text(c.suggestions[i].reason),
+                                      "added": bool(c.suggestions[i].added)}
+                                     for i in range(c.suggestion_count)]}
     if view == "settings":
         out["settings"] = {"budgets": [_input(b) for b in c.budgets],
                            "folder": from_c_text(c.folder),
@@ -567,6 +578,9 @@ def screen_to_c(screen):
             create = c_input(group["create"]) if group["create"] is not None else WpInput(b"", False)
             groups.append(WpGroup(text(group["heading"]), cards, len(group["cards"]), prio, create))
         c.groups, c.group_count = array(WpGroup, groups), len(groups)
+        suggested = [WpSuggestion(text(s["title"]), text(s["icon"]), text(s["reason"]),
+                                  s["added"]) for s in todo.get("suggested", [])]
+        c.suggestions, c.suggestion_count = array(WpSuggestion, suggested), len(suggested)
     if settings:
         for i, each in enumerate(settings["budgets"]):
             c.budgets[i] = c_input(each)
@@ -675,6 +689,11 @@ PRESSES = {
     # N is 5 or more (8.3); 0 is the N of no note.
     "use_usual": ("wp_use_usual", lambda task, n: (id_to_c(task), c_int(n or 0))),
     "keep_length": ("wp_keep_length", lambda task: (id_to_c(task),)),
+    "add_suggestion": ("wp_add_suggestion", lambda title, reason: (
+        title.encode("utf-8", "surrogatepass"), reason.encode("utf-8", "surrogatepass"))),
+    "take_back_suggestion": ("wp_take_back_suggestion", lambda title, reason: (
+        title.encode("utf-8", "surrogatepass"), reason.encode("utf-8", "surrogatepass"))),
+    "show_other_suggestions": ("wp_show_other_suggestions", None),
 }
 
 
