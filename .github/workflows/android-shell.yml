@@ -9,6 +9,8 @@ name: android-shell
 #     (which reaches what the core does not show yet); PNGs as an artifact
 #   - android-green: one status for this workflow; merge when it and the
 #     harness's all-green both passed
+#   - prerelease: on main, the release build (test-signed) as an APK on a
+#     dated pre-release, for Davy's phone
 on:
   push:
     branches: [main]
@@ -61,6 +63,8 @@ jobs:
   app:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     defaults:
       run:
         working-directory: shell/android
@@ -77,6 +81,24 @@ jobs:
           mkdir -p ../../stub-apk && cp -r app/build/outputs/apk/. ../../stub-apk/
       - name: Build on the real core (NDK r27c) and the Kotlin unit tests
         run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest
+      - name: The release build (test-signed), tagged as the pre-release would be
+        id: release
+        run: |
+          # android-YYYYMMDD-HHMM-sha7 from the commit's UTC time, as the
+          # Windows releases; the version code is that time in minutes, so
+          # each build installs over the one before.
+          t=$(git log -1 --format=%ct HEAD)
+          tag="android-$(date -u -d @"$t" +%Y%m%d-%H%M)-$(git rev-parse --short=7 HEAD)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # The release build's lint (lintVital) fetches its own jars; Maven
+          # Central sometimes answers 429, so up to three tries.
+          for try in 1 2 3; do
+            ./gradlew --no-daemon -Pwaypoint.release="$tag" -Pwaypoint.versionCode=$((t / 60)) assembleRelease && break
+            [ "$try" = 3 ] && exit 1
+            sleep 60
+          done
+          mkdir -p ../../release-apk
+          cp app/build/outputs/apk/release/app-release.apk "../../release-apk/Waypoint-$tag.apk"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -98,7 +120,15 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           working-directory: shell/android
-          script: ./tools/smoke.sh ../../smoke/core && ./tools/smoke.sh ../../smoke/stub ../../stub-apk
+          script: ./tools/smoke.sh ../../smoke/core && ./tools/smoke.sh ../../smoke/stub ../../stub-apk && ./tools/launch.sh ../../release-apk/*.apk
+      - name: The smoke PNGs in the log (artifacts cannot be read from every place that checks them)
+        if: always()
+        working-directory: .
+        run: |
+          for f in smoke/core/*.png smoke/stub/*.png; do
+            [ -f "$f" ] || continue
+            echo "PNG-BEGIN $f"; base64 -w 0 "$f"; echo; echo "PNG-END $f"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -107,9 +137,42 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          # The debug build on the real core; no release builds yet.
+          # The debug build on the real core.
           name: waypoint-android-debug
           path: shell/android/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waypoint-android-release
+          path: release-apk/
+
+  prerelease:
+    # Every merge to main that can change the app gives an APK on a dated
+    # pre-release (as the Windows zips), once the smoke test passed and the
+    # release build started on the emulator.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [native, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: waypoint-android-release
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ needs.app.outputs.tag }}"
+          case "$tag" in android-[0-9]*-[0-9]*-[0-9a-f]*) ;; *) echo "no release tag: '$tag'"; exit 1 ;; esac
+          stamp=${tag#android-}; stamp=${stamp%-*}
+          sha=${tag##*-}
+          (cd dist && sha256sum "Waypoint-$tag.apk" > "Waypoint-$tag.apk.sha256" && cat "Waypoint-$tag.apk.sha256")
+          gh release create "$tag" "dist/Waypoint-$tag.apk" "dist/Waypoint-$tag.apk.sha256" --prerelease \
+            --target "$GITHUB_SHA" --title "Waypoint for Android, $stamp ($sha)" \
+            --notes-file shell/android/README-release.md
 
   android-green:
     if: always()
