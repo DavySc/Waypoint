@@ -471,17 +471,22 @@ M4_KNOWN_MISSES = dict(
     **{
         "test_views.OpeningANoteKeepsThePanel": _NOTE,
         "test_screen.TextsAsObjects": _PLAIN,
-        # Step icons (docs/PLAN.md D-I-5) changed the corpus: two plants the M4
-        # corpus found it no longer finds within 1000 sequences.
-        "test_views.MoveFromTheFirstDay":
+        # Repeating tasks with the To-do groups (#56) and the notes on the core
+        # (#62) in one corpus (docs/PLAN.md "Repeating tasks", Progress): two
+        # plants the M4 corpus found (sequences 395 and 106) it no longer finds
+        # within 1000; the two that step icons had put here
+        # (test_views.MoveFromTheFirstDay, test_views.DeleteOnTheCard) it finds
+        # again (sequences 795 and 97).
+        "test_fields.InputTestedBeforeCleaning":
             "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
-            "step icons changed it): Move to next day from the panel of a day shown other "
-            "than the first; the whole comparison and test_views.py find it",
-        "test_views.DeleteOnTheCard":
+            "repeating tasks changed it): input that differs from the field's content "
+            "only by what 0.3 cleans away; the M3 scope, the whole comparison and "
+            "test_fields.py find it",
+        "test_fields.NothingClosesBetweenTheCommitAndTheAction":
             "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
-            "step icons changed it): Delete pressed for a card of the view whose task view "
-            "is not open (a press that waited while its task view closed); the whole "
-            "comparison and test_views.py find it",
+            "repeating tasks changed it): a commit before Delete that a refresh would have "
+            "followed by closing the task view; the whole comparison and test_fields.py "
+            "find it",
     })
 
 
