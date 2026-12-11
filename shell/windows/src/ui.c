@@ -58,6 +58,7 @@ typedef struct ctx {
     const wpw_measure *m;
     wpw_rect clip; /* hits are cut to it */
     bool in_pane;
+    float card_body_h; /* the last card()'s height without its note panel */
 } ctx;
 
 static bool grow(void **p, size_t *cap, size_t count, size_t size)
@@ -616,6 +617,7 @@ static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open
     /* A note opened in the task view is drawn there (a note opened on a
        card closes the task view, 8.5). */
     bool in_view = c->s->task != NULL && same_id(c->s->task->task, k->task);
+    c->card_body_h = h;
     if (note_of(c->s, k->task) && !in_view) {
         h += note_panel(c, tx, y + h, w - (tx - x) - 12);
     }
@@ -1129,7 +1131,8 @@ static float todo_list(ctx *c, float x, float y, float w)
                 k.priority = NULL;
             }
             float h = card(c, x, y, w, &k, is_open(c, &grp->cards[i]), true);
-            todo_quick(c, x, y, w, h, &grp->cards[i]);
+            /* Beside the card itself, not over its note panel. */
+            todo_quick(c, x, y, w, c->card_body_h, &grp->cards[i]);
             drag_card(c, (wpw_rect){x, y, w, h}, &grp->cards[i], true, (wp_day){{0}}, 0);
             if (!c->l->failed) {
                 c->l->ops[bg].r.h = h;
