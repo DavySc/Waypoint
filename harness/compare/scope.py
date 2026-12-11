@@ -430,6 +430,8 @@ KNOWN_MISSES = {
         "reachable, rare (not within the first 1000 sequences of the M3 corpus): an "
         "unfolded card whose last visible step goes and then a new one comes; the whole "
         "comparison and test_card_steps.py find it",
+    # Repeating tasks (docs/PLAN.md D-R-14): the `len` offer of a series on each card.
+    "test_repeat.LenUndoOnFirstOnly": _UNDO,
     "test_views.PanelOfTheFirstDayOnly": _PANEL,
     "test_views.PanelOfAnyDay": _PANEL,
     "test_views.MoveFromTheFirstDay": _PANEL,

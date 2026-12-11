@@ -14,6 +14,7 @@ after each.  `VOCABULARY` lists every kind with its weight and the ranges
 of its arguments, for the generators of generate.py.
 """
 
+import calendar
 import datetime
 import re
 
@@ -141,7 +142,7 @@ VOCABULARY = {
     "move_step": (3, ("d", 4, 4)),
     "card_step": (3, ("d", 8, 4)),
     "step_icon": (3, ("d", 4, len(items.ICONS) + 1)),
-    "repeat": (4, ("d", 8, len(items.REPEATS) + 2, 3)),
+    "repeat": (4, ("d", 8, len(items.REPEATS) + 2, 4)),
     "folder": (2, ("d", len(PATHS) + 1)),
     "move": (4, ("d", 4)),
     "start": (6, ("d", 8)),
@@ -744,9 +745,11 @@ class Resolver:
         where there is no repeat control (0.1: it does nothing).  Never
         with an odd n is pressed in the view of another card of the same
         series, when one is shown: the series stops after that day.
-        `how` 1 then shows two weeks (10.2: every weekday and a week's
-        repeat); `how` 2 makes it Every month from a 31st and shows the
-        last day of the next month that is shorter (2.7)."""
+        `how` 1 first ticks a step in the task view and then shows two
+        weeks (10.2: every weekday and a week's repeat); `how` 2 makes it Every month from a 31st and shows the
+        last day of the next month that is shorter (2.7); `how` 3 then
+        closes the task view and drops the card on the To-do list, where
+        an occurrence never goes (3.6)."""
         task = yield from self._open(d, n)
         if task is None:
             return
@@ -768,9 +771,18 @@ class Resolver:
                 if not self.screens[d].get("task"):
                     return
                 task = self.screens[d]["task"]["card"]["task"]
+        if how == 1 and rule:
+            # a step ticked before: the first occurrence takes the tick (3.11)
+            step = pick([x for x in self.screens[d]["task"]["steps"] if not x["ticked"]], n)
+            if step is not None:
+                yield ("press", d, "tick_step", step["step"])
         yield ("press", d, "set_repeat", task, choices[rule])
         if how == 1:
             yield ("press", d, "set_day_count", 14)
+        if how == 3 and self.screens[d].get("task"):
+            task = self.screens[d]["task"]["card"]["task"]
+            yield ("press", d, "close_task", task)
+            yield ("press", d, "drop_on_todo", task, None)
 
     def _month_end(self, d, task):
         """Every month from the 31st of a month before one that is shorter;
@@ -780,18 +792,19 @@ class Resolver:
         if not shown or not self.screens[d].get("task"):
             return
         start = items.to_date(shown[0]["day"])
-        date = start.replace(day=1)
+        if start.year >= 9999:
+            return                      # 10.2: no later month to show
+        year, month = start.year, start.month
         for _ in range(3):
-            following = (date + datetime.timedelta(days=32)).replace(day=1)
-            last = (following + datetime.timedelta(days=32)).replace(day=1) \
-                - datetime.timedelta(days=1)
-            if (following - datetime.timedelta(days=1)).day == 31 and last.day < 31 \
-                    and last >= start:
+            # `month` with 31 days before one that is shorter
+            after = (year + month // 12, month % 12 + 1)
+            first = datetime.date(year, month, calendar.monthrange(year, month)[1])
+            last = datetime.date(*after, calendar.monthrange(*after)[1])
+            if first.day == 31 and last.day < 31 and first >= start:
                 break
-            date = following
+            year, month = after
         else:
             return
-        first = following - datetime.timedelta(days=1)
         yield ("press", d, "put_on_day", task, items.to_day(first), 1)
         if not self.screens[d].get("task"):
             return
