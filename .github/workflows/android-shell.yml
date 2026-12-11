@@ -90,7 +90,13 @@ jobs:
           t=$(git log -1 --format=%ct HEAD)
           tag="android-$(date -u -d @"$t" +%Y%m%d-%H%M)-$(git rev-parse --short=7 HEAD)"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          ./gradlew --no-daemon -Pwaypoint.release="$tag" -Pwaypoint.versionCode=$((t / 60)) assembleRelease
+          # The release build's lint (lintVital) fetches its own jars; Maven
+          # Central sometimes answers 429, so up to three tries.
+          for try in 1 2 3; do
+            ./gradlew --no-daemon -Pwaypoint.release="$tag" -Pwaypoint.versionCode=$((t / 60)) assembleRelease && break
+            [ "$try" = 3 ] && exit 1
+            sleep 60
+          done
           mkdir -p ../../release-apk
           cp app/build/outputs/apk/release/app-release.apk "../../release-apk/Waypoint-$tag.apk"
       - uses: actions/upload-artifact@v4
