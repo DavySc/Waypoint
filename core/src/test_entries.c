@@ -531,11 +531,12 @@ typedef enum ua_kind {
     UA_INT,  /* |v| < 2^53 */
     UA_PART, /* 0..3 */
     UA_PART_OR_NULL,
-    UA_PRIO,      /* 0..3 */
-    UA_START,     /* 0..1439, or null */
-    UA_WEEKDAY,   /* 0..6 */
-    UA_ICON,      /* an icon name */
-    UA_UNDO_FIELD /* "place", "len", "deleted" */
+    UA_PRIO,       /* 0..3 */
+    UA_START,      /* 0..1439, or null */
+    UA_WEEKDAY,    /* 0..6 */
+    UA_ICON,       /* an icon name */
+    UA_UNDO_FIELD, /* "place", "len", "deleted" */
+    UA_MINUTES     /* 0..1440 */
 } ua_kind;
 
 typedef enum ua_name {
@@ -558,7 +559,9 @@ typedef enum ua_name {
     UA_DELETE_STEP,
     UA_MOVE_STEP,
     UA_MOVE,
-    UA_UNDO
+    UA_UNDO,
+    UA_USE_USUAL,
+    UA_KEEP_LENGTH
 } ua_name;
 
 #define UA_MAX_ARGS 3
@@ -591,6 +594,8 @@ static const ua_sig ua_sigs[] = {
     {"move_step", UA_MOVE_STEP, 2, {UA_STEP, UA_STEP_OR_NULL}},
     {"move", UA_MOVE, 2, {UA_TASK, UA_DAY}},
     {"undo", UA_UNDO, 2, {UA_TASK, UA_UNDO_FIELD}},
+    {"use_usual", UA_USE_USUAL, 2, {UA_TASK, UA_MINUTES}},
+    {"keep_length", UA_KEEP_LENGTH, 2, {UA_TASK, UA_MINUTES}},
 };
 
 /* One argument as the rules take it. */
@@ -679,6 +684,8 @@ static bool ua_read(const wp_json_doc *doc, const wp_json_node *node, ua_kind ki
         return is_null || ua_range(doc, node, 0, 1439, &out->n);
     case UA_WEEKDAY:
         return ua_range(doc, node, 0, 6, &out->n);
+    case UA_MINUTES:
+        return ua_range(doc, node, 0, 1440, &out->n);
     case UA_ICON:
         out->n = node->kind == WP_JSON_STRING
                      ? wp_values_icon_index(doc->strings + node->text.off, node->text.len)
@@ -770,6 +777,10 @@ static wp_err ua_run(const wp_act *act, const ua_sig *sig, const ua_arg *a, cons
         return wp_actions_move_to_next_day(act, &a[0].id, a[1].day, r);
     case UA_UNDO:
         return wp_actions_undo(act, &a[0].id, (wp_undo_field)a[1].n, r);
+    case UA_USE_USUAL:
+        return wp_actions_use_usual(act, &a[0].id, (int)a[1].n, r);
+    case UA_KEEP_LENGTH:
+        return wp_actions_keep_length(act, &a[0].id, (int)a[1].n, r);
     }
     return WP_ERR_OK;
 }

@@ -28,7 +28,7 @@ from harness.compare.steps import VOCABULARY
 
 class Scope:
     def __init__(self, name, presses, fields, steps, app_off, drop, card_drop,
-                 rules, plant_files):
+                 rules, plant_files, card_notes=False):
         self.name = name
         self.rules = frozenset(rules)           # the rules of the milestone (SPEC.md)
         self.plant_files = frozenset(plant_files)   # test files whose plants are of its rules
@@ -38,6 +38,9 @@ class Scope:
         self._app_off = app_off
         self.drop = tuple(drop)                 # paths of the screen: ("day", "line")
         self.card_drop = tuple(card_drop)       # keys of every card
+        # The note of 8.4 among a card's texts: the core shows it from M6 on
+        # (pulled forward), a scope of an earlier milestone drops it.
+        self.card_notes = card_notes
         self.vocabulary = {k: v for k, v in VOCABULARY.items() if k not in self.left_out}
         self.kinds = tuple(k for k, (weight, _) in self.vocabulary.items()
                            for _ in range(weight))
@@ -96,6 +99,8 @@ class Scope:
             if isinstance(card, dict):
                 for key in self.card_drop:
                     card.pop(key, None)
+                if self.card_notes and isinstance(card.get("texts"), list):
+                    card["texts"] = [t for t in card["texts"] if not _a_note(t)]
         return screen
 
     def observe(self, observation):
@@ -115,6 +120,14 @@ def _cut(value):
     if isinstance(value, tuple):
         return tuple(_cut(v) for v in value)
     return value
+
+
+def _a_note(text):
+    """A text of 10.7 that is the note of 8.4: "guess" in grey or a tappable
+    "usually N".  No other text of a card is tappable, and the other texts
+    are plain or (on the running card) amber."""
+    return isinstance(text, dict) and (text.get("tappable") is True or (
+        text.get("colour") == "grey" and text.get("text") == "guess"))
 
 
 def _cards(screen):
@@ -186,6 +199,7 @@ M3 = Scope(
     + ["3.%d" % i for i in range(1, 10)] + ["4.%d" % i for i in range(1, 5)],
     plant_files=("test_fields", "test_views", "test_screen", "test_lists", "test_steps",
                  "test_tasks", "test_values", "test_hand_order"),
+    card_notes=True,
 )
 
 
@@ -252,6 +266,7 @@ M4 = Scope(
     rules=sorted(M3.rules) + ["5.%d" % i for i in range(1, 7)]
     + ["7.%d" % i for i in range(1, 6)] + ["9.1"],
     plant_files=M3.plant_files,
+    card_notes=True,
 )
 
 

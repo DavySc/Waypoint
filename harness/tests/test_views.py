@@ -23,7 +23,7 @@ from harness.reference.storage import App
 from harness.reference.views import day_before
 from harness.tests.lists_kit import (
     MONDAY, SUNDAY, TUESDAY, WEDNESDAY, count, install, last, later, raw, step, task, tid)
-from harness.tests.screen_kit import DAY, M, sample, undo_line
+from harness.tests.screen_kit import DAY, M, bare, sample, undo_line
 from harness.reference.fields import TITLE as TITLE_FIELD
 from harness.tests.storage_kit import ID
 
@@ -818,7 +818,7 @@ def test_note_taps_that_had_to_wait(new=Install):
     assert a.usually(x) == 60
     later(a, a.press, *close)
     later(a, a.press, *reopen)
-    assert a.screen()["note"] == {"task": x, "use": "Use 1 h", "keep": "Keep 10 min",
+    assert bare(a.screen()["note"]) == {"task": x, "use": "Use 1 h", "keep": "Keep 10 min",
                                   "minutes": 60}
     before = count(a)
     later(a, a.press, *use)
