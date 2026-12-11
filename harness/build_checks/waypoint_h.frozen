@@ -1509,6 +1509,15 @@ note_task
 int
 note_minutes
 ;
+wp_text
+note_lines
+[
+2
+]
+;
+size_t
+note_line_count
+;
 const
 char
 *

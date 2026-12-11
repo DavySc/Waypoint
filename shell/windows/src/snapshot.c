@@ -166,6 +166,9 @@ static void walk(cursor *c, wp_screen *s)
 
     s->note_use = text(c, s->note_use);
     s->note_keep = text(c, s->note_keep);
+    for (size_t l = 0; l < s->note_line_count && l < 2; l++) {
+        wtext(c, &s->note_lines[l]);
+    }
     s->question = text(c, s->question);
     winput(c, &s->minutes_spent);
 }

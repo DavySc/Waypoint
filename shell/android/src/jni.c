@@ -87,6 +87,9 @@ static const wpw_action_kind KINDS[] = {
     WPW_ACT_KEEP_LENGTH,
     WPW_ACT_FOLDER_CHANGED,
     WPW_ACT_TIME_PASSED,
+    WPW_ACT_PUT_ON_TODAY,
+    WPW_ACT_DROP_ON_TODO,
+    WPW_ACT_DROP_ON_DAY,
 };
 
 /* ---- The core thread's side ------------------------------------------------ */

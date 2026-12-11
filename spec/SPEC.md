@@ -54,7 +54,7 @@ code point below U+0020 and every code point from U+007F to U+009F (line
 breaks and tabs included) is replaced by U+0020.
 
 0.4 **N as text** (every N that is a number of minutes in a text this rule
-book defines: "N free", "N over", "usually N", "Use N", "Keep N",
+book defines: "N free", "N over", "usually N", "Use N", "Keep N", "would have N free",
 "took N", "Now · N" and so on; a count, as in 1.9, is written in plain
 decimal digits): under 60
 is `"<m> min"` (so 0 is "0 min"); otherwise a multiple of 60 is `"<h> h"`;
@@ -911,6 +911,18 @@ writes `kept = N`. N' is the task's `len` at each moment. The opened note
 closes after either tap, also when 1.12 step 1 drops the write, and
 whenever 8.4 no longer gives the task a "usually" note or the task's card
 becomes the running card.
+
+8.6 The opened note shows two lines above "Use N" and "Keep N'", in this
+order:
+
+1. "Last three times: a · b · c" in grey: the measured minutes (6.4) of
+   the three samples of 8.2, in the order of 8.2, each as text (0.4).
+2. Only for a task on a day D, with W the weekday of D and
+   `r = free(D) − (N − len)` (5.1): `r > 0` "W would have r free" in
+   grey; `r = 0` "W would fit exactly" in grey; `r < 0` "W would be −r
+   over" in amber. A task with no day has no second line.
+
+Both lines are recomputed at each moment, as N' is; N is the one of 8.5.
 
 ## 9. Midnight
 
