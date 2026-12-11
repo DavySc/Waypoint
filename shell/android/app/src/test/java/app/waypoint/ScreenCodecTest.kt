@@ -111,6 +111,13 @@ class ScreenCodecTest {
         assertEquals("Keep 45'", s.noteKeep)
         assertEquals("t00000000000000a1", s.noteTask)
         assertEquals(50, s.noteMinutes)
+        assertEquals(
+            listOf(
+                WpText("Last three times: 40 \u00b7 50 \u00b7 45", Colour.GREY, false),
+                WpText("Tuesday would be 20 over", Colour.AMBER, false),
+            ),
+            s.noteLines,
+        )
         assertEquals("Did you forget this timer?", s.question)
         assertEquals(Input("12", true), s.minutesSpent)
         assertEquals(Long.MAX_VALUE, s.nextChange)

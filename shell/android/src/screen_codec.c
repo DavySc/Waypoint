@@ -201,6 +201,11 @@ static void encode_screen(out *o, const wp_screen *s)
     str(o, s->note_keep);
     str(o, s->note_task.text);
     i32(o, s->note_minutes);
+    size_t nl = s->note_line_count < 2 ? s->note_line_count : 2;
+    i32(o, (int64_t)nl);
+    for (size_t l = 0; l < nl; l++) {
+        text(o, &s->note_lines[l]);
+    }
 
     str(o, s->question);
     input(o, &s->minutes_spent);
