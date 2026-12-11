@@ -2029,7 +2029,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
                       const wpw_measure *m)
 {
     clear(l);
-    ctx c = {l, s, st, m, {0, 0, w, h}, false};
+    ctx c = {l, s, st, m, {0, 0, w, h}, false, 0};
     fill(&c, (wpw_rect){0, 0, w, h}, WPW_C_BG, 0);
     l->pane = (wpw_rect){0, 0, 0, 0};
     l->sidebar = (wpw_rect){0, 0, 0, 0};
