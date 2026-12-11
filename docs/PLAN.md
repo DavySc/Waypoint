@@ -1099,7 +1099,7 @@ edit of the item with that id, merged per field like any other (1.5).
 | D-R-13 | **Determinism.**  Everything is a function of the cache (S1): the rule days of a series, the ids of its occurrences and their own entries.  Two devices that tick one occurrence write the same item; one that stops the repeat while the other ticks a later occurrence: the tick is kept and hidden, and comes back if the repeat is set again.  Two devices that set different rules: 1.5 picks one `repeat` value.  Nothing is materialised in advance, so the logs grow only with what users do. |
 | D-R-14 | **Checks.**  Reference: `items` (fields, `occ_id`, rule days), `install` (series and occurrences in `value`, `visible`, `tasks_on`, the writes of D-R-7), `views` (the repeat control, the step tick of an occurrence), `screen` (`repeat`); `harness/tests/test_repeat.py` with plants.  Core: `repeat.c` (rule days, `occ`), `items.c` (occurrence records: the series fields, derived place, ticks; the following occurrences of the days shown), `actions.c`, `api_ui.c`, `screen.c`.  Vectors: `api_ui4` sequences 2201 and 2202 (D-R-15) (`_a7_scripts`: every control on series and occurrences, series edits, the `len` Undo from another occurrence's card, Never, rule changes, Move, lines from elsewhere, "Folder unavailable").  Layer 3: the step `repeat` (Never, the four rules, Never from another occurrence's view, a press that waited while the view closed, a step ticked first and two weeks shown, Every month from a 31st, the card then dropped on the To-do list); `card_step` presses `tick_step_of`/`untick_step_of`; six `odd` rows (rules written elsewhere, values that are none, an occurrence's own lines, an `occ` that is not its own); M3 and M4 scopes take 2.7, 3.11 and test_repeat's plants (`LenUndoOnFirstOnly` is a known miss of M3: Undo is M4); hints measured again from sequence 0. The C core is M4: `wp_set_repeat` has no timer rule there (no timer runs in M4), as its tick has none. |
 | D-R-15 | **A series needs a day (design review, changes D-R-1).**  D-R-1 said "a series whose `place` is null has no occurrence".  That state is reachable by sync alone: the phone sets Every weekday on a task while the laptop, offline, drops the same task on the To-do list; after the merge (1.5, per field) the task has a rule and no day, and it was then shown nowhere, with no control left to bring it back.  So: a task is a series only when its `repeat` is not null **and** its `place` is not null.  With a rule and no day it is a plain To-do task (its own `done` and its steps' `done` apply, no Repeat control, D-R-8/question 6); the rule is kept, and when an action puts it on day D it is a series again with first day D (its task view, if open, closes as for any task that stops being visible).  Nothing is written for this: it is the same function of the cache on every device (S1). |
-| D-R-16 | **Reviewed and kept (sync safety).**  (a) No action creates an occurrence and ids are `occ(S, R)`, so 1.5 merges all devices' edits of one day into one item: checked for tick/tick, convert/convert (same day: same first occurrence; different days: 1.5 picks one `place`, the other first occurrence is off the rule days and hidden), Never/rule change (one `repeat` value wins).  (b) Rule days depend on the series' `repeat` and `place.day` only, never on today, the zone or the window shown.  (c) A series' first day never moves by a control (every move is the occurrence's), so past occurrences keep their ids.  (d) Known limits, accepted: a tick, a timer start or a move written to the plain task by a device that had not yet seen it become a series lands on the series (the tick is hidden, 6.3 rule 2 ends the timer, the move changes the first day); an id that equals `occ(S, R)` only counts as that occurrence, without an `occ` entry, while its day is among the rule days an install computes (lines from elsewhere only: every edit of the app writes `occ` first). |
+| D-R-16 | **Reviewed and kept (sync safety).**  (a) No action creates an occurrence and ids are `occ(S, R)`, so 1.5 merges all devices' edits of one day into one item: checked for tick/tick, convert/convert (same day: same first occurrence; different days: 1.5 picks one `place`, the other first occurrence is off the rule days and hidden), Never/rule change (one `repeat` value wins).  (b) Rule days depend on the series' `repeat` and `place.day` only, never on today, the zone or the window shown.  (c) A series' first day never moves by a control (every move is the occurrence's), so past occurrences keep their ids.  (d) Known limits, accepted: a tick, a timer start or a move written to the plain task by a device that had not yet seen it become a series lands on the series (the tick is hidden, 6.3 rule 2 ends the timer, the move changes the first day); an id that equals `occ(S, R)` only counts as that occurrence, without an `occ` entry, while its day is among the rule days an install computes (lines from elsewhere only: every edit of the app writes `occ` first); an occurrence whose own `place` is null (a line from elsewhere only: no control writes it, D-R-8) is listed on the To-do list by 4.1 and can be put on a day again (vectors, sequence 2202). |
 
 Not decided by the reference and the rule book, so asked (the default
 is what is built):
@@ -1124,8 +1124,25 @@ is what is built):
 ### Progress (for a restarted agent)
 
 Commits in this order: PLAN; SPEC; reference + test_repeat; header +
-frozen tokens; core + vectors; shells; layer 3 + hints.  `git log` says
-how far it got.
+frozen tokens; core + vectors; shells; layer 3 + hints; the design
+review (D-R-15, D-R-16).  All done.  The shells compile against the new
+header and the Windows stub has the three functions; neither shell
+draws the Repeat row yet (a work order for each: the row of the task
+view from `task_has_repeat_control`/`task_repeat`, `wp_set_repeat`, the
+repeat icon of a card from `wp_card.repeat`, and `wp_tick_step_of` for a
+step's tick on a card).
+
+`KNOWN_MISSES` (CHECK-CHANGE: repeating tasks changed the corpus of the
+comparison).  Whole comparison: off the list, now found:
+`test_lists.LenLineForAHiddenTask`, `test_lists.LenLineForADeletedTaskOnly`,
+`test_sim_plants.UndoWithoutAnOffer`, `test_steps.StepOnAHiddenTaskRefused`,
+`test_tasks.AnyIconWritten`, `test_views.DayCountInEveryView`,
+`test_fields.SaveWithoutTheCommitBefore`; on the list, found late before
+(sequences 469 and 308) and not within 1000 now:
+`test_card_steps.TickOnAFoldedCard`, `test_hand_order.PosThenId` (their
+own test files find them; they leave the M3 and M4 lists with that).
+M3: `test_repeat.LenUndoOnFirstOnly`, the two `LenLine` plants (Undo is
+M4) and `SaveWithoutTheCommitBefore` (the question is M6; M4 too).
 
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
