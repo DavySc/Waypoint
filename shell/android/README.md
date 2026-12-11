@@ -14,8 +14,23 @@ cmake -S . -B ../../build/android-shell && ctest --test-dir ../../build/android-
 CI: `.github/workflows/android-shell.yml` (native checks under ASan/UBSan
 and TSan; the Gradle build and unit tests; the smoke test on an API 34
 emulator on the real core and on the stub, its PNGs and the debug APK as artifacts). Its
-`android-green` job is the one status of that workflow. No release
-builds yet.
+`android-green` job is the one status of that workflow.
+
+## Test builds
+
+Every merge to main that changes the app publishes the release build as
+`Waypoint-android-….apk` on a dated GitHub pre-release
+(`android-YYYYMMDD-HHMM-sha7`, the workflow's `prerelease` job), after the
+smoke test passed and the release build started on the emulator
+(`tools/launch.sh`). The version code is the commit's time in minutes, so
+each build installs over the last and keeps the app's folder.
+
+They are signed with `app/test-signing.jks` (password `waypoint-test`),
+which is in the repository on purpose: Actions secrets cannot be set from
+the build threads, and every build must carry one key or Android refuses
+the update. Before the app goes to anyone but Davy, a release key kept as
+a secret replaces it; Android then needs one uninstall, which deletes the
+app's own folder (move the log folder out first, 3.10).
 
 ## Which core
 
@@ -129,5 +144,4 @@ What the boards show and the core does not give yet: Focus's "Now until
 15:00", the planned and usual line, Pause, "+10" and "Next:"; the note's
 "Last three times" and "would be over" lines; the To-do list's suggested
 tasks. Dragging cards (3.6) and steps (3.8); design tokens generated from
-one file (STACK.md); a release build and signing; a check by eye on a real
-phone.
+one file (STACK.md); a release key; a check by eye on a real phone.
