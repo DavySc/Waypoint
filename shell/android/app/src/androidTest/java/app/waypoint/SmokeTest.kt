@@ -10,7 +10,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -153,8 +152,15 @@ class SmokeTest {
 
         // Swiped left, a To-do card is deleted (3.5); the toast's Undo brings it back.
         val cafe = screen!!.groups.flatMap { it.cards }.first { it.title == "Smoke test caf\u00e9" }
-        rule.onNodeWithTag("card:${cafe.task}").performScrollTo().performTouchInput { swipeLeft() }
-        until("the swiped task is deleted") { scr ->
+        rule.onNodeWithTag("card:${cafe.task}").performScrollTo().performTouchInput {
+            // A finger dragged left in steps, as a person swipes (past a third of the card).
+            down(Offset(width * 0.8f, centerY))
+            repeat(12) { moveBy(Offset(-width * 0.06f, 0f)) }
+            up()
+        }
+        rule.waitForIdle()
+        until("the swiped task is deleted (still listed: ${
+            screen?.groups?.any { g -> g.cards.any { it.task == cafe.task } }}, undo: ${screen?.deleteUndo?.text})") { scr ->
             scr.groups.none { g -> g.cards.any { it.task == cafe.task } } && scr.deleteUndo.text != null
         }
         shot("10-deleted-toast")
