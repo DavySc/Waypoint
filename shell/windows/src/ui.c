@@ -13,7 +13,11 @@
 static const char *const S_TODAY = "Today";
 static const char *const S_VIEWS[3] = {"Day", "To-do", "Settings"};
 static const char *const S_ADD_TASK = "Add a task";
-static const char *const S_ADD_TODO = "Add it to your list";
+/* The input of each To-do group (SPEC 4.1), as Davy's To-do look words
+   it: "Add to-do" over a group's cards; in an empty group, by priority. */
+static const char *const S_ADD_TODO = "Add to-do";
+static const char *const S_ADD_EMPTY[WP_PRIO_COUNT] = {"Add it to your list", "No rush",
+                                                       "Not urgent", "Add to-do"};
 static const char *const S_ADD_STEP = "Add a step";
 static const char *const S_BUDGETS = "Minutes per day";
 static const char *const S_WEEKDAYS[7] = {"Monday", "Tuesday",  "Wednesday", "Thursday",
@@ -956,7 +960,7 @@ static const char *group_mark(const char *heading)
 
 unsigned wpw_todo_bit(const char *heading)
 {
-    static const char *const names[] = {"High", "Medium", "Low", "No priority", "Done"};
+    static const char *const names[] = {"High", "Medium", "Low", "To-do", "Done"};
     for (unsigned i = 0; heading != NULL && i < sizeof names / sizeof names[0]; i++) {
         if (strcmp(heading, names[i]) == 0) {
             return 1u << i;
@@ -999,15 +1003,28 @@ static void todo_quick(ctx *c, float x, float y, float w, float h, const wp_card
     act_id(c, dr, WPW_ACT_DELETE_TASK, k->task);
 }
 
-/* The To-do list (4.1): the field that adds to it, then its groups.  Each
-   card has its tick; the card under the mouse also "Today" and delete,
-   so a task is handled from the list without opening it. */
+/* A To-do group's input (SPEC 3.2, 4.1), Davy's To-do look: over the
+   group's cards a soft filled field; in an empty group a dashed one with
+   its "+" and a placeholder by priority. */
+static float todo_add(ctx *c, float x, float y, float w, const wp_group *grp)
+{
+    wp_field f = {WP_FIELD_CREATE_TODO, {{0}}, grp->prio};
+    wpw_rect r = {x, y, w, 40};
+    if (grp->card_count > 0) {
+        fill(c, r, WPW_C_WELL, 12);
+        bare_field(c, r, f, grp->create, S_ADD_TODO, WPW_F_BODY, false, WPW_C_WELL);
+    } else {
+        field(c, r, f, grp->create, S_ADD_EMPTY[grp->prio], WPW_F_BODY, true, false);
+    }
+    return r.h + 8;
+}
+
+/* The To-do list (4.1): its groups, each with its input.  Each card has
+   its tick; the card under the mouse also "Today" and delete, so a task
+   is handled from the list without opening it. */
 static float todo_list(ctx *c, float x, float y, float w)
 {
     const wp_screen *s = c->s;
-    wp_field f = {WP_FIELD_CREATE_TODO, {{0}}, 0};
-    field(c, (wpw_rect){x, y, w, 44}, f, s->create_todo, S_ADD_TODO, WPW_F_BODY, true, false);
-    y += 44 + 14;
     if (s->move_undo.text != NULL) {
         y += undo_line(c, x + 4, y, w - 8, &s->move_undo, WPW_C_MUTED) + 6;
     }
@@ -1038,7 +1055,21 @@ static float todo_list(ctx *c, float x, float y, float w)
                 fh->delta = (int)bit;
             }
         }
-        y += 24 + 6;
+        /* The "+" at the end of a priority group's heading: type in its input. */
+        if (grp->prio >= 0) {
+            wpw_rect pr = {x + w - 24, y + 2, 20, 20};
+            fill(c, pr, WPW_C_WELL, 10);
+            icon(c, (wpw_rect){pr.x + 3, pr.y + 3, 14, 14}, "plus", WPW_C_MUTED);
+            wpw_hit *ah = hit(c, WPW_HIT_ADD_TODO, pr);
+            if (ah != NULL) {
+                ah->delta = grp->prio;
+                ah->enabled = grp->create.enabled && c->s->can_edit;
+            }
+        }
+        y += 24 + 8;
+        if (!folded && grp->prio >= 0 && grp->prio < WP_PRIO_COUNT) {
+            y += todo_add(c, x, y, w, grp);
+        }
         for (size_t i = 0; !folded && i < grp->card_count; i++) {
             size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
             /* The group's heading already names the priority, so the

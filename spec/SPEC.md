@@ -133,7 +133,8 @@ most one field that edits an existing value is dirty at a time.
 
 A dirty create input or 6.5 field is left alone by other user actions.
 The create-task inputs (one per part of each of the fourteen places for a
-day in the Day view, 10.2, and one for the To-do list) belong to their
+day in the Day view, 10.2, and one for each priority group of the To-do
+list, 4.1) belong to their
 place on the screen, not to the day shown: each keeps its content while
 another day, number of days or view is shown, and Enter creates the task
 on the day shown in its place at that moment. The create-step input belongs
@@ -529,7 +530,8 @@ characters keep the first 200 and remove white space at the end again.
 3.2 **Create a task** with the content of a create-task input: clean it; if empty do nothing.
 Otherwise generate an id and write `created = now`, `title`; and, if it was
 created inside a part of a day shown, `place = {day, part, start: null,
-at: now}`.
+at: now}`; if it was created in the input of a To-do group with priority
+`q` > 0 (4.1), `prio = q`.
 
 3.3 **Edit** title (clean it; empty: do nothing), icon, priority, or length
 (integer minutes; values below 0 become 0, above 1440 become 1440): write
@@ -638,14 +640,16 @@ applied is the case of the known limit on lost own lines in section 1.
 ## 4. Lists
 
 4.1 To-do list: visible tasks with `place = null` and `done = null`, in
-groups under the headings "High", "Medium", "Low", "No priority" (`prio`
+groups under the headings "High", "Medium", "Low", "To-do" (`prio`
 3, 2, 1, 0); inside a group first the tasks with `pos` > 0, by `pos`
 ascending, then `created` ascending, then id; then the tasks with
 `pos` = 0, by `created` ascending, then id. After them a group under
 the heading "Done": visible tasks with `place = null` and `done` at or
 after the start of today (0.1), by `done` descending, then id. A task
 with `place = null` that was ticked before the start of today is not on
-the list (it is kept; no view shows it). A group with no task is not shown.
+the list (it is kept; no view shows it). The four priority groups are
+always shown, also with no task; each has its own input for creating a
+task (3.2). The "Done" group is shown only when it has a task.
 An interface may show the "Done" group folded, its heading only, until
 the user opens it.
 
@@ -970,9 +974,9 @@ is open. Opening a note closes the panel and any other
 opened note, so at most one note is open; it also closes the task view,
 unless the note was tapped in that task view. Closing the task view
 closes a note opened in it. Whatever closes the task view, the panel or
-a note in this paragraph closes it as if the user had. Each part of each day shown and the
-To-do list have an input for creating a task (3.2); one created in the
-To-do list's input gets no `place`. To-do view: 4.1. Settings:
+a note in this paragraph closes it as if the user had. Each part of each day shown and
+each priority group of the To-do list have an input for creating a task
+(3.2); one created in a To-do group's input gets no `place`. To-do view: 4.1. Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
 
 10.3 **Timer control.** The **running card** is the card of the task this

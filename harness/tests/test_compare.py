@@ -161,7 +161,7 @@ def test_every_part_of_the_screen_held_something():
                 "day.parts.cards.title", "day.parts.cards.len_undo",
                 "day.parts.cards.timer_display", "day.parts.cards.texts.tappable = True",
                 "day.parts.cards.ticked = True", "day.parts.create.enabled = False",
-                "todo.groups.cards.title", "todo.moved.text", "todo.create.content",
+                "todo.groups.cards.title", "todo.moved.text", "todo.groups.create.content",
                 "task.title.content", "task.length.content", "task.create_step.content",
                 "task.steps.title.content", "task.steps.ticked = True", "task.start",
                 "day.parts.cards.fold", "day.parts.cards.steps.title",
@@ -579,7 +579,7 @@ def test_the_scope_reaches_every_part_of_the_screen_it_compares():
     for key in ("banner", "can_edit = True", "can_edit = False", "day.parts.cards.title",
                 "day.parts.cards.texts.text", "day.parts.cards.ticked = True",
                 "day.parts.create.enabled = False", "todo.groups.cards.title",
-                "todo.create.content", "task.title.content", "task.length.content",
+                "todo.groups.create.content", "task.title.content", "task.length.content",
                 "task.create_step.content", "task.steps.title.content", "task.steps.ticked = True",
                 "task.start", "settings.budgets.content", "settings.damaged",
                 "settings.clock_warning", "settings.folder_error", "settings.folder"):

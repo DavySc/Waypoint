@@ -82,7 +82,7 @@ typedef enum wp_status {
        included); a `wp_stamp` whose `d` is not
        16 lowercase hex digits and a NUL; in a wp_field, a weekday
        outside 0..6 (WP_FIELD_BUDGET), an `index` outside 0..55
-       (WP_FIELD_CREATE_TASK), an `item` that is not a step id
+       (WP_FIELD_CREATE_TASK) or 0..3 (WP_FIELD_CREATE_TODO), an `item` that is not a step id
        (WP_FIELD_STEP_TITLE), or neither all zero nor a task id
        (WP_FIELD_TITLE, WP_FIELD_LENGTH, WP_FIELD_CREATE_STEP).  A
        field's `item` and `index` are not looked at where its kind uses
@@ -241,6 +241,8 @@ typedef struct wp_day {
 } wp_day;
 
 enum { WP_PART_ANYTIME = 0, WP_PART_MORNING, WP_PART_AFTERNOON, WP_PART_EVENING, WP_PART_COUNT };
+/* Priorities 0 (none) to 3 (high), 3.3. */
+enum { WP_PRIO_COUNT = 4 };
 
 /* The most days the Day view shows at once (10.2: 1, 3 or 14). */
 enum { WP_DAYS_MAX = 14 };
@@ -264,7 +266,9 @@ typedef enum wp_field_kind {
     /* Day view (3.2); `index` is day * WP_PART_COUNT + part, `day`
        the place of the day among the days shown (0 the first, 10.2) */
     WP_FIELD_CREATE_TASK,
-    WP_FIELD_CREATE_TODO,  /* the one input of the To-do list (3.2) */
+    /* The input of a To-do group (3.2, 4.1); `index` is the group's
+       priority, 0..3 */
+    WP_FIELD_CREATE_TODO,
     WP_FIELD_CREATE_STEP,  /* of the open task (3.8) */
     WP_FIELD_MINUTES_SPENT /* 6.5 */
 } wp_field_kind;
@@ -510,12 +514,16 @@ typedef struct wp_card {
     size_t step_count;
 } wp_card;
 
-/* A group of the To-do list (4.1): "High", "Medium", "Low", "No
-   priority", then "Done" (tasks ticked since the start of today). */
+/* A group of the To-do list (4.1): "High", "Medium", "Low", "To-do",
+   then "Done" (tasks ticked since the start of today). */
 typedef struct wp_group {
     const char *heading;
     const wp_card *cards;
     size_t card_count;
+    int prio; /* 3 "High" ... 0 "To-do"; -1 "Done" */
+    /* WP_FIELD_CREATE_TODO with `prio` as its `index`; in "Done", which
+       has none, content "" and not enabled. */
+    wp_input create;
 } wp_group;
 
 /* A part of a day of the Day view (10.2). */
@@ -565,10 +573,10 @@ typedef struct wp_screen {
     size_t day_count;
 
     /* The To-do list (4.1), in WP_VIEW_TODO and beside the days in
-       WP_VIEW_DAY: only the groups that have a task. */
+       WP_VIEW_DAY: the four priority groups always, then "Done" when it
+       has a task. */
     const wp_group *groups;
     size_t group_count;
-    wp_input create_todo;    /* WP_FIELD_CREATE_TODO */
     wp_undo_offer move_undo; /* 7.5, the top of the To-do list */
 
     /* WP_VIEW_SETTINGS. */

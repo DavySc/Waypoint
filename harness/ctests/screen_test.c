@@ -243,7 +243,7 @@ static wp_fields_slot *slot_of(wp_fields *f, wp_field field)
     case WP_FIELD_CREATE_TASK:
         return &f->create_task[field.index];
     case WP_FIELD_CREATE_TODO:
-        return &f->create_todo;
+        return &f->create_todo[field.index];
     case WP_FIELD_CREATE_STEP:
         return &f->create_step;
     case WP_FIELD_MINUTES_SPENT:

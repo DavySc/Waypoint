@@ -119,7 +119,8 @@ def test_every_event_has_a_function_in_the_header():
     assert kinds == list(ca.FIELD_KINDS)
     assert set(NUMBER) | set(OF_THE_TASK_VIEW) | {"budget", "create_task"} \
         <= set(ca.FIELD_KINDS)
-    assert ca.field_to_c(("create_task", "todo")).kind == ca.FIELD_KINDS.index("create_todo")
+    assert ca.field_to_c(("create_task", "todo2")).kind == ca.FIELD_KINDS.index("create_todo")
+    assert ca.field_to_c(("create_task", "todo2")).index == 2
     assert ca.field_to_c(("create_task", 3)).index == 3
     assert ca.field_to_c(("create_task", 11)).index == 11     # D-V-4: day 2, part 3
     assert ca.field_to_c(("step_title", STEP)).item.text == STEP.encode("ascii")
@@ -377,7 +378,7 @@ ENTRY_POINTS = dict({
     "install_id": "WP_KEY_INSTALL_ID", "entries": "wp_test_each_entry",
     "entry": "wp_test_entry", "newest_lc": "wp_test_newest_lc",
     "next_stamp": "wp_test_next_stamp", "value": "wp_test_value",
-    "unavailable": "banner", "question_shown": "question", "todo_list": "todo",
+    "unavailable": "banner", "question_shown": "question", "todo_list": "groups",
     "start_shown": "timer", "own_run": "wp_test_own_run",
     "undo_offered": "wp_test_undo_offered", "day_line": "wp_test_day", "free": "wp_test_day",
     "offers": "wp_test_offers", "clone": "wp_test_clone", "apply_line": "wp_test_apply_line",
@@ -422,7 +423,7 @@ def missing_entry_points(text):
         elif where.startswith("wp_") and where not in ("wp_status",):
             if not re.search(r"\b%s\(" % where, text) and where not in text:
                 missing.append(name)
-        elif where in ("banner", "question", "todo", "timer"):
+        elif where in ("banner", "question", "groups", "timer"):
             if where not in screen:
                 missing.append(name)
     return missing

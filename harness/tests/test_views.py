@@ -70,7 +70,10 @@ def test_start(new=Install):
     shown = a.screen()
     # 10.2: the To-do list beside the day; one day (10.1).
     assert shown["view"] == "day" and shown["settings"] is None and shown["next_days"] == []
-    assert shown["todo"] == {"moved": None, "groups": [], "create": {"content": "", "enabled": True}}
+    empty = {"content": "", "enabled": True}
+    assert shown["todo"] == {"moved": None, "groups": [
+        {"heading": h, "cards": [], "create": empty}
+        for h in ("High", "Medium", "Low", "To-do")]}
     assert (shown["day"]["day"], shown["day"]["weekday"], shown["day"]["date"]) == \
         (MONDAY, "Monday", "7 December 2026")
     assert on_top(a) == (None, False, None)
@@ -378,10 +381,11 @@ def test_the_four_parts_and_the_todo_groups(new=Install):
     assert [len(p["cards"]) for p in a.screen()["day"]["parts"]] == [0, 0, 0, 0]
     later(a, a.press, "show_view", "todo")
     assert [(g["heading"], [c["task"] for c in g["cards"]])
-            for g in a.screen()["todo"]["groups"]] == [("High", [high]), ("No priority", [todo])]
+            for g in a.screen()["todo"]["groups"]] == [("High", [high]), ("Medium", []), ("Low", []),
+                                                       ("To-do", [todo])]
     later(a, a.delete, high)
     later(a, a.delete, todo)
-    assert a.screen()["todo"]["groups"] == []
+    assert [g["cards"] for g in a.screen()["todo"]["groups"]] == [[], [], [], []]
 
 
 # ---- 10.2, 10.7: the task view, the panel and a note -------------------------
@@ -1452,11 +1456,10 @@ class EmptyPartsLeftOut(Install):
         return out
 
 
-class EmptyTodoGroupsShown(Install):
+class EmptyTodoGroupsLeftOut(Install):
     def _todo_view(self):
         out = super()._todo_view()
-        if not out["groups"]:
-            out["groups"] = [{"heading": "No priority", "cards": []}]
+        out["groups"] = [g for g in out["groups"] if g["cards"]]
         return out
 
 
@@ -2463,7 +2466,7 @@ PLANTED = [
     (PartHeadingAllDay, test_the_four_parts_and_the_todo_groups),
     (PartHeadingsMorningFirst, test_the_four_parts_and_the_todo_groups),
     (EmptyPartsLeftOut, test_the_four_parts_and_the_todo_groups),
-    (EmptyTodoGroupsShown, test_the_four_parts_and_the_todo_groups),
+    (EmptyTodoGroupsLeftOut, test_the_four_parts_and_the_todo_groups),
     (CardsOfAPartInIdOrder, test_the_four_parts_and_the_todo_groups),
     (OpensATaskViewForAnyTask, test_open_and_close_a_task_view),
     (OpensATaskViewFromSettings, test_open_and_close_a_task_view),

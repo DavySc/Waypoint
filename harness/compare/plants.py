@@ -1035,4 +1035,17 @@ KNOWN_MISSES = {
         "the corpus): a task view is open, another card has a note to tap, and the event "
         "says that note was tapped in the task view (the \"stray\" step); test_views.py "
         "finds it",
+    "test_views.FolderErrorGoneWhenNothingIsInput":
+        "reachable, rare (not within the first 1000 sequences; sequence 1970 finds it): "
+        "the folder error of 3.10 shown while a field changes in a way that is no input "
+        "(0.7); test_views.py finds it",
+    "test_hand_order.PosThenId":
+        "reachable, rare (not within the first 2500 sequences of the whole comparison since "
+        "4.1 moves a ticked To-do task into \"Done\", which changed the paths the corpus "
+        "takes): two tasks of one list with the same `pos` whose old key and id order "
+        "differ; test_hand_order.py finds it (a plant on this list is left out of the scoped "
+        "runs too; the M4 scope found it at sequence 554)",
+    "test_fields.TodoInputOfAnyName": _NO_SUCH_EVENT
+        + " (the corpus names the four inputs of the To-do groups, \"todo0\" to \"todo3\", "
+        "only; a core refuses any other index with WP_INVALID_ARGUMENT)",
 }

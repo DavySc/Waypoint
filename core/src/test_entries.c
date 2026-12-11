@@ -728,7 +728,7 @@ static wp_err ua_run(const wp_act *act, const ua_sig *sig, const ua_arg *a, cons
     switch (sig->which) {
     case UA_CREATE_TASK:
         return wp_actions_create_task(act, text->data, text->len, a[1].day,
-                                      a[1].null ? -1 : (int)a[2].n, r);
+                                      a[1].null ? -1 : (int)a[2].n, 0, r);
     case UA_SET_TITLE:
         return wp_actions_set_title(act, &a[0].id, text->data, text->len, r);
     case UA_SET_ICON:

@@ -355,14 +355,17 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
     }
     sj_put(out, ",\"todo\":");
     if (s->view == WP_VIEW_TODO || s->view == WP_VIEW_DAY) { /* 10.2: beside the days */
-        sj_put(out, "{\"create\":");
-        sj_input(out, &s->create_todo);
-        sj_put(out, ",\"groups\":[");
+        sj_put(out, "{\"groups\":[");
         for (size_t g = 0; g < s->group_count; g++) {
             if (g)
                 sj_put(out, ",");
             sj_put(out, "{\"cards\":");
             sj_cards(out, s->groups[g].cards, s->groups[g].card_count);
+            sj_put(out, ",\"create\":");
+            if (s->groups[g].prio >= 0)
+                sj_input(out, &s->groups[g].create);
+            else
+                sj_put(out, "null");
             sj_put(out, ",\"heading\":");
             sj_string(out, s->groups[g].heading);
             sj_put(out, "}");
@@ -495,7 +498,7 @@ static inline const char *screen_unset_mode(const wp_screen *s, int mode)
             for (size_t i = 0; i < s->groups[g].card_count; i++)
                 if (!sj_card_later_zero(&s->groups[g].cards[i], mode))
                     return "a card's timer or undo";
-    } else if (s->groups || s->group_count || !sj_zero_input(&s->create_todo)) {
+    } else if (s->groups || s->group_count) {
         return "the To-do members outside the Day and To-do views";
     }
     if (!settings) {

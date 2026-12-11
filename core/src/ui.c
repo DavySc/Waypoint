@@ -171,7 +171,7 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
         e = wp_actions_rename_step(&act, &field.item, text, len, &r);
         break;
     case WP_FIELD_CREATE_TODO:
-        e = wp_actions_create_task(&act, text, len, ui->day, -1, &r);
+        e = wp_actions_create_task(&act, text, len, ui->day, -1, field.index, &r);
         break;
     case WP_FIELD_CREATE_TASK: {
         /* 0.7: the day shown in its place now (the caller showed it). */
@@ -179,7 +179,8 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
         const size_t shown = wp_views_days(ui, days);
         const size_t place = (size_t)(field.index / WP_PART_COUNT);
         WP_ASSERT(place < shown);
-        e = wp_actions_create_task(&act, text, len, days[place], field.index % WP_PART_COUNT, &r);
+        e = wp_actions_create_task(&act, text, len, days[place], field.index % WP_PART_COUNT, 0,
+                                   &r);
         break;
     }
     case WP_FIELD_CREATE_STEP:
@@ -229,6 +230,8 @@ bool wp_ui_field_valid(const wp_field *field)
         return field->index >= 0 && field->index < 7;
     case WP_FIELD_CREATE_TASK:
         return field->index >= 0 && field->index < WP_DAYS_MAX * WP_PART_COUNT;
+    case WP_FIELD_CREATE_TODO:
+        return field->index >= 0 && field->index < WP_PRIO_COUNT;
     case WP_FIELD_STEP_TITLE:
         return wp_api_values_step_id(&field->item);
     case WP_FIELD_TITLE:

@@ -260,7 +260,7 @@ def shown_fields(screen):
         out += [("budget", i) for i in range(7)]
     out += [("create_task", p) for p in range(4 * len(shown_days(screen)))]
     if screen.get("todo"):
-        out.append(("create_task", "todo"))
+        out += [("create_task", "todo%d" % q) for q in range(4)]
     return out
 
 
@@ -394,7 +394,8 @@ class Resolver:
             yield ("press", d, "show_view", ("day", "todo")[part % 2])
         days = len(shown_days(self.screens[d]))
         # With three days shown, the day is picked by the text (10.2).
-        field = ("create_task", "todo") if self.screens[d].get("view") == "todo" \
+        field = ("create_task", "todo%d" % (len(text) % 4)) \
+            if self.screens[d].get("view") == "todo" \
             else ("create_task", part + 4 * (len(text) % days if days > 1 else 0))
         yield ("field_changed", d, field, text)
         yield ("field_enter", d, field)
@@ -1065,7 +1066,7 @@ class Resolver:
         fields = shown_fields(screen)
         absent = [f for f in (("title", None), ("length", None), ("create_step", None),
                               ("minutes_spent", None), ("budget", n % 7),
-                              ("create_task", n % 4), ("create_task", "todo"),
+                              ("create_task", n % 4), ("create_task", "todo%d" % (n % 4)),
                               ("step_title", step)) if f not in fields]
         events = (
             ("press", d, "tick", task), ("press", d, "open_task", task),

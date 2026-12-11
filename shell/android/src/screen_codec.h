@@ -23,7 +23,7 @@
 
 #include "snapshot.h"
 
-#define WPA_CODEC_VERSION 2
+#define WPA_CODEC_VERSION 3
 
 /* The bytes of `snapshot` in a new allocation, length in `*len`; NULL when
    memory ran out. */

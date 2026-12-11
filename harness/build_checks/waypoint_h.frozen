@@ -557,6 +557,13 @@ WP_PART_COUNT
 ;
 enum
 {
+WP_PRIO_COUNT
+=
+4
+}
+;
+enum
+{
 WP_DAYS_MAX
 =
 14
@@ -1354,6 +1361,12 @@ cards
 size_t
 card_count
 ;
+int
+prio
+;
+wp_input
+create
+;
 }
 wp_group
 ;
@@ -1496,9 +1509,6 @@ groups
 ;
 size_t
 group_count
-;
-wp_input
-create_todo
 ;
 wp_undo_offer
 move_undo

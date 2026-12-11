@@ -151,8 +151,9 @@ static void encode_screen(out *o, const wp_screen *s)
     for (size_t g = 0; g < s->group_count; g++) {
         str(o, s->groups[g].heading);
         cards(o, s->groups[g].cards, s->groups[g].card_count);
+        i32(o, s->groups[g].prio);
+        input(o, &s->groups[g].create);
     }
-    input(o, &s->create_todo);
     undo(o, &s->move_undo);
 
     for (size_t b = 0; b < 7; b++) {

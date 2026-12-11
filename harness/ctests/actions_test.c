@@ -351,7 +351,7 @@ static wp_err call_action(run *r, const vec_file *v, const char *name, const cha
         size_t len;
         uint8_t *text = unhex(g.part[0] + 1, &len);
         e = wp_actions_create_task(&a, text ? text : (const uint8_t *)"", len, date_of(g.part[1]),
-                                   atoi(g.part[2]), res);
+                                   atoi(g.part[2]), 0, res);
         free(text);
     } else if (strcmp(name, "set_title") == 0 || strcmp(name, "create_step") == 0 ||
                strcmp(name, "rename_step") == 0) {
