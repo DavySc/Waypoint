@@ -12,6 +12,7 @@ from harness.reference import items
 from harness.reference.install import Install
 from harness.reference.storage import App
 from harness.tests.lists_kit import (
+    shown_groups,
     MONDAY, SUNDAY, TUESDAY, count, install, last, later, log, raw, step, task, wrote)
 
 
@@ -29,7 +30,7 @@ def test_create_a_task_in_the_todo_view(new=Install):
     assert count(a) == 1
     assert wrote(a, now, 0, [(t, "created", now), (t, "title", "Write the report")])
     assert a.value(t, "place") is None and a.visible(t)
-    assert a.todo_list() == [("No priority", [t])]
+    assert shown_groups(a.todo_list()) == [("To-do", [t])]
     # Fields it did not write have their defaults.
     assert [a.value(t, f) for f in ("icon", "prio", "len", "done", "kept", "deleted")] == \
         ["task", 0, 0, None, 0, False]
@@ -54,7 +55,7 @@ def test_create_a_task_in_a_part_of_a_day(new=Install):
         # Creating fills no undo slot (7.1).
         assert not a.undo_offered(t, "place")
         assert a.moved_line(None) is None and a.moved_line(TUESDAY) is None
-    assert count(a) == 4 and a.todo_list() == []
+    assert count(a) == 4 and shown_groups(a.todo_list()) == []
 
 
 def test_create_with_an_empty_title_does_nothing(new=Install):
@@ -198,7 +199,7 @@ def test_delete_a_task(new=Install):
     assert count(a) == before + 1
     # A task on the To-do list.
     later(a, a.delete, todo)
-    assert last(a) == [(todo, "deleted", True)] and a.todo_list() == []
+    assert last(a) == [(todo, "deleted", True)] and shown_groups(a.todo_list()) == []
     assert a.visible(keep)
 
 
@@ -310,13 +311,16 @@ class _Create(Install):
             out.append((task, "place", {"day": day, "part": part, "start": None, "at": now}))
         return out
 
-    def create_task(self, text, day=None, part=None):
+    def create_task(self, text, day=None, part=None, prio=0):
         title = self.clean(text)
         if title == "":
             return None
         now = self.now()
         task = self.make_id(self.rng.bytes(8))
-        self._act(now, self.writes(task, now, title, day, part), creating=self.creating)
+        writes = self.writes(task, now, title, day, part)
+        if prio > 0:
+            writes.append((task, "prio", prio))
+        self._act(now, writes, creating=self.creating)
         return task
 
 
@@ -392,8 +396,8 @@ class CreateFillsAnUndoSlot(_Create):
 
 
 class CreateInTwoEdits(_Create):
-    def create_task(self, text, day=None, part=None):
-        task = super().create_task(text, None, None)
+    def create_task(self, text, day=None, part=None, prio=0):
+        task = super().create_task(text, None, None, prio=prio)
         if task is not None and day is not None:
             now = self.now()
             self._act(now, [(task, "place", {"day": day, "part": part, "start": None,
@@ -402,16 +406,16 @@ class CreateInTwoEdits(_Create):
 
 
 class CreateMakesAnIdForNothing(Install):
-    def create_task(self, text, day=None, part=None):
+    def create_task(self, text, day=None, part=None, prio=0):
         if items.clean_title(items.entered_text(text)) == "":
             self.rng.bytes(8)
             return None
-        return super().create_task(text, day, part)
+        return super().create_task(text, day, part, prio=prio)
 
 
 class CreateWritesAnEmptyTitle(Install):
-    def create_task(self, text, day=None, part=None):
-        made = super().create_task(text, day, part)
+    def create_task(self, text, day=None, part=None, prio=0):
+        made = super().create_task(text, day, part, prio=prio)
         if made is None:
             now = self.now()
             made = "t" + "f" * 16

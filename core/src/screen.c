@@ -8,6 +8,7 @@
 #include "entries.h"
 #include "labels.h"
 #include "lists.h"
+#include "notes.h"
 #include "offers.h"
 #include "ownrun.h"
 #include "undoline.h"
@@ -108,6 +109,29 @@ static wp_err card_steps_make(sctx *c, size_t index, wp_card *card)
     return WP_ERR_OK;
 }
 
+/* 10.7 text 3: the note of 8.4, not on the running card (10.4). */
+static wp_err card_note(sctx *c, size_t index, wp_text *out, size_t *count)
+{
+    const wp_items *items = c->in->items;
+    const wp_task_rec *t = &items->tasks[index];
+    const bool running = c->running && wp_notes_running(t, c->run_task, c->run_len);
+    int usual = 0;
+    wp_usually_note_kind kind =
+        wp_notes_card(items->tasks, items->task_count, index, running, &usual);
+    if (kind == WP_USUALLY_NOTE_NONE)
+        return WP_ERR_OK;
+    wp_buf_clear(&c->scratch);
+    wp_err e = wp_usually_note_text(&c->scratch, kind, usual);
+    if (e == WP_ERR_OK)
+        e = scratch_text(c, &out->text);
+    if (e != WP_ERR_OK)
+        return e;
+    out->colour = kind == WP_USUALLY_NOTE_AMBER ? WP_COLOUR_AMBER : WP_COLOUR_GREY;
+    out->tappable = kind != WP_USUALLY_NOTE_GUESS;
+    (*count)++;
+    return WP_ERR_OK;
+}
+
 /* `in_view`: a card of the days shown or the To-do list, not the task view's (10.7). */
 static wp_err card_make(sctx *c, size_t index, bool in_view, wp_card *card)
 {
@@ -136,6 +160,9 @@ static wp_err card_make(sctx *c, size_t index, bool in_view, wp_card *card)
             return e;
         card->text_count++;
     }
+    e = card_note(c, index, &card->texts[card->text_count], &card->text_count);
+    if (e != WP_ERR_OK)
+        return e;
     if (t->steps_visible > 0) {
         wp_buf_clear(&c->scratch);
         e = plain_text(c, wp_labels_steps(&c->scratch, t->steps_done, t->steps_visible),
@@ -281,16 +308,26 @@ static wp_err todo_make(sctx *c, wp_screen *out)
                              c->arena, groups);
     if (e != WP_ERR_OK)
         return e;
+    /* 4.1: the priority groups always, "Done" (prio -1) when it has a task. */
     size_t shown = 0;
     for (int g = 0; g < WP_LISTS_TODO_GROUPS; g++)
-        shown += groups[g].count > 0;
+        shown += groups[g].prio >= 0 || groups[g].count > 0;
     wp_group *list = wp_arena_alloc(c->arena, shown * sizeof *list);
     if (!list)
         return WP_ERR_NO_MEMORY;
     size_t n = 0;
     for (int g = 0; g < WP_LISTS_TODO_GROUPS; g++) {
-        if (groups[g].count == 0)
+        if (groups[g].prio < 0 && groups[g].count == 0)
             continue;
+        if (groups[g].prio >= 0) {
+            wp_field create = {WP_FIELD_CREATE_TODO, {{0}}, groups[g].prio};
+            e = input_make(c, create, &list[n].create);
+            if (e != WP_ERR_OK)
+                return e;
+        } else {
+            list[n].create = (wp_input){"", false};
+        }
+        list[n].prio = groups[g].prio;
         list[n].heading =
             groups[g].prio < 0 ? wp_labels_done_group() : wp_labels_group(groups[g].prio);
         e = cards_make(c, groups[g].task, groups[g].count, &list[n].cards);
@@ -308,8 +345,7 @@ static wp_err todo_make(sctx *c, wp_screen *out)
     if (e != WP_ERR_OK)
         return e;
     out->move_undo = undo_offer(&moved);
-    wp_field create = {WP_FIELD_CREATE_TODO, {{0}}, 0};
-    return input_make(c, create, &out->create_todo);
+    return WP_ERR_OK;
 }
 
 static wp_err settings_make(sctx *c, wp_screen *out)
@@ -348,6 +384,53 @@ static wp_err settings_make(sctx *c, wp_screen *out)
     }
     if (store->folder_error)
         out->folder_error = WP_LABEL_FOLDER_ERROR;
+    return WP_ERR_OK;
+}
+
+/* 8.5, 8.6: the opened note. */
+static wp_err note_make(sctx *c, wp_screen *out)
+{
+    const wp_items *items = c->in->items;
+    const wp_ui *ui = c->in->ui;
+    size_t x =
+        wp_items_task(items, (const uint8_t *)ui->note_task.text, strlen(ui->note_task.text));
+    WP_ASSERT(x != SIZE_MAX);
+    const wp_task_rec *t = &items->tasks[x];
+    out->note_task = t->id;
+    out->note_minutes = ui->note_minutes;
+    wp_buf_clear(&c->scratch);
+    wp_err e = wp_buf_append_str(&c->scratch, "Use ");
+    if (e == WP_ERR_OK)
+        e = wp_fmt_minutes(&c->scratch, ui->note_minutes);
+    if (e == WP_ERR_OK)
+        e = scratch_text(c, &out->note_use);
+    wp_buf_clear(&c->scratch);
+    if (e == WP_ERR_OK)
+        e = wp_buf_append_str(&c->scratch, "Keep ");
+    if (e == WP_ERR_OK)
+        e = wp_fmt_minutes(&c->scratch, t->len);
+    if (e == WP_ERR_OK)
+        e = scratch_text(c, &out->note_keep);
+    wp_buf_clear(&c->scratch);
+    if (e == WP_ERR_OK)
+        e = plain_text(c, wp_notes_last(&c->scratch, items->tasks, items->task_count, x),
+                       &out->note_lines[0]);
+    if (e != WP_ERR_OK)
+        return e;
+    out->note_lines[0].colour = WP_COLOUR_GREY;
+    out->note_line_count = 1;
+    if (!t->place.on_day)
+        return WP_ERR_OK;
+    bool amber = false;
+    wp_buf_clear(&c->scratch);
+    e = plain_text(c,
+                   wp_notes_after(&c->scratch, items->tasks, items->task_count, items->budget, x,
+                                  ui->note_minutes, &amber),
+                   &out->note_lines[1]);
+    if (e != WP_ERR_OK)
+        return e;
+    out->note_lines[1].colour = amber ? WP_COLOUR_AMBER : WP_COLOUR_GREY;
+    out->note_line_count = 2;
     return WP_ERR_OK;
 }
 
@@ -429,6 +512,8 @@ wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
         e = panel_make(&c, out);
     if (e == WP_ERR_OK && in->ui->task_open)
         e = task_view_make(&c, out);
+    if (e == WP_ERR_OK && in->ui->note_open)
+        e = note_make(&c, out);
     if (e == WP_ERR_OK) {
         wp_undoline deleted;
         e = wp_undoline_deleted(in->undo, in->store->cache, in->items, arena, &deleted);

@@ -15,7 +15,7 @@ const char *wp_labels_part(int part)
 
 const char *wp_labels_group(int prio)
 {
-    static const char *const names[4] = {"No priority", "Low", "Medium", "High"};
+    static const char *const names[4] = {"To-do", "Low", "Medium", "High"};
     WP_ASSERT(prio >= 0 && prio <= 3);
     return names[prio];
 }

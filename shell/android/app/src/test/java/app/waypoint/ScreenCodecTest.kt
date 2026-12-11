@@ -72,7 +72,8 @@ class ScreenCodecTest {
         assertEquals(1, s.groups.size)
         assertEquals("No priority", s.groups[0].heading)
         assertEquals("Renew the domain", s.groups[0].cards[0].title)
-        assertEquals(Input("x", false), s.createTodo)
+        assertEquals(0, s.groups[0].prio)
+        assertEquals(Input("x", false), s.groups[0].create)
         assertEquals(Stamp(-5, 0, "fedcba9876543210"), s.moveUndo.stamp)
         assertEquals(UndoField.PLACE, s.moveUndo.field)
 

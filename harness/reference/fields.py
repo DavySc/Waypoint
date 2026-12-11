@@ -14,7 +14,8 @@ core API:
     ("create_task", place)   place 0-11: part place % 4 of the day
                              number place // 4 of the days the Day view
                              shows (0 the first, 10.2);
-                             place "todo": the To-do list (3.2)
+                             place "todo3" ... "todo0": the input of the
+                             To-do group with that priority (3.2, 4.1)
     ("create_step", None)    of the open task (3.8)
     ("minutes_spent", None)  "Minutes actually spent" (6.5)
 
@@ -59,6 +60,9 @@ def budget(weekday):
     return ("budget", weekday)
 
 
+TODO_INPUTS = ("todo0", "todo1", "todo2", "todo3")   # by priority
+
+
 def create_task(place):
     return ("create_task", place)
 
@@ -84,8 +88,9 @@ class Fields:
         ui = self.ui
         if kind == "create_task":
             # 10.2: the To-do list is beside the days in the Day view.
-            return ui.view in ("todo", "day") if which == "todo" else \
-                ui.view == "day" and items.is_int(which, 0, 4 * len(self.shown_days()))
+            if which in TODO_INPUTS:
+                return ui.view in ("todo", "day")
+            return ui.view == "day" and items.is_int(which, 0, 4 * len(self.shown_days()))
         if kind == "budget":
             return ui.view == "settings" and items.is_int(which, 0, 7)
         if kind == "step_title":
@@ -152,8 +157,8 @@ class Fields:
             self.set_title(ui.task, content)
         elif kind == "step_title":
             self.rename_step(which, content)
-        elif kind == "create_task" and which == "todo":
-            self.create_task(content)
+        elif kind == "create_task" and which in TODO_INPUTS:
+            self.create_task(content, prio=TODO_INPUTS.index(which))
         elif kind == "create_task":
             # 0.7: "the day shown in its place at that moment".
             self.create_task(content, self.shown_days()[which // 4], which % 4)

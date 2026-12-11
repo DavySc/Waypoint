@@ -272,11 +272,11 @@ class AnyIdStartingWithSIsAStep(Install):
 
 
 class TitleCountsUtf16Units(Install):
-    def create_task(self, text, day=None, part=None):
+    def create_task(self, text, day=None, part=None, prio=0):
         units = text.encode("utf-16-le")
         if len(units) > 400:
             text = units[:400].decode("utf-16-le")
-        return super().create_task(text, day, part)
+        return super().create_task(text, day, part, prio=prio)
 
 
 class StepTitleCountsBytes(Install):

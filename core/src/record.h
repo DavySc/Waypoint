@@ -57,7 +57,17 @@ typedef struct wp_task_rec {
     const wp_id *ticks;     /* of an occurrence: the steps ticked on it (its own
                               fields named by a step id that hold true), by id */
     size_t tick_count;
+    const uint8_t *key; /* 8.1, key_len bytes in the items arena; init: "" */
+    size_t key_len;
+    int64_t measured; /* 6.4: measured minutes, from every segment of the task */
 } wp_task_rec;
+
+/* A segment (2.3) whose effective `seg` is not null. */
+typedef struct wp_seg_rec {
+    const uint8_t *task; /* any string, not NUL-terminated; arena or static "" */
+    size_t task_len;
+    int64_t start, end; /* end > start */
+} wp_seg_rec;
 
 typedef struct wp_step_rec {
     wp_id id;            /* "s" + 16 lowercase hex, NUL-terminated */
@@ -91,6 +101,10 @@ wp_err wp_record_task_set(wp_task_rec *task, const uint8_t *field, size_t field_
                           const wp_json_doc *doc, size_t node, wp_arena *arena);
 wp_err wp_record_step_set(wp_step_rec *step, const uint8_t *field, size_t field_len,
                           const wp_json_doc *doc, size_t node, wp_arena *arena);
+/* 2.3: `node` is an allowed `seg` value; *present false for null.  The
+   task string is copied into `arena`.  WP_ERR_NO_MEMORY. */
+wp_err wp_record_seg_set(wp_seg_rec *seg, bool *present, const wp_json_doc *doc, size_t node,
+                         wp_arena *arena);
 /* 2.5: `node` is an allowed budget (7 integers 0..1440). */
 void wp_record_budget_set(int budget[7], const wp_json_doc *doc, size_t node);
 

@@ -13,7 +13,11 @@
 static const char *const S_TODAY = "Today";
 static const char *const S_VIEWS[3] = {"Day", "To-do", "Settings"};
 static const char *const S_ADD_TASK = "Add a task";
-static const char *const S_ADD_TODO = "Add it to your list";
+/* The input of each To-do group (SPEC 4.1), as Davy's To-do look words
+   it: "Add to-do" over a group's cards; in an empty group, by priority. */
+static const char *const S_ADD_TODO = "Add to-do";
+static const char *const S_ADD_EMPTY[WP_PRIO_COUNT] = {"Add it to your list", "No rush",
+                                                       "Not urgent", "Add to-do"};
 static const char *const S_ADD_STEP = "Add a step";
 static const char *const S_BUDGETS = "Minutes per day";
 static const char *const S_WEEKDAYS[7] = {"Monday", "Tuesday",  "Wednesday", "Thursday",
@@ -54,6 +58,7 @@ typedef struct ctx {
     const wpw_measure *m;
     wpw_rect clip; /* hits are cut to it */
     bool in_pane;
+    float card_body_h; /* the last card()'s height without its note panel */
 } ctx;
 
 static bool grow(void **p, size_t *cap, size_t count, size_t size)
@@ -413,11 +418,18 @@ static void icon_dot(ctx *c, float x, float y, const char *name, bool ticked)
     icon(c, (wpw_rect){x + 7, y + 7, 16, 16}, ticked ? "check" : name, fg);
 }
 
+/* The design (Desktop.dc.html) draws every text under a card's title in
+   --muted, "· guess", a kept "usually N" and the grey lines of an opened
+   note too; amber is --warn. */
 static wpw_colour text_colour(wp_colour colour)
 {
-    return colour == WP_COLOUR_AMBER  ? WPW_C_WARN
-           : colour == WP_COLOUR_GREY ? WPW_C_LINE
-                                      : WPW_C_MUTED;
+    return colour == WP_COLOUR_AMBER ? WPW_C_WARN : WPW_C_MUTED;
+}
+
+/* The opened note (8.5) is the one of task `id`. */
+static bool note_of(const wp_screen *s, wp_id id)
+{
+    return s->note_use != NULL && same_id(s->note_task, id);
 }
 
 /* The texts of a card in one line, joined by the separator (10.7).  A
@@ -451,7 +463,9 @@ static void texts_line(ctx *c, float x, float y, float w, const wp_card *k, bool
         text(c, r, t->text, WPW_F_SMALL, text_colour(t->colour),
              t->tappable ? WPW_TEXT_UNDERLINE : 0);
         if (t->tappable) {
-            wpw_hit *h = act(c, r, WPW_ACT_OPEN_NOTE);
+            /* The design's note text opens the note and, tapped again, closes it. */
+            bool open = note_of(c->s, k->task);
+            wpw_hit *h = act(c, r, open ? WPW_ACT_CLOSE_NOTE : WPW_ACT_OPEN_NOTE);
             if (h != NULL) {
                 h->action.id = k->task;
                 h->action.flag = in_task_view;
@@ -527,6 +541,41 @@ static void step_bar(ctx *c, float x, float y, const wp_card *k, unsigned done, 
          0);
 }
 
+/* 8.5, 8.6: the opened note, drawn under its card (or in the task view)
+   as the design's panel: "Last three times: ...", the line of the day,
+   then "Use N" (filled) and "Keep N'" (outlined).  Returns its height. */
+static float note_panel(ctx *c, float x, float y, float w)
+{
+    const wp_screen *s = c->s;
+    float top = y;
+    for (size_t i = 0; i < s->note_line_count && i < 2; i++) {
+        const wp_text *t = &s->note_lines[i];
+        if (t->text == NULL) {
+            continue;
+        }
+        wpw_font f = i == 0 ? WPW_F_SMALL : WPW_F_TINY_BOLD;
+        float lh = height(c, f, t->text, w);
+        text(c, (wpw_rect){x, y, w, lh}, t->text, f, text_colour(t->colour), WPW_TEXT_WRAP);
+        y += lh + 6;
+    }
+    y += 2;
+    float uw = pill(c, x, y, 36, s->note_use, false, true);
+    if (s->can_edit) {
+        wpw_hit *h = act(c, (wpw_rect){x, y, uw, 36}, WPW_ACT_USE_USUAL);
+        if (h != NULL) {
+            h->action.id = s->note_task;
+            h->action.n = s->note_minutes;
+        }
+    }
+    if (s->note_keep != NULL) {
+        float kw = pill(c, x + uw + 8, y, 36, s->note_keep, false, false);
+        if (s->can_edit) {
+            act_id(c, (wpw_rect){x + uw + 8, y, kw, 36}, WPW_ACT_KEEP_LENGTH, s->note_task);
+        }
+    }
+    return y + 36 + 10 - top;
+}
+
 /* A card (10.7) at (x, y), `w` wide; returns its height.  The whole card
    opens the task view; the tick (`ticks`) and the tappable note are controls of
    their own, so their hits come after (on top). */
@@ -564,6 +613,13 @@ static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open
     }
     if (k->length_undo.text != NULL) {
         h += undo_line(c, tx, y + h - 6, tw, &k->length_undo, WPW_C_MUTED);
+    }
+    /* A note opened in the task view is drawn there (a note opened on a
+       card closes the task view, 8.5). */
+    bool in_view = c->s->task != NULL && same_id(c->s->task->task, k->task);
+    c->card_body_h = h;
+    if (note_of(c->s, k->task) && !in_view) {
+        h += note_panel(c, tx, y + h, w - (tx - x) - 12);
     }
     return h;
 }
@@ -956,7 +1012,7 @@ static const char *group_mark(const char *heading)
 
 unsigned wpw_todo_bit(const char *heading)
 {
-    static const char *const names[] = {"High", "Medium", "Low", "No priority", "Done"};
+    static const char *const names[] = {"High", "Medium", "Low", "To-do", "Done"};
     for (unsigned i = 0; heading != NULL && i < sizeof names / sizeof names[0]; i++) {
         if (strcmp(heading, names[i]) == 0) {
             return 1u << i;
@@ -999,15 +1055,28 @@ static void todo_quick(ctx *c, float x, float y, float w, float h, const wp_card
     act_id(c, dr, WPW_ACT_DELETE_TASK, k->task);
 }
 
-/* The To-do list (4.1): the field that adds to it, then its groups.  Each
-   card has its tick; the card under the mouse also "Today" and delete,
-   so a task is handled from the list without opening it. */
+/* A To-do group's input (SPEC 3.2, 4.1), Davy's To-do look: over the
+   group's cards a soft filled field; in an empty group a dashed one with
+   its "+" and a placeholder by priority. */
+static float todo_add(ctx *c, float x, float y, float w, const wp_group *grp)
+{
+    wp_field f = {WP_FIELD_CREATE_TODO, {{0}}, grp->prio};
+    wpw_rect r = {x, y, w, 40};
+    if (grp->card_count > 0) {
+        fill(c, r, WPW_C_WELL, 12);
+        bare_field(c, r, f, grp->create, S_ADD_TODO, WPW_F_BODY, false, WPW_C_WELL);
+    } else {
+        field(c, r, f, grp->create, S_ADD_EMPTY[grp->prio], WPW_F_BODY, true, false);
+    }
+    return r.h + 8;
+}
+
+/* The To-do list (4.1): its groups, each with its input.  Each card has
+   its tick; the card under the mouse also "Today" and delete, so a task
+   is handled from the list without opening it. */
 static float todo_list(ctx *c, float x, float y, float w)
 {
     const wp_screen *s = c->s;
-    wp_field f = {WP_FIELD_CREATE_TODO, {{0}}, 0};
-    field(c, (wpw_rect){x, y, w, 44}, f, s->create_todo, S_ADD_TODO, WPW_F_BODY, true, false);
-    y += 44 + 14;
     if (s->move_undo.text != NULL) {
         y += undo_line(c, x + 4, y, w - 8, &s->move_undo, WPW_C_MUTED) + 6;
     }
@@ -1038,7 +1107,21 @@ static float todo_list(ctx *c, float x, float y, float w)
                 fh->delta = (int)bit;
             }
         }
-        y += 24 + 6;
+        /* The "+" at the end of a priority group's heading: type in its input. */
+        if (grp->prio >= 0) {
+            wpw_rect pr = {x + w - 24, y + 2, 20, 20};
+            fill(c, pr, WPW_C_WELL, 10);
+            icon(c, (wpw_rect){pr.x + 3, pr.y + 3, 14, 14}, "plus", WPW_C_MUTED);
+            wpw_hit *ah = hit(c, WPW_HIT_ADD_TODO, pr);
+            if (ah != NULL) {
+                ah->delta = grp->prio;
+                ah->enabled = grp->create.enabled && c->s->can_edit;
+            }
+        }
+        y += 24 + 8;
+        if (!folded && grp->prio >= 0 && grp->prio < WP_PRIO_COUNT) {
+            y += todo_add(c, x, y, w, grp);
+        }
         for (size_t i = 0; !folded && i < grp->card_count; i++) {
             size_t bg = fill(c, (wpw_rect){x, y, w, 0}, WPW_C_CARD, WPW_RADIUS);
             /* The group's heading already names the priority, so the
@@ -1048,7 +1131,8 @@ static float todo_list(ctx *c, float x, float y, float w)
                 k.priority = NULL;
             }
             float h = card(c, x, y, w, &k, is_open(c, &grp->cards[i]), true);
-            todo_quick(c, x, y, w, h, &grp->cards[i]);
+            /* Beside the card itself, not over its note panel. */
+            todo_quick(c, x, y, w, c->card_body_h, &grp->cards[i]);
             drag_card(c, (wpw_rect){x, y, w, h}, &grp->cards[i], true, (wp_day){{0}}, 0);
             if (!c->l->failed) {
                 c->l->ops[bg].r.h = h;
@@ -1389,6 +1473,9 @@ static float task_pane(ctx *c, float x, float y, float w)
     if (k->length_undo.text != NULL) {
         y += undo_line(c, x + 4, y, w - 8, &k->length_undo, WPW_C_MUTED) + 4;
     }
+    if (note_of(s, k->task)) {
+        y += note_panel(c, x + 4, y, w - 8);
+    }
 
     /* The settings card. */
     wp_day day;
@@ -1647,36 +1734,6 @@ static float panel_pane(ctx *c, float x, float y, float w)
         y += 10;
     }
     return y;
-}
-
-/* 8.5: the opened note, above the column. */
-static float note_box(ctx *c, float x, float y, float w)
-{
-    const wp_screen *s = c->s;
-    if (s->note_use == NULL) {
-        return y;
-    }
-    size_t bg = fill(c, (wpw_rect){x, y, w, 60}, WPW_C_CARD, WPW_RADIUS);
-    (void)bg;
-    stroke(c, (wpw_rect){x, y, w, 60}, WPW_C_WARN, WPW_RADIUS, 1.0f, false);
-    float bx = x + 12;
-    float uw = pill(c, bx, y + 12, 36, s->note_use, false, true);
-    if (s->can_edit) {
-        wpw_hit *h = act(c, (wpw_rect){bx, y + 12, uw, 36}, WPW_ACT_USE_USUAL);
-        if (h != NULL) {
-            h->action.id = s->note_task;
-            h->action.n = s->note_minutes;
-        }
-    }
-    bx += uw + 8;
-    if (s->note_keep != NULL) {
-        float kw = pill(c, bx, y + 12, 36, s->note_keep, false, false);
-        if (s->can_edit) {
-            act_id(c, (wpw_rect){bx, y + 12, kw, 36}, WPW_ACT_KEEP_LENGTH, s->note_task);
-        }
-    }
-    close_button(c, x + w - 44, y + 12, WPW_ACT_CLOSE_NOTE, &s->note_task);
-    return y + 72;
 }
 
 /* ---- The window --------------------------------------------------------- */
@@ -1972,7 +2029,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
                       const wpw_measure *m)
 {
     clear(l);
-    ctx c = {l, s, st, m, {0, 0, w, h}, false};
+    ctx c = {l, s, st, m, {0, 0, w, h}, false, 0};
     fill(&c, (wpw_rect){0, 0, w, h}, WPW_C_BG, 0);
     l->pane = (wpw_rect){0, 0, 0, 0};
     l->sidebar = (wpw_rect){0, 0, 0, 0};
@@ -2024,9 +2081,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
     float y0 = top + 16 - st->scroll;
     float y;
     if (day) {
-        float nw = f.days > 1 || st->days_view == WPW_DAYS_AGENDA ? mainr.w - 2 * WPW_PAD : f.col_w;
-        float nx = f.days > 1 || st->days_view == WPW_DAYS_AGENDA ? mainr.x + WPW_PAD : f.col_x;
-        y = note_box(&c, nx, y0, nw);
+        y = y0;
         wpw_rect col = {f.col_x, y, f.col_w, 0};
         if (st->days_view == WPW_DAYS_AGENDA) {
             col = (wpw_rect){mainr.x + WPW_PAD, y, mainr.w - 2 * WPW_PAD, 0};
@@ -2036,7 +2091,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
         float cw = mainr.w - 2 * WPW_PAD;
         cw = cw > WPW_DAY_MAX_W ? WPW_DAY_MAX_W : cw;
         float cx = mainr.x + (mainr.w - cw) / 2;
-        y = note_box(&c, cx, y0, cw);
+        y = y0;
         y = s->view == WP_VIEW_TODO ? todo_list(&c, cx, y, cw) : settings_view(&c, cx, y, cw);
         if (s->view == WP_VIEW_TODO) {
             add_drop(&c, WPW_DROP_TODO, mainr); /* a card moves by hand in its group (3.6) */

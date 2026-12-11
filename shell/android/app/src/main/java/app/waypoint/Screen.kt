@@ -88,7 +88,8 @@ data class Card(
     val lengthUndo: UndoOffer,
 )
 
-data class Group(val heading: String, val cards: List<Card>)
+/** A To-do group (SPEC 4.1): prio 3..0, or -1 for "Done", which has no input. */
+data class Group(val heading: String, val cards: List<Card>, val prio: Int, val create: Input)
 
 data class Part(val heading: String, val cards: List<Card>, val create: Input)
 
@@ -133,7 +134,6 @@ data class Screen(
     val days: List<ShownDay>,
     // The To-do list: its view, and beside the days in the Day view
     val groups: List<Group>,
-    val createTodo: Input,
     /** 7.5, the top of the To-do list. */
     val moveUndo: UndoOffer,
     // Settings

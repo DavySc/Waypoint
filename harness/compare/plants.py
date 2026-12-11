@@ -1041,4 +1041,14 @@ KNOWN_MISSES = {
         "changed the corpus): two tasks of one list with the same `pos`, not 0, whose "
         "order by what comes next differs from their order by id; test_hand_order.py "
         "finds it",
+    "test_fields.TodoInputOfAnyName": _NO_SUCH_EVENT
+        + " (the corpus names the four inputs of the To-do groups, \"todo0\" to \"todo3\", "
+        "only; a core refuses any other index with WP_INVALID_ARGUMENT)",
+    # The steps on cards and the step icons with the note's lines of 8.6 (#62)
+    # in one corpus: found at sequence 629 without the steps of PR 57.
+    "test_usually.LinesSayNoneFree":
+        "reachable, rare (not within the first 1000 sequences of the corpus with the "
+        "steps on cards and the step icons): an open note with a line of a day that the "
+        "usual length would fill exactly (0 min free); test_usually.py and the vectors "
+        "of api_ui4 (budget 170) find it",
 }

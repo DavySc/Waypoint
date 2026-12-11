@@ -232,7 +232,7 @@ def test_a_rule_and_no_day_is_a_todo_task(new=Install):
     # On Wednesday: a series from Wednesday, every step unticked.
     later(a, a.press, "put_on_day", t, WEDNESDAY, 2)
     later(a, a.press, "show_view", "day")
-    assert a.is_series(t) and not a.visible(t) and a.todo_list() == []
+    assert a.is_series(t) and not a.visible(t) and not any(group for _, group in a.todo_list())
     assert cards_on(a, TUESDAY) == [] and cards_on(a, WEDNESDAY) == [occ(t, WEDNESDAY)]
     assert cards_on(a, THURSDAY) == [occ(t, THURSDAY)]
     assert not a.step_ticked(occ(t, WEDNESDAY), s)
@@ -304,7 +304,7 @@ def test_never_on_the_todo_list(new=Install):
     later(a, a.put_on_todo, tue)
     later(a, a.press, "open_task", tue)
     later(a, a.press, "put_on_todo", tue)
-    assert count(a) == n and a.todo_list() == []
+    assert count(a) == n and not any(group for _, group in a.todo_list())
     # A drop onto another day of the view moves it.
     later(a, a.press, "close_task", tue)
     later(a, a.press, "drop_on_day", tue, SATURDAY, 2, None)

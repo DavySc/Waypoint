@@ -91,3 +91,9 @@ def later(a, action, *args):
     """A user action one millisecond later."""
     a.clock.advance(1)
     return action(*args)
+
+
+def shown_groups(todo_list):
+    """The groups of a To-do list (4.1) that hold a task: the priority
+    groups are always there, empty ones too."""
+    return [(heading, tasks) for heading, tasks in todo_list if tasks]

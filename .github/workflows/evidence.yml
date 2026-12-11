@@ -121,7 +121,7 @@ jobs:
       - if: steps.go.outputs.run == 'true'
         run: |
           pip install pytest==9.1.1 hypothesis==6.170.33 pytest-xdist==3.8.0
-          curl -fsSL -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          cp third_party/tla/tla2tools.jar tla2tools.jar
           echo "28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b  tla2tools.jar" | sha256sum -c -
       - uses: actions/download-artifact@v4
         if: steps.go.outputs.run == 'true'

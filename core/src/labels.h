@@ -6,7 +6,7 @@
 #include "buf.h"
 
 const char *wp_labels_part(int part);     /* 10.2: "Anytime", "Morning", "Afternoon", "Evening" */
-const char *wp_labels_group(int prio);    /* 4.1: 3 "High", 2 "Medium", 1 "Low", 0 "No priority" */
+const char *wp_labels_group(int prio);    /* 4.1: 3 "High", 2 "Medium", 1 "Low", 0 "To-do" */
 const char *wp_labels_done_group(void);   /* 4.1: "Done" */
 const char *wp_labels_priority(int prio); /* 10.7: 3 "High", 2 "Medium", 1 "Low", 0 NULL */
 #define WP_LABEL_UNAVAILABLE "Folder unavailable"         /* 1.10 */

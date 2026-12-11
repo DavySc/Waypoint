@@ -1562,6 +1562,12 @@ static void test_m4_invalid(void)
         {"undo", "[\"" A4 "\",1]"},
         {"undo", "[\"" A4 "\",\"len\",1]"},
         {"undo", "[\"s0000000000000001\",\"len\"]"},
+        {"use_usual", "[\"" A4 "\"]"},
+        {"use_usual", "[\"" A4 "\",1441]"},
+        {"use_usual", "[\"" A4 "\",-1]"},
+        {"use_usual", "[\"" A4 "\",\"30\"]"},
+        {"keep_length", "[\"s0000000000000001\",30]"},
+        {"keep_length", "[\"" A4 "\"]"},
     };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         char what[160];

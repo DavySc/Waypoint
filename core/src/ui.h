@@ -6,6 +6,7 @@
    inside by 1.9); after any of them look at store.exit. */
 #include "core.h"
 #include "actions.h"
+#include "usually.h"
 
 /* The start of every entry point: store.exit when the app has ended;
    wp_store_ensure_cache; reset store->arena; then wp_ui_refresh.  *go
@@ -29,6 +30,11 @@ wp_act wp_ui_act(wp_core *core);
    was refreshed (an open task view may name a task the empty snapshot
    lacks), and a caller must not go on to an action or a screen. */
 wp_err wp_ui_refresh(wp_core *core, bool *ok);
+/* 8.4 as the card of `task` shows it now (10.4: none on the running
+   card), from the loaded snapshot and this install's run (read into
+   store->arena).  NONE for a task the snapshot lacks.  WP_ERR_CACHE:
+   1.9 is applied here; then look at store.exit. */
+wp_err wp_ui_note(wp_core *core, const wp_id *task, wp_usually_note_kind *kind, int *usual);
 /* 0.7: commit the (plain) field: its action once, with its content, as a
    user action of its own.  Not dirty: nothing.  *stopped true when 1.12
    stopped at step 2 or 3 (the field stays dirty); else the field is

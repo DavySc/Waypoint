@@ -14,8 +14,8 @@ from harness.reference.install import Install
 from harness.reference.storage import App
 from harness.reference.usually import (
     AMBER, GREY, UNICODE_VERSION, round_usual, simple_lower, title_key)
-from harness.tests.lists_kit import MONDAY, count, install, last, later, raw, task, tid
-from harness.tests.screen_kit import M, fall_behind, sample, stop_edits, texts
+from harness.tests.lists_kit import MONDAY, TUESDAY, count, install, last, later, raw, task, tid
+from harness.tests.screen_kit import M, bare, fall_behind, sample, stop_edits, texts
 
 
 def usual(colour, n="30 min"):
@@ -253,7 +253,7 @@ def test_no_note_on_the_running_card(new=Install):
 def opened(new, length=60):
     a, x = with_samples(new, (30, 31, 29), length)
     later(a, a.press, "open_note", x)
-    assert a.screen()["note"] == {"task": x, "use": "Use 30 min",
+    assert bare(a.screen()["note"]) == {"task": x, "use": "Use 30 min",
                                   "keep": "Keep " + items.minutes_text(length), "minutes": 30}
     return a, x
 
@@ -271,20 +271,20 @@ def test_open_a_note(new=Install):
         later(a, a.press, "open_note", t)
         assert a.screen()["note"] is None
     later(a, a.press, "open_note", x)
-    assert a.screen()["note"] == {"task": x, "use": "Use 30 min", "keep": "Keep 1 h", "minutes": 30}
+    assert bare(a.screen()["note"]) == {"task": x, "use": "Use 30 min", "keep": "Keep 1 h", "minutes": 30}
     # N is the U shown when the note was opened; N' is `len` at each moment.
     sample(a, 200, "report", 90)
     sample(a, 201, "report", 91)
     assert a.usually(x) == 90 and a.note(x) == usual(AMBER, "1 h 30")
     later(a, a.set_length, x, 75)
-    assert a.screen()["note"] == {"task": x, "use": "Use 30 min", "keep": "Keep 1 h 15", "minutes": 30}
+    assert bare(a.screen()["note"]) == {"task": x, "use": "Use 30 min", "keep": "Keep 1 h 15", "minutes": 30}
     # A tap on the text of a note that is open does nothing: its N stays.
     later(a, a.press, "open_note", x)
     assert a.screen()["note"]["use"] == "Use 30 min"
     later(a, a.press, "close_note")
     assert a.screen()["note"] is None
     later(a, a.press, "open_note", x)
-    assert a.screen()["note"] == {"task": x, "use": "Use 1 h 30", "keep": "Keep 1 h 15", "minutes": 90}
+    assert bare(a.screen()["note"]) == {"task": x, "use": "Use 1 h 30", "keep": "Keep 1 h 15", "minutes": 90}
     # Nothing of this is an edit.
     before = count(a)
     later(a, a.press, "close_note")
@@ -399,18 +399,69 @@ def test_note_closes_by_itself(new=Install):
     sample(a, 201, "report", 120)
     later(a, a.start_timer, task(a, 300, "else"))
     assert a.usually(x) == 120
-    assert a.screen()["note"] == {"task": x, "use": "Use 30 min", "keep": "Keep 3 h 20", "minutes": 30}
+    assert bare(a.screen()["note"]) == {"task": x, "use": "Use 30 min", "keep": "Keep 3 h 20", "minutes": 30}
+
+
+def note_lines(a):
+    note = a.screen()["note"]
+    assert all(not line["tappable"] for line in note["lines"])
+    return [(line["text"], line["colour"]) for line in note["lines"]]
+
+
+def test_note_lines(new=Install):
+    # covers: 8.6
+    a, x = opened(new)                  # samples 30, 31, 29 min, the newest last
+    # Monday: budget 8 h, X 1 h, so 7 h free; "Use 30 min" frees 30 more.
+    assert note_lines(a) == [("Last three times: 29 min \u00b7 31 min \u00b7 30 min", GREY),
+                             ("Monday would have 7 h 30 free", GREY)]
+    big = task(a, 2, "Big", MONDAY, 2)
+    later(a, a.set_length, big, 450)
+    assert note_lines(a)[1] == ("Monday would fit exactly", GREY)
+    later(a, a.set_length, big, 451)
+    assert note_lines(a)[1] == ("Monday would be 1 min over", AMBER)
+    # `len` at each moment: r = free - (N - len) whatever X's length.
+    later(a, a.set_length, x, 100)
+    assert note_lines(a)[1] == ("Monday would be 1 min over", AMBER)
+    later(a, a.set_length, big, 600)
+    assert note_lines(a)[1] == ("Monday would be 2 h 30 over", AMBER)
+    # The samples at each moment; N stays the one of the opening.
+    sample(a, 200, "report", 120)
+    sample(a, 201, "report", 125)
+    assert a.usually(x) == 120 and a.screen()["note"]["minutes"] == 30
+    assert note_lines(a) == [("Last three times: 2 h 5 \u00b7 2 h \u00b7 29 min", GREY),
+                             ("Monday would be 2 h 30 over", AMBER)]
+
+    # On another day: its own weekday and its own free time.
+    a = install(new)
+    for n, m in enumerate((40, 50, 45)):
+        sample(a, 100 + n, "Report", m)
+    z = task(a, 1, "Report", TUESDAY, 1)
+    later(a, a.set_length, z, 90)
+    later(a, a.press, "set_day_count", 3)
+    later(a, a.press, "open_note", z)
+    assert a.screen()["note"]["use"] == "Use 45 min"
+    assert note_lines(a) == [("Last three times: 45 min \u00b7 50 min \u00b7 40 min", GREY),
+                             ("Tuesday would have 7 h 15 free", GREY)]
+
+    # A task with no day: the first line only.
+    a = install(new)
+    for n, m in enumerate((40, 50, 45)):
+        sample(a, 100 + n, "Report", m)
+    y = task(a, 1, "Report")
+    later(a, a.set_length, y, 90)
+    later(a, a.press, "open_note", y)
+    assert note_lines(a) == [("Last three times: 45 min \u00b7 50 min \u00b7 40 min", GREY)]
 
 
 TESTS = [test_title_key, test_samples, test_usually_is_the_middle_sample_rounded,
          test_note, test_no_note_on_the_running_card, test_open_a_note,
          test_use_and_keep, test_note_stays_open_when_the_edit_stops,
-         test_note_closes_by_itself]
+         test_note_closes_by_itself, test_note_lines]
 
 
 @pytest.mark.parametrize("test", TESTS, ids=[t.__name__ for t in TESTS])
 def test_on_the_app(test):
-    # covers: 8.1, 8.2, 8.3, 8.4, 8.5
+    # covers: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6
     test(App)
 
 
@@ -952,6 +1003,88 @@ class NoteClosesWhenTheLengthChanges(Install):
         super().refresh()
 
 
+class _Lines(Install):
+    """note_lines again, with places to plant a bug."""
+    def ordered(self, task):
+        return self.samples(task)
+
+    def length_text(self, m):
+        return items.minutes_text(m)
+
+    def day_of(self, task):
+        place = self.value(task, "place")
+        return None if place is None else place["day"]
+
+    def name_of(self, day):
+        return items.weekday(day)
+
+    def rest(self, task, n, day):
+        return self.free(day) - (n - self.value(task, "len"))
+
+    def after(self, name, r):
+        if r > 0:
+            return "%s would have %s free" % (name, items.minutes_text(r)), GREY
+        if r == 0:
+            return "%s would fit exactly" % name, GREY
+        return "%s would be %s over" % (name, items.minutes_text(-r)), AMBER
+
+    def note_lines(self, task, n):
+        lines = [("Last three times: " + " \u00b7 ".join(
+            self.length_text(self.measured_minutes(t)) for t in self.ordered(task)), GREY)]
+        day = self.day_of(task)
+        if day is not None:
+            lines.append(self.after(self.name_of(day), self.rest(task, n, day)))
+        return lines
+
+
+class LinesNewestLast(_Lines):
+    def ordered(self, task):
+        return self.samples(task)[::-1]
+
+
+class LinesInPlainNumbers(_Lines):
+    def length_text(self, m):
+        return str(m)
+
+
+class LinesWithoutTheOwnLength(_Lines):
+    def rest(self, task, n, day):
+        return self.free(day) - n
+
+
+class LinesWithTheUsualOfNow(_Lines):
+    def rest(self, task, n, day):
+        return super().rest(task, self.usually(task) or n, day)
+
+
+class LinesSayNoneFree(_Lines):
+    def after(self, name, r):
+        if r == 0:
+            return "%s would have 0 min free" % name, GREY
+        return super().after(name, r)
+
+
+class LinesOverInGrey(_Lines):
+    def after(self, name, r):
+        return super().after(name, r)[0], GREY
+
+
+class LinesWithTheWeekdayOfToday(_Lines):
+    def name_of(self, day):
+        return items.weekday(self.today())
+
+
+class LinesOfTodayForATaskWithNoDay(_Lines):
+    def day_of(self, task):
+        return super().day_of(task) or self.today()
+
+
+class LinesKeptFromTheOpening(_Lines):
+    def note_lines(self, task, n):
+        memo = self.__dict__.setdefault("_lines_at_opening", {})
+        return memo.setdefault((task, n), super().note_lines(task, n))
+
+
 PLANTED = [
     (KeyIsTheTitle, test_title_key),
     (KeyWithoutNFC, test_title_key),
@@ -1037,6 +1170,15 @@ PLANTED = [
     (NoteStaysOpenWhileTheTaskIsVisible, test_note_closes_by_itself),
     (NoteClosesWhenTheUsualMoves, test_note_closes_by_itself),
     (NoteClosesWhenTheLengthChanges, test_note_closes_by_itself),
+    (LinesNewestLast, test_note_lines),
+    (LinesInPlainNumbers, test_note_lines),
+    (LinesWithoutTheOwnLength, test_note_lines),
+    (LinesWithTheUsualOfNow, test_note_lines),
+    (LinesSayNoneFree, test_note_lines),
+    (LinesOverInGrey, test_note_lines),
+    (LinesWithTheWeekdayOfToday, test_note_lines),
+    (LinesOfTodayForATaskWithNoDay, test_note_lines),
+    (LinesKeptFromTheOpening, test_note_lines),
 ]
 
 
@@ -1044,6 +1186,6 @@ PLANTED = [
     "planted, test", PLANTED,
     ids=["%s-%s" % (planted.__name__, test.__name__) for planted, test in PLANTED])
 def test_planted_bugs_are_caught(planted, test):
-    # covers: 8.1, 8.2, 8.3, 8.4, 8.5, 10.4
+    # covers: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6, 10.4
     with pytest.raises(AssertionError):
         test(planted)

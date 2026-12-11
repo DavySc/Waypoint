@@ -8,15 +8,15 @@ cache on each question.
 
 from harness.reference import items
 
-TODO_GROUPS = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "No priority"))
+TODO_GROUPS = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "To-do"))
 
 
 class Lists:
     def todo_list(self):
         """4.1: [(heading, [task, ...]), ...] as shown: the priority groups
         of the tasks not done, then "Done", the tasks ticked since the
-        start of today, the last ticked first; a group with no task is
-        left out."""
+        start of today, the last ticked first.  The four priority groups
+        are always there; "Done" only when it has a task."""
         out = []
         on_list = [t for t in self.task_ids()
                    if self.visible(t) and self.value(t, "place") is None]
@@ -24,8 +24,7 @@ class Lists:
             group = [t for t in on_list
                      if self.value(t, "done") is None and self.value(t, "prio") == prio]
             group.sort(key=lambda t: self._hand_key(t, self.value(t, "created")))
-            if group:
-                out.append((heading, group))
+            out.append((heading, group))
         start = self.today_start()
         done = [t for t in on_list
                 if self.value(t, "done") is not None and self.value(t, "done") >= start]

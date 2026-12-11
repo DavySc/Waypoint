@@ -54,3 +54,8 @@ def undo_line(a, task, text):
     slot (7.1), which a tap on its "Undo" reports back (0.1)."""
     field = "place" if text.startswith("Moved") else "deleted"
     return {"task": task, "text": text, "stamp": list(a._slots()[task, field][2])}
+
+
+def bare(note):
+    """The opened note without its lines of 8.6 (tests of 8.5 alone)."""
+    return None if note is None else {k: v for k, v in note.items() if k != "lines"}

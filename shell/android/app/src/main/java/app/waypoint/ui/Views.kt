@@ -231,17 +231,6 @@ fun TodoView(s: Screen) {
     T(Labels.TODO, Theme.type.title, p.text)
     T(if (n == 1) "1 thing without a day" else "$n things without a day", Theme.type.body, p.muted)
     Gap(16.dp)
-    val field = Field(FieldKind.CREATE_TODO)
-    CoreField(field, s.createTodo, Labels.ADD_TODO, tag = "create:todo", dashed = true, trailing = {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(p.well)
-                .clickable(enabled = s.createTodo.enabled) { CoreBridge.post(Action(Act.FIELD_ENTER, field)) },
-        ) { Icon("plus", p.muted, size = 16.dp) }
-    })
     UndoLine(s.moveUndo, Modifier.padding(horizontal = 2.dp, vertical = 4.dp), tag = "undo:move")
     Gap(8.dp)
     val today = LocalDate.now().toString()
@@ -266,6 +255,25 @@ fun TodoView(s: Screen) {
             if (done) T(if (doneOpen) " ▴" else " ▾", Theme.type.tiny, p.text)
         }
         Gap(6.dp)
+        if (g.prio in 0..3) {
+            // SPEC 3.2, 4.1: the group's own input; a task made there gets its priority.
+            val field = Field(FieldKind.CREATE_TODO, index = g.prio)
+            val empty = g.cards.isEmpty()
+            CoreField(
+                field, g.create, if (empty) Labels.ADD_TODO_EMPTY[g.prio] else Labels.ADD_TODO,
+                tag = "create:todo:${g.prio}", dashed = empty, trailing = {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(p.well)
+                            .clickable(enabled = g.create.enabled) { CoreBridge.post(Action(Act.FIELD_ENTER, field)) },
+                    ) { Icon("plus", p.muted, size = 16.dp) }
+                },
+            )
+            Gap(6.dp)
+        }
         for (c in if (done && !doneOpen) emptyList() else g.cards) {
             TodoRow(c, s, today)
             Gap(6.dp)

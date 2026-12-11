@@ -96,8 +96,9 @@ def test_card(new=Install):
     assert card(a, t)["len_undo"] == "Changed from no length · Undo"
     later(a, a.put_on_todo, t)
     later(a, a.press, "show_view", "todo")
-    assert a.screen()["todo"]["groups"] == [{"heading": "No priority",
-                                             "cards": [a.shown_card(t)]}]
+    assert a.screen()["todo"]["groups"][3] == {"heading": "To-do",
+                                               "cards": [a.shown_card(t)],
+                                               "create": field("")}
     assert a.shown_card(t)["texts"] == [text("30 min"), text("guess", GREY)]
 
 
@@ -266,7 +267,7 @@ def test_task_view(new=Install):
     later(a, a.press, "open_task", t)
     shown = a.screen()
     assert shown["view"] == "todo" and shown["task"] is not None
-    assert shown["task"]["card"] == dict(shown["todo"]["groups"][0]["cards"][0], fold=None)
+    assert shown["task"]["card"] == dict(shown["todo"]["groups"][3]["cards"][0], fold=None)
     assert shown["task"]["card"]["task"] == t
 
 
@@ -403,7 +404,10 @@ def test_the_whole_screen(new=Install):
                            {"step": sid(2), "title": field("draft"), "ticked": False,
                             "icon": "task"}],
                  "create_step": field("")}
-    note = {"task": report, "use": "Use 20 min", "keep": "Keep 1 h 30", "minutes": 20}
+    # 8.6: Monday is 2 h 20 over; "Use 20 min" takes 1 h 10 off.
+    note = {"task": report, "use": "Use 20 min", "keep": "Keep 1 h 30", "minutes": 20,
+            "lines": [text("Last three times: 20 min \u00b7 20 min \u00b7 20 min", GREY),
+                      text("Monday would be 1 h 10 over", AMBER)]}
     assert a.screen() == dict(expected, task=task_view, note=note)
 
     # The Deleted line shows in every view (7.5): seen in copies, while it is
@@ -426,9 +430,12 @@ def test_the_whole_screen(new=Install):
     task_view["card"] = dict(report_card, fold=None)
     assert a.screen() == dict(expected, task=task_view, note=note, question=question)
     later(a, a.press, "show_view", "todo")
-    todo = {"moved": None, "create": field(""),
-            # 4.1: ticked today, so in "Done", the last ticked first.
-            "groups": [{"heading": "Done", "cards": [
+    todo = {"moved": None,
+            # 4.1: the four priority groups, each with its input, always;
+            # ticked today, so in "Done", the last ticked first.
+            "groups": [{"heading": h, "cards": [], "create": field("")}
+                       for h in ("High", "Medium", "Low", "To-do")]
+            + [{"heading": "Done", "create": None, "cards": [
                 {"task": tid(n), "icon": "task", "title": "write report", "ticked": True,
                  "priority": None, "texts": [text("took 20 min")], "timer": None,
                  "timer_display": None, "len_undo": None, "len_undo_stamp": None,

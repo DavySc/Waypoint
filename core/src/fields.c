@@ -44,19 +44,21 @@ void wp_fields_init(wp_fields *fields)
     slot_init(&fields->existing);
     for (size_t i = 0; i < CREATE_TASKS; i++)
         slot_init(&fields->create_task[i]);
-    slot_init(&fields->create_todo);
+    for (size_t i = 0; i < WP_PRIO_COUNT; i++)
+        slot_init(&fields->create_todo[i]);
     slot_init(&fields->create_step);
     slot_init(&fields->minutes_spent);
 }
 
 /* Every slot, for the loops below. */
-static size_t slots_of(wp_fields *fields, wp_fields_slot *all[CREATE_TASKS + 4])
+static size_t slots_of(wp_fields *fields, wp_fields_slot *all[CREATE_TASKS + WP_PRIO_COUNT + 3])
 {
     size_t n = 0;
     all[n++] = &fields->existing;
     for (size_t i = 0; i < CREATE_TASKS; i++)
         all[n++] = &fields->create_task[i];
-    all[n++] = &fields->create_todo;
+    for (size_t i = 0; i < WP_PRIO_COUNT; i++)
+        all[n++] = &fields->create_todo[i];
     all[n++] = &fields->create_step;
     all[n++] = &fields->minutes_spent;
     return n;
@@ -64,7 +66,7 @@ static size_t slots_of(wp_fields *fields, wp_fields_slot *all[CREATE_TASKS + 4])
 
 void wp_fields_free(wp_fields *fields)
 {
-    wp_fields_slot *all[CREATE_TASKS + 4];
+    wp_fields_slot *all[CREATE_TASKS + WP_PRIO_COUNT + 3];
     size_t n = slots_of(fields, all);
     for (size_t i = 0; i < n; i++)
         wp_buf_free(&all[i]->content);
@@ -72,8 +74,8 @@ void wp_fields_free(wp_fields *fields)
 
 wp_err wp_fields_copy(wp_fields *copy, const wp_fields *fields)
 {
-    wp_fields_slot *to[CREATE_TASKS + 4];
-    wp_fields_slot *from[CREATE_TASKS + 4];
+    wp_fields_slot *to[CREATE_TASKS + WP_PRIO_COUNT + 3];
+    wp_fields_slot *from[CREATE_TASKS + WP_PRIO_COUNT + 3];
     wp_fields_init(copy);
     size_t n = slots_of(copy, to);
     slots_of((wp_fields *)(uintptr_t)fields, from);
@@ -117,7 +119,8 @@ wp_field wp_fields_plain(wp_field field, const wp_ui *ui)
         if (!id_is_zero(&field.item) &&
             !(ui->task_open && memcmp(&field.item, &ui->task, sizeof field.item) == 0))
             plain.item = field.item;
-    } else if (field.kind == WP_FIELD_BUDGET || field.kind == WP_FIELD_CREATE_TASK) {
+    } else if (field.kind == WP_FIELD_BUDGET || field.kind == WP_FIELD_CREATE_TASK ||
+               field.kind == WP_FIELD_CREATE_TODO) {
         plain.index = field.index;
     }
     return plain;
@@ -154,7 +157,8 @@ bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, boo
                field.index < (int)wp_views_days(ui, days) * WP_PART_COUNT;
     }
     case WP_FIELD_CREATE_TODO:
-        return ui->view == WP_VIEW_DAY || ui->view == WP_VIEW_TODO;
+        return (ui->view == WP_VIEW_DAY || ui->view == WP_VIEW_TODO) && field.index >= 0 &&
+               field.index < WP_PRIO_COUNT;
     case WP_FIELD_BUDGET:
         return ui->view == WP_VIEW_SETTINGS && field.index >= 0 && field.index < 7;
     case WP_FIELD_STEP_TITLE:
@@ -178,7 +182,8 @@ static wp_fields_slot *slot_of(wp_fields *fields, wp_field field)
         WP_ASSERT(field.index >= 0 && field.index < CREATE_TASKS);
         return &fields->create_task[field.index];
     case WP_FIELD_CREATE_TODO:
-        return &fields->create_todo;
+        WP_ASSERT(field.index >= 0 && field.index < WP_PRIO_COUNT);
+        return &fields->create_todo[field.index];
     case WP_FIELD_CREATE_STEP:
         return &fields->create_step;
     default:
@@ -189,6 +194,8 @@ static wp_fields_slot *slot_of(wp_fields *fields, wp_field field)
 const wp_fields_slot *wp_fields_dirty(const wp_fields *fields, wp_field field)
 {
     if (field.kind == WP_FIELD_CREATE_TASK && (field.index < 0 || field.index >= CREATE_TASKS))
+        return NULL;
+    if (field.kind == WP_FIELD_CREATE_TODO && (field.index < 0 || field.index >= WP_PRIO_COUNT))
         return NULL;
     const wp_fields_slot *slot = slot_of((wp_fields *)(uintptr_t)fields, field);
     return slot->dirty && wp_fields_equal(slot->field, field) ? slot : NULL;
@@ -342,7 +349,7 @@ void wp_fields_discard_task_view(wp_fields *fields)
 
 void wp_fields_discard_all(wp_fields *fields)
 {
-    wp_fields_slot *all[CREATE_TASKS + 4];
+    wp_fields_slot *all[CREATE_TASKS + WP_PRIO_COUNT + 3];
     size_t n = slots_of(fields, all);
     for (size_t i = 0; i < n; i++)
         slot_clean(all[i]);

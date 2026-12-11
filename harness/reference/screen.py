@@ -27,8 +27,9 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
      "todo": None, or in the To-do view and beside the days in the
              Day view                                               4.1
         {"moved": undo line | None,
-         "groups": [{"heading": "High", "cards": [card, ...]}, ...],
-         "create": field},
+         "groups": [{"heading": "High", "cards": [card, ...],
+                     "create": field}, ... "Low", "To-do" always,
+                    then "Done" if it has a task, with "create": None]},
      "settings": None, or in Settings
         {"budgets": [field, ... seven, Monday first],
          "folder": absolute path,
@@ -50,7 +51,9 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
           "lines": [text, ...], "primary": bool}, ...],
      "note": None, or the opened note                               8.5
         {"task": id, "use": "Use 45 min", "keep": "Keep 1 h",
-         "minutes": 45},     the N of "Use N", which its press names (0.1)
+         "minutes": 45,      the N of "Use N", which its press names (0.1)
+         "lines": [text, ...]},   8.6: "Last three times: ...", then
+                                  "<weekday> would ..." for a task on a day
      "question": None, or                                           6.5
         {"text": "Did you forget this timer?", "minutes_spent": field},
      "next_change": None, or the clock time (0.1) at which this value
@@ -198,9 +201,11 @@ class Screen:
         lines = self.shown_moved_lines()
         return {"moved": self._undo_line(lines[-1] if lines else None, "place"),
                 "groups": [{"heading": heading,
-                            "cards": [self.shown_card(t) for t in group]}
-                           for heading, group in self.todo_list()],
-                "create": self.field(create_task("todo"))}
+                            "cards": [self.shown_card(t) for t in group],
+                            "create": self.field(create_task("todo%d" % prio))
+                            if prio is not None else None}
+                           for (heading, group), prio
+                           in zip(self.todo_list(), (3, 2, 1, 0, None))]}
 
     def _settings(self):
         return {"budgets": [self.field(budget(i)) for i in range(7)],
@@ -241,7 +246,8 @@ class Screen:
         return {"task": task,
                 "use": "Use " + items.minutes_text(n),
                 "keep": "Keep " + items.minutes_text(self.value(task, "len")),
-                "minutes": n}
+                "minutes": n,
+                "lines": [text(words, colour) for words, colour in self.note_lines(task, n)]}
 
     # An install without a folder has none of the lines of section 1.
 

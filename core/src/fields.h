@@ -24,7 +24,7 @@ typedef struct wp_fields_slot {
 typedef struct wp_fields {
     wp_fields_slot existing;
     wp_fields_slot create_task[WP_DAYS_MAX * WP_PART_COUNT]; /* by wp_field.index */
-    wp_fields_slot create_todo;
+    wp_fields_slot create_todo[WP_PRIO_COUNT];               /* by wp_field.index, the priority */
     wp_fields_slot create_step;
     wp_fields_slot minutes_spent;
 } wp_fields;
@@ -45,8 +45,8 @@ wp_field wp_fields_plain(wp_field field, const wp_ui *ui);
 bool wp_fields_equal(wp_field a, wp_field b); /* kind, item bytes, index */
 
 /* The (plain) field is on the screen: CREATE_TASK in the Day view when
-   its place is one of the days shown (10.2), CREATE_TODO in the Day and
-   To-do views, BUDGET in Settings; TITLE, LENGTH,
+   its place is one of the days shown (10.2), CREATE_TODO (index 0..3) in
+   the Day and To-do views, BUDGET in Settings; TITLE, LENGTH,
    CREATE_STEP with an all-zero item while a task view is open; STEP_TITLE
    when its step is a visible step of the open task's view (visible, and
    its task_index is the open task's index); MINUTES_SPENT when `question`

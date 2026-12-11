@@ -167,8 +167,9 @@ AMENDED = {
     "D": [(" a part outside 0..3, a `wp_day` ",
            " a part outside 0..3, a number of days other than 1, 3 and 14 (wp_set_day_count),"
            " a `wp_day` "),
+          # The To-do group inputs (SPEC 3.2, 4.1): WP_FIELD_CREATE_TODO's index.
           (" a part outside 0..3 (WP_FIELD_CREATE_TASK), ",
-           " an `index` outside 0..55 (WP_FIELD_CREATE_TASK), "),
+           " an `index` outside 0..55 (WP_FIELD_CREATE_TASK) or 0..3 (WP_FIELD_CREATE_TODO), "),
           # The hand order (docs/PLAN.md, "Hand order (after M4)", D-O-6).
           (" `before` of wp_move_step included); ",
            " `before` of wp_move_step, wp_drop_on_todo and wp_drop_on_day included); ")],

@@ -155,6 +155,27 @@ int main(void)
         }
     }
     CHECK(add_todo != NULL && add_todo->enabled && add_todo->r.x + add_todo->r.w <= l.sidebar.w);
+    /* SPEC 4.1: every priority group has its input, index its priority,
+       and a "+" on its heading that types in it; "Done" has neither. */
+    {
+        size_t groups = 0;
+        for (size_t g = 0; g < s->group_count; g++) {
+            groups += s->groups[g].prio >= 0;
+        }
+        CHECK(groups == WP_PRIO_COUNT);
+        CHECK(count(&l, WPW_HIT_ADD_TODO, 0) == WP_PRIO_COUNT);
+        for (int q = 0; q < WP_PRIO_COUNT; q++) {
+            size_t fields = 0, pluses = 0;
+            for (size_t i = 0; i < l.hit_count; i++) {
+                const wpw_hit *h = &l.hits[i];
+                fields += h->kind == WPW_HIT_FIELD && h->field.kind == WP_FIELD_CREATE_TODO &&
+                          h->field.index == q && h->r.x + h->r.w <= l.sidebar.w;
+                pluses += h->kind == WPW_HIT_ADD_TODO && h->delta == q && h->enabled &&
+                          at_centre(&l, h) == h;
+            }
+            CHECK(fields == 1 && pluses == 1);
+        }
+    }
     const wpw_hit *side = NULL;
     for (size_t i = 0; i < l.hit_count; i++) {
         side = l.hits[i].kind == WPW_HIT_SIDEBAR ? &l.hits[i] : side;
@@ -626,6 +647,47 @@ int main(void)
     s = wp_screen_now(core);
     wpw_layout_build(&l, s, &st, W, H, &M);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_UNDO) == 0);
+
+    /* The opened note (8.5, 8.6, design mtPanel): its note text opens it;
+       open, it shows its lines, one "Use N" naming N and one "Keep", and
+       the same note text closes it again. */
+    {
+        const wpw_hit *opener = NULL;
+        for (size_t i = 0; i < l.hit_count && opener == NULL; i++) {
+            if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_OPEN_NOTE &&
+                !l.hits[i].action.flag) {
+                opener = &l.hits[i];
+            }
+        }
+        CHECK(opener != NULL);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_USE_USUAL) == 0);
+        wp_id noted = opener->action.id;
+        CHECK(wp_open_note(core, noted, false) == WP_OK);
+        s = wp_screen_now(core);
+        CHECK(s->note_use != NULL && s->note_line_count >= 1);
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        sound(&l, W, H);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_USE_USUAL) == 1);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_KEEP_LENGTH) == 1);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_CLOSE_NOTE) == 1);
+        const wpw_hit *use = find(&l, WPW_ACT_USE_USUAL, s->note_minutes);
+        CHECK(use != NULL && strcmp(use->action.id.text, noted.text) == 0);
+        CHECK(at_centre(&l, use) == use);
+        size_t shown = 0;
+        for (size_t i = 0; i < l.op_count; i++) {
+            const wpw_op *o = &l.ops[i];
+            for (size_t j = 0; j < s->note_line_count; j++) {
+                shown += o->kind == WPW_OP_TEXT && strcmp(o->text, s->note_lines[j].text) == 0;
+            }
+        }
+        CHECK(shown == s->note_line_count);
+        CHECK(strncmp(s->note_lines[0].text, "Last three times: ", 18) == 0);
+        CHECK(wp_close_note(core, noted) == WP_OK);
+        s = wp_screen_now(core);
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_USE_USUAL) == 0);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_CLOSE_NOTE) == 0);
+    }
 
     /* The top bar at every width from the smallest window up (fit.h): each
        control once, none on another, each takes a click at its centre;

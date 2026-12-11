@@ -164,13 +164,14 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + 4 };
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 3 };
     const wp_fields_slot *slots[SLOTS];
     size_t count = 0;
     slots[count++] = &f->existing;
     for (int i = 0; i < WP_DAYS_MAX * WP_PART_COUNT; i++)
         slots[count++] = &f->create_task[i];
-    slots[count++] = &f->create_todo;
+    for (int i = 0; i < WP_PRIO_COUNT; i++)
+        slots[count++] = &f->create_todo[i];
     slots[count++] = &f->create_step;
     slots[count++] = &f->minutes_spent;
     char *rows[SLOTS];
@@ -595,19 +596,21 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
 
 static void check_ui_state(const vec_file *v, seq *q, const char *want)
 {
-    char day[11], got[64];
-    wp_day_format(q->core->ui.day, day);
-    if (m4_file)
-        snprintf(got, sizeof got, "%s,%s,%d", view_name(q->core->ui.view), day,
-                 (int)q->core->ui.panel);
+    char day[11], got[96];
+    const wp_ui *ui = &q->core->ui;
+    wp_day_format(ui->day, day);
+    if (m4_file && ui->note_open) /* 8.5: the open note's task and N */
+        snprintf(got, sizeof got, "%s,%s,%d,%s:%d", view_name(ui->view), day, (int)ui->panel,
+                 ui->note_task.text, ui->note_minutes);
+    else if (m4_file)
+        snprintf(got, sizeof got, "%s,%s,%d", view_name(ui->view), day, (int)ui->panel);
     else
-        snprintf(got, sizeof got, "%s,%s", view_name(q->core->ui.view), day);
-    vec_check(strcmp(got, want) == 0, v, "10.2", "%s: the view, day and panel are %s, want %s",
-              vec_str(v, 0), got, want);
-    /* No note in M4 (8.5 is M6); and in M3 no panel either. */
-    vec_check((m4_file || !q->core->ui.panel) && !q->core->ui.note_open, v, "10.2",
-              "%s: the panel or a note is open (%s shows none)", vec_str(v, 0),
-              m4_file ? "M4" : "M3");
+        snprintf(got, sizeof got, "%s,%s", view_name(ui->view), day);
+    vec_check(strcmp(got, want) == 0, v, "10.2",
+              "%s: the view, day, panel and note are %s, want %s", vec_str(v, 0), got, want);
+    /* In M3 no panel and no note: its corpus has no task with a "usually". */
+    vec_check(m4_file || (!ui->panel && !ui->note_open), v, "10.2",
+              "%s: the panel or a note is open (M3 shows none)", vec_str(v, 0));
 }
 
 /* The bad and good arguments of the vector file, for the direct checks. */
@@ -980,6 +983,22 @@ static void test_invalid_arguments(void)
     for (size_t i = 0; i < COUNT(bad_counts); i++) {
         b.n = bad_counts[i];
         BAD(wp_set_day_count(core, bad_counts[i]));
+    }
+    /* waypoint.h: an index outside 0..55 (WP_FIELD_CREATE_TASK) or 0..3
+       (WP_FIELD_CREATE_TODO, the priority of a To-do group, SPEC 4.1). */
+    static const int bad_task_inputs[] = {-1, WP_DAYS_MAX * WP_PART_COUNT, 99, -2000000000};
+    for (size_t i = 0; i < COUNT(bad_task_inputs); i++) {
+        b.n = bad_task_inputs[i];
+        BAD(wp_field_changed(core, (wp_field){WP_FIELD_CREATE_TASK, {{0}}, bad_task_inputs[i]}, "x",
+                             NULL));
+        BAD(wp_field_enter(core, (wp_field){WP_FIELD_CREATE_TASK, {{0}}, bad_task_inputs[i]}));
+    }
+    static const int bad_todo_inputs[] = {-1, WP_PRIO_COUNT, 5, 2000000000, -2000000000};
+    for (size_t i = 0; i < COUNT(bad_todo_inputs); i++) {
+        b.n = bad_todo_inputs[i];
+        BAD(wp_field_changed(core, (wp_field){WP_FIELD_CREATE_TODO, {{0}}, bad_todo_inputs[i]}, "x",
+                             NULL));
+        BAD(wp_field_enter(core, (wp_field){WP_FIELD_CREATE_TODO, {{0}}, bad_todo_inputs[i]}));
     }
     /* 5.3: the day of a day total that is not a day. */
     for (size_t i = 0; i < args.day_count; i++) {

@@ -4,6 +4,7 @@
 
 #include "api_values.h"
 #include "hlc.h"
+#include "notes.h"
 #include "numfield.h"
 #include "offers.h"
 #include "ownrun.h"
@@ -94,6 +95,43 @@ static wp_err ui_offers(wp_core *core, const wp_offers_offer **list, size_t *cou
     return ui_cache_error(core, e);
 }
 
+wp_err wp_ui_note(wp_core *core, const wp_id *task, wp_usually_note_kind *kind, int *usual)
+{
+    *kind = WP_USUALLY_NOTE_NONE;
+    *usual = 0;
+    const wp_items *items = &core->items;
+    size_t x = wp_items_task(items, (const uint8_t *)task->text, strlen(task->text));
+    if (x == SIZE_MAX)
+        return WP_ERR_OK;
+    wp_store *store = &core->store;
+    bool running;
+    const uint8_t *run_task = NULL;
+    size_t run_len = 0;
+    int64_t start;
+    wp_err e = wp_ownrun_get(store, store->arena, &running, &run_task, &run_len, &start);
+    if (e != WP_ERR_OK)
+        return ui_cache_error(core, e);
+    running = running && wp_notes_running(&items->tasks[x], run_task, run_len);
+    *kind = wp_notes_card(items->tasks, items->task_count, x, running, usual);
+    return WP_ERR_OK;
+}
+
+/* 8.5: the opened note closes when 8.4 no longer gives its task a "usually" note or the
+   task's card is the running card. */
+static wp_err ui_refresh_note(wp_core *core, bool *ok)
+{
+    wp_usually_note_kind kind;
+    int usual;
+    wp_err e = wp_ui_note(core, &core->ui.note_task, &kind, &usual);
+    if (e != WP_ERR_OK || core->store.exit != WP_OK) {
+        *ok = false;
+        return e;
+    }
+    if (kind != WP_USUALLY_NOTE_AMBER && kind != WP_USUALLY_NOTE_GREY)
+        wp_views_close_note(&core->ui);
+    return WP_ERR_OK;
+}
+
 wp_err wp_ui_refresh(wp_core *core, bool *ok)
 {
     wp_store *store = &core->store;
@@ -136,6 +174,11 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok)
             wp_views_close_panel(ui);
         }
     }
+    if (ui->note_open) {
+        e = ui_refresh_note(core, ok);
+        if (!*ok)
+            return e;
+    }
     wp_fields_discard_gone(&core->fields, ui, &core->items, false);
     return WP_ERR_OK;
 }
@@ -174,7 +217,7 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
         e = wp_actions_rename_step(&act, &field.item, text, len, &r);
         break;
     case WP_FIELD_CREATE_TODO:
-        e = wp_actions_create_task(&act, text, len, ui->day, -1, &r);
+        e = wp_actions_create_task(&act, text, len, ui->day, -1, field.index, &r);
         break;
     case WP_FIELD_CREATE_TASK: {
         /* 0.7: the day shown in its place now (the caller showed it). */
@@ -182,7 +225,8 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
         const size_t shown = wp_views_days(ui, days);
         const size_t place = (size_t)(field.index / WP_PART_COUNT);
         WP_ASSERT(place < shown);
-        e = wp_actions_create_task(&act, text, len, days[place], field.index % WP_PART_COUNT, &r);
+        e = wp_actions_create_task(&act, text, len, days[place], field.index % WP_PART_COUNT, 0,
+                                   &r);
         break;
     }
     case WP_FIELD_CREATE_STEP:
@@ -232,6 +276,8 @@ bool wp_ui_field_valid(const wp_field *field)
         return field->index >= 0 && field->index < 7;
     case WP_FIELD_CREATE_TASK:
         return field->index >= 0 && field->index < WP_DAYS_MAX * WP_PART_COUNT;
+    case WP_FIELD_CREATE_TODO:
+        return field->index >= 0 && field->index < WP_PRIO_COUNT;
     case WP_FIELD_STEP_TITLE:
         return wp_api_values_step_id(&field->item);
     case WP_FIELD_TITLE:

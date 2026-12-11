@@ -38,10 +38,10 @@ typedef struct wp_act_result {
    content: valid UTF-8 with 0.3 applied, `len` bytes, owned by the caller
    and only read. */
 
-/* 3.2.  `part` -1: created in the To-do view, no place; else on `day` in
-   `part` (0..3). */
+/* 3.2.  `part` -1: created in the input of the To-do group with priority
+   `prio` (0..3), no place; else on `day` in `part` (0..3), `prio` 0. */
 wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, wp_date day,
-                              int part, wp_act_result *result);
+                              int part, int prio, wp_act_result *result);
 /* 3.3. */
 wp_err wp_actions_set_title(const wp_act *a, const wp_id *task, const uint8_t *text, size_t len,
                             wp_act_result *result);
@@ -49,6 +49,10 @@ wp_err wp_actions_set_icon(const wp_act *a, const wp_id *task, int icon, wp_act_
 wp_err wp_actions_set_priority(const wp_act *a, const wp_id *task, int prio, wp_act_result *result);
 wp_err wp_actions_set_length(const wp_act *a, const wp_id *task, int64_t minutes,
                              wp_act_result *result);
+/* 8.5: "Use N" writes `len` = N; "Keep" writes `kept` = N (5..1440). */
+wp_err wp_actions_use_usual(const wp_act *a, const wp_id *task, int minutes, wp_act_result *result);
+wp_err wp_actions_keep_length(const wp_act *a, const wp_id *task, int minutes,
+                              wp_act_result *result);
 /* 3.4, 3.5.  The timer rule is M5's: it adds its writes here. */
 wp_err wp_actions_tick(const wp_act *a, const wp_id *task, wp_act_result *result);
 wp_err wp_actions_untick(const wp_act *a, const wp_id *task, wp_act_result *result);
