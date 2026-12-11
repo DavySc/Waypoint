@@ -516,10 +516,15 @@ whose `title` is not `""` and whose `deleted` is `false`. Everything below
 uses visible tasks and steps only, except where a rule says otherwise
 (6.3 rule 1, 7.5). Edits to a deleted task are stored and stay hidden.
 
-2.7 **Repeating tasks.** A task that is not an occurrence (below) and
-whose `repeat` is not null is a **series**. It is never shown itself; it
+2.7 **Repeating tasks.** A task that is not an occurrence (below),
+whose `repeat` is not null and whose `place` is not null is a **series**.
+It is never shown itself; it
 holds what its occurrences share. Its `place.day` is its **first day**
-F; a series whose `place` is null has no occurrences. Its **rule days**
+F. (A task whose `repeat` is not null and whose `place` is null, as
+after two installs set the repeat and put it on the To-do list at the
+same time, is not a series: it is a task of the To-do list like any
+other, and a series again, with the new first day, once an action puts
+it on a day.) Its **rule days**
 are F and every day R after F, up to `until` when that is not null (a day
 after `until` is not a rule day, nor is F when F is after it), on which: `day`: always;
 `weekday`: R is Monday to Friday; `week`: R has the weekday of F;

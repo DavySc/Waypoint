@@ -196,7 +196,7 @@ static wp_err add_window(wp_items *items, wp_task_rec **recs, size_t *count)
     for (int pass = 0; pass < 2; pass++) {
         size_t added = 0;
         for (size_t i = 0; i < n; i++) {
-            if (!t[i].series || !t[i].place.on_day)
+            if (!t[i].series)
                 continue;
             wp_date day = items->window_first;
             for (size_t d = 0; d < items->window_days; d++) {
@@ -269,14 +269,8 @@ static void resolve_task(wp_items *items, wp_task_rec *t)
         t->place = s->place;
         t->place.on_day = true;
         t->place.day = t->rule_day;
-        if (!s->place.on_day) {
-            t->place.part = 0;
-            t->place.start = -1;
-            t->place.at = 0;
-        }
     }
-    const bool rule_day =
-        s->place.on_day && wp_repeat_rule_day(&s->repeat, s->place.day, t->rule_day);
+    const bool rule_day = wp_repeat_rule_day(&s->repeat, s->place.day, t->rule_day);
     t->visible = s->title_len > 0 && !s->deleted && rule_day && !t->deleted;
     t->repeat_shown = s->repeat.has_until && wp_day_compare(s->repeat.until, t->rule_day) <= 0
                           ? WP_REPEAT_NEVER
@@ -356,7 +350,8 @@ static wp_err build(wp_items *items, entry *const *sorted, size_t count)
             t->occurrence = true;
             t->rule_day = t->occ_day;
         } else {
-            t->series = t->repeat.every != WP_REPEAT_NEVER;
+            /* 2.7: a series repeats and is on a day (its first day). */
+            t->series = t->repeat.every != WP_REPEAT_NEVER && t->place.on_day;
         }
     }
     wp_err err = add_window(items, &task_recs, &tasks);

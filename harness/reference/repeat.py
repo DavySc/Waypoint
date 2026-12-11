@@ -36,9 +36,12 @@ class Repeat:
         return items.occ_known(task)
 
     def is_series(self, task):
-        """2.7: a task that is not an occurrence and repeats."""
+        """2.7: a task that is not an occurrence, repeats and is on a day
+        (docs/PLAN.md D-R-15: with no day it is a task of the To-do list
+        that keeps its rule)."""
         return (items.kind_of(task) == "t" and self.occurrence(task) is None
-                and self._own(task, "repeat") is not None)
+                and self._own(task, "repeat") is not None
+                and self._own(task, "place") is not None)
 
     def series_of(self, task):
         """The item that holds what `task` shows of its content: its series
@@ -52,9 +55,8 @@ class Repeat:
                 and not self._own(task, "deleted"))
 
     def is_rule_day(self, series, day):
-        place = self._own(series, "place")
-        return place is not None and self.is_series(series) and items.rule_day(self._own(series, "repeat"),
-                                                     place["day"], day)
+        return self.is_series(series) and items.rule_day(
+            self._own(series, "repeat"), self._own(series, "place")["day"], day)
 
     def follows(self, task):
         """2.7: an occurrence with no allowed `place` entry."""

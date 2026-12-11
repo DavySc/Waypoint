@@ -199,6 +199,45 @@ def test_two_devices_tick_one_occurrence(new=Install):
     assert card(a, tue)["ticked"] and a.step_ticked(tue, s[0])
 
 
+def test_a_rule_and_no_day_is_a_todo_task(new=Install):
+    # covers: 2.7, 2.6, 4.1, 1.5, S1
+    # docs/PLAN.md D-R-15: one device sets the repeat while another puts
+    # the same task on the To-do list.  After the merge the task is shown
+    # (on the To-do list), not lost; on a day again it is a series again.
+    a = install(new)
+    t = task(a, 1, "Morning routine", MONDAY, 1)
+    s = step(a, 0x30, t, "A")
+    b = Install("b" * 16, a.clock.clone(), a.rng.clone())
+    for line in bytes(a.log).splitlines(True):
+        b.apply_line(line)
+    later(a, a.press, "open_task", t)
+    later(a, a.press, "set_repeat", t, "day")
+    later(b, b.put_on_todo, t)
+    later(b, b.tick_step, s)
+    for line in bytes(b.log).splitlines(True):
+        a.apply_line(line)
+    a.refresh()
+    later(a, a.press, "set_day_count", 14)
+    assert a.value(t, "repeat") == {"every": "day", "until": None}
+    assert not a.is_series(t) and a.visible(t) and not a.visible(occ(t, MONDAY))
+    assert [x for _, group in a.todo_list() for x in group] == [t]
+    assert cards_on(a, MONDAY) == [] and cards_on(a, TUESDAY) == []
+    # A task of the To-do list like any other: its own steps and ticks, no
+    # repeat control.
+    later(a, a.press, "show_view", "todo")
+    later(a, a.press, "open_task", t)
+    view = a.screen()["task"]
+    assert view["card"]["task"] == t and not view["has_repeat_control"]
+    assert view["repeat"] is None and [x["ticked"] for x in view["steps"]] == [True]
+    # On Wednesday: a series from Wednesday, every step unticked.
+    later(a, a.press, "put_on_day", t, WEDNESDAY, 2)
+    later(a, a.press, "show_view", "day")
+    assert a.is_series(t) and not a.visible(t) and a.todo_list() == []
+    assert cards_on(a, TUESDAY) == [] and cards_on(a, WEDNESDAY) == [occ(t, WEDNESDAY)]
+    assert cards_on(a, THURSDAY) == [occ(t, THURSDAY)]
+    assert not a.step_ticked(occ(t, WEDNESDAY), s)
+
+
 # ---- 2.7: "this one or all" ----------------------------------------------------
 
 def test_edits_of_the_series(new=Install):
@@ -429,6 +468,15 @@ class LenUndoOnFirstOnly(Install):
         return super().len_undo_line(task)
 
 
+class SeriesWithoutADay(Install):
+    def is_series(self, task):
+        return (items.kind_of(task) == "t" and self.occurrence(task) is None
+                and self._own(task, "repeat") is not None)
+
+    def is_rule_day(self, series, day):
+        return self._own(series, "place") is not None and super().is_rule_day(series, day)
+
+
 class OccurrenceIdOfTheDayOnly(Install):
     def occurrences_on(self, day):
         return [t for t in super().occurrences_on(day) if items.to_date(day).weekday() != 5]
@@ -450,6 +498,7 @@ PLANTED = [
     (FirstOccurrenceForgetsTicks, test_set_the_repeat),
     (LenUndoOnFirstOnly, test_edits_of_the_series),
     (OccurrenceIdOfTheDayOnly, test_stop_and_change_the_repeat),
+    (SeriesWithoutADay, test_a_rule_and_no_day_is_a_todo_task),
 ]
 
 
