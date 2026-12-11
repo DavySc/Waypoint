@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
@@ -82,14 +83,15 @@ object Labels {
     val WEEKDAYS = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
     const val FOLDER = "Folder"
     const val CHANGE = "Change"
-    const val TITLE = "Title"
-    const val LENGTH = "Length in minutes"
+    /** The task view's rows (Davy's reference, as the Windows shell's). */
+    const val LENGTH = "Duration (min)"
+    const val PART = "Time of day"
+    const val DATE = "Date"
+    const val NO_DATE = "No date"
     const val PRIORITY = "Priority"
     val PRIOS = listOf("No priority", "Low", "Medium", "High")
-    const val ICON = "Icon"
     const val START = "Start time"
     const val CLEAR = "Clear"
-    const val PUT = "Put it on"
     const val TODO = "To-do"
     val PARTS = listOf("Anytime", "Morning", "Afternoon", "Evening")
     const val STEPS = "Steps"
@@ -218,6 +220,8 @@ fun CoreField(
     style: TextStyle = Theme.type.body,
     tag: String? = null,
     dashed: Boolean = false,
+    soft: Boolean = false,
+    bare: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val p = Theme.colours
@@ -269,12 +273,17 @@ fun CoreField(
                                 cornerRadius = CornerRadius(size.height / 2),
                                 style = Stroke(width = w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))),
                             )
-                        } else it.background(p.card).border(1.dp, p.edge, shape)
+                        } else if (bare) it
+                        else if (soft) it.background(p.well)
+                        else it.background(p.card).border(1.dp, p.edge, shape)
                     }
-                    .padding(start = if (dashed) 18.dp else 14.dp, end = if (dashed) 8.dp else 14.dp, top = 10.dp, bottom = 10.dp),
+                    .padding(
+                        start = if (dashed) 18.dp else if (bare) 4.dp else 14.dp,
+                        end = if (dashed) 8.dp else if (bare) 4.dp else 14.dp, top = 10.dp, bottom = 10.dp,
+                    ),
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (value.text.isEmpty()) T(placeholder, style, if (dashed) p.muted else p.line)
+                    if (value.text.isEmpty()) T(placeholder, style, if (dashed || soft) p.muted else p.line)
                     inner()
                 }
                 trailing?.invoke()
@@ -315,6 +324,39 @@ fun UndoLine(offer: UndoOffer, modifier: Modifier = Modifier, tag: String = "und
                 .padding(vertical = 4.dp, horizontal = 2.dp),
             decoration = TextDecoration.Underline,
         )
+    }
+}
+
+/**
+ * An undo offer of 7.5 as a toast (the delete of 3.5, as the Windows
+ * shell's): a card with the line's head and its control as a button.  It
+ * goes when the core's offer goes (10 s).
+ */
+@Composable
+fun Toast(offer: UndoOffer, modifier: Modifier = Modifier, tag: String = "undo") {
+    val text = offer.text ?: return
+    val p = Theme.colours
+    val cut = text.lastIndexOf(SEPARATOR)
+    val head = if (cut >= 0) text.substring(0, cut) else text
+    val control = if (cut >= 0) text.substring(cut + SEPARATOR.length) else null
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .padding(top = 6.dp)
+            .shadow(6.dp, RoundedCornerShape(Size.cardRadius))
+            .clip(RoundedCornerShape(Size.cardRadius))
+            .background(p.card)
+            .border(1.dp, p.edge, RoundedCornerShape(Size.cardRadius))
+            .testTag("toast")
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+    ) {
+        T(head, Theme.type.body, p.text, Modifier.weight(1f, fill = false), maxLines = 2)
+        if (control != null) {
+            Spacer(Modifier.width(10.dp))
+            Button(control, {
+                CoreBridge.post(Action(Act.UNDO, id = offer.task, undoField = offer.field, stamp = offer.stamp))
+            }, enabled = CoreBridge.snapshot?.screen?.canEdit != false, tag = tag)
+        }
     }
 }
 
@@ -455,18 +497,25 @@ fun TimerControl(card: Card, enabled: Boolean) {
 /**
  * A card of the Day view (10.7), as the canvas's phone row.  A tap
  * anywhere but on its tick, its note or its Undo opens its task view.
- * The running card is raised, with its texts in the accent.
+ * The running card is raised, with its texts in the accent.  A long press
+ * lifts it, to drop elsewhere (Drag.kt).
  */
 @Composable
-fun CardRow(card: Card, s: Screen) {
+fun CardRow(card: Card, s: Screen, from: DragFrom, zone: Zone, order: List<String>) {
     val p = Theme.colours
     val running = card.timer == Timer.STOP
     val steps = stepsOf(card)
+    val drag = LocalDrag.current
+    val lifted = drag.card?.task == card.task
+    val buzz = liftFeedback()
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .dropCard(drag, zone, card.task, order)
+            .dragCard(drag, card, from, s.canEdit, buzz)
+            .alpha(if (lifted) 0.35f else 1f)
             .background(if (running) p.raised else Color.Transparent)
-            .clickable { CoreBridge.post(Act.OPEN_TASK, card.task) }
+            .clickable { if (!drag.active) CoreBridge.post(Act.OPEN_TASK, card.task) }
             .testTag("card:${card.task}"),
     ) {
         Row(

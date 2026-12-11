@@ -18,7 +18,7 @@ adb shell am instrument -w -e class app.waypoint.SmokeTest \
     app.waypoint.test/androidx.test.runner.AndroidJUnitRunner | tee "$OUT/instrument.txt"
 adb logcat -d > "$OUT/logcat.txt" || true
 grep -q '^OK (1 test)' "$OUT/instrument.txt"
-for n in 01-day 02-task 03-panel 04-todo 05-settings 06-focus 07-day-dark; do
+for n in 01-day 02-task 03-panel 04-todo 05-settings 06-focus 07-day-dark 08-drag 09-task-menu 10-deleted-toast; do
     adb exec-out run-as app.waypoint cat "files/smoke/$n.png" > "$OUT/$n.png" 2>/dev/null || true
     if [ ! -s "$OUT/$n.png" ]; then
         rm -f "$OUT/$n.png"

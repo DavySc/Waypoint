@@ -124,8 +124,33 @@ with `test_codec tests/golden --write`.
 - **Fields** are Compose text fields. Every change is reported as input,
   with `before` while an action is waiting (as the Windows shell); the
   field takes the screen's content whenever nothing is waiting.
-- **Start time** uses the system's time picker; **put on a day** steps a
-  day picker the shell holds (ISO dates, as the core names days).
+- **The task view** is laid out as Davy's reference (2026-12-10) and the
+  Windows task pane: the title and its icon on a card (the icon opens a
+  menu of the 12 icons); Done and the card's texts; a card of rows for
+  Time of day (To-do or a part), Date, Duration, Start time and Priority,
+  the choices in menus (popups); the steps on a card (tick, title, a grip
+  to drag them up or down, remove); Delete. **Date** and **Start time**
+  use the system's date and time pickers; the date picker's "No date"
+  puts the task on the To-do list.
+- **Moving by hand (3.6):** a long press lifts a card (a buzz), which
+  follows the finger; a marker shows where it goes. It drops on a part of
+  the day (before a card or at the end), on a day of the week strip (its
+  part, or Anytime from To-do), on the To-do tab (the list's end) or the
+  Today tab (today's Anytime), and in the To-do list within its own
+  priority group (Windows does the same). The view scrolls while the card
+  is held at its edge. `ui/Drag.kt`; the moves are the core's
+  `wp_drop_on_day` / `wp_drop_on_todo`.
+- **To-do (Davy's look, 2026-12-10):** every group a pill with a chevron
+  that folds it (kept in the app's preferences; Done starts folded), its
+  input over its cards, and each card "Today" (as the phone board) and its
+  tick. The phone has no hover, so delete is a swipe left (past a third
+  of the card), as most phone lists do; Undo is in the toast.
+- **The delete Undo (7.5) is a toast** over the bar, as the Windows
+  shell's: the core's line and its control as a button; it goes when the
+  core's offer goes (10 s).
+- **No "+" between cards on the phone:** Davy's reference shows it on
+  hover, which a phone does not have; the "+" in the header (with a part)
+  stays, and a new card can be dragged to its place.
 - **Fonts** are the Windows shell's `Figtree.ttf` and `Fraunces.ttf`
   (variable fonts), shipped as assets from `shell/windows/fonts`.
 - **Folder** (3.10): the default folder is `files/logs` in the app's own
@@ -140,8 +165,8 @@ with `test_codec tests/golden --write`.
 
 ## Not done yet
 
-What the boards show and the core does not give yet: Focus's "Now until
-15:00", the planned and usual line, Pause, "+10" and "Next:"; the note's
-"Last three times" and "would be over" lines; the To-do list's suggested
-tasks. Dragging cards (3.6) and steps (3.8); design tokens generated from
+What the boards show and the core does not give yet (queued with the
+core's work, 2026-12-11): Focus's "Now until 15:00", the planned and usual
+line, Pause, "+10" and "Next:"; the note's "Last three times" and "would
+be over" lines; the To-do list's suggested tasks. Design tokens generated from
 one file (STACK.md); a release key; a check by eye on a real phone.

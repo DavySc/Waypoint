@@ -46,6 +46,12 @@ object Act {
     const val KEEP_LENGTH = 35
     const val FOLDER_CHANGED = 36
     const val TIME_PASSED = 37
+    /** id: today's Anytime, today as the core thread's clock reads it (3.6). */
+    const val PUT_ON_TODAY = 38
+    /** id, id2 = before, flag = has before (3.6, a drag). */
+    const val DROP_ON_TODO = 39
+    /** id, day, n = part, id2 = before, flag = has before (3.6, a drag). */
+    const val DROP_ON_DAY = 40
 }
 
 /**

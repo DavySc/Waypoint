@@ -1,11 +1,14 @@
 package app.waypoint
 
 import android.graphics.Bitmap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -49,6 +52,13 @@ class SmokeTest {
         File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** The whole screen, with any popup over the app (a menu is a window of its own). */
+    private fun shotScreen(name: String) {
+        rule.waitForIdle()
+        val bmp = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     private fun tap(tag: String) {
         rule.onNodeWithTag(tag).performScrollTo().performClick()
     }
@@ -86,8 +96,39 @@ class SmokeTest {
         type("field:step", "Warm up")
         until("the step is added") { s -> s.task?.steps?.any { it.title.content == "Warm up" } == true }
         shot("02-task")
+        // A menu of the settings card: the priority.
+        tap("row:prio")
+        rule.onNodeWithTag("menu:prio").assertExists()
+        shotScreen("09-task-menu")
+        rule.onNodeWithTag("prio:3").performClick()
+        until("the priority is set") { it.task?.card?.priority == "High" }
         tap("taskview:close")
         until("the task view closes") { it.task == null }
+
+        // A long press lifts "Smoke plan" (Morning); let go over the top of
+        // Anytime, it goes before "Smoke run" (3.6, wp_drop_on_day).
+        val plan = allCards(screen!!).first { it.title == "Smoke plan" }
+        val run = allCards(screen!!).first { it.title == "Smoke run" }
+        rule.onNodeWithTag("part:0").performScrollTo()
+        rule.onNodeWithTag("card:${plan.task}").performScrollTo()
+        val from = rule.onNodeWithTag("card:${plan.task}").fetchSemanticsNode().boundsInRoot
+        val to = rule.onNodeWithTag("card:${run.task}").fetchSemanticsNode().boundsInRoot
+        assertTrue("both cards are in sight", to.height > 0f && from.height > 0f)
+        rule.onNodeWithTag("card:${plan.task}").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 200)
+            moveBy(Offset(0f, (to.top + 4f) - from.center.y), delayMillis = 100)
+            moveBy(Offset(0f, -2f), delayMillis = 100)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("drag:card").assertExists()
+        shot("08-drag")
+        rule.onNodeWithTag("card:${plan.task}").performTouchInput { up() }
+        until("the dropped task is just before Smoke run in Anytime") { scr ->
+            val ids = scr.parts[0].cards.map { it.task }
+            val i = ids.indexOf(plan.task)
+            i >= 0 && ids.getOrNull(i + 1) == run.task
+        }
 
         // The panel (5.3) where the core offers it (the stub does; the core once M4 shows it).
         if (screen!!.dayLine.tappable) {
@@ -105,6 +146,16 @@ class SmokeTest {
             scr.groups.any { g -> g.cards.any { it.title == "Smoke test caf\u00e9" } }
         }
         shot("04-todo")
+
+        // Swiped left, a To-do card is deleted (3.5); the toast's Undo brings it back.
+        val cafe = screen!!.groups.flatMap { it.cards }.first { it.title == "Smoke test caf\u00e9" }
+        rule.onNodeWithTag("card:${cafe.task}").performScrollTo().performTouchInput { swipeLeft() }
+        until("the swiped task is deleted") { scr ->
+            scr.groups.none { g -> g.cards.any { it.task == cafe.task } } && scr.deleteUndo.text != null
+        }
+        shot("10-deleted-toast")
+        rule.onNodeWithTag("undo:delete").performClick()
+        until("Undo brings it back") { scr -> scr.groups.any { g -> g.cards.any { it.task == cafe.task } } }
 
         rule.onNodeWithTag("tab:1").performClick()
         until("the Day view comes back") { it.view == View.DAY }
