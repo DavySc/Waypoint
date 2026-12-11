@@ -47,6 +47,12 @@ typedef struct stub_task {
     long pos; /* the hand position (3.6); 0: none */
     stub_step steps[MAX_STEPS];
     size_t step_count;
+    /* "Usually" (8.2-8.4) as sample data: U (0: none), the last three
+       times (8.6), and `kept` (8.5 "Keep"). */
+    int usual;
+    const char *runs;
+    int kept;
+    bool guess; /* "· guess" (no U) */
 } stub_task;
 
 struct wp_core {
@@ -70,6 +76,8 @@ struct wp_core {
     char task_title[TEXT_CAP];
     char task_length[TEXT_CAP];
     char budget_text[7][TEXT_CAP];
+    int note_task;    /* the opened note (8.5): its task, or -1 */
+    int note_n;       /* its N */
     int deleted_task; /* for the delete Undo line, or -1 */
     int moved_task;   /* for the move Undo line, or -1 */
     long moved_from;
@@ -218,7 +226,8 @@ static void seed(wp_core *c)
 {
     long d = c->today;
     stub_task *t;
-    add(c, d, 0, "Decide the kittymax rewrite", "ask", 20, -1, 0);
+    t = add(c, d, 0, "Decide the kittymax rewrite", "ask", 20, -1, 0);
+    t->guess = true;
     t = add(c, d, 1, "Day job", "task", 180, 540, 0);
     t->done = true;
     t = add(c, d, 1, "Run", "run", 45, -1, 0);
@@ -227,11 +236,15 @@ static void seed(wp_core *c)
     add_step(c, t, "Find every ready() call", true);
     add_step(c, t, "Move the call into the frame loop", true);
     add_step(c, t, "Run the frame tests", false);
-    add(c, d, 2, "All-caps [ID] names", "code", 90, -1, 0);
+    t = add(c, d, 2, "All-caps [ID] names", "code", 90, -1, 0);
+    t->usual = 130;
+    t->runs = "2 h 5" WP_TEXT_SEPARATOR "2 h 20" WP_TEXT_SEPARATOR "2 h 10";
     add(c, d, 3, "Anki reviews", "cards", 15, -1, 0);
     add(c, d + 1, 1, "Day job", "task", 180, 540, 0);
     add(c, d + 1, 1, "Intervals, 6 \xC3\x97 800 m", "run", 60, 720, 0);
-    add(c, d + 1, 2, "Diagnostics: undercurl face", "code", 30, -1, 0);
+    t = add(c, d + 1, 2, "Diagnostics: undercurl face", "code", 30, -1, 0);
+    t->usual = 50;
+    t->runs = "45 min" WP_TEXT_SEPARATOR "55 min" WP_TEXT_SEPARATOR "50 min";
     add(c, d + 1, 3, "Anki reviews", "cards", 15, -1, 0);
     add(c, -1, 0, "Extension empties the document when bombus dies", "code", 60, -1, 3);
     t = add(c, -1, 0, "-- fmt: offset is read as fmt: off", "code", 45, -1, 2);
@@ -299,6 +312,13 @@ static void close_overlays(wp_core *c)
 
 /* ---- Screen ------------------------------------------------------------- */
 
+/* 8.4: a tappable "usually N" note. */
+static bool has_note(const stub_task *t)
+{
+    int diff = t->usual - t->len;
+    return !t->done && t->len > 0 && t->usual > 0 && (diff < 0 ? -diff : diff) >= 10;
+}
+
 static void make_card(wp_core *c, wp_card *k, const stub_task *t)
 {
     memset(k, 0, sizeof *k);
@@ -313,6 +333,13 @@ static void make_card(wp_core *c, wp_card *k, const stub_task *t)
     }
     if (t->len > 0) {
         k->texts[k->text_count++] = (wp_text){minutes(c, t->len), WP_COLOUR_PLAIN, false};
+    }
+    if (!t->done && t->len > 0 && t->guess) {
+        k->texts[k->text_count++] = (wp_text){"guess", WP_COLOUR_GREY, false};
+    } else if (has_note(t)) {
+        k->texts[k->text_count++] =
+            (wp_text){fmt(c, "usually %s", minutes(c, t->usual)),
+                      t->kept == t->usual ? WP_COLOUR_GREY : WP_COLOUR_AMBER, true};
     }
     size_t n = 0, done = 0;
     for (size_t s = 0; s < t->step_count; s++) {
@@ -507,6 +534,32 @@ static void build(wp_core *c)
         c->open_task = -1;
     }
 
+    if (c->note_task >= 0 &&
+        (!visible(&c->tasks[c->note_task]) || !has_note(&c->tasks[c->note_task]))) {
+        c->note_task = -1; /* 8.5: it closes by itself */
+    }
+    if (c->note_task >= 0) {
+        const stub_task *t = &c->tasks[c->note_task];
+        s->note_task = t->id;
+        s->note_minutes = c->note_n;
+        s->note_use = fmt(c, "Use %s", minutes(c, c->note_n));
+        s->note_keep = fmt(c, "Keep %s", minutes(c, t->len));
+        s->note_lines[0] = (wp_text){fmt(c, "Last three times: %s", t->runs ? t->runs : ""),
+                                     WP_COLOUR_GREY, false};
+        s->note_line_count = 1;
+        if (t->day >= 0) {
+            int r = free_of(c, t->day) - (c->note_n - t->len);
+            const char *wd = WEEKDAYS[weekday(t->day)];
+            s->note_lines[1] =
+                r > 0    ? (wp_text){fmt(c, "%s would have %s free", wd, minutes(c, r)),
+                                     WP_COLOUR_GREY, false}
+                : r == 0 ? (wp_text){fmt(c, "%s would fit exactly", wd), WP_COLOUR_GREY, false}
+                         : (wp_text){fmt(c, "%s would be %s over", wd, minutes(c, -r)),
+                                     WP_COLOUR_AMBER, false};
+            s->note_line_count = 2;
+        }
+    }
+
     if (c->panel_open && c->view == WP_VIEW_DAY) {
         size_t n = 0;
         long pd = c->panel_day;
@@ -576,6 +629,7 @@ wp_status wp_open(const wp_host *host, wp_core **core)
     c->day = c->today;
     c->day_count = 1;
     c->open_task = -1;
+    c->note_task = -1;
     c->deleted_task = -1;
     c->moved_task = -1;
     for (int i = 0; i < 7; i++) {
@@ -715,6 +769,7 @@ wp_status wp_field_enter(wp_core *c, wp_field f)
 
 wp_status wp_show_view(wp_core *c, wp_view view)
 {
+    c->note_task = -1; /* 10.2: the opened note closes (the stub: always) */
     if (view != WP_VIEW_DAY && view != WP_VIEW_TODO && view != WP_VIEW_SETTINGS) {
         return WP_INVALID_ARGUMENT;
     }
@@ -737,21 +792,25 @@ static wp_status go_day(wp_core *c, long day)
 
 wp_status wp_show_previous_day(wp_core *c)
 {
+    c->note_task = -1; /* 10.2: the opened note closes (the stub: always) */
     return go_day(c, c->day - 1);
 }
 
 wp_status wp_show_next_day(wp_core *c)
 {
+    c->note_task = -1; /* 10.2: the opened note closes (the stub: always) */
     return go_day(c, c->day + 1);
 }
 
 wp_status wp_show_today(wp_core *c)
 {
+    c->note_task = -1; /* 10.2: the opened note closes (the stub: always) */
     return go_day(c, c->today);
 }
 
 wp_status wp_open_task(wp_core *c, wp_id task)
 {
+    c->note_task = -1; /* 10.2: the opened note closes (the stub: always) */
     int i = find(c, task);
     if (i >= 0 && i != c->open_task) {
         c->open_task = i;
@@ -763,6 +822,7 @@ wp_status wp_open_task(wp_core *c, wp_id task)
 
 wp_status wp_close_task(wp_core *c, wp_id task)
 {
+    c->note_task = -1; /* 10.2: the opened note closes (the stub: always) */
     if (c->open_task >= 0 && find(c, task) == c->open_task) {
         c->open_task = -1;
     }
@@ -771,6 +831,7 @@ wp_status wp_close_task(wp_core *c, wp_id task)
 
 wp_status wp_set_day_count(wp_core *c, int count)
 {
+    c->note_task = -1; /* 10.2: the opened note closes (the stub: always) */
     if (count != 1 && count != 3 && count != WP_DAYS_MAX) {
         return WP_INVALID_ARGUMENT;
     }
@@ -790,6 +851,7 @@ wp_status wp_open_panel(wp_core *c, wp_day day)
     c->panel_day = d;
     c->panel_open = true;
     c->open_task = -1;
+    c->note_task = -1;
     return WP_OK;
 }
 
@@ -801,13 +863,24 @@ wp_status wp_close_panel(wp_core *c)
 
 wp_status wp_open_note(wp_core *c, wp_id task, bool in_task_view)
 {
-    (void)c, (void)task, (void)in_task_view;
+    int i = find(c, task);
+    if (i < 0 || !has_note(&c->tasks[i]) || i == c->note_task) {
+        return WP_OK;
+    }
+    if (!in_task_view) {
+        c->open_task = -1;
+    }
+    c->panel_open = false;
+    c->note_task = i;
+    c->note_n = c->tasks[i].usual;
     return WP_OK;
 }
 
 wp_status wp_close_note(wp_core *c, wp_id task)
 {
-    (void)c, (void)task;
+    if (c->note_task >= 0 && strcmp(c->tasks[c->note_task].id.text, task.text) == 0) {
+        c->note_task = -1;
+    }
     return WP_OK;
 }
 
@@ -1126,15 +1199,33 @@ wp_status wp_undo(wp_core *c, wp_id task, wp_undo_field field, wp_stamp stamp)
     return WP_OK;
 }
 
+/* 8.5: the opened note of `task`, or NULL. */
+static stub_task *note_open(wp_core *c, wp_id task)
+{
+    return c->note_task >= 0 && strcmp(c->tasks[c->note_task].id.text, task.text) == 0
+               ? &c->tasks[c->note_task]
+               : NULL;
+}
+
 wp_status wp_use_usual(wp_core *c, wp_id task, int minutes_)
 {
-    (void)c, (void)task, (void)minutes_;
+    stub_task *t = note_open(c, task);
+    if (t != NULL && minutes_ == c->note_n) {
+        t->len_before = t->len;
+        t->len_undo = true;
+        t->len = c->note_n;
+        c->note_task = -1;
+    }
     return WP_OK;
 }
 
 wp_status wp_keep_length(wp_core *c, wp_id task)
 {
-    (void)c, (void)task;
+    stub_task *t = note_open(c, task);
+    if (t != NULL) {
+        t->kept = c->note_n;
+        c->note_task = -1;
+    }
     return WP_OK;
 }
 

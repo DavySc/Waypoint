@@ -106,6 +106,9 @@ void wp_record_task_init(wp_task_rec *task, const char id[18])
     task->visible = false;
     task->steps_visible = 0;
     task->steps_done = 0;
+    task->key = (const uint8_t *)"";
+    task->key_len = 0;
+    task->measured = 0;
 }
 
 void wp_record_step_init(wp_step_rec *step, const char id[18])
@@ -121,6 +124,17 @@ void wp_record_step_init(wp_step_rec *step, const char id[18])
     step->deleted = false;
     step->task_index = SIZE_MAX;
     step->visible = false;
+}
+
+wp_err wp_record_seg_set(wp_seg_rec *seg, bool *present, const wp_json_doc *doc, size_t node,
+                         wp_arena *arena)
+{
+    *present = doc->nodes[node].kind != WP_JSON_NULL;
+    if (!*present)
+        return WP_ERR_OK;
+    seg->start = int_of(doc, member(doc, node, "start"));
+    seg->end = int_of(doc, member(doc, node, "end"));
+    return copy_text(doc, member(doc, node, "task"), arena, &seg->task, &seg->task_len);
 }
 
 void wp_record_budget_init(int budget[7])

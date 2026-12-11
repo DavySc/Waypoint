@@ -971,6 +971,86 @@ def gen_usually(rows):
                              str(u if u is not None else 0), kind, text))
 
 
+# ---- notes: 8.2-8.4 over records, 10.4, 8.6 ------------------------------------
+
+@generator("notes")
+def gen_notes(rows):
+    """task ID VISIBLE DONE DONE_AT MEASURED KEYHEX LEN KEPT DAY (DAY "-": no day), one row per
+    record, then: case X RUN BUDGET N SAMPLES USUAL KIND CARD_USUAL LAST AFTER AMBER, for the
+    records before it.  RUN "-" when the run is null; BUDGET seven comma-separated minutes;
+    SAMPLES the indexes of 8.2 in order ("-": none); USUAL -1 without a "usually"; KIND the note
+    of the card (none, guess, amber, grey; none on the running card) and CARD_USUAL its N;
+    LAST "Last three times: ..." of the samples; AFTER the line of 8.6 with N, "-" without a
+    day, AMBER 1 for "would be ... over".  The expected values follow Usually (usually.py) and
+    free (install.py) branch by branch."""
+    mt = items.minutes_text
+    rng = random.Random(6150)
+    big = 2 ** 53 // 60000
+    days = ["2027-01-15", "2027-01-16", "2027-01-18", "1970-01-01", "9999-12-31"]
+    for number in range(1200):
+        n = rng.randrange(1, 11)
+        ids = ["t%016x" % k for k in sorted(rng.sample(range(1, 60), n))]
+        if rng.random() < 0.3:
+            rng.shuffle(ids)                       # the records need not be in id order
+        recs = []
+        same_done = rng.choice([100, 2 ** 53 - 1])
+        for i in range(n):
+            done = rng.random() < 0.75
+            recs.append({
+                "id": ids[i], "visible": rng.random() < 0.9, "done": done,
+                "done_at": rng.choice([same_done, same_done, 0, 50, 300, 2 ** 53 - 1]) if done else 0,
+                "measured": rng.choice([0, 1, 2, 29, 30, 31, 61, 125, 130, 1440, 1442, big]),
+                "key": rng.choice([b"report"] * 6 + [b"other", b"", b"r\xc3\xa9"]),
+                "len": rng.choice([0, 5, 20, 30, 40, 60, 125, 1440]),
+                "kept": 0, "day": rng.choice(days + [None, None])})
+            recs[i]["kept"] = rng.choice([0, 30, recs[i]["len"], 125])
+        x = rng.randrange(n)
+        if rng.random() < 0.7:                     # mostly a task that can have a note
+            recs[x].update(visible=True, done=False, done_at=0,
+                           len=rng.choice([5, 20, 30, 60, 125, 1440]))
+        samples = sorted((i for i, r in enumerate(recs)
+                          if i != x and r["visible"] and r["done"] and r["measured"] >= 1
+                          and r["key"] == recs[x]["key"]),
+                         key=lambda i: (-recs[i]["done_at"], recs[i]["id"].encode()))[:3]
+        usual = usually.round_usual(sorted(recs[i]["measured"] for i in samples)[1]) \
+            if len(samples) == 3 else None
+        if usual is not None and rng.random() < 0.4:   # kept = U: the grey note
+            recs[x]["kept"] = usual
+        run = rng.choice([None, None, ids[x], ids[x], ids[0], "t-not-a-task"])
+        budget = [rng.choice([0, 30, 200, 480, 1440]) for _ in range(7)]
+        minutes = rng.choice([5, 30, 60, 125, 1440])
+        for r in recs:
+            rows.append(("task", r["id"], flag(r["visible"]), flag(r["done"]), str(r["done_at"]),
+                         str(r["measured"]), hx(r["key"]), str(r["len"]), str(r["kept"]),
+                         r["day"] or "-"))
+        xr = recs[x]
+        running = run == xr["id"] and xr["visible"] and not xr["done"]
+        if running or not xr["visible"] or xr["done"] or xr["len"] == 0:
+            kind = "none"
+        elif usual is None:
+            kind = "guess"
+        elif abs(usual - xr["len"]) < 10:
+            kind = "none"
+        else:
+            kind = "grey" if xr["kept"] == usual else "amber"
+        last = "Last three times: " + " \u00b7 ".join(mt(recs[i]["measured"]) for i in samples)
+        after, amber = "-", False
+        if xr["day"] is not None:
+            day = xr["day"]
+            free = budget[items.to_date(day).weekday()] - sum(
+                r["len"] for r in recs if r["visible"] and r["day"] == day)
+            rest = free - (minutes - xr["len"])
+            name = items.weekday(day)
+            after = ("%s would have %s free" % (name, mt(rest)) if rest > 0 else
+                     "%s would fit exactly" % name if rest == 0 else
+                     "%s would be %s over" % (name, mt(-rest)))
+            amber = rest < 0
+        rows.append(("case", str(x), run or "-", ",".join(map(str, budget)), str(minutes),
+                     ",".join(map(str, samples)) or "-", str(-1 if usual is None else usual),
+                     kind, str(usual if kind in ("amber", "grey") else 0), last, after,
+                     flag(amber)))
+
+
 # ---- logname (WO-2.03): 1.1, 1.7, 3.10 -------------------------------------
 
 LOG_ID = "0123456789abcdef"
@@ -3080,11 +3160,22 @@ def _canon(v):
     raise TypeError(v)
 
 
-class _M3Off:
-    """H13b (b): the features of later milestones switched off, for any reference install."""
+class _NotesOn:
+    """The notes of 8.4-8.6 are on, also where the timer is off: the running card (10.3) that
+    hides a note (10.4) and closes an opened one (8.5) is the real one, which the core reads
+    from this install's run although it draws no timer."""
 
-    def note(self, task):
-        return None
+    def card_note(self, task):
+        return None if task == super().running_card() else self.note(task)
+
+    def _note_stays(self, task):
+        note = self.note(task)
+        return note is not None and note["tappable"] and task != super().running_card()
+
+
+class _M3Off(_NotesOn):
+    """H13b (b): the features of later milestones switched off, for any reference install;
+    the notes of 8.4-8.6 are on (_NotesOn)."""
 
     def took_text(self, task):
         return None
@@ -4624,12 +4715,10 @@ def gen_undoline(rows):
 
 # ---- Wave 3 of M4 (WO-4.07, WO-4.08, WO-4.09): the screen, the test entry points, the controls --
 
-class _M4Off:
-    """H13c: the features of M5 and M6 switched off (no timer, no note, no question); offers, the
-    panel and the undo lines stay on.  next_change has no timer part (it has 1.14 and 7.4)."""
-
-    def note(self, task):
-        return None
+class _M4Off(_NotesOn):
+    """H13c: the features of M5 switched off (no timer, no question); offers, the panel, the undo
+    lines and the notes of 8.4-8.6 stay on.  next_change has no timer part (it has 1.14 and
+    7.4)."""
 
     def took_text(self, task):
         return None
@@ -4707,7 +4796,7 @@ def _project4(s):
     out = {"view": s["view"], "banner": s["banner"], "can_edit": s["can_edit"],
            "next_change": s["next_change"], "day": None, "todo": None, "settings": None,
            "task": None, "deleted": s["deleted"], "panel": s["panel"],
-           "panel_day": s["panel_day"], "next_days": None}
+           "panel_day": s["panel_day"], "next_days": None, "note": s["note"]}
 
     def day(d):
         return {"day": d["day"], "weekday": d["weekday"], "date": d["date"],
@@ -5154,7 +5243,9 @@ class _Api4Seq(_UiSeq):
     APP = _M4App
 
     def view_text(self):
-        return "%s,%s,%d" % (self.ui.view, self.ui.day, 1 if self.ui.panel else 0)
+        """VIEW,DAY,PANEL, then ",TASK:N" while a note (8.5) is open."""
+        text = "%s,%s,%d" % (self.ui.view, self.ui.day, 1 if self.ui.panel else 0)
+        return text + (",%s:%d" % self.ui.note if self.ui.note else "")
 
     def press(self, name, args, tokens, now, force):
         """`tokens` are given by the callers for the look of the call only: the row's are made
@@ -5526,12 +5617,78 @@ def _a4_scripts(rows, number):
     return number
 
 
+def _a4_note_writes(budget, today):
+    """Three done tasks like "Report" with segments of 30, 31 and 29 minutes (ticked in this
+    order), and on `today` with this budget: a1 "Report" (1 h), a2 "report" (2 h), a3 "Other"
+    (20 min, a guess); b1 "REPORT" (1 h 30) on the To-do list."""
+    a1, a2, a3, b1 = M4_IDS[:4]
+    fri = items.to_date(today).weekday()
+    w = [("settings", "budget", [budget if d == fri else 480 for d in range(7)])]
+    start = W3_NOW - 10 * 3_600_000
+    for n, minutes in enumerate((30, 31, 29)):
+        s, g = "t%016x" % (0xc1 + n), "g%016x" % (0xd1 + n)
+        end = start + minutes * 60_000
+        w += [(s, "title", "Report"), (s, "done", end),
+              (g, "seg", {"task": s, "by": "00000000000000bb", "start": start, "end": end})]
+        start = end + 60_000
+    for t, title, length, day in ((a1, "Report", 60, today), (a2, "report", 120, today),
+                                  (a3, "Other", 20, today), (b1, "REPORT", 90, None)):
+        w += [(t, "title", title), (t, "len", length)]
+        if day is not None:
+            w.append((t, "place", {"day": day, "part": 1, "start": None, "at": 1}))
+    return w
+
+
+def _a4_note_scripts(rows, number):
+    """8.4-8.6 on the real controls (TEST-11: after the other scripts): the card notes, opening
+    a note on a card and in the task view, its lines on a day (free, exact, over) and on the
+    To-do list, "Use N" and "Keep" and what does nothing."""
+    today = "2027-01-15"                                  # a Friday: W3_NOW
+    a1, a2, a3, b1 = M4_IDS[:4]
+    t0 = W3_NOW
+    for budget in (480, 170, 100):                        # a1: r = budget - 170: free, exact, over
+        number += 1
+        q = _Api4Seq(rows, number, _m4_lines(_a4_note_writes(budget, today)), None, "day",
+                     today, None)
+        q.stamps = []
+        q.screen(t0)
+        assert q.app.card_note(a1)["tappable"] and not q.app.card_note(a3)["tappable"]
+        q.press("open_note", [a3, False], [a3, "0"], t0 + 1, b"\x01" * 8)   # a guess: nothing
+        q.press("open_note", [a1, False], [a1, "0"], t0 + 2, b"\x02" * 8)
+        assert q.ui.note == (a1, 30)
+        q.screen(t0 + 2)
+        q.press("use_usual", [a1, 45], [a1, "45"], t0 + 3, b"\x03" * 8)    # another N: nothing
+        q.press("use_usual", [a1, 30], [a1, "30"], t0 + 4, b"\x04" * 8)
+        assert q.ui.note is None and q.app.value(a1, "len") == 30
+        q.screen(t0 + 4)
+        q.press("open_task", [a2], [a2], t0 + 5, b"\x05" * 8)
+        q.press("open_note", [a2, True], [a2, "1"], t0 + 6, b"\x06" * 8)
+        assert q.ui.note == (a2, 30) and q.ui.task == a2
+        q.screen(t0 + 6)
+        q.press("keep_length", [a2], [a2], t0 + 7, b"\x07" * 8)
+        assert q.ui.note is None and q.app.value(a2, "kept") == 30
+        q.screen(t0 + 7)
+        q.press("open_note", [b1, False], [b1, "0"], t0 + 8, b"\x08" * 8)
+        assert q.ui.note == (b1, 30) and q.ui.task is None
+        q.screen(t0 + 8)
+        q.press("close_note", [b1], [b1], t0 + 9, b"\x09" * 8)
+        q.press("keep_length", [b1], [b1], t0 + 10, b"\x0a" * 8)          # closed: nothing
+        q.press("open_note", [b1, False], [b1, "0"], t0 + 11, b"\x0b" * 8)
+        q.chg(("length", None), "1", None, t0 + 12, b"\x0c" * 8)
+        q.press("open_task", [b1], [b1], t0 + 13, b"\x0d" * 8)
+        q.chg(("length", None), "35", None, t0 + 14, b"\x0e" * 8)
+        q.ent(("length", None), t0 + 14, b"\x0e" * 8)                    # near U: the note goes
+        q.screen(t0 + 14)
+        q.end()
+    return number
+
+
 @generator("api_ui4")
 def gen_api_ui4(rows):
     S4_SEEN["flags"] = set()
     for number in range(150):
         _a4_one(rows, number, random.Random(4000 + number))
-    _a4_scripts(rows, 1000)
+    assert _a4_note_scripts(rows, _a4_scripts(rows, 1000)) < 2000
     _a5_scripts(rows, 2000)     # steps on cards (docs/PLAN.md D-S-5): after them (TEST-11)
     _a6_scripts(rows, 2100)     # step icons (docs/PLAN.md "Step icons"): last (TEST-11)
 

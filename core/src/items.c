@@ -4,6 +4,8 @@
 
 #include "entries.h"
 #include "id.h"
+#include "key.h"
+#include "measured.h"
 #include "values.h"
 
 /* One kept entry: item, field and value copied into the arena. */
@@ -41,7 +43,8 @@ static void collect_each(void *arg, const uint8_t *item, size_t item_len, const 
     if (c->err != WP_ERR_OK)
         return;
     wp_kind kind = wp_id_kind(item, item_len);
-    if (kind != WP_KIND_TASK && kind != WP_KIND_STEP && kind != WP_KIND_SETTINGS)
+    if (kind != WP_KIND_TASK && kind != WP_KIND_STEP && kind != WP_KIND_SETTINGS &&
+        kind != WP_KIND_SEGMENT)
         return;
     entry *e = wp_arena_alloc(c->arena, sizeof *e);
     if (e == NULL) {
@@ -179,39 +182,78 @@ static wp_err fill_budget(wp_items *items, entry *const *group, size_t n)
     return WP_ERR_OK;
 }
 
-/* Build the records from the sorted entries (requirements 2 to 5). */
-static wp_err build(wp_items *items, entry *const *sorted, size_t count)
+/* 2.3: the segment's effective `seg`; *present false when it is null or not allowed. */
+static wp_err fill_seg(wp_items *items, entry *const *group, size_t n, wp_seg_rec *seg,
+                       bool *present)
 {
-    size_t tasks = 0, steps = 0;
-    for (size_t i = 0; i < count; i = group_end(sorted, count, i)) {
-        wp_kind kind = wp_id_kind(sorted[i]->item, sorted[i]->item_len);
-        tasks += kind == WP_KIND_TASK;
-        steps += kind == WP_KIND_STEP;
-    }
-    wp_task_rec *task_recs = wp_arena_alloc(items->arena, tasks * sizeof *task_recs);
-    wp_step_rec *step_recs = wp_arena_alloc(items->arena, steps * sizeof *step_recs);
-    if (task_recs == NULL || step_recs == NULL)
-        return WP_ERR_NO_MEMORY;
-
-    size_t t = 0, s = 0;
-    for (size_t i = 0, j; i < count; i = j) {
-        j = group_end(sorted, count, i);
-        wp_kind kind = wp_id_kind(sorted[i]->item, sorted[i]->item_len);
-        wp_err err = WP_ERR_OK;
-        if (kind == WP_KIND_TASK)
-            err = fill_task(items, sorted + i, j - i, &task_recs[t++]);
-        else if (kind == WP_KIND_STEP)
-            err = fill_step(items, sorted + i, j - i, &step_recs[s++]);
-        else
-            err = fill_budget(items, sorted + i, j - i);
+    *present = false;
+    for (size_t k = 0; k < n; k++) {
+        wp_json_doc doc;
+        bool ok;
+        wp_err err = parse_allowed(items, WP_KIND_SEGMENT, group[k], &doc, &ok);
+        if (err == WP_ERR_OK && ok && group[k]->field_len == 3 &&
+            memcmp(group[k]->field, "seg", 3) == 0)
+            err = wp_record_seg_set(seg, present, &doc, 0, items->arena);
         if (err != WP_ERR_OK)
             return err;
     }
-    items->tasks = task_recs;
-    items->task_count = tasks;
-    items->steps = step_recs;
-    items->step_count = steps;
+    return WP_ERR_OK;
+}
 
+static int compare_segs(const void *pa, const void *pb)
+{
+    const wp_seg_rec *a = pa, *b = pb;
+    return compare_bytes(a->task, a->task_len, b->task, b->task_len);
+}
+
+/* 6.4: each task's measured minutes, from the segments sorted by task. */
+static wp_err measure(wp_items *items, wp_task_rec *tasks, const wp_seg_rec *segs, size_t n)
+{
+    wp_interval *iv = wp_arena_alloc(items->arena, n * sizeof *iv);
+    if (n > 0 && iv == NULL)
+        return WP_ERR_NO_MEMORY;
+    for (size_t i = 0, j; i < n; i = j) {
+        j = i + 1;
+        while (j < n && compare_segs(&segs[i], &segs[j]) == 0)
+            j++;
+        size_t t = wp_items_task(items, segs[i].task, segs[i].task_len);
+        if (t == SIZE_MAX)
+            continue;
+        for (size_t k = i; k < j; k++)
+            iv[k - i] = (wp_interval){segs[k].start, segs[k].end};
+        tasks[t].measured = wp_measured_minutes(iv, j - i);
+    }
+    return WP_ERR_OK;
+}
+
+/* 8.1: each task's key, in the arena. */
+static wp_err keys(wp_items *items, wp_task_rec *tasks, size_t n)
+{
+    wp_buf b;
+    wp_buf_init(&b);
+    wp_err err = WP_ERR_OK;
+    for (size_t t = 0; err == WP_ERR_OK && t < n; t++) {
+        wp_buf_clear(&b);
+        err = wp_key(&b, tasks[t].title, tasks[t].title_len);
+        if (err == WP_ERR_OK && b.len > 0) {
+            uint8_t *p = wp_arena_alloc(items->arena, b.len);
+            if (p == NULL)
+                err = WP_ERR_NO_MEMORY;
+            else {
+                memcpy(p, b.data, b.len);
+                tasks[t].key = p;
+                tasks[t].key_len = b.len;
+            }
+        }
+    }
+    wp_buf_free(&b);
+    return err;
+}
+
+/* The steps' owners and visibility (2.6), and the owners' step counts. */
+static void link_steps(wp_items *items, wp_task_rec *task_recs, wp_step_rec *step_recs,
+                       size_t steps)
+{
     for (size_t k = 0; k < steps; k++) {
         wp_step_rec *step = &step_recs[k];
         step->task_index = wp_items_task(items, step->task, step->task_len);
@@ -223,7 +265,51 @@ static wp_err build(wp_items *items, entry *const *sorted, size_t count)
                 owner->steps_done++;
         }
     }
-    return WP_ERR_OK;
+}
+
+/* Build the records from the sorted entries (requirements 2 to 5). */
+static wp_err build(wp_items *items, entry *const *sorted, size_t count)
+{
+    size_t tasks = 0, steps = 0, segs = 0;
+    for (size_t i = 0; i < count; i = group_end(sorted, count, i)) {
+        wp_kind kind = wp_id_kind(sorted[i]->item, sorted[i]->item_len);
+        tasks += kind == WP_KIND_TASK;
+        steps += kind == WP_KIND_STEP;
+        segs += kind == WP_KIND_SEGMENT;
+    }
+    wp_task_rec *task_recs = wp_arena_alloc(items->arena, tasks * sizeof *task_recs);
+    wp_step_rec *step_recs = wp_arena_alloc(items->arena, steps * sizeof *step_recs);
+    wp_seg_rec *seg_recs = wp_arena_alloc(items->arena, segs * sizeof *seg_recs);
+    if (task_recs == NULL || step_recs == NULL || seg_recs == NULL)
+        return WP_ERR_NO_MEMORY;
+
+    size_t t = 0, s = 0, g = 0;
+    for (size_t i = 0, j; i < count; i = j) {
+        j = group_end(sorted, count, i);
+        wp_kind kind = wp_id_kind(sorted[i]->item, sorted[i]->item_len);
+        wp_err err = WP_ERR_OK;
+        bool present = false;
+        if (kind == WP_KIND_TASK)
+            err = fill_task(items, sorted + i, j - i, &task_recs[t++]);
+        else if (kind == WP_KIND_STEP)
+            err = fill_step(items, sorted + i, j - i, &step_recs[s++]);
+        else if (kind == WP_KIND_SEGMENT)
+            err = fill_seg(items, sorted + i, j - i, &seg_recs[g], &present);
+        else
+            err = fill_budget(items, sorted + i, j - i);
+        if (err != WP_ERR_OK)
+            return err;
+        g += present;
+    }
+    items->tasks = task_recs;
+    items->task_count = tasks;
+    items->steps = step_recs;
+    items->step_count = steps;
+    link_steps(items, task_recs, step_recs, steps);
+    if (g > 1)
+        qsort(seg_recs, g, sizeof *seg_recs, compare_segs);
+    wp_err err = measure(items, task_recs, seg_recs, g);
+    return err == WP_ERR_OK ? keys(items, task_recs, tasks) : err;
 }
 
 static wp_err load(wp_items *items, wp_store *store)

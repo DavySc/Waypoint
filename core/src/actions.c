@@ -325,6 +325,17 @@ wp_err wp_actions_set_length(const wp_act *a, const wp_id *task, int64_t minutes
     return act_set_int(a, task, "len", wp_newvalue_minutes(minutes), result);
 }
 
+wp_err wp_actions_use_usual(const wp_act *a, const wp_id *task, int minutes, wp_act_result *result)
+{
+    return act_set_int(a, task, "len", minutes, result);
+}
+
+wp_err wp_actions_keep_length(const wp_act *a, const wp_id *task, int minutes,
+                              wp_act_result *result)
+{
+    return act_set_int(a, task, "kept", minutes, result);
+}
+
 wp_err wp_actions_tick(const wp_act *a, const wp_id *task, wp_act_result *result)
 {
     return act_set_int(a, task, "done", a->now, result);

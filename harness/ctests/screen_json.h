@@ -16,7 +16,8 @@
  *   - "task" is null when the task view is closed, "start" null for task_start -1.
  *   M4 (WO-4.07, docs/PLAN.md H13c; screen_json_m4 and screen_unset_mode 2): the M4 projection keeps
  *   what M3's left out of M4's: day.line, day.moved, todo.moved, deleted, panel, and in every card
- *   len_undo and len_undo_stamp; the timer, note and question parts stay out and must be zero.
+ *   len_undo and len_undo_stamp, and "note":null|{"keep","lines":[text],"minutes","task","use"}
+ *   (8.5, 8.6); the timer and question parts stay out and must be zero.
  *   undo line {"stamp":[l,c,"d"],"task","text"}, text {"colour","tappable","text"}, panel offer
  *   {"length","lines":[text],"primary","task","title"}; a card gains "len_undo":S|null and
  *   "len_undo_stamp":[l,c,"d"]|null; day gains "line":text and "moved":undo line|null; todo gains
@@ -234,6 +235,30 @@ static inline void sj_day(wp_buf *out, const wp_shown_day *d)
 
 /* Append the canonical JSON of `s` (NUL-terminated) to `out`.  Not for use while
    wp_buf_fail_after is armed. */
+/* 8.5, 8.6: the opened note, or null. */
+static inline void sj_note(wp_buf *b, const wp_screen *s)
+{
+    if (s->note_use == NULL) {
+        sj_put(b, "null");
+        return;
+    }
+    sj_put(b, "{\"keep\":");
+    sj_string(b, s->note_keep);
+    sj_put(b, ",\"lines\":[");
+    for (size_t k = 0; k < s->note_line_count && k < 2; k++) {
+        if (k)
+            sj_put(b, ",");
+        sj_text(b, &s->note_lines[k]);
+    }
+    sj_put(b, "],\"minutes\":");
+    sj_int(b, s->note_minutes);
+    sj_put(b, ",\"task\":");
+    sj_string(b, s->note_task.text);
+    sj_put(b, ",\"use\":");
+    sj_string(b, s->note_use);
+    sj_put(b, "}");
+}
+
 static inline void screen_json(wp_buf *out, const wp_screen *s)
 {
     static const char *view[] = {"day", "todo", "settings"};
@@ -268,6 +293,8 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         sj_put(out, "null");
     }
     if (sj_m4) {
+        sj_put(out, ",\"note\":");
+        sj_note(out, s);
         sj_put(out, ",\"panel\":");
         if (!s->panel_open) {
             sj_put(out, "null");
@@ -457,8 +484,14 @@ static inline const char *screen_unset_mode(const wp_screen *s, int mode)
                !sj_zero_bytes(s->panel_day.text, sizeof s->panel_day.text)) {
         return "panel";
     }
-    if (s->note_use || s->note_keep ||
-        !sj_zero_bytes(s->note_task.text, sizeof s->note_task.text) || s->note_minutes != 0)
+    /* The notes of 8.4-8.6 are on under every projection; the M4 projection shows the opened
+       note.  Closed, every member of it is zero; open, it has one or two lines. */
+    if (s->note_use == NULL
+            ? (s->note_keep || !sj_zero_bytes(s->note_task.text, sizeof s->note_task.text) ||
+               s->note_minutes != 0 || s->note_line_count != 0 || s->note_lines[0].text ||
+               s->note_lines[1].text)
+            : (s->note_keep == NULL || s->note_line_count < 1 || s->note_line_count > 2 ||
+               (s->note_line_count == 1 && s->note_lines[1].text)))
         return "note";
     if (s->question != NULL || !sj_zero_input(&s->minutes_spent))
         return "question";

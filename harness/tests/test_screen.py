@@ -402,7 +402,10 @@ def test_the_whole_screen(new=Install):
                            {"step": sid(2), "title": field("draft"), "ticked": False,
                             "icon": "task"}],
                  "create_step": field("")}
-    note = {"task": report, "use": "Use 20 min", "keep": "Keep 1 h 30", "minutes": 20}
+    # 8.6: Monday is 2 h 20 over; "Use 20 min" takes 1 h 10 off.
+    note = {"task": report, "use": "Use 20 min", "keep": "Keep 1 h 30", "minutes": 20,
+            "lines": [text("Last three times: 20 min \u00b7 20 min \u00b7 20 min", GREY),
+                      text("Monday would be 1 h 10 over", AMBER)]}
     assert a.screen() == dict(expected, task=task_view, note=note)
 
     # The Deleted line shows in every view (7.5): seen in copies, while it is
