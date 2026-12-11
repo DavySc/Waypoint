@@ -3131,7 +3131,7 @@ def _s_card(c):
     """H13b (c): a card without the timer and undo parts; with its steps (D-S-2)."""
     return {"task": c["task"], "icon": c["icon"], "title": c["title"], "ticked": c["ticked"],
             "priority": c["priority"], "texts": c["texts"], "fold": c["fold"],
-            "steps": c["steps"]}
+            "steps": c["steps"], "repeat": c["repeat"]}
 
 
 def _project(s):
@@ -3160,6 +3160,7 @@ def _project(s):
         t = s["task"]
         out["task"] = {"card": _s_card(t["card"]), "title": t["title"], "length": t["length"],
                        "start": t["start"], "has_start_control": t["has_start_control"],
+                       "has_repeat_control": t["has_repeat_control"], "repeat": t["repeat"],
                        "steps": t["steps"], "create_step": t["create_step"]}
     return out
 
@@ -4727,6 +4728,7 @@ def _project4(s):
         t = s["task"]
         out["task"] = {"card": _s4_card(t["card"]), "title": t["title"], "length": t["length"],
                        "start": t["start"], "has_start_control": t["has_start_control"],
+                       "has_repeat_control": t["has_repeat_control"], "repeat": t["repeat"],
                        "steps": t["steps"], "create_step": t["create_step"]}
     return out
 
@@ -5530,7 +5532,133 @@ def gen_api_ui4(rows):
         _a4_one(rows, number, random.Random(4000 + number))
     _a4_scripts(rows, 1000)
     _a5_scripts(rows, 2000)     # steps on cards (docs/PLAN.md D-S-5): after them (TEST-11)
-    _a6_scripts(rows, 2100)     # step icons (docs/PLAN.md "Step icons"): last (TEST-11)
+    _a6_scripts(rows, 2100)     # step icons (docs/PLAN.md "Step icons"): after them (TEST-11)
+    _a7_scripts(rows, 2200)     # repeating tasks (docs/PLAN.md D-R-14): last (TEST-11)
+
+
+def _a7_scripts(rows, number):
+    """Repeating tasks (2.7, 3.11, 0.1, 1.10; docs/PLAN.md D-R-1 to D-R-12): a task made to
+    repeat from its task view, its occurrences on the days shown, what each keeps of its own
+    (tick, a step's tick, delete, a move, Move to next day) and what goes to the series (icon,
+    title, length and its Undo, start time and part), the To-do list refused, Never, a rule
+    changed, an occurrence written elsewhere, and "Folder unavailable" mode."""
+    today = "2027-01-15"                         # a Friday
+    days = [_o_shift(today, n) for n in range(16)]
+    a1, a2, a3 = M4_IDS[:3]
+    s1, s2, s3 = ["s%016x" % n for n in (0xf1, 0xf2, 0xf3)]
+    writes = [(a1, "title", "Routine"), (a2, "title", "Big"), (a3, "title", "Other"),
+              (a1, "len", 120), (a1, "pos", 2),
+              (a1, "place", {"day": today, "part": 1, "start": None, "at": 1}),
+              (a2, "place", {"day": days[1], "part": 0, "start": None, "at": 1}),
+              (a3, "place", {"day": today, "part": 1, "start": None, "at": 2}),
+              (a2, "len", 400)]
+    for st, title, pos in ((s1, "wake", 1), (s2, "dress", 2)):
+        writes += [(st, "task", a1), (st, "title", title), (st, "pos", pos)]
+    writes += [(s2, "done", True), (s3, "task", a3), (s3, "title", "own"), (s3, "pos", 1)]
+    lines = _m4_lines(writes)
+    q = _Api4Seq(rows, number + 1, lines, None, "day", today, None)
+    q.stamps = []
+    t0 = W3_NOW
+    k = [0]
+
+    def press(name, *args):
+        k[0] += 1
+        q.press(name, list(args), list(args), t0 + k[0], bytes([k[0]]) * 8)
+
+    def x(day):
+        return items.occ_id(a1, day)
+
+    def stamp_of(task):
+        found = [st for t, st in q.stamps if t == task]
+        return tuple(found[-1]) if found else A_STAMPS[0]
+
+    q.screen(t0)
+    press("set_repeat", a1, "day")              # no task view: no repeat control
+    press("unfold_steps", a1)
+    press("open_task", a1)
+    press("set_repeat", a1, None)               # Never on a task that does not repeat
+    press("set_repeat", a1, "day")              # 3.11: a series; its view is its first occurrence's
+    q.screen(t0 + k[0])
+    press("set_repeat", a1, "week")             # the series is no task of the view
+    press("close_task", x(today))
+    press("set_day_count", 3)
+    q.screen(t0 + k[0])
+    press("unfold_steps", x(days[1]))
+    press("tick_step_of", x(days[1]), s1)       # the tick of one occurrence
+    press("tick_step_of", x(days[2]), s1)       # folded: not shown (0.1)
+    press("tick_step", s1)                      # the series' own card: none
+    press("untick_step_of", x(today), s2)
+    press("tick_step_of", a3, s3)               # a task that does not repeat
+    press("tick", x(days[2]))
+    q.screen(t0 + k[0])
+    press("open_task", x(days[1]))
+    press("tick_step", s2)                      # the task view's: this occurrence's
+    press("set_icon", x(days[1]), "health")     # the series'
+    press("set_priority", x(days[1]), 2)
+    press("set_start", x(days[1]), 450)
+    press("put_on_day", x(days[1]), days[1], 3)  # the part: the series'
+    press("put_on_todo", x(days[1]))            # no To-do control
+    q.chg(("length", None), "45", None, t0 + k[0], b"\x41" * 8)
+    q.ent(("length", None), t0 + k[0], b"\x42" * 8)
+    q.chg(("title", None), "Morning routine", None, t0 + k[0], b"\x43" * 8)
+    q.ent(("title", None), t0 + k[0], b"\x44" * 8)
+    q.chg(("create_step", None), "water", None, t0 + k[0], b"\x45" * 8)
+    q.ent(("create_step", None), t0 + k[0], b"\x46" * 8)
+    q.screen(t0 + k[0])
+    press("undo", x(days[2]), "len", stamp_of(x(days[2])))  # from another card: the series'
+    q.screen(t0 + k[0])
+    press("put_on_day", x(days[1]), days[2], 2)  # another day: this one only
+    press("set_start", x(days[1]), 1100)
+    q.screen(t0 + k[0])
+    press("close_task", x(days[1]))
+    press("drop_on_todo", x(today), None)
+    press("drop_on_day", x(days[2]), today, 1, a3)
+    q.screen(t0 + k[0])
+    press("open_task", x(today))
+    press("delete_task", x(today))
+    q.screen(t0 + k[0])
+    press("undo", x(today), "deleted", stamp_of(x(today)))
+    q.screen(t0 + k[0])
+    press("open_task", x(days[1]))
+    press("set_repeat", x(days[1]), None)       # stops after this one
+    q.screen(t0 + k[0])
+    press("set_repeat", x(days[1]), "weekday")
+    press("set_day_count", 14)
+    q.screen(t0 + k[0])
+    press("open_task", x(days[3]))
+    press("set_repeat", x(days[3]), "week")     # Monday is no rule day any more: the view closes
+    q.screen(t0 + k[0])
+    press("show_next_day")
+    press("open_task", x(days[7]))
+    press("set_repeat", x(days[7]), "month")
+    press("set_repeat", x(days[7]), "day")
+    q.screen(t0 + k[0])
+    # Over: Move to next day of an occurrence.
+    press("close_task", x(days[7]))
+    press("show_today")
+    press("set_day_count", 3)
+    press("open_task", x(today))
+    press("set_repeat", x(today), "day")
+    q.chg(("length", None), "300", None, t0 + k[0], b"\x47" * 8)
+    press("close_task", x(today))
+    press("open_panel", today)
+    q.screen(t0 + k[0])
+    press("move_to_next_day", x(today))
+    q.screen(t0 + k[0])
+    # Written elsewhere: a tick and a step's tick of the occurrence of the day after.
+    for line in _m4_lines([(x(days[2]), "occ", {"task": a1, "day": days[2]}),
+                           (x(days[2]), s1, True), (x(days[2]), "done", 5),
+                           (x(days[3]), s2, "yes")], list(lines)):
+        q.deliver(line)
+    q.pass_(t0 + k[0])
+    q.screen(t0 + k[0])
+    q.fault("unavail")
+    q.pass_(t0 + k[0])
+    press("open_task", x(days[2]))
+    press("set_repeat", x(days[2]), "week")     # an edit: disabled (1.10)
+    press("tick_step_of", x(days[2]), s2)
+    q.screen(t0 + k[0])
+    q.end()
 
 
 def _a6_scripts(rows, number):

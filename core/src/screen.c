@@ -87,7 +87,8 @@ static wp_err card_steps_make(sctx *c, size_t index, wp_card *card)
     card->fold = WP_FOLD_UNFOLDED;
     const size_t *order = NULL;
     size_t count = 0;
-    wp_err e = wp_lists_steps(items->steps, items->step_count, index, c->arena, &order, &count);
+    wp_err e = wp_lists_steps(items->steps, items->step_count, wp_items_step_owner(items, index),
+                              c->arena, &order, &count);
     if (e != WP_ERR_OK)
         return e;
     wp_card_step *steps = wp_arena_alloc(c->arena, count * sizeof *steps);
@@ -96,7 +97,7 @@ static wp_err card_steps_make(sctx *c, size_t index, wp_card *card)
     for (size_t i = 0; i < count; i++) {
         const wp_step_rec *s = &items->steps[order[i]];
         steps[i].step = s->id;
-        steps[i].ticked = s->done;
+        steps[i].ticked = wp_items_step_ticked(items, index, order[i]);
         steps[i].icon = s->icon;
         e = copy_text(c, s->title, s->title_len, &steps[i].title);
         if (e != WP_ERR_OK)
@@ -116,6 +117,7 @@ static wp_err card_make(sctx *c, size_t index, bool in_view, wp_card *card)
     card->icon = t->icon;
     card->ticked = t->done;
     card->priority = wp_labels_priority(t->prio);
+    card->repeat = t->repeat_shown; /* 3.11 */
     wp_err e = copy_text(c, t->title, t->title_len, &card->title);
     if (e != WP_ERR_OK)
         return e;
@@ -375,9 +377,13 @@ static wp_err task_view_make(sctx *c, wp_screen *out)
         return e;
     out->task_has_start_control = t->place.on_day;
     out->task_start = t->place.start;
+    /* 3.11: for a task on a day and for an occurrence. */
+    out->task_has_repeat_control = t->place.on_day || t->occurrence;
+    out->task_repeat = t->repeat_shown;
     const size_t *order;
     size_t count;
-    e = wp_lists_steps(items->steps, items->step_count, index, c->arena, &order, &count);
+    e = wp_lists_steps(items->steps, items->step_count, wp_items_step_owner(items, index), c->arena,
+                       &order, &count);
     if (e != WP_ERR_OK)
         return e;
     wp_step *steps = wp_arena_alloc(c->arena, count * sizeof *steps);
@@ -387,7 +393,7 @@ static wp_err task_view_make(sctx *c, wp_screen *out)
         const wp_step_rec *s = &items->steps[order[i]];
         wp_field st = {WP_FIELD_STEP_TITLE, s->id, 0};
         steps[i].step = s->id;
-        steps[i].ticked = s->done;
+        steps[i].ticked = wp_items_step_ticked(items, index, order[i]);
         steps[i].icon = s->icon;
         e = input_make(c, st, &steps[i].title);
         if (e != WP_ERR_OK)

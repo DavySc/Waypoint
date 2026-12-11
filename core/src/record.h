@@ -7,6 +7,7 @@
 #include "buf.h"
 #include "day.h" /* wp_date */
 #include "json.h"
+#include "repeat.h"
 
 /* A task's `place` (2.1). */
 typedef struct wp_place {
@@ -33,10 +34,29 @@ typedef struct wp_task_rec {
     int64_t done_at; /* its time when done, else 0 */
     int kept;        /* 0..1440 */
     bool deleted;
+    /* 2.7 (docs/PLAN.md "Repeating tasks"): its own `repeat` (every
+       WP_REPEAT_NEVER for null), its own `occ` when allowed, and whether
+       it has an allowed `place` entry. */
+    wp_repeat_rule repeat;
+    bool has_occ;
+    wp_id occ_task;
+    wp_date occ_day;
+    bool own_place;
     /* Set by items.c (WO-3.05), not here; init sets them to false and 0. */
     bool visible;         /* 2.6 */
-    size_t steps_visible; /* its visible steps (2.6) */
-    size_t steps_done;    /* of those, the ones whose `done` is true */
+    size_t steps_visible; /* its visible steps (2.6); of an occurrence its series' */
+    size_t steps_done;    /* of those, the ones whose `done` (its tick) is true */
+    /* 2.7, set by items.c.  An occurrence's title, created, icon, prio,
+       len and kept are its series' and its place, while it follows the
+       series, is the series' place on its rule day. */
+    bool occurrence;
+    bool series;            /* a series (never visible) */
+    size_t series_index;    /* of an occurrence: its series in the snapshot, or SIZE_MAX */
+    wp_date rule_day;       /* of an occurrence */
+    wp_repeat repeat_shown; /* 3.11: what its repeat control and card show */
+    const wp_id *ticks;     /* of an occurrence: the steps ticked on it (its own
+                              fields named by a step id that hold true), by id */
+    size_t tick_count;
 } wp_task_rec;
 
 typedef struct wp_step_rec {

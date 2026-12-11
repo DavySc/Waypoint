@@ -142,7 +142,7 @@ static bool step_shown(const wp_id *step, const wp_ui *ui, const wp_items *items
     size_t task = open_task(ui, items);
     size_t s = wp_items_step(items, (const uint8_t *)step->text, id_len(step));
     return task != SIZE_MAX && s != SIZE_MAX && items->steps[s].visible &&
-           items->steps[s].task_index == task;
+           items->steps[s].task_index == wp_items_step_owner(items, task);
 }
 
 bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, bool question)

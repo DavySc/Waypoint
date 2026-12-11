@@ -21,6 +21,7 @@ void wp_day_format(wp_date d, char out[11]); /* "YYYY-MM-DD" + NUL */
    to the nearest real date of that month. */
 wp_date wp_day_today(int year, int month, int day);
 int wp_day_weekday(wp_date d);             /* 0 Monday .. 6 Sunday */
+int wp_day_month_length(wp_date d);        /* the days of d's month, 28..31 */
 bool wp_day_next(wp_date d, wp_date *out); /* false on 9999-12-31 */
 bool wp_day_prev(wp_date d, wp_date *out); /* false on 1970-01-01 */
 int wp_day_compare(wp_date a, wp_date b);

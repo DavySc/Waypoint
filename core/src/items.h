@@ -16,6 +16,11 @@ typedef struct wp_items {
     const wp_step_rec *steps; /* every step item (kind s), by id ascending */
     size_t step_count;
     int budget[7]; /* 2.5, Monday first */
+    /* 2.7: the days whose occurrences that have no entry are in `tasks`
+       too (wp_items_window); the other occurrences are there by their
+       entries.  0 days: none. */
+    wp_date window_first;
+    size_t window_days;
     /* Private to items.c. */
     wp_arena *arena;   /* records and their strings */
     wp_arena *scratch; /* one value's parse; reset per value */
@@ -36,6 +41,18 @@ void wp_items_free(wp_items *items); /* accepts an initialised wp_items */
    every pointer an earlier call gave is invalid: hold ids, not record
    pointers, across a call that can reload. */
 wp_err wp_items_get(wp_items *items, wp_store *store);
+
+/* The occurrences of the rule days from `first`, `days` days (the days
+   shown and the day after the last, docs/PLAN.md D-R-5), are in the
+   snapshot from the next wp_items_get on; a window that changed makes it
+   reload. */
+void wp_items_window(wp_items *items, wp_date first, size_t days);
+
+/* 4.3 on an occurrence (2.7): the task whose steps the task at `task`
+   shows (its series for an occurrence, else itself), and whether the step
+   at `step` is ticked on it (its tick on an occurrence, else `done`). */
+size_t wp_items_step_owner(const wp_items *items, size_t task);
+bool wp_items_step_ticked(const wp_items *items, size_t task, size_t step);
 
 /* Binary search by id (bytes, `len` of them): the index in items->tasks
    or items->steps, or SIZE_MAX. */

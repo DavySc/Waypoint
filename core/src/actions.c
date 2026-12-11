@@ -11,6 +11,7 @@
 #include "newvalue.h"
 #include "offers.h"
 #include "ownrun.h"
+#include "repeat.h"
 #include "title.h"
 #include "values.h"
 
@@ -60,9 +61,51 @@ static uint64_t act_own_size(const wp_store *store)
     return size;
 }
 
+/* The snapshot's record of `task`, or NULL (the snapshot must be loaded). */
+static const wp_task_rec *act_rec(const wp_act *a, const wp_id *task)
+{
+    size_t i = wp_items_task(a->items, (const uint8_t *)task->text, 17);
+    return i == SIZE_MAX ? NULL : &a->items->tasks[i];
+}
+
+/* 2.7: an occurrence whose series is in the snapshot. */
+static bool act_is_occurrence(const wp_task_rec *t)
+{
+    return t != NULL && t->occurrence && t->series_index != SIZE_MAX;
+}
+
+/* 7.1 `before` of an occurrence's `place` while it follows its series (2.7):
+   its derived place, which wp_effective_value does not know.  *json NULL
+   for every other write. */
+static wp_err act_derived_before(const wp_act *a, const act_write *w, const uint8_t **json,
+                                 size_t *len)
+{
+    *json = NULL;
+    *len = 0;
+    if (strcmp(w->field, "place") != 0 ||
+        wp_id_kind((const uint8_t *)w->item.text, w->item_len) != WP_KIND_TASK)
+        return WP_ERR_OK;
+    const wp_task_rec *t = act_rec(a, &w->item);
+    if (!act_is_occurrence(t) || t->own_place)
+        return WP_ERR_OK;
+    wp_buf b;
+    wp_buf_init(&b);
+    wp_err e = wp_newvalue_place_json(&b, &t->place);
+    uint8_t *copy = e == WP_ERR_OK ? wp_arena_alloc(a->arena, b.len) : NULL;
+    if (e == WP_ERR_OK && copy == NULL)
+        e = WP_ERR_NO_MEMORY;
+    if (e == WP_ERR_OK) {
+        memcpy(copy, b.data, b.len);
+        *json = copy;
+        *len = b.len;
+    }
+    wp_buf_free(&b);
+    return e;
+}
+
 /* The one place that makes an edit (1.12) for every action. */
-static wp_err act_edit(const wp_act *a, const act_write *w, size_t n, const wp_buf *vals,
-                       act_mode mode, wp_act_result *result)
+static wp_err act_edit_writes(const wp_act *a, const act_write *w, size_t n, const wp_buf *vals,
+                              act_mode mode, wp_act_result *result)
 {
     wp_out_write *out = wp_arena_alloc(a->arena, n * sizeof *out);
     bool *kept = wp_arena_alloc(a->arena, n * sizeof *kept);
@@ -90,8 +133,10 @@ static wp_err act_edit(const wp_act *a, const act_write *w, size_t n, const wp_b
             wp_undo_field field;
             if (!act_slot_field(&w[i], &field))
                 continue;
-            e = wp_effective_value(a->store->cache, out[i].item, out[i].item_len, out[i].field,
-                                   out[i].field_len, a->arena, &before[i], &before_len[i]);
+            e = act_derived_before(a, &w[i], &before[i], &before_len[i]);
+            if (e == WP_ERR_OK && before[i] == NULL)
+                e = wp_effective_value(a->store->cache, out[i].item, out[i].item_len, out[i].field,
+                                       out[i].field_len, a->arena, &before[i], &before_len[i]);
             if (e == WP_ERR_CACHE) { /* 1.9 */
                 a->store->due = WP_DUE_REBUILD;
                 act_nothing(result);
@@ -144,6 +189,63 @@ static wp_err act_edit(const wp_act *a, const act_write *w, size_t n, const wp_b
     return noted != WP_ERR_OK ? noted : after;
 }
 
+/* The snapshot now.  *ok false: 1.9 ran on a cache read error and the action ended. */
+static wp_err act_read(const wp_act *a, wp_act_result *result, bool *ok);
+
+/* Append {"task":S,"day":R}, the `occ` of an occurrence (2.7). */
+static wp_err act_occ_json(wp_buf *out, const wp_id *series, wp_date day)
+{
+    char text[11];
+    wp_day_format(day, text);
+    wp_err e = wp_buf_append_str(out, "{\"task\":");
+    if (e == WP_ERR_OK)
+        e = wp_json_write_string(out, (const uint8_t *)series->text, 17);
+    if (e == WP_ERR_OK)
+        e = wp_buf_append_str(out, ",\"day\":");
+    if (e == WP_ERR_OK)
+        e = wp_json_write_string(out, (const uint8_t *)text, 10);
+    if (e == WP_ERR_OK)
+        e = wp_buf_append_byte(out, '}');
+    return e;
+}
+
+/* An edit as act_edit_writes makes it, with the `occ` write of each
+   occurrence it names right before its first write (2.7); a write of
+   `occ` itself stands for it. */
+static wp_err act_edit(const wp_act *a, const act_write *w, size_t n, const wp_buf *vals,
+                       act_mode mode, wp_act_result *result)
+{
+    bool ok;
+    wp_err e = act_read(a, result, &ok);
+    if (!ok)
+        return e;
+    act_write *all = wp_arena_alloc(a->arena, 2 * n * sizeof *all);
+    if (all == NULL)
+        return WP_ERR_NO_MEMORY;
+    wp_buf more;
+    wp_buf_init(&more);
+    e = vals->len > 0 ? wp_buf_append(&more, vals->data, vals->len) : WP_ERR_OK;
+    size_t m = 0;
+    for (size_t i = 0; i < n && e == WP_ERR_OK; i++) {
+        bool first = wp_id_kind((const uint8_t *)w[i].item.text, w[i].item_len) == WP_KIND_TASK &&
+                     strcmp(w[i].field, "occ") != 0;
+        for (size_t j = 0; j < i && first; j++)
+            first = strcmp(w[j].item.text, w[i].item.text) != 0;
+        const wp_task_rec *t = first ? act_rec(a, &w[i].item) : NULL;
+        if (act_is_occurrence(t)) {
+            all[m] = (act_write){w[i].item, 17, "occ", {more.len, 0}};
+            e = act_occ_json(&more, &a->items->tasks[t->series_index].id, t->rule_day);
+            all[m].value.len = more.len - all[m].value.off;
+            m++;
+        }
+        all[m++] = w[i];
+    }
+    if (e == WP_ERR_OK)
+        e = act_edit_writes(a, all, m, &more, mode, result);
+    wp_buf_free(&more);
+    return e;
+}
+
 /* The edit of one write whose value is all of `vals`. */
 static wp_err act_one(const wp_act *a, const wp_id *item, const char *field, const wp_buf *vals,
                       wp_act_result *result)
@@ -152,7 +254,6 @@ static wp_err act_one(const wp_act *a, const wp_id *item, const char *field, con
     return act_edit(a, &w, 1, vals, (act_mode){true, false}, result);
 }
 
-/* The snapshot now.  *ok false: 1.9 ran on a cache read error and the action ended. */
 static wp_err act_read(const wp_act *a, wp_act_result *result, bool *ok)
 {
     wp_err e = wp_items_get(a->items, a->store);
@@ -173,6 +274,16 @@ static wp_place act_place(const wp_act *a, const wp_id *task)
         return a->items->tasks[i].place;
     wp_record_task_init(&rec, task->text);
     return rec.place;
+}
+
+/* 2.7: the item that holds what `task` shows of its content (3.3, 3.8,
+   8.5): its series for an occurrence, else itself. */
+static wp_id act_content(const wp_act *a, const wp_id *task)
+{
+    if (wp_items_get(a->items, a->store) != WP_ERR_OK) /* act_edit meets the error again */
+        return *task;
+    const wp_task_rec *t = act_rec(a, task);
+    return act_is_occurrence(t) ? a->items->tasks[t->series_index].id : *task;
 }
 
 static void act_new_id(const wp_act *a, char letter, wp_id *id)
@@ -285,7 +396,8 @@ done:
 wp_err wp_actions_set_title(const wp_act *a, const wp_id *task, const uint8_t *text, size_t len,
                             wp_act_result *result)
 {
-    return act_set_text(a, task, text, len, result);
+    const wp_id item = act_content(a, task);
+    return act_set_text(a, &item, text, len, result);
 }
 
 /* 3.3 for a task, 3.8 for a step (D-I-1): `icon` of the item. */
@@ -303,18 +415,21 @@ static wp_err act_set_icon(const wp_act *a, const wp_id *item, int icon, wp_act_
 
 wp_err wp_actions_set_icon(const wp_act *a, const wp_id *task, int icon, wp_act_result *result)
 {
-    return act_set_icon(a, task, icon, result);
+    const wp_id item = act_content(a, task);
+    return act_set_icon(a, &item, icon, result);
 }
 
 wp_err wp_actions_set_priority(const wp_act *a, const wp_id *task, int prio, wp_act_result *result)
 {
-    return act_set_int(a, task, "prio", prio, result);
+    const wp_id item = act_content(a, task);
+    return act_set_int(a, &item, "prio", prio, result);
 }
 
 wp_err wp_actions_set_length(const wp_act *a, const wp_id *task, int64_t minutes,
                              wp_act_result *result)
 {
-    return act_set_int(a, task, "len", wp_newvalue_minutes(minutes), result);
+    const wp_id item = act_content(a, task);
+    return act_set_int(a, &item, "len", wp_newvalue_minutes(minutes), result);
 }
 
 wp_err wp_actions_tick(const wp_act *a, const wp_id *task, wp_act_result *result)
@@ -442,6 +557,24 @@ wp_err wp_actions_put(const wp_act *a, const wp_id *task, const wp_actions_targe
     if (!ok)
         return e;
     wp_place current = act_place(a, task);
+    const wp_task_rec *rec = act_rec(a, task);
+    if (act_is_occurrence(rec)) {
+        if (!to->on_day) { /* 3.6: never on the To-do list */
+            act_nothing(result);
+            return WP_ERR_OK;
+        }
+        if (!positioned && !rec->own_place && wp_day_compare(to->day, current.day) == 0 &&
+            to->part != current.part) {
+            /* 3.6: the part of an occurrence that follows its series is the series'. */
+            const wp_task_rec *s = &a->items->tasks[rec->series_index];
+            wp_place place = s->place;
+            place.part = to->part;
+            if (place.start >= 0 && wp_values_part_of(place.start) != to->part)
+                place.start = -1;
+            const wp_id series = s->id;
+            return act_set_place(a, &series, &place, result);
+        }
+    }
     wp_place next;
     memset(&next, 0, sizeof next);
     next.start = -1;
@@ -485,6 +618,16 @@ wp_err wp_actions_set_start(const wp_act *a, const wp_id *task, int start, wp_ac
         act_nothing(result);
         return WP_ERR_OK;
     }
+    const wp_task_rec *rec = act_rec(a, task);
+    if (act_is_occurrence(rec) && !rec->own_place) {
+        /* 3.7: an occurrence that follows its series sets the series' place. */
+        const wp_task_rec *s = &a->items->tasks[rec->series_index];
+        if (s->place.on_day) {
+            const wp_place next = wp_newvalue_start(&s->place, start);
+            const wp_id series = s->id;
+            return act_set_place(a, &series, &next, result);
+        }
+    }
     wp_place next = wp_newvalue_start(&current, start);
     return act_set_place(a, task, &next, result);
 }
@@ -507,11 +650,14 @@ wp_err wp_actions_create_step(const wp_act *a, const wp_id *task, const uint8_t 
     }
     int64_t pos = 1;
     size_t ti = wp_items_task(a->items, (const uint8_t *)task->text, 17);
+    const wp_id owner =
+        ti == SIZE_MAX ? *task : a->items->tasks[wp_items_step_owner(a->items, ti)].id;
     if (ti != SIZE_MAX) {
         const size_t *order;
         size_t count;
-        if ((e = wp_lists_steps(a->items->steps, a->items->step_count, ti, a->arena, &order,
-                                &count)) != WP_ERR_OK)
+        if ((e = wp_lists_steps(a->items->steps, a->items->step_count,
+                                wp_items_step_owner(a->items, ti), a->arena, &order, &count)) !=
+            WP_ERR_OK)
             goto done;
         int64_t *poses = wp_arena_alloc(a->arena, count * sizeof *poses);
         if (poses == NULL) {
@@ -526,7 +672,7 @@ wp_err wp_actions_create_step(const wp_act *a, const wp_id *task, const uint8_t 
     act_new_id(a, 's', &id);
     act_write w[3];
     w[0] = (act_write){id, 17, "task", {vals.len, 0}};
-    if ((e = act_put_string(&vals, (const uint8_t *)task->text, 17)) != WP_ERR_OK)
+    if ((e = act_put_string(&vals, (const uint8_t *)owner.text, 17)) != WP_ERR_OK)
         goto done;
     w[0].value.len = vals.len - w[0].value.off;
     w[1] = (act_write){id, 17, "title", {vals.len, 0}};
@@ -563,6 +709,119 @@ wp_err wp_actions_tick_step(const wp_act *a, const wp_id *step, wp_act_result *r
 wp_err wp_actions_untick_step(const wp_act *a, const wp_id *step, wp_act_result *result)
 {
     return act_set_raw(a, step, "done", "false", result);
+}
+
+wp_err wp_actions_tick_step_of(const wp_act *a, const wp_id *task, const wp_id *step, bool done,
+                               wp_act_result *result)
+{
+    bool ok;
+    wp_err e = act_read(a, result, &ok);
+    if (!ok)
+        return e;
+    const char *value = done ? "true" : "false";
+    /* 2.7: on an occurrence, its tick of the step (the field named by the step id). */
+    if (act_is_occurrence(act_rec(a, task)))
+        return act_set_raw(a, task, step->text, value, result);
+    return act_set_raw(a, step, "done", value, result);
+}
+
+/* Append {"every":e,"until":u} (2.1). */
+static wp_err act_repeat_json(wp_buf *out, wp_repeat every, const wp_date *until)
+{
+    const char *name = wp_repeat_every_name(every);
+    wp_err e = wp_buf_append_str(out, "{\"every\":");
+    if (e == WP_ERR_OK)
+        e = wp_json_write_string(out, (const uint8_t *)name, strlen(name));
+    if (e == WP_ERR_OK)
+        e = wp_buf_append_str(out, ",\"until\":");
+    if (e == WP_ERR_OK && until == NULL)
+        e = wp_buf_append_str(out, "null");
+    else if (e == WP_ERR_OK) {
+        char text[11];
+        wp_day_format(*until, text);
+        e = wp_json_write_string(out, (const uint8_t *)text, 10);
+    }
+    if (e == WP_ERR_OK)
+        e = wp_buf_append_byte(out, '}');
+    return e;
+}
+
+wp_err wp_actions_set_repeat(const wp_act *a, const wp_id *task, wp_repeat every,
+                             wp_act_result *result)
+{
+    bool ok;
+    wp_err e = act_read(a, result, &ok);
+    if (!ok)
+        return e;
+    const wp_items *it = a->items;
+    const size_t ti = wp_items_task(it, (const uint8_t *)task->text, 17);
+    const wp_task_rec *t = ti == SIZE_MAX ? NULL : &it->tasks[ti];
+    wp_buf vals;
+    wp_buf_init(&vals);
+    if (act_is_occurrence(t)) {
+        /* 3.11 on an occurrence: the series' repeat; Never stops it after this one. */
+        const wp_task_rec *s = &it->tasks[t->series_index];
+        const wp_id series = s->id;
+        if (every == WP_REPEAT_NEVER)
+            e = act_repeat_json(&vals, s->repeat.every, &t->rule_day);
+        else
+            e = act_repeat_json(&vals, every, NULL);
+        if (e == WP_ERR_OK)
+            e = act_one(a, &series, "repeat", &vals, result);
+        wp_buf_free(&vals);
+        return e;
+    }
+    if (t == NULL || every == WP_REPEAT_NEVER || !t->place.on_day) {
+        act_nothing(result);
+        return WP_ERR_OK;
+    }
+    /* A task becomes a series; its first occurrence takes its done, pos and ticks. */
+    const size_t *order = NULL;
+    size_t count = 0;
+    e = wp_lists_steps(it->steps, it->step_count, ti, a->arena, &order, &count);
+    act_write *w = e == WP_ERR_OK ? wp_arena_alloc(a->arena, (count + 4) * sizeof *w) : NULL;
+    if (e == WP_ERR_OK && w == NULL)
+        e = WP_ERR_NO_MEMORY;
+    wp_id first;
+    wp_repeat_occ_id(task, t->place.day, &first);
+    size_t n = 0;
+    if (e == WP_ERR_OK) {
+        w[n] = (act_write){*task, 17, "repeat", {vals.len, 0}};
+        e = act_repeat_json(&vals, every, NULL);
+        w[n].value.len = vals.len - w[n].value.off;
+        n++;
+    }
+    if (e == WP_ERR_OK) {
+        w[n] = (act_write){first, 17, "occ", {vals.len, 0}};
+        e = act_occ_json(&vals, task, t->place.day);
+        w[n].value.len = vals.len - w[n].value.off;
+        n++;
+    }
+    if (e == WP_ERR_OK) {
+        w[n] = (act_write){first, 17, "done", {vals.len, 0}};
+        e = t->done ? wp_json_write_int(&vals, t->done_at) : wp_buf_append_str(&vals, "null");
+        w[n].value.len = vals.len - w[n].value.off;
+        n++;
+    }
+    if (e == WP_ERR_OK) {
+        w[n] = (act_write){first, 17, "pos", {vals.len, 0}};
+        e = wp_json_write_int(&vals, t->pos);
+        w[n].value.len = vals.len - w[n].value.off;
+        n++;
+    }
+    for (size_t k = 0; k < count && e == WP_ERR_OK; k++) {
+        const wp_step_rec *st = &it->steps[order[k]];
+        if (!st->done)
+            continue;
+        w[n] = (act_write){first, 17, st->id.text, {vals.len, 0}};
+        e = wp_buf_append_str(&vals, "true");
+        w[n].value.len = vals.len - w[n].value.off;
+        n++;
+    }
+    if (e == WP_ERR_OK)
+        e = act_edit(a, w, n, &vals, (act_mode){true, false}, result);
+    wp_buf_free(&vals);
+    return e;
 }
 
 wp_err wp_actions_delete_step(const wp_act *a, const wp_id *step, wp_act_result *result)

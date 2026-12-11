@@ -4,6 +4,7 @@
 
 #include "entries.h"
 #include "id.h"
+#include "repeat.h"
 #include "values.h"
 
 /* One kept entry: item, field and value copied into the arena. */
@@ -81,6 +82,7 @@ static int compare_entries(const void *pa, const void *pb)
 
 static void make_empty(wp_items *items)
 {
+    /* The window stays: it is the caller's choice, not the cache's. */
     items->tasks = NULL;
     items->task_count = 0;
     items->steps = NULL;
@@ -93,6 +95,15 @@ void wp_items_init(wp_items *items)
 {
     memset(items, 0, sizeof *items);
     make_empty(items);
+}
+
+void wp_items_window(wp_items *items, wp_date first, size_t days)
+{
+    if (days == items->window_days && wp_day_compare(first, items->window_first) == 0)
+        return;
+    items->window_first = first;
+    items->window_days = days;
+    items->loaded = false;
 }
 
 void wp_items_free(wp_items *items)
@@ -132,18 +143,144 @@ static wp_err fill_task(wp_items *items, entry *const *group, size_t n, wp_task_
     memcpy(id, group[0]->item, 17);
     id[17] = '\0';
     wp_record_task_init(task, id);
+    wp_id *ticks = NULL;
     for (size_t k = 0; k < n; k++) {
         wp_json_doc doc;
         bool ok;
         wp_err err = parse_allowed(items, WP_KIND_TASK, group[k], &doc, &ok);
+        if (err == WP_ERR_OK && ok &&
+            wp_id_kind(group[k]->field, group[k]->field_len) == WP_KIND_STEP) {
+            /* 2.7: a step's tick on this task as an occurrence. */
+            if (doc.nodes[0].kind == WP_JSON_TRUE) {
+                if (ticks == NULL &&
+                    (ticks = wp_arena_alloc(items->arena, n * sizeof *ticks)) == NULL)
+                    return WP_ERR_NO_MEMORY;
+                memcpy(ticks[task->tick_count].text, group[k]->field, 17);
+                ticks[task->tick_count++].text[17] = '\0';
+            }
+            continue;
+        }
         if (err == WP_ERR_OK && ok)
             err = wp_record_task_set(task, group[k]->field, group[k]->field_len, &doc, 0,
                                      items->arena);
         if (err != WP_ERR_OK)
             return err;
     }
-    task->visible = task->title_len > 0 && !task->deleted;
+    task->ticks = ticks;
     return WP_ERR_OK;
+}
+
+static int compare_tasks(const void *pa, const void *pb)
+{
+    const wp_task_rec *a = pa;
+    const wp_task_rec *b = pb;
+    return memcmp(a->id.text, b->id.text, 17);
+}
+
+/* 2.7: an allowed `occ` that names the task by its own id. */
+static bool occ_names_itself(const wp_task_rec *t)
+{
+    if (!t->has_occ)
+        return false;
+    wp_id id;
+    wp_repeat_occ_id(&t->occ_task, t->occ_day, &id);
+    return memcmp(id.text, t->id.text, 17) == 0;
+}
+
+/* The task records: those of the cache, then the occurrences of the
+   window's rule days that have no entry (2.7), sorted by id again. */
+static wp_err add_window(wp_items *items, wp_task_rec **recs, size_t *count)
+{
+    wp_task_rec *t = *recs;
+    size_t n = *count, extra = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        size_t added = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (!t[i].series || !t[i].place.on_day)
+                continue;
+            wp_date day = items->window_first;
+            for (size_t d = 0; d < items->window_days; d++) {
+                if (d > 0 && !wp_day_next(day, &day))
+                    break;
+                if (!wp_repeat_rule_day(&t[i].repeat, t[i].place.day, day))
+                    continue;
+                wp_id id;
+                wp_repeat_occ_id(&t[i].id, day, &id);
+                size_t k = wp_items_task(items, (const uint8_t *)id.text, 17);
+                wp_task_rec *rec = NULL;
+                if (k != SIZE_MAX) {
+                    rec = &t[k];
+                    if (pass == 1 || rec->occurrence)
+                        continue;
+                } else if (pass == 0) {
+                    added++;
+                    continue;
+                } else {
+                    rec = &t[n + added++];
+                    wp_record_task_init(rec, id.text);
+                }
+                /* The id is occ(S, day): that occurrence, entries or not. */
+                rec->occurrence = true;
+                rec->occ_task = t[i].id;
+                rec->rule_day = day;
+            }
+        }
+        if (pass == 0) {
+            extra = added;
+            if (extra == 0)
+                return WP_ERR_OK;
+            wp_task_rec *more = wp_arena_alloc(items->arena, (n + extra) * sizeof *more);
+            if (more == NULL)
+                return WP_ERR_NO_MEMORY;
+            memcpy(more, t, n * sizeof *more);
+            t = more;
+            items->tasks = t; /* wp_items_task searches the first n, still sorted */
+        }
+    }
+    qsort(t, n + extra, sizeof *t, compare_tasks);
+    *recs = t;
+    *count = n + extra;
+    return WP_ERR_OK;
+}
+
+/* 2.7: an occurrence's fields from its series, its derived place, and
+   whether it is visible; a series is not visible (2.6). */
+static void resolve_task(wp_items *items, wp_task_rec *t)
+{
+    if (!t->occurrence) {
+        t->visible = t->title_len > 0 && !t->deleted && !t->series;
+        return;
+    }
+    t->series_index = wp_items_task(items, (const uint8_t *)t->occ_task.text, 17);
+    const wp_task_rec *s = t->series_index == SIZE_MAX ? NULL : &items->tasks[t->series_index];
+    if (s == NULL || !s->series) {
+        t->series_index = SIZE_MAX;
+        t->visible = false;
+        return;
+    }
+    t->title = s->title;
+    t->title_len = s->title_len;
+    t->created = s->created;
+    t->icon = s->icon;
+    t->prio = s->prio;
+    t->len = s->len;
+    t->kept = s->kept;
+    if (!t->own_place) {
+        t->place = s->place;
+        t->place.on_day = true;
+        t->place.day = t->rule_day;
+        if (!s->place.on_day) {
+            t->place.part = 0;
+            t->place.start = -1;
+            t->place.at = 0;
+        }
+    }
+    const bool rule_day =
+        s->place.on_day && wp_repeat_rule_day(&s->repeat, s->place.day, t->rule_day);
+    t->visible = s->title_len > 0 && !s->deleted && rule_day && !t->deleted;
+    t->repeat_shown = s->repeat.has_until && wp_day_compare(s->repeat.until, t->rule_day) <= 0
+                          ? WP_REPEAT_NEVER
+                          : s->repeat.every;
 }
 
 static wp_err fill_step(wp_items *items, entry *const *group, size_t n, wp_step_rec *step)
@@ -212,15 +349,50 @@ static wp_err build(wp_items *items, entry *const *sorted, size_t count)
     items->steps = step_recs;
     items->step_count = steps;
 
+    /* 2.7: occurrences by their `occ`, series, then those of the window. */
+    for (size_t k = 0; k < tasks; k++) {
+        wp_task_rec *t = &task_recs[k];
+        if (occ_names_itself(t)) {
+            t->occurrence = true;
+            t->rule_day = t->occ_day;
+        } else {
+            t->series = t->repeat.every != WP_REPEAT_NEVER;
+        }
+    }
+    wp_err err = add_window(items, &task_recs, &tasks);
+    if (err != WP_ERR_OK)
+        return err;
+    items->tasks = task_recs;
+    items->task_count = tasks;
+    for (size_t k = 0; k < tasks; k++)
+        resolve_task(items, &task_recs[k]);
+
     for (size_t k = 0; k < steps; k++) {
         wp_step_rec *step = &step_recs[k];
         step->task_index = wp_items_task(items, step->task, step->task_len);
         wp_task_rec *owner = step->task_index == SIZE_MAX ? NULL : &task_recs[step->task_index];
-        step->visible = step->title_len > 0 && !step->deleted && owner != NULL && owner->visible;
+        /* 2.6: of a visible task, or of a series with a title, not deleted. */
+        const bool live =
+            owner != NULL &&
+            (owner->visible || (owner->series && owner->title_len > 0 && !owner->deleted));
+        step->visible = step->title_len > 0 && !step->deleted && live;
         if (step->visible) {
             owner->steps_visible++;
             if (step->done)
                 owner->steps_done++;
+        }
+    }
+    for (size_t k = 0; k < tasks; k++) {
+        wp_task_rec *t = &task_recs[k];
+        if (!t->occurrence || t->series_index == SIZE_MAX)
+            continue;
+        t->steps_visible = task_recs[t->series_index].steps_visible;
+        t->steps_done = 0;
+        for (size_t j = 0; j < t->tick_count; j++) {
+            size_t si = wp_items_step(items, (const uint8_t *)t->ticks[j].text, 17);
+            if (si != SIZE_MAX && step_recs[si].visible &&
+                step_recs[si].task_index == t->series_index)
+                t->steps_done++;
         }
     }
     return WP_ERR_OK;
@@ -292,6 +464,23 @@ static size_t find(const uint8_t *id, size_t len, size_t count, size_t stride, c
             hi = mid;
     }
     return SIZE_MAX;
+}
+
+size_t wp_items_step_owner(const wp_items *items, size_t task)
+{
+    const wp_task_rec *t = &items->tasks[task];
+    return t->occurrence && t->series_index != SIZE_MAX ? t->series_index : task;
+}
+
+bool wp_items_step_ticked(const wp_items *items, size_t task, size_t step)
+{
+    const wp_task_rec *t = &items->tasks[task];
+    if (!t->occurrence)
+        return items->steps[step].done;
+    for (size_t j = 0; j < t->tick_count; j++)
+        if (memcmp(t->ticks[j].text, items->steps[step].id.text, 17) == 0)
+            return true;
+    return false;
 }
 
 size_t wp_items_task(const wp_items *items, const uint8_t *id, size_t len)

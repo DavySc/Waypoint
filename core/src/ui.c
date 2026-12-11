@@ -38,6 +38,9 @@ wp_err wp_ui_items(wp_core *core, bool *ok)
     wp_err e = wp_store_ensure_cache(store);
     if (e != WP_ERR_OK || store->exit != WP_OK)
         return e;
+    /* 2.7: the occurrences of the days shown and of the day after them. */
+    wp_date days[WP_DAYS_MAX];
+    wp_items_window(&core->items, core->ui.day, wp_views_days(&core->ui, days) + 1);
     e = wp_items_get(&core->items, store);
     if (e == WP_ERR_CACHE) {
         store->due = WP_DUE_REBUILD; /* 1.9 */

@@ -83,6 +83,13 @@ wp_err wp_actions_set_step_icon(const wp_act *a, const wp_id *step, int icon,
                                 wp_act_result *result);
 wp_err wp_actions_tick_step(const wp_act *a, const wp_id *step, wp_act_result *result);
 wp_err wp_actions_untick_step(const wp_act *a, const wp_id *step, wp_act_result *result);
+/* 3.8 on `task` (2.7): on an occurrence its tick of the step, else the
+   step's `done`. */
+wp_err wp_actions_tick_step_of(const wp_act *a, const wp_id *task, const wp_id *step, bool done,
+                               wp_act_result *result);
+/* 3.11: WP_REPEAT_NEVER stops the repeat of an occurrence's series after it. */
+wp_err wp_actions_set_repeat(const wp_act *a, const wp_id *task, wp_repeat every,
+                             wp_act_result *result);
 wp_err wp_actions_delete_step(const wp_act *a, const wp_id *step, wp_act_result *result);
 wp_err wp_actions_move_step(const wp_act *a, const wp_id *step, const wp_id *before,
                             wp_act_result *result);

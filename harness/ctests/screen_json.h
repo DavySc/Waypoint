@@ -136,6 +136,13 @@ static inline void sj_text(wp_buf *b, const wp_text *t)
     sj_put(b, "}");
 }
 
+/* 3.11: the `every` of 2.1 a wp_repeat stands for, NULL for WP_REPEAT_NEVER. */
+static inline const char *sj_repeat(wp_repeat r)
+{
+    static const char *every[] = {NULL, "day", "weekday", "week", "month"};
+    return (unsigned)r < 5 ? every[r] : "?";
+}
+
 static inline void sj_card(wp_buf *b, const wp_card *c)
 {
     static const char *colour[] = {"plain", "amber", "grey"};
@@ -155,6 +162,8 @@ static inline void sj_card(wp_buf *b, const wp_card *c)
     }
     sj_put(b, ",\"priority\":");
     sj_string(b, c->priority);
+    sj_put(b, ",\"repeat\":");
+    sj_string(b, sj_repeat(c->repeat));
     sj_put(b, ",\"steps\":[");
     for (size_t i = 0; i < c->step_count; i++) {
         if (i)
@@ -324,10 +333,14 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         sj_card(out, s->task);
         sj_put(out, ",\"create_step\":");
         sj_input(out, &s->create_step);
+        sj_put(out, ",\"has_repeat_control\":");
+        sj_bool(out, s->task_has_repeat_control);
         sj_put(out, ",\"has_start_control\":");
         sj_bool(out, s->task_has_start_control);
         sj_put(out, ",\"length\":");
         sj_input(out, &s->task_length);
+        sj_put(out, ",\"repeat\":");
+        sj_string(out, sj_repeat(s->task_repeat));
         sj_put(out, ",\"start\":");
         if (s->task_start < 0)
             sj_put(out, "null");

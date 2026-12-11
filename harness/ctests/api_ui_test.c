@@ -1,4 +1,4 @@
-// covers: 0.1, 0.7, 2.6, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7
+// covers: 0.1, 0.7, 2.6, 2.7, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 3.11, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7
 /* Checks of WO-3.12 (core/src/api_ui.c, and the control tests of api_store.c) on the C fakes of H11:
    every control of waypoint.h, wp_time_passed and wp_screen_now of the real core (wp_open), with
    harness/vectors api_ui.tsv from reference/views.py and reference/storage.py App under the M3
@@ -450,6 +450,16 @@ static wp_day first_day(const wp_core *core)
     return d;
 }
 
+/* 3.11: "~" is Never, else an `every` of 2.1. */
+static wp_repeat repeat_of(const char *s)
+{
+    static const char *every[] = {"day", "weekday", "week", "month"};
+    for (int k = 0; k < 4; k++)
+        if (strcmp(s, every[k]) == 0)
+            return (wp_repeat)(WP_REPEAT_DAY + k);
+    return WP_REPEAT_NEVER;
+}
+
 static int undo_field_of(const char *s)
 {
     return strcmp(s, "place") == 0 ? WP_UNDO_PLACE
@@ -525,11 +535,26 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
         st = wp_delete_step(core, id_of(a[0]));
     else if (IS("set_step_icon"))
         st = wp_set_step_icon(core, id_of(a[0]), a[1]);
+    else if (IS("tick_step_of"))
+        st = wp_tick_step_of(core, id_of(a[0]), id_of(a[1]));
+    else if (IS("untick_step_of"))
+        st = wp_untick_step_of(core, id_of(a[0]), id_of(a[1]));
+    else if (IS("set_repeat"))
+        st = wp_set_repeat(core, id_of(a[0]), repeat_of(a[1]));
     else if (IS("move_step")) {
         wp_id before = {{0}};
         if (strcmp(a[1], "~") != 0)
             before = id_of(a[1]);
         st = wp_move_step(core, id_of(a[0]), strcmp(a[1], "~") == 0 ? NULL : &before);
+    } else if (IS("drop_on_todo") || IS("drop_on_day")) {
+        const char *b = IS("drop_on_todo") ? a[1] : a[3];
+        wp_id before = {{0}};
+        if (strcmp(b, "~") != 0)
+            before = id_of(b);
+        st = IS("drop_on_todo")
+                 ? wp_drop_on_todo(core, id_of(a[0]), strcmp(b, "~") == 0 ? NULL : &before)
+                 : wp_drop_on_day(core, id_of(a[0]), day_of(a[1]), atoi(a[2]),
+                                  strcmp(b, "~") == 0 ? NULL : &before);
     } else if (IS("change_folder_tapped"))
         st = wp_change_folder_tapped(core);
     else if (IS("change_folder"))

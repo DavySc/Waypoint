@@ -28,7 +28,7 @@ class Repeat:
         """2.7: (S, R) when `task` is the occurrence of series-to-be S on
         rule day R by its id, else None.  Whether S is a series and R a
         rule day decides only whether it is visible."""
-        if items.kind_of(task) != "t":
+        if not isinstance(task, str) or items.kind_of(task) != "t":
             return None
         occ = self._own(task, "occ")
         if occ is not None and items.occ_id(occ["task"], occ["day"]) == task:
