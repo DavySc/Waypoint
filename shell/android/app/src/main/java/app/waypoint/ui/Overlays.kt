@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.shape.CircleShape
@@ -37,7 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -398,7 +399,8 @@ private fun StepsCard(t: TaskView, edit: Boolean) {
                     .fillMaxWidth()
                     // A row and the gap under it: the distance one place moves.
                     .onSizeChanged { rowH = it.height.toFloat() + gapPx }
-                    .offset { IntOffset(0, if (isMoving) dy.roundToInt() else 0) }
+                    // Drawn moved, not laid out moved: the grip's finger is read where the row is.
+                    .drawWithContent { translate(top = if (isMoving) dy else 0f) { this@drawWithContent.drawContent() } }
                     .zIndex(if (isMoving) 1f else 0f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(p.card)
