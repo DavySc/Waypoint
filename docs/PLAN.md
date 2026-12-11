@@ -1144,6 +1144,33 @@ own test files find them; they leave the M3 and M4 lists with that).
 M3: `test_repeat.LenUndoOnFirstOnly`, the two `LenLine` plants (Undo is
 M4) and `SaveWithoutTheCommitBefore` (the question is M6; M4 too).
 
+After the merge of the steps on cards and the step icons (PR 57, with
+#56 To-do groups and #62 the notes on the core) every scope was measured
+again, every plant from sequence 0.  `items.c` builds the keys (8.1) and
+the measured minutes (6.4) of #62 after the occurrences are resolved, so
+an occurrence has its series' key.  Whole comparison: the known misses
+of both sides, 30, are all still missed and nothing else is; against
+`origin/main` the list gains `test_card_steps.TickOnAFoldedCard`,
+`test_hand_order.PosOrdersTasksWithAStart` and
+`test_usually.LinesSayNoneFree` (the last two from PR 57) and loses the
+seven above with `test_steps.PosCappedTooLow`, `test_steps.PosNotCapped`
+and `test_views.FolderErrorGoneWhenNothingIsInput` (PR 57).  M3: unchanged
+by the merge.  M4 (CHECK-CHANGE): `test_fields.InputTestedBeforeCleaning`
+and `test_fields.NothingClosesBetweenTheCommitAndTheAction`, found
+before at sequences 395 and 106, are not found within 1000 and go on its
+list (the M3 scope or the whole comparison finds each);
+`test_views.MoveFromTheFirstDay` and `test_views.DeleteOnTheCard` are
+found again (795 and 97) and come off.
+
+Commit d41c303 (3.10, `folderchange.c`: a log copied under its own name
+takes that name for the later `.from-` names) is not part of repeating
+tasks: a bug of the folder change that the M3 comparison found once the
+repeat steps changed the corpus.  Kept, with its regression.
+
+SPEC 4.5 (suggested tasks, PR 61) is not on this branch.  When it is
+merged: a key is taken when a visible task with that key has a repeat
+rule (`suggest.py` `_taken`, `suggest.c` `sg_task_keys`).
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a
