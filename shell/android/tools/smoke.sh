@@ -17,14 +17,22 @@ adb logcat -c || true
 adb shell am instrument -w -e class app.waypoint.SmokeTest \
     app.waypoint.test/androidx.test.runner.AndroidJUnitRunner | tee "$OUT/instrument.txt"
 adb logcat -d > "$OUT/logcat.txt" || true
-grep -q '^OK (1 test)' "$OUT/instrument.txt"
+ok=true
+grep -q '^OK (1 test)' "$OUT/instrument.txt" || ok=false
+# The PNGs are copied also when the test failed: the last ones show where.
 for n in 01-day 02-task 03-panel 04-todo 05-settings 06-focus 07-day-dark 08-drag 09-task-menu 10-deleted-toast; do
     adb exec-out run-as app.waypoint cat "files/smoke/$n.png" > "$OUT/$n.png" 2>/dev/null || true
     if [ ! -s "$OUT/$n.png" ]; then
         rm -f "$OUT/$n.png"
         [ "$n" = 03-panel ] && continue
+        $ok || continue
         echo "smoke: $n.png missing" >&2
         exit 1
     fi
 done
+if ! $ok; then
+    grep -E 'AndroidRuntime|waypoint' "$OUT/logcat.txt" | tail -60 || true
+    echo "smoke: the test failed" >&2
+    exit 1
+fi
 echo "smoke: PNGs in $OUT"

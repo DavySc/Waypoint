@@ -6,6 +6,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -100,8 +102,10 @@ class SmokeTest {
         tap("row:prio")
         rule.onNodeWithTag("menu:prio").assertExists()
         shotScreen("09-task-menu")
-        rule.onNodeWithTag("prio:3").performClick()
-        until("the priority is set") { it.task?.card?.priority == "High" }
+        rule.onNodeWithTag("prio:3").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        until("the priority is set (now ${screen?.task?.card?.priority}, menu ${
+            rule.onAllNodesWithTag("menu:prio").fetchSemanticsNodes().size})") { it.task?.card?.priority == "High" }
         tap("taskview:close")
         until("the task view closes") { it.task == null }
 
