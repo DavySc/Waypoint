@@ -72,11 +72,9 @@ static bool ui_on_todo_list(const wp_core *core, const wp_task_rec *t)
     return !t->place.on_day && (!t->done || t->done_at >= core->today_start);
 }
 
-/* 'Card shown' (the reference views.py card_shown). */
-static bool ui_card_shown(const wp_core *core, const wp_id *task)
+/* The view shows the card of `task` (the reference views.py view_tasks). */
+static bool ui_in_view(const wp_core *core, const wp_id *task)
 {
-    if (ui_open_task_is(core, task))
-        return true;
     const wp_task_rec *t = ui_task(core, task);
     if (t == NULL || !t->visible)
         return false;
@@ -89,6 +87,12 @@ static bool ui_card_shown(const wp_core *core, const wp_id *task)
     default:
         return false;
     }
+}
+
+/* 'Card shown' (the reference views.py card_shown). */
+static bool ui_card_shown(const wp_core *core, const wp_id *task)
+{
+    return ui_open_task_is(core, task) || ui_in_view(core, task);
 }
 
 /* (ui_task is NULL for an open task view whose task the snapshot lacks.) */
@@ -301,8 +305,22 @@ wp_status wp_close_panel(wp_core *core)
 
 wp_status wp_open_note(wp_core *core, wp_id task, bool in_task_view)
 {
-    (void)in_task_view; /* 8.4: no tappable note in M3 */
-    return ui_later(core, wp_api_values_task_id(&task));
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_task_id(&task), &go);
+    if (!go)
+        return status;
+    /* 0.1: the text of a tappable note (8.4) on a card shown where it was tapped. */
+    bool where = in_task_view ? ui_open_task_is(core, &task) : ui_in_view(core, &task);
+    wp_usually_note_kind kind = WP_USUALLY_NOTE_NONE;
+    int usual = 0;
+    wp_err e = where ? wp_ui_note(core, &task, &kind, &usual) : WP_ERR_OK;
+    bool closed = false;
+    if (e == WP_ERR_OK && core->store.exit == WP_OK &&
+        (kind == WP_USUALLY_NOTE_AMBER || kind == WP_USUALLY_NOTE_GREY))
+        closed = wp_views_open_note(&core->ui, &task, in_task_view, usual);
+    if (closed)
+        wp_fields_discard_task_view(&core->fields);
+    return ui_leave(core, e);
 }
 
 wp_status wp_close_note(wp_core *core, wp_id task)
@@ -622,15 +640,37 @@ wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp
     return ui_leave(core, e);
 }
 
+/* 8.5: "Use N" (use) or "Keep" of the open note of `task`; with `same_n`, only while its N is
+   `minutes` (0.1).  The note closes when the write was made or dropped (1.12 step 1). */
+static wp_status ui_note_tap(wp_core *core, const wp_id *task, bool valid, bool same_n, int minutes,
+                             bool use)
+{
+    bool go;
+    wp_status status = ui_start(core, valid, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    const wp_ui *ui = &core->ui;
+    if (!core->store.unavailable && ui->note_open && ui_same_id(&ui->note_task, task) &&
+        (!same_n || ui->note_minutes == minutes)) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result = {false, WP_EDITS_DISABLED}; /* untouched when nothing was done */
+        e = use ? wp_actions_use_usual(&act, task, ui->note_minutes, &result)
+                : wp_actions_keep_length(&act, task, ui->note_minutes, &result);
+        if (result.outcome == WP_EDITS_WRITTEN || result.outcome == WP_EDITS_DROPPED)
+            wp_views_close_note(&core->ui);
+    }
+    return ui_leave(core, e);
+}
+
 wp_status wp_use_usual(wp_core *core, wp_id task, int minutes)
 {
-    (void)minutes;
-    return ui_later(core, wp_api_values_task_id(&task));
+    return ui_note_tap(core, &task, wp_api_values_task_id(&task), true, minutes, true);
 }
 
 wp_status wp_keep_length(wp_core *core, wp_id task)
 {
-    return ui_later(core, wp_api_values_task_id(&task));
+    return ui_note_tap(core, &task, wp_api_values_task_id(&task), false, 0, false);
 }
 
 /* ---- 10 ------------------------------------------------------------------ */

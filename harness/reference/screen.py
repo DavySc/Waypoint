@@ -49,7 +49,9 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
           "lines": [text, ...], "primary": bool}, ...],
      "note": None, or the opened note                               8.5
         {"task": id, "use": "Use 45 min", "keep": "Keep 1 h",
-         "minutes": 45},     the N of "Use N", which its press names (0.1)
+         "minutes": 45,      the N of "Use N", which its press names (0.1)
+         "lines": [text, ...]},   8.6: "Last three times: ...", then
+                                  "<weekday> would ..." for a task on a day
      "question": None, or                                           6.5
         {"text": "Did you forget this timer?", "minutes_spent": field},
      "next_change": None, or the clock time (0.1) at which this value
@@ -222,7 +224,8 @@ class Screen:
         return {"task": task,
                 "use": "Use " + items.minutes_text(n),
                 "keep": "Keep " + items.minutes_text(self.value(task, "len")),
-                "minutes": n}
+                "minutes": n,
+                "lines": [text(words, colour) for words, colour in self.note_lines(task, n)]}
 
     # An install without a folder has none of the lines of section 1.
 
