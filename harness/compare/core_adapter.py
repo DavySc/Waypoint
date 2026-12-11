@@ -185,7 +185,7 @@ class WpScreen(Structure):
         ("panel_open", c_bool), ("panel_day", WpDay), ("offers", POINTER(WpOffer)),
         ("offer_count", c_size_t),
         ("note_use", c_char_p), ("note_keep", c_char_p), ("note_task", WpId),
-        ("note_minutes", c_int),
+        ("note_minutes", c_int), ("note_lines", WpText * 2), ("note_line_count", c_size_t),
         ("question", c_char_p), ("minutes_spent", WpInput),
         ("next_change", c_int64)]
 
@@ -493,7 +493,8 @@ def screen_from_c(c):
                         for o in (c.offers[i] for i in range(c.offer_count))]
     if c.note_use is not None:
         out["note"] = {"task": _id(c.note_task), "use": from_c_text(c.note_use),
-                       "keep": from_c_text(c.note_keep), "minutes": c.note_minutes}
+                       "keep": from_c_text(c.note_keep), "minutes": c.note_minutes,
+                       "lines": [_text(c.note_lines[k]) for k in range(c.note_line_count)]}
     if c.question is not None:
         out["question"] = {"text": from_c_text(c.question),
                            "minutes_spent": _input(c.minutes_spent)}
@@ -598,6 +599,9 @@ def screen_to_c(screen):
         c.note_use, c.note_keep = text(screen["note"]["use"]), text(screen["note"]["keep"])
         c.note_task = c_id(screen["note"]["task"])
         c.note_minutes = screen["note"]["minutes"]
+        for i, line in enumerate(screen["note"]["lines"]):
+            c.note_lines[i] = c_text(line)
+        c.note_line_count = len(screen["note"]["lines"])
     if screen["question"]:
         c.question = text(screen["question"]["text"])
         c.minutes_spent = c_input(screen["question"]["minutes_spent"])
