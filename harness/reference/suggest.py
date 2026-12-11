@@ -53,50 +53,46 @@ class Suggest:
 
     # ---- the candidates ----------------------------------------------------
 
-    def _history(self, recent):
-        """4.5: the history tasks."""
-        return [t for t in self.task_ids()
-                if self.visible(t) and self.value(t, "done") is not None
-                and self.value(t, "place") is not None
-                and self.value(t, "place")["day"] in recent]
+    def _rows(self):
+        """Each visible task once, as {id: (place, done, created, key)}:
+        what 4.5 reads of it, read once per computation."""
+        return {t: (self.value(t, "place"), self.value(t, "done"),
+                    self.value(t, "created"), self.key(t))
+                for t in self.task_ids() if self.visible(t)}
 
-    def _latest(self, tasks):
+    def _latest(self, rows, tasks):
         """4.5: the greatest place.day, then done, then id."""
-        return max(tasks, key=lambda t: (self.value(t, "place")["day"],
-                                         self.value(t, "done"), t.encode()))
+        return max(tasks, key=lambda t: (rows[t][0]["day"], rows[t][1], t.encode()))
 
-    def _taken(self, today):
+    def _taken(self, rows, counting, today):
         """4.5: the keys that are taken."""
-        counting = {t for t, _ in self._counting()}
         start = self.today_start()
         taken = set()
-        for t in self.task_ids():
-            if not self.visible(t) or t in counting:
+        for t, (place, done, _, key) in rows.items():
+            if t in counting:
                 continue
-            place, done = self.value(t, "place"), self.value(t, "done")
             on_list = place is None and (done is None or done >= start)
             if on_list or (place is not None and place["day"] >= today):
-                taken.add(self.key(t))
+                taken.add(key)
         return taken
 
-    def candidates(self):
+    def candidates(self, rows=None, counting=None):
         """4.5: [{"title", "icon", "len", "reason", "key"}, ...] in order."""
+        rows = self._rows() if rows is None else rows
+        counting = {t for t, _ in self._counting()} if counting is None else counting
         today = self.today()
         recent = set(recent_days(today))
         out = []
 
         # 1. Next steps.
         created_by_key = {}
-        counting = {t for t, _ in self._counting()}
-        for t in self.task_ids():
-            if self.visible(t) and t not in counting:
-                k = self.key(t)
-                created_by_key[k] = max(created_by_key.get(k, -1), self.value(t, "created"))
+        for t, (_, _, created, k) in rows.items():
+            if t not in counting:
+                created_by_key[k] = max(created_by_key.get(k, -1), created)
         nexts = []
-        for x in self.task_ids():
-            if not self.visible(x) or self.value(x, "done") is not None:
+        for x, (place, done, created, _) in rows.items():
+            if done is not None:
                 continue
-            place = self.value(x, "place")
             if place is not None and place["day"] != today and place["day"] not in recent:
                 continue
             steps = self.steps(x)
@@ -105,15 +101,17 @@ class Suggest:
                 continue
             title = self.value(open_steps[0], "title")
             key = title_key(title)
-            if created_by_key.get(key, -1) > self.value(x, "created"):
+            if created_by_key.get(key, -1) > created:
                 continue
             nexts.append((x, title, key))
-        nexts.sort(key=lambda e: (-self.value(e[0], "created"), e[0].encode()))
+        nexts.sort(key=lambda e: (-rows[e[0]][2], e[0].encode()))
         for x, title, key in nexts:
             out.append({"title": title, "icon": self.value(x, "icon"), "len": 0,
                         "reason": "Next step of " + self.value(x, "title"), "key": key})
 
-        history = self._history(recent)
+        # The history tasks.
+        history = [t for t, (place, done, _, _) in rows.items()
+                   if done is not None and place is not None and place["day"] in recent]
 
         # 2. Weekdays.
         weekdays = [items.weekday(today)]
@@ -122,13 +120,13 @@ class Suggest:
         for w in weekdays:
             by_key = {}
             for t in history:
-                if items.weekday(self.value(t, "place")["day"]) == w:
-                    by_key.setdefault(self.key(t), []).append(t)
+                if items.weekday(rows[t][0]["day"]) == w:
+                    by_key.setdefault(rows[t][3], []).append(t)
             found = []
             for k, tasks in by_key.items():
-                days = len({self.value(t, "place")["day"] for t in tasks})
+                days = len({rows[t][0]["day"] for t in tasks})
                 if days >= WEEKDAY_DAYS:
-                    found.append((-days, k.encode(), k, self._latest(tasks)))
+                    found.append((-days, k.encode(), k, self._latest(rows, tasks)))
             for _, _, k, t in sorted(found):
                 out.append({"title": self.value(t, "title"), "icon": self.value(t, "icon"),
                             "len": self.value(t, "len"), "reason": "Usual on %ss" % w,
@@ -137,14 +135,14 @@ class Suggest:
         # 3. Parts.
         by_part = {}
         for t in history:
-            part = self.value(t, "place")["part"]
+            part = rows[t][0]["part"]
             if part > 0:
-                by_part.setdefault((self.key(t), part), []).append(t)
+                by_part.setdefault((rows[t][3], part), []).append(t)
         found = []
         for (k, part), tasks in by_part.items():
-            days = len({self.value(t, "place")["day"] for t in tasks})
+            days = len({rows[t][0]["day"] for t in tasks})
             if days >= PART_DAYS:
-                found.append((-days, part, k.encode(), k, self._latest(tasks)))
+                found.append((-days, part, k.encode(), k, self._latest(rows, tasks)))
         for _, part, _, k, t in sorted(found):
             out.append({"title": self.value(t, "title"), "icon": self.value(t, "icon"),
                         "len": self.value(t, "len"), "reason": PART_REASONS[part], "key": k})
@@ -152,10 +150,12 @@ class Suggest:
 
     def suggestions(self):
         """4.5: the candidates without the taken keys and the repeats."""
-        taken = self._taken(self.today())
+        rows = self._rows()
+        counting = {t for t, _ in self._counting()}
+        taken = self._taken(rows, counting, self.today())
         seen = set()
         out = []
-        for c in self.candidates():
+        for c in self.candidates(rows, counting):
             if c["key"] in taken or c["key"] in seen:
                 continue
             seen.add(c["key"])

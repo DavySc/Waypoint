@@ -196,7 +196,8 @@ class Views:
             return
         ui = self.ui
         self._slots()                   # emptied when the date has changed
-        self._page(len(self.suggestions()))     # 4.5, 9.1
+        if self._suggest_state().suggest_page > 0:     # 4.5, 9.1 (page 0 stays 0)
+            self._page(len(self.suggestions()))
         if ui.task is not None and not self.visible(ui.task):
             self._close_task()
         if ui.panel is not None and not self.panel_offers():
