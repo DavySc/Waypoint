@@ -345,13 +345,13 @@ static wp_err build(wp_items *items, entry *const *sorted, size_t count)
 
     /* 2.7: occurrences by their `occ`, series, then those of the window. */
     for (size_t k = 0; k < tasks; k++) {
-        wp_task_rec *t = &task_recs[k];
-        if (occ_names_itself(t)) {
-            t->occurrence = true;
-            t->rule_day = t->occ_day;
+        wp_task_rec *rec = &task_recs[k];
+        if (occ_names_itself(rec)) {
+            rec->occurrence = true;
+            rec->rule_day = rec->occ_day;
         } else {
             /* 2.7: a series repeats and is on a day (its first day). */
-            t->series = t->repeat.every != WP_REPEAT_NEVER && t->place.on_day;
+            rec->series = rec->repeat.every != WP_REPEAT_NEVER && rec->place.on_day;
         }
     }
     wp_err err = add_window(items, &task_recs, &tasks);
@@ -378,16 +378,16 @@ static wp_err build(wp_items *items, entry *const *sorted, size_t count)
         }
     }
     for (size_t k = 0; k < tasks; k++) {
-        wp_task_rec *t = &task_recs[k];
-        if (!t->occurrence || t->series_index == SIZE_MAX)
+        wp_task_rec *rec = &task_recs[k];
+        if (!rec->occurrence || rec->series_index == SIZE_MAX)
             continue;
-        t->steps_visible = task_recs[t->series_index].steps_visible;
-        t->steps_done = 0;
-        for (size_t j = 0; j < t->tick_count; j++) {
-            size_t si = wp_items_step(items, (const uint8_t *)t->ticks[j].text, 17);
+        rec->steps_visible = task_recs[rec->series_index].steps_visible;
+        rec->steps_done = 0;
+        for (size_t j = 0; j < rec->tick_count; j++) {
+            size_t si = wp_items_step(items, (const uint8_t *)rec->ticks[j].text, 17);
             if (si != SIZE_MAX && step_recs[si].visible &&
-                step_recs[si].task_index == t->series_index)
-                t->steps_done++;
+                step_recs[si].task_index == rec->series_index)
+                rec->steps_done++;
         }
     }
     return WP_ERR_OK;
