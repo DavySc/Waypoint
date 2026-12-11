@@ -1208,16 +1208,17 @@ class StartsOnTheUtcDate(Install):
 
 
 class StartsWhereItWasClosed(App):
-    left = {}
-
+    # Kept on the device's app-private storage object itself: a table keyed by
+    # id() would hand a later storage, given the same id, the view of another.
     def __init__(self, clock, rng, private, disk):
         super().__init__(clock, rng, private, disk)
-        if id(private) in self.left:
-            self.ui.view, self.ui.day = self.left[id(private)]
+        left = getattr(private, "plant_view_left", None)
+        if left is not None:
+            self.ui.view, self.ui.day = left
 
     def press(self, name, *args):
         result = super().press(name, *args)
-        self.left[id(self.private)] = (self.ui.view, self.ui.day)
+        self.private.plant_view_left = (self.ui.view, self.ui.day)
         return result
 
 

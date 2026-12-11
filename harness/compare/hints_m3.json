@@ -383,7 +383,7 @@
 "test_views.StartsOnTheDayItLastShowed": 5,
 "test_views.StartsOnTheFirstDay": 0,
 "test_views.StartsOnTheUtcDate": 0,
-"test_views.StartsWhereItWasClosed": 2,
+"test_views.StartsWhereItWasClosed": 5,
 "test_views.StepsWithoutTheTaskView": 6,
 "test_views.TaskViewClosesWhenItsCardLeavesTheView": 26,
 "test_views.TaskViewClosesWhenItsTaskIsTicked": 0,
