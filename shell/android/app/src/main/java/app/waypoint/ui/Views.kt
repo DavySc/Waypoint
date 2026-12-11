@@ -351,7 +351,6 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
         Column(
             Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(swipe.roundToInt(), 0) }
                 .dropCard(drag, zone, card.task, order)
                 .dragCard(drag, card, from, s.canEdit && !done, buzz)
                 .pointerInput(card.task, s.canEdit) {
@@ -367,6 +366,8 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
                         swipe = (swipe + dx).coerceIn(-rowWidth, 0f)
                     }
                 }
+                // After the inputs: the finger's moves are read where the card was.
+                .offset { IntOffset(swipe.roundToInt(), 0) }
                 .alpha(if (lifted) 0.35f else 1f)
                 .clip(shape)
                 .background(p.card)
