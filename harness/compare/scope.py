@@ -416,11 +416,6 @@ KNOWN_MISSES = {
     # among three, Move from it, and the moved lines of each day.
     # The hand order (docs/PLAN.md D-O-5, D-O-7): the moved lines of a drop.
     "test_hand_order.UndoOfPlaceAlsoResetsPos": _UNDO,
-    "test_hand_order.PosThenId":
-        "reachable, rare (not within the first 1000 sequences of the M3 corpus): two tasks "
-        "of one list with the same `pos` (written elsewhere, or kept through 3.3 or 3.7) "
-        "whose old key and id order differ; the M4 scope, the whole comparison and "
-        "test_hand_order.py find it",
     "test_fields.NothingClosesBetweenTheCommitAndTheAction":
         "reachable, rare (not within the first 4000 sequences of the M3 corpus since the "
         "hand order changed it): a commit before Delete that a refresh would have "
@@ -432,6 +427,10 @@ KNOWN_MISSES = {
         "comparison and test_card_steps.py find it",
     # Repeating tasks (docs/PLAN.md D-R-14): the `len` offer of a series on each card.
     "test_repeat.LenUndoOnFirstOnly": _UNDO,
+    # Three plants the whole comparison now finds (plants.py), so plants of this scope:
+    "test_fields.SaveWithoutTheCommitBefore": _QUESTION,
+    "test_lists.LenLineForAHiddenTask": _UNDO,
+    "test_lists.LenLineForADeletedTaskOnly": _UNDO,
     "test_views.PanelOfTheFirstDayOnly": _PANEL,
     "test_views.PanelOfAnyDay": _PANEL,
     "test_views.MoveFromTheFirstDay": _PANEL,
