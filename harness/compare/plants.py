@@ -950,9 +950,6 @@ KNOWN_MISSES = {
     # Plants written for the simulator (layer 4), which finds each of them.
     "test_sim_plants.EditsInFolderUnavailableMode": _NO_SUCH_EVENT
         + " (in the mode every control that edits is disabled)",
-    "test_sim_plants.UndoWithoutAnOffer": _NO_SUCH_EVENT
-        + " (the `stray` and `waited` steps press Undo where it is not on offer, and "
-        "the control of 0.1 and 7.5 refuses it before 7.3 is reached)",
     "test_sim_plants.StartsATimerOnADoneTask": _NO_SUCH_EVENT
         + " (the `stray` step presses Start where it is not shown; a done task "
         "shows no start control, 10.3, so 6.1 is never reached)",
@@ -967,9 +964,6 @@ KNOWN_MISSES = {
         + " (tick on a ticked step: that step shows an un-tick control, and the "
         "control of 0.1 refuses a tick there before 3.8 is reached)",
     "test_lists.CardForADeletedTask": _NOT_SHOWN,
-    "test_lists.LenLineForAHiddenTask": _NOT_SHOWN,
-    "test_lists.LenLineForADeletedTaskOnly": _NOT_SHOWN,
-    "test_steps.StepOnAHiddenTaskRefused": _NOT_SHOWN + " (the SPEC? of 3.8)",
     "test_steps.MoveOnAHiddenTask": _NOT_SHOWN,
     "test_steps.StepsOfAHiddenTaskShown": _NOT_SHOWN,
     "test_steps.StepsOfADeletedTaskShown": _NOT_SHOWN,
@@ -988,7 +982,6 @@ KNOWN_MISSES = {
         "fills an Undo slot for the budgets, which no line or control offers",
     "test_tasks.CreateStripsOnly": _NO_SUCH_EVENT + " (0.3 is applied to a field's content)",
     "test_tasks.PriorityFiveLevels": _NO_SUCH_EVENT + " (priority 4)",
-    "test_tasks.AnyIconWritten": _NO_SUCH_EVENT + " (an icon that is not on the list)",
     "test_tasks.NegativeLengthIsItsSize": _NO_SUCH_EVENT + " (a number field keeps digits)",
     "test_values.StepTaskNull":
         "reads a step whose `task` is null as a step of the task \"null\", which is "
@@ -1012,20 +1005,14 @@ KNOWN_MISSES = {
         "changes what view is kept after the app has ended; screen() is then only "
         "the exit reason, and the next start opens the day view",
     # The design views (docs/PLAN.md D-V-1, D-V-3).
-    "test_views.DayCountInEveryView": _NO_SUCH_EVENT
-        + " (the number of days is pressed only in the Day view, where it is shown; "
-        "test_views.py and the vectors of api_ui press it in the other views)",
     "test_views.TheOtherDaysTotalDoesNothing":
         "reachable, rare: it needs two of the three days shown over at once and the "
         "panel of one open while the day total of the other is tapped; test_views.py "
         "finds it",
-    # Step icons (docs/PLAN.md D-I-5) changed the corpus: three plants the
-    # earlier corpus found late (sequences 360 and later) it finds later still;
-    # measured again after the Done group of 4.1 (#52), still missed.
-    "test_fields.SaveWithoutTheCommitBefore":
-        "reachable, rare (not within the first 1000 sequences since step icons changed "
-        "the corpus): Save of the question of 6.5 while a field of the task view is "
-        "dirty; test_fields.py finds it",
+    # Step icons (docs/PLAN.md D-I-5) changed the corpus: plants the earlier
+    # corpus found late (sequences 360 and later) it finds later still;
+    # measured again after the Done group of 4.1 (#52) and after repeating
+    # tasks (D-R-14), still missed.
     "test_hand_order.PosOrdersTasksWithAStart":
         "reachable, rare (not within the first 1000 sequences since step icons changed "
         "the corpus): two tasks with a start time in one part whose `pos` and start "
@@ -1034,5 +1021,24 @@ KNOWN_MISSES = {
         "reachable, rare (not within the first 1000 sequences since step icons changed "
         "the corpus): a task view is open, another card has a note to tap, and the event "
         "says that note was tapped in the task view (the \"stray\" step); test_views.py "
+        "finds it",
+    # Repeating tasks (docs/PLAN.md D-R-14) changed the corpus: two plants the
+    # earlier corpus found late (sequences 469 and 308) it no longer finds within
+    # 1000.  The same change took seven plants off this list, which the corpus
+    # now finds: a series is a task that is not shown and has an Undo slot and
+    # steps (test_lists.LenLineForAHiddenTask, LenLineForADeletedTaskOnly,
+    # test_sim_plants.UndoWithoutAnOffer, test_steps.StepOnAHiddenTaskRefused),
+    # an icon set on an occurrence is its series' (test_tasks.AnyIconWritten),
+    # the `repeat` step presses the number of days in every view
+    # (test_views.DayCountInEveryView), and test_fields.SaveWithoutTheCommitBefore.
+    "test_card_steps.TickOnAFoldedCard":
+        "reachable, rare (not within the first 1000 sequences since repeating tasks "
+        "changed the corpus): a tick of a step pressed for a card of the view that is "
+        "folded (a press that waited while the card was folded); test_card_steps.py and "
+        "the vectors of api_ui find it",
+    "test_hand_order.PosThenId":
+        "reachable, rare (not within the first 1000 sequences since repeating tasks "
+        "changed the corpus): two tasks of one list with the same `pos`, not 0, whose "
+        "order by what comes next differs from their order by id; test_hand_order.py "
         "finds it",
 }
