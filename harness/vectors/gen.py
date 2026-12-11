@@ -5685,6 +5685,18 @@ def _a7_scripts(rows, number):
     press("open_task", x(days[2]))
     press("set_repeat", x(days[2]), None)
     q.screen(t0 + k[0])
+    # Written elsewhere: an occurrence whose own place is null.
+    for line in _m4_lines([(x(days[1]), "occ", {"task": a1, "day": days[1]}),
+                           (x(days[1]), "place", None)], range(t0 + 50)):
+        q.deliver(line)
+    q.pass_(t0 + k[0])
+    q.screen(t0 + k[0])
+    press("show_view", "todo")
+    q.screen(t0 + k[0])
+    press("open_task", x(days[1]))
+    press("put_on_day", x(days[1]), days[2], 0)
+    press("show_view", "day")
+    q.screen(t0 + k[0])
     for line in _m4_lines([(a1, "place", None)], range(t0 + 100)):     # newer than the edits here
         q.deliver(line)
     q.pass_(t0 + k[0])
