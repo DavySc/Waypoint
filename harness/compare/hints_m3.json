@@ -339,6 +339,7 @@
 "test_views.DayControlsWorkUnseen": 2,
 "test_views.DayCountKeepsWhatIsOpen": 19,
 "test_views.DeleteOnTheCard": 122,
+"test_views.DeleteOnlyInTheTaskView": 168,
 "test_views.DragOfACardThatIsNotShown": 393,
 "test_views.EmptyPartsLeftOut": 0,
 "test_views.EmptyTodoGroupsLeftOut": 0,

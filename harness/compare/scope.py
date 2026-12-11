@@ -448,6 +448,10 @@ M4_KNOWN_MISSES = dict(
             "the hand order changed it; sequence 1438 finds it): a run of this install "
             "written elsewhere for a task the panel would offer; the whole comparison "
             "finds it",
+        "test_views.DeleteOnlyInTheTaskView":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
+            "sequence 1972 finds it): the delete of a To-do card with no task view open "
+            "(10.7); the whole comparison and the M3 scope find it, and test_views.py",
         "test_hand_order.PosOrdersTasksWithAStart":
             "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
             "sequence 1046 finds it): two tasks with a start time in one part whose `pos` "
