@@ -135,6 +135,9 @@ def test_rule_days(new=Install):
     assert days("2028-01-30", "month", count=70) == ["01-30", "02-29", "03-30"]
     # A first day after `until` is no rule day either.
     assert days(MONDAY, "day", until="2026-12-06") == []
+    # The last month there is (10.2: 9999-12-31 is the last day).
+    assert items.rule_day({"every": "month", "until": None}, "9999-10-31", "9999-12-31")
+    assert not items.rule_day({"every": "month", "until": None}, "9999-10-31", "9999-12-30")
 
 
 # ---- 2.7: what an occurrence keeps of its own -------------------------------------
@@ -404,14 +407,19 @@ class TaskViewClosesOnRepeat(Install):
 
 
 class FirstOccurrenceForgetsTicks(Install):
-    def _act(self, now, writes, creating=False):
-        writes = [w for w in writes if not (items.kind_of(w[1]) == "s" and w[2] is True
-                                            and self.is_series_to_be(w[0]))]
-        return super()._act(now, writes, creating)
+    _making = False
 
-    def is_series_to_be(self, item):
-        occ = self.occurrence(item)
-        return occ is not None and occ[0] == tid(1) and occ[1] == MONDAY
+    def set_repeat(self, task, every):
+        self._making = self.occurrence(task) is None
+        try:
+            return super().set_repeat(task, every)
+        finally:
+            self._making = False
+
+    def _act(self, now, writes, creating=False):
+        if self._making:
+            writes = [w for w in writes if not (items.kind_of(w[1]) == "s" and w[2] is True)]
+        return super()._act(now, writes, creating)
 
 
 class LenUndoOnFirstOnly(Install):
@@ -423,7 +431,7 @@ class LenUndoOnFirstOnly(Install):
 
 class OccurrenceIdOfTheDayOnly(Install):
     def occurrences_on(self, day):
-        return [t for t in super().occurrences_on(day) if day != SATURDAY]
+        return [t for t in super().occurrences_on(day) if items.to_date(day).weekday() != 5]
 
 
 PLANTED = [

@@ -181,11 +181,12 @@ M3 = Scope(
           ("panel_day",), ("note",), ("question",)),
     card_drop=("timer", "timer_display", "len_undo", "len_undo_stamp"),
     # 0.7, 2.1-2.6, 3.1-3.9, 4.1-4.4, 10.2: the rules of M3 (docs/PLAN.md, gate after wave 5)
-    rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 7)]
-    + ["3.%d" % i for i in range(1, 10)] + ["4.%d" % i for i in range(1, 5)],
+    # and 2.7, 3.11 (repeating tasks, docs/PLAN.md D-R-14)
+    rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 8)]
+    + ["3.%d" % i for i in range(1, 10)] + ["3.11"] + ["4.%d" % i for i in range(1, 5)],
     plant_files=("test_fields", "test_views", "test_screen", "test_lists", "test_steps",
                  "test_tasks", "test_values", "test_hand_order", "test_card_steps",
-                 "test_step_icons"),
+                 "test_step_icons", "test_repeat"),
 )
 
 

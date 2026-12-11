@@ -1,5 +1,6 @@
 """Reference for items and their fields: SPEC.md 0.1-0.5, section 2, 3.1."""
 
+import calendar
 import datetime
 import re
 
@@ -256,6 +257,5 @@ def rule_day(repeat, first, day):
         return date.weekday() < 5
     if every == "week":
         return date.weekday() == start.weekday()
-    last = (date.replace(day=28) + datetime.timedelta(days=4)).replace(day=1) \
-        - datetime.timedelta(days=1)
-    return date.day == min(start.day, last.day)
+    last = calendar.monthrange(date.year, date.month)[1]      # 9999-12 too
+    return date.day == min(start.day, last)

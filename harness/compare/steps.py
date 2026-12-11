@@ -122,7 +122,7 @@ VOCABULARY = {
     "close_note": (1, ("d",)),
     "fold": (3, ("d", 8)),
     # user actions (section 3, 5.6, 6, 7.3, 8.5)
-    # covers: 1.1, 2.3, 2.4, 2.6, 3.4, 3.5, 3.6, 3.7, 3.8, 3.10, 4.4
+    # covers: 1.1, 2.3, 2.4, 2.6, 2.7, 3.4, 3.5, 3.6, 3.7, 3.8, 3.10, 3.11, 4.4
     # covers: 5.1, 5.3, 5.4, 5.5, 5.6, 6.1, 6.2, 6.4, 6.5, 7.1, 7.2, 7.3, 7.5
     # covers: 8.1, 8.2, 8.3, 8.4, 8.5, 10.3, 10.4, 10.5, 10.6
     "tick": (4, ("d", 8)),
@@ -141,6 +141,7 @@ VOCABULARY = {
     "move_step": (3, ("d", 4, 4)),
     "card_step": (3, ("d", 8, 4)),
     "step_icon": (3, ("d", 4, len(items.ICONS) + 1)),
+    "repeat": (4, ("d", 8, len(items.REPEATS) + 2, 3)),
     "folder": (2, ("d", len(PATHS) + 1)),
     "move": (4, ("d", 4)),
     "start": (6, ("d", 8)),
@@ -177,7 +178,7 @@ VOCABULARY = {
     "rival": (4, ("d", 8, 8, 4)),
     "conflict": (2, ("d", 8)),
     "damage": (2, ("d", 6)),
-    "odd": (7, ("d", 38, 8)),
+    "odd": (7, ("d", 44, 8)),
     "litter": (2, ("d", 5)),
     "copy": (3, ("d", len(PATHS), 7)),
     # stopped edits (1.12 steps 2, 3, 5, 6) and other faults
@@ -673,7 +674,8 @@ class Resolver:
 
     def _card_step(self, d, n, m):
         """3.8 from a card (10.7): the m-th step of the n-th card with steps
-        ticked or un-ticked, after unfolding the card if it is folded.  For
+        ticked or un-ticked (for m 2, and then back), after unfolding the
+        card if it is folded.  For
         m 3 the press had to wait while Settings was opened, where no card
         is shown (0.1: it does nothing)."""
         cards = yield from self._folding(d, n)
@@ -689,7 +691,18 @@ class Resolver:
             return
         if m == 3:
             yield ("press", d, "show_view", "settings")
-        yield ("press", d, "untick_step" if step["ticked"] else "tick_step", step["step"])
+        # A card's control names its task (D-R-12): Thursday's and Friday's
+        # cards of one series show the same steps.  For m 1 a tick is the
+        # press without the task, which does for a task that does not repeat.
+        name = "untick_step" if step["ticked"] else "tick_step"
+        if m == 1 and not step["ticked"]:
+            yield ("press", d, name, step["step"])
+        else:
+            yield ("press", d, name + "_of", card["task"], step["step"])
+        if m == 2:
+            # and back: the control of the same card is now the other one
+            yield ("press", d, ("tick_step_of" if step["ticked"] else "untick_step_of"),
+                   card["task"], step["step"])
 
     def _tick_step(self, d, n):
         step = yield from self._a_step(d, n, lambda s: not s["ticked"])
@@ -723,6 +736,72 @@ class Resolver:
             yield ("press", d, "set_step_icon", step["step"], other)
             return
         yield ("press", d, "set_step_icon", step["step"], items.ICONS[icon])
+
+    def _repeat(self, d, n, rule, how):
+        """3.11 (2.7; docs/PLAN.md D-R-1 to D-R-12): the repeat control of
+        the task view of the n-th card set to Never or to a rule.  For the
+        last `rule` the press had to wait while the task view was closed,
+        where there is no repeat control (0.1: it does nothing).  Never
+        with an odd n is pressed in the view of another card of the same
+        series, when one is shown: the series stops after that day.
+        `how` 1 then shows two weeks (10.2: every weekday and a week's
+        repeat); `how` 2 makes it Every month from a 31st and shows the
+        last day of the next month that is shorter (2.7)."""
+        task = yield from self._open(d, n)
+        if task is None:
+            return
+        choices = (None,) + items.REPEATS
+        if rule == len(choices):
+            yield ("press", d, "close_task", task)
+            yield ("press", d, "set_repeat", task, choices[n % len(choices)])
+            return
+        if how == 2:
+            yield from self._month_end(d, task)
+            return
+        card = self.screens[d]["task"]["card"]
+        if rule == 0 and n % 2 and card.get("repeat"):
+            others = [c for c in view_cards(self.screens[d])
+                      if c["task"] != task and c.get("repeat") and c["title"] == card["title"]]
+            if others:
+                yield ("press", d, "close_task", task)
+                yield ("press", d, "open_task", others[-1]["task"])
+                if not self.screens[d].get("task"):
+                    return
+                task = self.screens[d]["task"]["card"]["task"]
+        yield ("press", d, "set_repeat", task, choices[rule])
+        if how == 1:
+            yield ("press", d, "set_day_count", 14)
+
+    def _month_end(self, d, task):
+        """Every month from the 31st of a month before one that is shorter;
+        the Day view then goes (one day at a time, as a user does) to the
+        last day of that shorter month, the occurrence's day."""
+        shown = shown_days(self.screens[d])
+        if not shown or not self.screens[d].get("task"):
+            return
+        start = items.to_date(shown[0]["day"])
+        date = start.replace(day=1)
+        for _ in range(3):
+            following = (date + datetime.timedelta(days=32)).replace(day=1)
+            last = (following + datetime.timedelta(days=32)).replace(day=1) \
+                - datetime.timedelta(days=1)
+            if (following - datetime.timedelta(days=1)).day == 31 and last.day < 31 \
+                    and last >= start:
+                break
+            date = following
+        else:
+            return
+        first = following - datetime.timedelta(days=1)
+        yield ("press", d, "put_on_day", task, items.to_day(first), 1)
+        if not self.screens[d].get("task"):
+            return
+        task = self.screens[d]["task"]["card"]["task"]
+        yield ("press", d, "set_repeat", task, "month")
+        yield ("press", d, "close_task", self.screens[d]["task"]["card"]["task"]
+               if self.screens[d].get("task") else task)
+        yield ("press", d, "set_day_count", 1)
+        for _ in range(min((last - start).days, 70)):
+            yield ("press", d, "show_next_day")
 
     def _delete_step(self, d, n):
         step = yield from self._a_step(d, n)
@@ -1751,6 +1830,18 @@ class Resolver:
             # a step's icon (2.2, D-I-1): allowed, and values that are not (shown as `task`)
             pair([(one, "pos", 1), (one, "icon", "home")], [(two, "pos", 2), (two, "icon", "Home")]),
             pair([(one, "icon", 3)], [(two, "icon", "people"), (two, "done", True)]),
+            # repeating tasks (2.1, 2.7): a rule written elsewhere, values that are none,
+            # an occurrence's own lines, and an `occ` whose id is not its own
+            [(task, "repeat", {"every": "day", "until": None})],
+            [(task, "repeat", {"every": "weekday", "until": today})],
+            [(task, "repeat", {"every": "year", "until": None})],
+            [(task, "repeat", "week")],
+            [(task, "repeat", {"every": "day", "until": None}),
+             (items.occ_id(task, today), "occ", {"task": task, "day": today}),
+             (items.occ_id(task, today), "done", now), (one, "task", task),
+             (one, "title", "one"), (one, "pos", 1), (items.occ_id(task, today), one, True)],
+            [(task, "repeat", {"every": "week", "until": None}),
+             (self._id("t"), "occ", {"task": task, "day": today})],
         )
         yield ("append", d, REMOTE_LOG, self._line(d, table[which]))
         yield ("read_pass", d)
