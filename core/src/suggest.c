@@ -6,7 +6,6 @@
 
 #include "day.h"
 #include "key.h"
-#include "lists.h"
 
 enum {
     SG_RECENT = 28,      /* 4.5: the recent days */
@@ -303,31 +302,46 @@ static bool sg_recent(const sg_ctx *c, wp_date d)
     return wp_day_compare(d, c->low) >= 0 && wp_day_compare(d, c->today) < 0;
 }
 
+/* True when step a comes before step b in a task's list (pos, then id). */
+static bool sg_step_before(const wp_step_rec *a, const wp_step_rec *b)
+{
+    if (a->pos != b->pos)
+        return a->pos < b->pos;
+    return strcmp(a->id.text, b->id.text) < 0;
+}
+
 /* Kind 1. */
 static wp_err sg_next_steps(sg_ctx *c)
 {
     sg_hist *found = wp_arena_alloc(c->arena, c->n * sizeof *found);
     if (found == NULL)
         return WP_ERR_NO_MEMORY;
+    /* first[i]: task i's first open step in list order (pos, then id, as
+       wp_lists_steps), found in one pass over the steps. */
+    size_t *first = wp_arena_alloc(c->arena, c->n * sizeof *first);
+    if (first == NULL)
+        return WP_ERR_NO_MEMORY;
+    for (size_t i = 0; i < c->n; i++)
+        first[i] = SIZE_MAX;
+    for (size_t j = 0; j < c->ns; j++) {
+        const wp_step_rec *s = &c->steps[j];
+        if (!s->visible || s->done || s->task_index >= c->n)
+            continue;
+        size_t *f = &first[s->task_index];
+        if (*f == SIZE_MAX || sg_step_before(s, &c->steps[*f]))
+            *f = j;
+    }
     size_t m = 0;
     for (size_t i = 0; i < c->n; i++) {
         const wp_task_rec *t = &c->tasks[i];
-        if (!t->visible || t->done || t->steps_done == 0 || t->steps_done == t->steps_visible)
+        if (!t->visible || t->done || t->steps_done == 0 || first[i] == SIZE_MAX)
             continue;
         if (t->place.on_day && wp_day_compare(t->place.day, c->today) != 0 &&
             !sg_recent(c, t->place.day))
             continue;
-        const size_t *order = NULL;
-        size_t count = 0;
-        wp_err e = wp_lists_steps(c->steps, c->ns, i, c->arena, &order, &count);
-        if (e != WP_ERR_OK)
-            return e;
-        size_t k = 0;
-        while (c->steps[order[k]].done) /* steps_done < steps_visible: one is open */
-            k++;
-        const wp_step_rec *s = &c->steps[order[k]];
+        const wp_step_rec *s = &c->steps[first[i]];
         sg_key key;
-        e = sg_key_of(c->arena, &c->tmp, s->title, s->title_len, &key);
+        wp_err e = sg_key_of(c->arena, &c->tmp, s->title, s->title_len, &key);
         if (e != WP_ERR_OK)
             return e;
         int64_t created;
@@ -335,7 +349,7 @@ static wp_err sg_next_steps(sg_ctx *c)
         sg_lookup(c->table, c->table_count, key, &created, &taken);
         if (created > t->created)
             continue;
-        found[m++] = (sg_hist){key, {0, 0, 0}, 0, 0, t->created, t->id.text, i, order[k]};
+        found[m++] = (sg_hist){key, {0, 0, 0}, 0, 0, t->created, t->id.text, i, first[i]};
     }
     qsort(found, m, sizeof *found, sg_next_cmp);
     for (size_t j = 0; j < m; j++) {

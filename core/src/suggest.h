@@ -3,7 +3,9 @@
 
 /* core/src/suggest.h: the suggested tasks of 4.5 (the candidates, the
    taken keys, which are added), from the records of a snapshot.  Pure:
-   no I/O, everything it returns is in the caller's arena.  The page and
+   no I/O.  What it returns is in the caller's arena, except titles, which
+   point into the records (copy them before the snapshot goes), and icons,
+   which are the records' or static.  The page and
    the added tasks are memory-only state the caller keeps (core.h). */
 #include "record.h"
 

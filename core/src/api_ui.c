@@ -691,7 +691,8 @@ wp_status wp_add_suggestion(wp_core *core, const char *title, const char *reason
                                           &result);
             /* 3.11: an added task when steps 5 and 6 of 1.12 succeeded. */
             wp_suggest_state_commit(&core->suggest, &id,
-                                    result.edited && result.outcome == WP_EDITS_WRITTEN);
+                                    e == WP_ERR_OK && result.edited &&
+                                        result.outcome == WP_EDITS_WRITTEN);
         }
     }
     return ui_leave(core, e);
