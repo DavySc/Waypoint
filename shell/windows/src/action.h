@@ -53,10 +53,14 @@ typedef enum wpw_action_kind {
     WPW_ACT_UNDO,        /* id, undo_field, stamp */
     WPW_ACT_USE_USUAL,   /* id, n = minutes */
     WPW_ACT_KEEP_LENGTH, /* id */
+    /* id: put on today's Anytime (3.6).  The core thread fills in today
+       as the host's clock reads it when it applies the action, so a tap
+       just after midnight goes on the new day. */
+    WPW_ACT_PUT_ON_TODAY,
     /* Host events, not user actions. */
     WPW_ACT_FOLDER_CHANGED, /* a file in the folder changed (1.8) */
     WPW_ACT_TIME_PASSED,    /* the date, zone or clock changed */
-    WPW_ACT_SET_DAY_COUNT,  /* n = 1 or 3 (the view switch) */
+    WPW_ACT_SET_DAY_COUNT,  /* n = 1, 3 or 14 (the view switch) */
     WPW_ACT_QUIT,           /* the window closes: the core thread closes the core and ends */
     WPW_ACT_COUNT
 } wpw_action_kind;

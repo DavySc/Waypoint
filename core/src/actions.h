@@ -18,6 +18,7 @@ typedef struct wp_act {
     int64_t now;         /* the action's "now" (0.1): wp_hlc_now of one reading */
     wp_undo_slots *undo; /* the slots the helper fills (7.1) */
     wp_date today;       /* core->today, for 5.3 "today or later" */
+    int64_t today_start; /* core->today_start, for the To-do list (4.1) */
 } wp_act;
 
 /* How an action ended.  edited false: it made no edit (the rule says it

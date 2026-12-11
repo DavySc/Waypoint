@@ -21,6 +21,12 @@ static void fake_date(void *ctx, int *y, int *m, int *d)
     *d = 7;
 }
 
+static int64_t fake_today_start(void *ctx)
+{
+    (void)ctx;
+    return 1796601600000; /* 2026-12-07 00:00 UTC */
+}
+
 static bool fake_lock(void *ctx)
 {
     (void)ctx;
@@ -33,6 +39,7 @@ static wp_host fake_host(void)
     memset(&h, 0, sizeof h);
     h.clock.now_ms = fake_now;
     h.clock.local_date = fake_date;
+    h.clock.today_start_ms = fake_today_start;
     h.private_storage.take_lock = fake_lock;
     h.private_storage.default_folder = "/tmp/waypoint";
     h.private_storage.cache_path = ":memory:";

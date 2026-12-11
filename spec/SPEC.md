@@ -36,7 +36,10 @@ out at all. The commit of 0.7
 before such an action is made first, when the action's turn comes, and
 the test is made after it. A **day** is a calendar date written `YYYY-MM-DD`. "Today" is the
 device's current local date, or 1970-01-01 or 9999-12-31 when the
-device's date is before or after that range. Weekday and "next day" are plain calendar
+device's date is before or after that range. The **start of today** is
+the time at which the device's current local date began (local
+midnight, or the first moment of the date where a clock change skips
+midnight), read with "today" and replaced like a clock reading. Weekday and "next day" are plain calendar
 arithmetic on the date. Tasks stay on the day they were put on; nothing rolls
 over. Weekday names are English: Monday … Sunday.
 
@@ -129,7 +132,7 @@ this commit before it is made all the same. So at
 most one field that edits an existing value is dirty at a time.
 
 A dirty create input or 6.5 field is left alone by other user actions.
-The create-task inputs (one per part of each of the three places for a
+The create-task inputs (one per part of each of the fourteen places for a
 day in the Day view, 10.2, and one for the To-do list) belong to their
 place on the screen, not to the day shown: each keeps its content while
 another day, number of days or view is shown, and Enter creates the task
@@ -556,9 +559,8 @@ control and a control that puts the task on a chosen day (1970-01-01 to
 
 The task is **already there** when it is on the To-do list and the
 target is the To-do list, or it is on `D` in part `p` and the target is
-part `p` of `D`. Its **hand list** is the visible tasks other than
-itself that are on the To-do list with the task's `prio` (its group,
-4.1), or, for part `p` of `D`, that are on `D` in part `p` with `start`
+part `p` of `D`. Its **hand list** is the tasks other than
+itself that the To-do list shows (4.1) with the task's `prio`, or, for part `p` of `D`, that are on `D` in part `p` with `start`
 null; in the order of 4.1 or 4.2. Then:
 
 - With no position, or when the new place has a start time: if the task
@@ -635,11 +637,17 @@ applied is the case of the known limit on lost own lines in section 1.
 
 ## 4. Lists
 
-4.1 To-do list: visible tasks with `place = null`, in groups under the
-headings "High", "Medium", "Low", "No priority" (`prio` 3, 2, 1, 0);
-inside a group first the tasks with `pos` > 0, by `pos` ascending, then
-`created` ascending, then id; then the tasks with `pos` = 0, by
-`created` ascending, then id. A group with no task is not shown.
+4.1 To-do list: visible tasks with `place = null` and `done = null`, in
+groups under the headings "High", "Medium", "Low", "No priority" (`prio`
+3, 2, 1, 0); inside a group first the tasks with `pos` > 0, by `pos`
+ascending, then `created` ascending, then id; then the tasks with
+`pos` = 0, by `created` ascending, then id. After them a group under
+the heading "Done": visible tasks with `place = null` and `done` at or
+after the start of today (0.1), by `done` descending, then id. A task
+with `place = null` that was ticked before the start of today is not on
+the list (it is kept; no view shows it). A group with no task is not shown.
+An interface may show the "Done" group folded, its heading only, until
+the user opens it.
 
 4.2 A day: visible tasks with `place.day` = that day, in parts 0, 1, 2, 3.
 Inside a part: first tasks with a start time, by `start` ascending, then
@@ -850,6 +858,11 @@ slot, also when 1.12 step 1 drops the write. (An Undo of `place` leaves
 
 7.4 Slots live in memory only: never on disk, never in the log. They are
 gone when the app closes, and all are emptied when the local date changes.
+A slot is also emptied once the clock (0.1) reads at least 10000 (10
+seconds) past the `l` of its `stamp`, so an offer shows for about 10
+seconds after the change. (`l` is the clock time of the edit unless
+another install's clock was ahead; then the offer can stay up to that
+much longer, at most what 1.14 allows.)
 
 7.5 Where an offer is shown. `len`, only while the task is visible: on
 the task's card, "Changed from N · Undo" (N = `before` as text, 0.4; when
@@ -920,13 +933,13 @@ first run, whatever else is stored. Every start of the app,
 the first and the one after a folder change included, opens the Day view
 on today, showing one day, with every card folded (10.7).
 
-10.2 **Views.** Day view: one day (4.2), or three days in a row, each
+10.2 **Views.** Day view: one day (4.2), or three or fourteen days in a row, each
 with its day line (5.2; "day total" in 5.3 is the same line), and the
 To-do list (4.1) beside them; controls for the previous day, the next day
-and "Today", and a control that sets the number of days shown, 1 or 3 (an
+and "Today", and a control that sets the number of days shown, 1, 3 or 14 (an
 interface may set the user's last choice with it right after the start).
 The first day shown is the Day view's day, the others are the days after
-it, up to 9999-12-31; the Day view has a place for each of the three, in
+it, up to 9999-12-31; the Day view has a place for each of the fourteen, in
 order. "Previous day" and "next day" move the first day by one day;
 "Today" makes today the first day. Days from 1970-01-01 to 9999-12-31 can
 be reached and no others. Each day shown is named by two texts: its weekday (0.1), and
@@ -1105,7 +1118,9 @@ back and two tasks exist, which among the configs run before the change
 is `_jumpsS` alone; `_jumpsS` was run again, and `_jumpsD` was first run,
 on the changed model.
 
-Not in `WaypointUndo`: where an offer is shown (7.5), fields (0.7), a
+Not in `WaypointUndo`: where an offer is shown (7.5), the 10 seconds of
+7.4 (in the model a slot just stays until closing or a date change empties
+it; emptying it earlier takes offers away, as those do), fields (0.7), a
 field going back to an earlier entry (a cache rebuilt while a later line
 cannot be read, section 1 limits; a slot that 7.1 or 7.4 failed to empty
 could then be on offer again, which only HARNESS layer 4 can see), creating a task (7.1), `before` being the

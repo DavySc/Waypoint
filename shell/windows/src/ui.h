@@ -58,11 +58,18 @@ typedef enum wpw_hit_kind {
     WPW_HIT_ACTION = 0,  /* post `action` (texts: `arg` is copied into action.text) */
     WPW_HIT_FIELD,       /* a field of the core: focus it */
     WPW_HIT_START,       /* the start-time field of the task view (shell-side text) */
-    WPW_HIT_TARGET_DAY,  /* the day picker of "put on a day": `delta` days */
+    WPW_HIT_MENU,        /* a menu of the task view: open `delta` (wpw_menu), or close it
+                            when it is open; -1 (the menu's own box) does nothing */
+    WPW_HIT_MONTH,       /* the date menu's month: `delta` months on */
+    WPW_HIT_INSERT,      /* the "+" between two cards of a part: add a task there
+                            (`action`: field index in n, before task in id2 when flag) */
     WPW_HIT_PICK_FOLDER, /* "Change": post the tap, then show the folder picker */
     WPW_HIT_THEME,       /* the theme button: light and dark swap (the shell's own) */
     WPW_HIT_SIDEBAR,     /* the sidebar button: the To-do list beside the day */
     WPW_HIT_DAYS,        /* the view switch: `delta` is a wpw_days_view */
+    WPW_HIT_FOLD,        /* a To-do group's heading: fold or open it, `delta` its wpw_todo_bit */
+    WPW_HIT_RESTART,     /* the update toast: close, put the new build in, start it */
+    WPW_HIT_LATER,       /* the update toast goes; the new build goes in at the next start */
 } wpw_hit_kind;
 
 typedef struct wpw_hit {
@@ -76,10 +83,21 @@ typedef struct wpw_hit {
     bool enabled;
     bool number;
     wpw_font font;
-    /* WPW_HIT_TARGET_DAY */
+    wpw_colour bg; /* what lies under the field's text: the edit control's background */
+    /* WPW_HIT_MENU, WPW_HIT_MONTH */
     int delta;
-    bool pane; /* inside the right-hand pane: scrolls with it */
+    bool in_menu; /* part of an open menu: a click elsewhere only closes it */
+    bool pane;    /* inside the right-hand pane: scrolls with it */
 } wpw_hit;
+
+/* The menus of the task view. */
+typedef enum wpw_menu {
+    WPW_MENU_NONE = 0,
+    WPW_MENU_ICON, /* 10.6 */
+    WPW_MENU_PART, /* Time of day: To-do or a part (3.6) */
+    WPW_MENU_DATE, /* a month of days (3.6) */
+    WPW_MENU_PRIO, /* 3.3 */
+} wpw_menu;
 
 /* How the Day screen's days are laid out (Desktop.dc.html's view switch). */
 typedef enum wpw_days_view {
@@ -88,6 +106,10 @@ typedef enum wpw_days_view {
     WPW_DAYS_AGENDA,  /* Agenda: a row per day, its parts side by side */
     WPW_DAYS_COUNT
 } wpw_days_view;
+/* The number of days the core shows for each (wp_set_day_count, 10.2):
+   Day 1, 3 days 3, Agenda two weeks, scrolling. */
+enum { WPW_THREE_DAYS = 3, WPW_AGENDA_DAYS = WP_DAYS_MAX };
+int wpw_days_view_count(int view);
 /* Drag and drop (3.6, 3.8; drag.h).  A card or a step that can be picked
    up, and a place it can be dropped on, as the layout found them. */
 typedef struct wpw_drag_source {
@@ -138,9 +160,25 @@ typedef struct wpw_drag {
 typedef struct wpw_ui_state {
     float scroll;      /* of the main column, in DIPs from the top */
     float pane_scroll; /* of the right-hand pane */
-    /* The day the task view's "put on a day" control puts a task on, as
-       days from the day the Day view shows. */
-    int target_delta;
+    /* The open menu of the task view (wpw_menu), and the month the date
+       menu shows, as months from the task's day. */
+    int menu;
+    int menu_month;
+    /* Where the task view last put its task (main.c), for its Date and
+       Time of day rows while no day shown holds the task. */
+    wp_id placed_task;
+    wp_day placed_day;
+    int placed_part; /* -1: the To-do list */
+    /* The pointer, for the "+" between cards (wpw_layout_band). */
+    bool hover;
+    float hover_x, hover_y;
+    /* A "+" was clicked: the part's create field (3.2) is drawn at that
+       spot, before the card of `insert_before` or (no `insert_has_before`)
+       at the part's end; field index day * 4 + part. */
+    bool inserting;
+    int insert_index;
+    bool insert_has_before;
+    wp_id insert_before;
     /* The Day view's day as last shown (the core keeps it, 10.2, but the
        screen of another view does not carry it). */
     wp_day last_day;
@@ -155,7 +193,21 @@ typedef struct wpw_ui_state {
        placeholder, which the edit control shows instead. */
     bool typing;
     wp_field typing_field;
+    /* The To-do card under the mouse (main.c, wpw_layout_todo_at): it
+       shows its quick controls, "Today" and delete. */
+    bool todo_hovering;
+    wp_id todo_hover;
+    /* The To-do groups shown folded, heading only (SPEC 4.1 lets an
+       interface fold them): bits of wpw_todo_bit.  Done starts folded. */
+    unsigned todo_folded;
+    /* A newer build is downloaded and checked (main.c, updater.c): the
+       update toast shows. */
+    bool update_ready;
 } wpw_ui_state;
+
+/* The bit of a To-do group (by its heading) in wpw_ui_state.todo_folded. */
+unsigned wpw_todo_bit(const char *heading);
+#define WPW_TODO_FOLDED_AT_START (1u << 4) /* "Done" */
 
 typedef struct wpw_measure {
     void *ctx;
@@ -179,6 +231,9 @@ typedef struct wpw_layout {
     float view_height; /* visible height of the main column */
     wpw_rect pane;     /* the right-hand pane, or w = 0 */
     wpw_rect sidebar;  /* the To-do sidebar, or w = 0 */
+    /* The bands over the lines between cards where a "+" shows on hover. */
+    wpw_rect *bands;
+    size_t band_count, band_cap;
     bool sidebar_docked;
     float side_height; /* of the sidebar's content, to clamp scrolling */
     bool failed;       /* memory ran out: draw nothing new */
@@ -200,8 +255,16 @@ void wpw_layout_free(wpw_layout *l);
 /* Lays out `s` in a window of `w` x `h` DIPs.  NULL `s`: an empty window. */
 void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st, float w, float h,
                       const wpw_measure *m);
+/* The index of the band at (x, y) where a "+" shows (ui_state.hover), or
+   -1: the shell lays out again when it changes. */
+int wpw_layout_band(const wpw_layout *l, float x, float y);
 /* The topmost hit area at (x, y), or NULL. */
 const wpw_hit *wpw_layout_hit(const wpw_layout *l, float x, float y);
+
+/* The task whose To-do card (a list's, not a day's) shows at (x, y);
+   false when there is none.  The mouse over it shows its quick controls
+   (wpw_ui_state.hover). */
+bool wpw_layout_todo_at(const wpw_layout *l, float x, float y, wp_id *task);
 
 /* The tint family (1-4) of an icon of 10.6 (Desktop.dc.html). */
 int wpw_icon_family(const char *name);

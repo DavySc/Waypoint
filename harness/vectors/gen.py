@@ -1606,7 +1606,7 @@ def gen_views(rows):
         for _ in range(40):
             r = rng.random()
             if r < 0.15:
-                ops.append(("set_day_count", (rng.choice((1, 3)),)))
+                ops.append(("set_day_count", (rng.choice((1, 3, 14)),)))
             elif r < 0.35:
                 ops.append(("open_panel", (rng.choice(VIEW_DAYS + [first]),)))
             else:
@@ -1896,7 +1896,7 @@ def _lists_task_text(inst, t, with_pos=False):
         place["day"], place["part"], -1 if place["start"] is None else place["start"], place["at"])
     done = inst.value(t, "done")
     fields = (t, str(inst.value(t, "created")), str(inst.value(t, "prio")),
-              "1" if inst.visible(t) else "0", place_text, "0" if done is None else "1")
+              "1" if inst.visible(t) else "0", place_text, "0" if done is None else str(done))
     if with_pos:
         fields += (str(inst.value(t, "pos")),)
     return ":".join(fields)
@@ -1917,6 +1917,7 @@ def gen_lists(rows):
         rows.append(("label_part", str(i), hx(name.encode())))
     for prio, name in ref_lists.TODO_GROUPS:
         rows.append(("label_group", str(prio), hx(name.encode())))
+    rows.append(("label_done", hx(b"Done")))
     for prio in range(4):
         name = ref_screen.PRIORITIES.get(prio)
         rows.append(("label_priority", str(prio), hx(name.encode()) if name else "-"))
@@ -1934,9 +1935,7 @@ def gen_lists(rows):
             rng.shuffle(shuffle)
         arranged = [tids[i] for i in shuffle]
         text = ";".join(_lists_task_text(inst, t) for t in arranged) or "-"
-        todo = {h: g for h, g in inst.todo_list()}
-        want = "|".join(_id_list(todo.get(h, [])) for _, h in ref_lists.TODO_GROUPS)
-        rows.append(("todo", text, want))
+        rows.append(("todo", text, _todo_want(inst), str(inst.today_start())))
         for day in LISTS_DAYS + ["1970-01-01"]:
             parts = inst.day_parts(day)
             rows.append(("day", day, text, "|".join(_id_list(p) for p in parts)))
@@ -1965,11 +1964,37 @@ def gen_lists(rows):
         if number % 2:
             hand.shuffle(arranged)
         text = ";".join(_lists_task_text(inst, t, True) for t in arranged) or "-"
-        todo = {h: g for h, g in inst.todo_list()}
-        rows.append(("todo", text,
-                     "|".join(_id_list(todo.get(h, [])) for _, h in ref_lists.TODO_GROUPS)))
+        rows.append(("todo", text, _todo_want(inst), str(inst.today_start())))
         for day in LISTS_DAYS:
             rows.append(("day", day, text, "|".join(_id_list(p) for p in inst.day_parts(day))))
+    # The "Done" group (4.1): tasks on the To-do list ticked before, at and after the start of
+    # today, some at the same time (by id), with and without `pos`.  A new phase goes last
+    # (TEST-11).
+    done_rng = random.Random(4011)
+    for number in range(400):
+        inst = _lists_install(done_rng)
+        start = inst.today_start()
+        for i, t in enumerate(inst.task_ids()):
+            if done_rng.random() < 0.5:
+                when = done_rng.choice([9, start - 1, start, start, start + 1, start + 60000,
+                                        start + 86399999, 2 ** 53 - 1])
+                line = b'{"l":%d,"c":0,"d":"0123456789abcdef","w":[["%s","done",%d]]}' % (
+                    200 + i, t.encode(), when)
+                inst.apply_line(framed_line(line))
+            if done_rng.random() < 0.3:
+                inst.apply_line(_lists_pos_line(t, done_rng.choice([1, 2, 3])))
+        arranged = list(inst.task_ids())
+        done_rng.shuffle(arranged)
+        text = ";".join(_lists_task_text(inst, t, True) for t in arranged) or "-"
+        rows.append(("todo", text, _todo_want(inst), str(start)))
+
+
+def _todo_want(inst):
+    """4.1: the ids of the five groups, "High" first and "Done" last, joined by '|'."""
+    from harness.reference import lists as ref_lists
+    todo = {h: g for h, g in inst.todo_list()}
+    heads = [h for _, h in ref_lists.TODO_GROUPS] + ["Done"]
+    return "|".join(_id_list(todo.get(h, [])) for h in heads)
 
 
 def _lists_pos_line(task, pos):
@@ -4365,7 +4390,7 @@ def _undo_sequence(rows, seed, length, extra=None, day0="2026-12-09"):
     r = random.Random(seed)
     today = _o_shift(day0, r.randrange(-3, 4))
     clock = _o_clock_for(today)
-    inst = _UInst(EFF_ID, clock, FakeRandom(seed))
+    inst = _UInstKeep(EFF_ID, clock, FakeRandom(seed))
     tasks, texts = [], {}
     rows.append(("seq", today, "TASKS"))
     head = len(rows) - 1
@@ -4501,7 +4526,7 @@ def _ul_hand_sequence(rows, kind):
     is true (7.5: no line), a place slot whose task is not visible, three moves off one day."""
     today = "2026-12-09"
     clock = _o_clock_for(today)
-    inst = _UInst(EFF_ID, clock, FakeRandom(77))
+    inst = _UInstKeep(EFF_ID, clock, FakeRandom(77))
     tasks, texts = [], {}
     rows.append(("seq", today, "TASKS"))
     head = len(rows) - 1
@@ -4598,7 +4623,7 @@ def gen_undoline(rows):
 
 class _M4Off:
     """H13c: the features of M5 and M6 switched off (no timer, no note, no question); offers, the
-    panel and the undo lines stay on.  next_change has no timer part."""
+    panel and the undo lines stay on.  next_change has no timer part (it has 1.14 and 7.4)."""
 
     def note(self, task):
         return None
@@ -4621,9 +4646,22 @@ class _M4Off:
     def next_change(self):
         if self.exit is not None or self.now() != self.clock.now():
             return None
+        due = []
         if self.ui.view == "settings" and self.clock_warning() is not None:
-            return self.newest_lc()[0] - 600000
-        return None
+            due.append(self.newest_lc()[0] - 600000)
+        expiry = self.undo_expiry()
+        if expiry is not None:
+            due.append(expiry)          # 7.4: the next undo slot to go
+        return min(due) if due else None
+
+
+class _UInstKeep(_UInst):
+    """_UInst for the vectors of the undo module itself (wp_undo_note, wp_undo_expire and the
+    undo lines): slots age only by the date there; the 10 seconds of 7.4 are wp_undo_expire_old,
+    called by the core's refresh, which the screen vectors check."""
+
+    def _expire_old_slots(self):
+        pass
 
 
 class _M4Install(_M4Off, _UInst):

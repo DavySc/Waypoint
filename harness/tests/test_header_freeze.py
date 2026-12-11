@@ -165,10 +165,10 @@ def _work_order_comments():
 # the hand order (D-O-6).
 AMENDED = {
     "D": [(" a part outside 0..3, a `wp_day` ",
-           " a part outside 0..3, a number of days other than 1 and 3 (wp_set_day_count),"
+           " a part outside 0..3, a number of days other than 1, 3 and 14 (wp_set_day_count),"
            " a `wp_day` "),
           (" a part outside 0..3 (WP_FIELD_CREATE_TASK), ",
-           " an `index` outside 0..11 (WP_FIELD_CREATE_TASK), "),
+           " an `index` outside 0..55 (WP_FIELD_CREATE_TASK), "),
           # The hand order (docs/PLAN.md, "Hand order (after M4)", D-O-6).
           (" `before` of wp_move_step included); ",
            " `before` of wp_move_step, wp_drop_on_todo and wp_drop_on_day included); ")],

@@ -879,6 +879,19 @@ a create input of day `i` is `index = i * WP_PART_COUNT + p`; call
 Day/3 days/Agenda switch (Agenda passes 3). The stub core of
 `shell/windows/stub` follows the same members.
 
+## Agenda shows two weeks
+
+Davy, 2026-12-10: Agenda shows more than three days (Tiimo's desktop
+planner as the example); he chose two weeks, scrolling.  SPEC 10.2 and 0.7:
+the number of days shown is 1, 3 or 14.  `WP_DAYS_MAX` is 14, so the
+create inputs of D-V-4 are indexes 0..55 and `wp_screen.days` holds 14;
+`wp_set_day_count` takes 1, 3 or 14 (else `WP_INVALID_ARGUMENT`).  The
+shells: Day passes 1, 3 days passes 3, Agenda passes 14 (shell/windows
+`wpw_days_view_count`); the Windows Agenda draws a row per day and the main
+column scrolls.  The phone still shows one day.  The compare corpus
+(harness/compare/steps.py) keeps its 1/3 toggle so its sequences stay the
+same; the reference tests (`test_two_weeks`) and vectors cover 14.
+
 ## Hand order (after M4)
 
 Davy, 2026-12-09: tasks can be put in order by hand, by drag and drop,
@@ -940,6 +953,7 @@ inside the design's card.
 | D-S-3 | **A tick from the card is the tick of 3.8.** `wp_tick_step` and `wp_untick_step` are pressed from the card as from the task view and write exactly the same edit (`done = true / false`), so lines, Undo (none) and 0.1 are as before; 0.1 now finds the step's tick control on an unfolded card of the view too.  No new function and no new event. |
 | D-S-4 | **API.** `wp_fold_steps(core, task)` and `wp_unfold_steps(core, task)`, `enum wp_fold { WP_FOLD_NONE, WP_FOLD_FOLDED, WP_FOLD_UNFOLDED }`, `struct wp_card_step { wp_id step; const char *title; bool ticked; }`, and at the end of `wp_card` the members `fold`, `steps`, `step_count` (`steps` NULL and `step_count` 0 unless unfolded).  Two functions, as `wp_tick`/`wp_untick`: 0.1 asks that a fold control that has become an unfold control does not act.  They act only while the task's card is in the view (the days shown, the To-do list) with that control; they make no edit, so they work in "Folder unavailable" mode, and like every control they commit a dirty field first (0.7) and close nothing.  A `task` that is not a task id is `WP_INVALID_ARGUMENT` (comment (D) unchanged: "not an id of the kind asked for"). |
 | D-S-5 | **Checks.** Reference: `Ui.unfolded`, `Views.fold`, `Views.step_shown`, `Views._control` (`fold_steps`, `unfold_steps`, the step's tick control on a card), `Screen.shown_card` (`fold`, `steps`); `harness/tests/test_card_steps.py` with its plants.  Core: `folds.c` (`folds_test.c`), `screen.c` (`card_make`), `api_ui.c` (`ui_fold`, `ui_tickable_step`).  Vectors (new phases, TEST-11): `screen` rows with unfolded cards (a sixth field of UI), and in `api_ui4` a scripted sequence of the two controls and of a step's tick on a card, also where they are not shown, with a dirty field and in "Folder unavailable" mode.  Layer 3: the steps `fold` (weight 3; for n 7 the control a card does not show) and `card_step` (weight 3; unfolds first; for m 3 the press waits while Settings opens), under the whole comparison and both scopes.  The corpus changed, so the hints of every scope were measured again (every plant from sequence 0).  Every plant of test_card_steps.py is found.  The new corpus finds five plants the old one missed in the whole comparison, which come off `plants.KNOWN_MISSES`: `test_fields.SaveWithoutTheCommitBefore`, `test_steps.PosNotCapped`, `test_steps.PosCappedTooLow`, `test_views.ANoteOfAnyTaskInTheTaskView`, `test_views.FolderErrorGoneWhenNothingIsInput`.  Under the scopes they count again: the first two plants of the question and the note go back on the M3 list (and so M4's) with the reasons they had before the hand order (`_QUESTION`, `_NOTE`); `FolderErrorGoneWhenNothingIsInput` is found under M4 but not within 1000 sequences of the M3 corpus.  Not found within the budget now, and listed with the reason (CHECK-CHANGE): under M3 `FolderErrorGoneWhenNothingIsInput`, `test_card_steps.FoldIsAToggle`, `test_card_steps.FoldForgottenWithoutSteps` and `test_hand_order.PosOrdersTasksWithAStart`; under M4 `test_fields.NothingClosesBetweenTheCommitAndTheAction`, `test_hand_order.PosThenId`, `test_hand_order.WaitedDropBeforeAMissingTaskGoesToTheEnd` and `test_views.MoveBeforeAStepThatIsGone` (each found by the whole comparison and its own test file).  `compare.TheRunningTaskIsOffered` is found under M4 again (sequence 27) and comes off its list. |
+| D-S-6 | **Folding a card is not folding a group.** Main's To-do list (#52, SPEC 4.1) lets an interface show the "Done" group folded, its heading only; the Windows shell folds any To-do group by its heading (kept in HKCU `TodoFolded`), Android the Done group.  That is the shell's presentation of a whole group: not in the core, not in `wp_screen`, no `wp_` name, no control of 0.1.  The folding of 10.7 is of one card's steps, core view state (D-S-1) with `wp_fold`, `wp_fold_steps` and `wp_unfold_steps`.  Both keep their words: in the rule book and the API, "fold", "folded", "unfolded" and "fold control" with no other noun mean a card's steps (10.7); the group's is always said with the group ("the Done group folded", "fold a group").  The two are independent: a card in a group the shell shows folded is still in the view for the core (4.1 lists it, 0.1 finds its controls), and keeps its own fold state; the shell simply draws none of its controls, so none is pressed.  Folding or opening a group changes no card's fold state, and a card's fold control does not fold its group.  No change to SPEC 4.1 or 10.7 was needed. |
 
 What a shell changes: nothing is required.  To show the feature: when
 `k->fold != WP_FOLD_NONE` draw a fold control that calls
@@ -1032,6 +1046,16 @@ file; so they leave the M3 list, which holds only plants the whole
 comparison finds); under M4 `test_views.MoveFromTheFirstDay` and
 `test_views.DeleteOnTheCard` (found by the whole comparison and
 test_views.py).
+
+After merging main (undo offers of 10 seconds, the Done group of 4.1,
+Agenda 14 days) the hints of every scope were measured again (every plant
+from sequence 0, budget 1000).  The whole comparison misses the same three
+as above and finds `test_views.FolderErrorGoneWhenNothingIsInput`
+(sequence 915) and `test_hand_order.PosThenId` (sequence 308), which main
+had listed, so both stay off `plants.KNOWN_MISSES`.  `PosThenId` counts
+under the scopes again: the M4 scope finds it (sequence 525), the M3 corpus
+does not within 1000 sequences, so it is back on the M3 list.  The M4 list
+is unchanged.
 
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 

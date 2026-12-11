@@ -325,6 +325,9 @@ static wp_act mk_act(run *r)
     a.items = &r->items;
     a.arena = r->arena;
     a.now = wp_hlc_now(r->dev.now_ms);
+    /* The start of today (0.1), as the core reads it: the To-do list a drop lands in (4.1). */
+    const wp_clock *c = &r->a.store.host.clock;
+    a.today_start = wp_hlc_now(c->today_start_ms(c->ctx));
 #ifdef WP_HAS_UNDO_SLOTS
     a.undo = &r->undo;
     a.today = local_today(r);

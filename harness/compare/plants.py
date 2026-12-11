@@ -984,8 +984,6 @@ KNOWN_MISSES = {
         "changes card_line(), a text for people that screen() does not hold",
     "test_screen.JoinedWithoutSpaces":
         "changes card_line(), a text for people that screen() does not hold",
-    "test_steps.StepMoveHasUndo":
-        "fills an Undo slot for a step's `pos`, which no line or control offers",
     "test_tasks.BudgetFillsAnUndoSlot":
         "fills an Undo slot for the budgets, which no line or control offers",
     "test_tasks.CreateStripsOnly": _NO_SUCH_EVENT + " (0.3 is applied to a field's content)",
@@ -1022,7 +1020,8 @@ KNOWN_MISSES = {
         "panel of one open while the day total of the other is tapped; test_views.py "
         "finds it",
     # Step icons (docs/PLAN.md D-I-5) changed the corpus: three plants the
-    # earlier corpus found late (sequences 360 and later) it finds later still.
+    # earlier corpus found late (sequences 360 and later) it finds later still;
+    # measured again after the Done group of 4.1 (#52), still missed.
     "test_fields.SaveWithoutTheCommitBefore":
         "reachable, rare (not within the first 1000 sequences since step icons changed "
         "the corpus): Save of the question of 6.5 while a field of the task view is "

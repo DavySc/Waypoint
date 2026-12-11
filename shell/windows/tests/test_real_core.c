@@ -116,6 +116,13 @@ static const wp_card *card_titled(const wp_screen *s, const char *title)
             }
         }
     }
+    for (size_t g = 0; g < s->group_count; g++) {
+        for (size_t i = 0; i < s->groups[g].card_count; i++) {
+            if (strcmp(s->groups[g].cards[i].title, title) == 0) {
+                return &s->groups[g].cards[i];
+            }
+        }
+    }
     return NULL;
 }
 
@@ -201,6 +208,25 @@ int main(void)
     act(t.bridge, WPW_ACT_SHOW_VIEW, WP_VIEW_DAY, (wp_id){{0}});
     s = screen_after(t.bridge, &w, last);
     CHECK(s != NULL && card_titled(&s->screen, "Call the bank") != NULL);
+    /* The To-do card's "Today": the core thread puts it on today's
+       Anytime, today as the host's clock reads it (the Day view is on
+       today, so it shows there). */
+    k = card_titled(&s->screen, "Renew the passport");
+    CHECK(k != NULL);
+    wp_id todo = k != NULL ? k->task : (wp_id){{0}};
+    wpw_snapshot_free(s);
+    act(t.bridge, WPW_ACT_PUT_ON_TODAY, 0, todo);
+    s = screen_after(t.bridge, &w, last);
+    CHECK(s != NULL && s->status == WP_OK);
+    CHECK(s->screen.days[0].parts[WP_PART_ANYTIME].card_count == 1);
+    CHECK(s->screen.days[0].parts[WP_PART_ANYTIME].card_count == 0 ||
+          strcmp(s->screen.days[0].parts[WP_PART_ANYTIME].cards[0].task.text, todo.text) == 0);
+    for (size_t g = 0; g < s->screen.group_count; g++) {
+        for (size_t i = 0; i < s->screen.groups[g].card_count; i++) {
+            CHECK(strcmp(s->screen.groups[g].cards[i].task.text, todo.text) != 0);
+        }
+    }
+    lay_out(&s->screen);
     wpw_snapshot_free(s);
 
     act(t.bridge, WPW_ACT_QUIT, 0, (wp_id){{0}});

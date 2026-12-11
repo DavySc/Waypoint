@@ -93,6 +93,34 @@ void wp_undo_expire(wp_undo_slots *undo, wp_date today)
     undo->day = today;
 }
 
+void wp_undo_expire_old(wp_undo_slots *undo, int64_t now)
+{
+    size_t kept = 0;
+    for (size_t i = 0; i < undo->count; i++) {
+        wp_undo_slot *s = slot_at(undo, i);
+        if (s->stamp.l <= now - WP_UNDO_MS) {
+            wp_buf_free(&s->value);
+            continue;
+        }
+        if (kept != i)
+            *slot_at(undo, kept) = *s;
+        kept++;
+    }
+    undo->count = kept;
+    undo->slots.len = kept * sizeof(wp_undo_slot);
+}
+
+int64_t wp_undo_next_expiry(const wp_undo_slots *undo)
+{
+    int64_t next = INT64_MAX;
+    for (size_t i = 0; i < undo->count; i++) {
+        const wp_undo_slot *s = slot_at(undo, i);
+        if (s->stamp.l + WP_UNDO_MS < next)
+            next = s->stamp.l + WP_UNDO_MS;
+    }
+    return next;
+}
+
 const char *wp_undo_field_name(wp_undo_field field)
 {
     switch (field) {

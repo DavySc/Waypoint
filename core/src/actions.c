@@ -339,13 +339,15 @@ static wp_err act_target(const wp_act *a, const wp_actions_target *to, const siz
 {
     const wp_items *it = a->items;
     if (!to->on_day) {
-        wp_lists_group groups[4];
-        wp_err e = wp_lists_todo(it->tasks, it->task_count, a->arena, groups);
+        wp_lists_group groups[WP_LISTS_TODO_GROUPS];
+        wp_err e = wp_lists_todo(it->tasks, it->task_count, a->today_start, a->arena, groups);
         if (e != WP_ERR_OK)
             return e;
-        /* The groups are runs of one array, prio 3 first (lists.c). */
+        /* The groups are runs of one array, prio 3 first, "Done" last (lists.h). */
         *shown = groups[0].task;
-        *n = groups[0].count + groups[1].count + groups[2].count + groups[3].count;
+        *n = 0;
+        for (int g = 0; g < WP_LISTS_TODO_GROUPS; g++)
+            *n += groups[g].count;
         return WP_ERR_OK;
     }
     wp_lists_part parts[4];

@@ -76,8 +76,21 @@ jobs:
     # ubuntu-latest started landing on a 26.04 image without them.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+      - name: Release tag (src/update.h)
+        id: tag
+        run: |
+          # On main the build carries the tag it is published under: the
+          # UTC time of its commit and the commit, so that the app can
+          # tell a newer build (src/update.c).  Other builds have none and
+          # never update themselves.
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            stamp=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d-%H%M)
+            echo "tag=windows-$stamp-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          fi
       - name: Get MinGW-w64, Wine and a virtual display
         timeout-minutes: 15
         uses: ./.github/actions/mingw-wine
@@ -88,7 +101,8 @@ jobs:
           # RelWithDebInfo: a smoke crash's stack (smoke.log) maps to lines.
           cmake -S shell/windows -B build/mingw -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/mingw-w64.cmake \
-            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
+            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
+            -DWPW_RELEASE="${{ steps.tag.outputs.tag }}"
           cmake --build build/mingw -j 4
       - name: The UI and core threads do not call each other (ARCH-3 item 5), with plants
         run: shell/windows/tools/thread_check_plants.sh build/mingw
@@ -221,14 +235,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          stamp=$(date -u +%Y%m%d-%H%M)
-          sha=$(git rev-parse --short=7 HEAD)
-          tag="windows-$stamp-$sha"
+          # The tag the exe carries (mingw job): the app compares it with
+          # the newest release's to update itself (src/updater.c), and
+          # downloads Waypoint.exe and its SHA-256, Waypoint.exe.sha256.
+          tag="${{ needs.mingw.outputs.tag }}"
+          case "$tag" in windows-[0-9]*-[0-9]*-[0-9a-f]*) ;; *) echo "no release tag: '$tag'"; exit 1 ;; esac
+          stamp=${tag#windows-}; stamp=${stamp%-*}
+          sha=${tag##*-}
           mkdir -p "dist/Waypoint"
           mv dist/waypoint.exe dist/Waypoint/Waypoint.exe
           cp shell/windows/README-release.txt dist/Waypoint/README.txt
           cp shell/windows/fonts/*-OFL.txt dist/Waypoint/
           (cd dist && zip -r "../Waypoint-$tag.zip" Waypoint)
-          gh release create "$tag" "Waypoint-$tag.zip" --prerelease \
+          (cd dist/Waypoint && sha256sum Waypoint.exe > ../Waypoint.exe.sha256)
+          cat dist/Waypoint.exe.sha256
+          gh release create "$tag" "Waypoint-$tag.zip" dist/Waypoint/Waypoint.exe \
+            dist/Waypoint.exe.sha256 --prerelease \
             --target "$GITHUB_SHA" --title "Waypoint for Windows, $stamp ($sha)" \
-            --notes "Built from $GITHUB_SHA. Unsigned: Windows SmartScreen warns on first start (More info, Run anyway)."
+            --notes "Built from $GITHUB_SHA. Unsigned: Windows SmartScreen warns on first start (More info, Run anyway). An installed Waypoint updates itself from here."

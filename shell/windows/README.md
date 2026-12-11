@@ -65,7 +65,9 @@ fields a user types in, so the run also checks that input reaches the core.
 | `src/watch.c` | UI | Waits for changes in the shared folder (1.8) |
 | `src/instance.c` | UI | A second launch brings the running window forward (1.13) |
 | `src/placement.c` | UI | The window's place and size between runs |
-| `src/install.c` | UI | `--install`, `--uninstall`, updates |
+| `src/install.c` | UI | `--install`, `--uninstall`, the swap of a running exe |
+| `src/update.c` | — | The updater's decisions: which release is newer, GitHub's JSON, the checksum files. Tested on Linux (`tests/test_update.c`) |
+| `src/updater.c` | UI, and its own process | Finds, downloads, checks and swaps in a newer build (below) |
 | `tests/test_desktop.c` | — | The four above, on real Windows (MSVC CI job) |
 | `src/tokens.h` | UI | Colours, type, sizes from `design/canvas/Desktop.dc.html` |
 
@@ -93,6 +95,48 @@ and draws the last screen it sent back. STYLE.md ARCH-3's six items:
    UI settles on its last action), with two planted bugs it must catch
    (`model/check.sh`). `tests/test_bridge.c` and `tests/test_core_thread.c`
    run under TSan in CI; a planted race (no lock in `post`) is caught.
+
+## Updates
+
+A published build (the pre-release zip, `.github/workflows/windows-shell.yml`)
+carries its release tag, `windows-YYYYMMDD-HHMM-sha` (its commit's UTC time
+and the commit), as `WPW_RELEASE`; every other build has none and never
+updates. Each release also carries `Waypoint.exe` and `Waypoint.exe.sha256`.
+
+- **When.** A minute after start, then every 24 hours, the app starts
+  `Waypoint.exe --update-fetch DIR` (DIR: `%LOCALAPPDATA%\Waypoint\update`).
+  The network calls block, so they run in that process (ARCH-4), not on a
+  thread (ARCH-3); the event loop waits on its handle beside the folder
+  watch (WIN-5).
+- **What.** It lists the releases (the GitHub API, no token: 60 calls an
+  hour per address is plenty for one a day), picks the newest one newer
+  than its own tag that has both files (`update.c`, every URL checked to
+  be this repository's release download), and downloads them over HTTPS.
+  The exe is kept only when its size is the listed one and its SHA-256
+  matches `Waypoint.exe.sha256` and GitHub's own digest of the asset, and
+  when it answers `--probe`. Then `next.exe`, and last `next.txt`
+  ("tag sha256"). `update.log` says what the last check did.
+- **Prompt.** Then a toast, in the Undo toast's look, says "A new version
+  of Waypoint is ready" with **Restart** (accent) and **Later**: the
+  pattern of desktop apps that update quietly (download in the
+  background, offer a restart, never interrupt). Later hides it; the
+  build goes in at the next start either way, which with the Startup
+  shortcut is the next sign-in at the latest.
+- **Swap.** At start (before any window, after the single-instance check)
+  or after Restart (the window closed, the core closed, the instance
+  mutex released): `next.exe` is checked against `next.txt` again, the
+  running exe is renamed to `Waypoint.old.exe` and `next.exe` takes its
+  place (`wpw_install_replace`, shared with `--install`), and the new exe
+  starts. A second launch meanwhile finds no first instance and simply
+  starts. The data folder is never touched.
+- **Not yet: signing.** The checks catch a damaged, partial or wrong
+  download; they do not stop someone who can publish releases on the
+  repository. Code signing (STYLE.md, still open) closes that.
+- **Tests.** `tests/test_update.c` (Linux: tags, a real list of releases
+  and planted bad ones, the files); `tests/test_desktop.c` (real Windows:
+  `--probe`, the swap at start and on Restart, a download with a wrong
+  SHA-256 or an older tag is dropped). The download itself is not run in
+  CI: the API's limit per address makes it flaky on shared runners.
 
 ## Decisions taken here
 
@@ -165,6 +209,23 @@ and draws the last screen it sent back. STYLE.md ARCH-3's six items:
   (`DaysView`, `Sidebar`); `screen_days()` in `ui.c` is the one place that
   reads the screen's days. The design's "Suggested tasks" under the list
   have no core feature yet and are not drawn.
+- **Task view and adding tasks as Davy's reference** (2026-12-10; the
+  canvas draws no Windows task view). The task view: a close button; the
+  title on a card with the task's icon, which opens the icon menu (10.6);
+  "Done" and the card's texts; a card of rows (Time of day, Date, Duration,
+  Start time when on a day, Priority) whose choices open in menus drawn
+  over the pane (`wpw_menu`): Time of day is "To-do" or a part of the
+  task's day (3.6), Date a month of days (3.6, in the task's part, or
+  Anytime from To-do) with "No date"; the steps on a card of their own
+  (tick, title, grip, remove, "Add a step"); "Delete task". A click outside
+  an open menu only closes it; Esc closes it too. A card's step text
+  ("k/n") is drawn on its own row after a bar, as on the canvas. Parts
+  have no "Add a task" row (the canvas has none): on hover a "+" shows on
+  the line between two cards and under the last, and "Nothing planned" is
+  one too; a click puts the part's create field (3.2) at that spot. Enter
+  there creates the task and then drops it before the card below
+  (`create_before` in `core_thread.c`: 3.2 then 3.6 in its own part,
+  which writes only `pos`, so no undo is offered).
 
 ## Not done yet
 

@@ -65,6 +65,13 @@ static const wp_task_rec *ui_task(const wp_core *core, const wp_id *task)
     return t == SIZE_MAX ? NULL : &core->items.tasks[t];
 }
 
+/* 4.1: the To-do list shows a task with no day unless it was ticked before the start of
+   today. */
+static bool ui_on_todo_list(const wp_core *core, const wp_task_rec *t)
+{
+    return !t->place.on_day && (!t->done || t->done_at >= core->today_start);
+}
+
 /* The task has a card in the view: the days shown and the To-do list, not
    the task view (the reference views.py view_tasks). */
 static bool ui_rec_in_view(const wp_core *core, const wp_task_rec *t)
@@ -73,9 +80,10 @@ static bool ui_rec_in_view(const wp_core *core, const wp_task_rec *t)
         return false;
     switch (core->ui.view) {
     case WP_VIEW_DAY: /* the days shown and the To-do list beside them (10.2) */
-        return !t->place.on_day || wp_views_day_place(&core->ui, t->place.day) >= 0;
+        return t->place.on_day ? wp_views_day_place(&core->ui, t->place.day) >= 0
+                               : ui_on_todo_list(core, t);
     case WP_VIEW_TODO:
-        return !t->place.on_day;
+        return ui_on_todo_list(core, t);
     default:
         return false;
     }
@@ -245,7 +253,7 @@ wp_status wp_show_today(wp_core *core)
 wp_status wp_set_day_count(wp_core *core, int count)
 {
     bool go;
-    wp_status status = ui_start(core, count == 1 || count == 3, &go);
+    wp_status status = ui_start(core, count == 1 || count == 3 || count == 14, &go);
     if (!go)
         return status;
     return ui_leave_views(core,
@@ -712,7 +720,8 @@ const wp_screen *wp_screen_now(wp_core *core)
                              .now = now,
                              .clock_in_range = reading == now,
                              .undo = &core->undo,
-                             .today = core->today};
+                             .today = core->today,
+                             .today_start = core->today_start};
     wp_arena_reset(core->shown);
     e = wp_screen_build(&in, core->shown, &core->screen);
     if (e == WP_ERR_CACHE) {

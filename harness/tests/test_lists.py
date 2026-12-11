@@ -65,10 +65,10 @@ def test_todo_list_order_in_a_group(new=Install):
     # The same order inside every group; nothing else moves a task.
     for t in (t2, t9, t1):
         later(a, a.set_priority, t, 2)
-    later(a, a.set_title, t9, "aaa")
+    later(a, a.set_title, t1, "aaa")
     later(a, a.set_length, t1, 5)
     later(a, a.tick, t2)
-    assert a.todo_list() == [("Medium", [t2, t9, t1]), ("No priority", [t7, t8])]
+    assert a.todo_list() == [("Medium", [t9, t1]), ("No priority", [t7, t8]), ("Done", [t2])]
 
 
 def test_todo_list_holds_visible_tasks_without_a_place(new=Install):
@@ -86,13 +86,68 @@ def test_todo_list_holds_visible_tasks_without_a_place(new=Install):
     later(a, a.undo, t2, "deleted")
     raw(a, t3, "title", "back")
     assert a.todo_list() == [("No priority", [t1, t2, t3, t4])]
-    # A done task stays on the list.
+    # A task ticked today stays on the list, in "Done".
     later(a, a.tick, t2)
-    assert a.todo_list() == [("No priority", [t1, t2, t3, t4])]
+    assert a.todo_list() == [("No priority", [t1, t3, t4]), ("Done", [t2])]
     # A `place` that is not allowed is null (1.6): the task is on the list.
     raw(a, on_a_day, "place", place(MONDAY, 1, 800, 5))
     raw(a, t4, "place", place("2026-02-30", 0, None, 5))
-    assert a.todo_list() == [("No priority", [t1, t2, t3, t4, on_a_day])]
+    assert a.todo_list() == [("No priority", [t1, t3, t4, on_a_day]), ("Done", [t2])]
+
+
+def test_todo_list_done_group(new=Install):
+    # covers: 4.1, 0.1
+    a = install(new)                                # Monday, nine in the morning
+    t1, t2, t3, t4 = (task(a, n) for n in (1, 2, 3, 4))
+    later(a, a.set_priority, t4, 3)
+    later(a, a.tick, t1)
+    later(a, a.tick, t3)
+    # The tasks not done in their groups; "Done" last, the last ticked first.
+    assert a.todo_list() == [("High", [t4]), ("No priority", [t2]), ("Done", [t3, t1])]
+    # Ticked in the same millisecond: by id.
+    raw(a, t3, "done", a.value(t1, "done"))
+    assert a.todo_list()[-1] == ("Done", [t1, t3])
+    # Un-ticked: back in its group, in its place.
+    later(a, a.untick, t1)
+    assert a.todo_list() == [("High", [t4]), ("No priority", [t1, t2]), ("Done", [t3])]
+    # A done task of any priority is in "Done", and only there.
+    later(a, a.tick, t4)
+    assert a.todo_list() == [("No priority", [t1, t2]), ("Done", [t4, t3])]
+    # A task on a day is not on the list, done or not.
+    later(a, a.put_on_day, t4, MONDAY, 0)
+    assert a.todo_list() == [("No priority", [t1, t2]), ("Done", [t3])]
+    # The next day: what was ticked before its start has left the list ...
+    tuesday = (items.to_date(TUESDAY) - items.FIRST_DAY).days * 86_400_000
+    a.clock.jump_to(tuesday)
+    assert a.today_start() == tuesday
+    assert a.todo_list() == [("No priority", [t1, t2])]
+    # ... ticked at its very start, it is on it; a millisecond before, not.
+    raw(a, t1, "done", tuesday)
+    raw(a, t2, "done", tuesday - 1)
+    assert a.todo_list() == [("Done", [t1])]
+    # The task is kept: un-ticked, it is back.
+    raw(a, t2, "done", None)
+    assert a.todo_list() == [("No priority", [t2]), ("Done", [t1])]
+    # A `done` that is not allowed is null (1.6): not done.
+    raw(a, t3, "done", "yesterday")
+    assert a.todo_list() == [("No priority", [t2, t3]), ("Done", [t1])]
+
+
+def test_start_of_today_follows_the_local_date(new=Install):
+    # covers: 0.1
+    a = install(new)
+    monday = (items.to_date(MONDAY) - items.FIRST_DAY).days * 86_400_000
+    assert a.today_start() == monday
+    # Two hours east of UTC, local midnight is two hours earlier.
+    a.clock.utc_offset_min = 120
+    assert a.today_start() == monday - 2 * 3_600_000
+    # Twelve hours west: still Sunday's night there, so Sunday began 12 h after UTC midnight.
+    a.clock.utc_offset_min = -12 * 60
+    assert a.today_start() == monday - 86_400_000 + 12 * 3_600_000
+    # A start out of range is replaced like a clock reading (0.1).
+    a.clock.utc_offset_min = 0
+    a.clock.jump_to(5)
+    assert a.today_start() == 0
 
 
 # ---- 4.2 -------------------------------------------------------------------
@@ -386,7 +441,8 @@ def test_deleted_line_only_when_before_is_false(new=Install):
 # ---- on the reference with a folder ----------------------------------------
 
 TESTS = [test_todo_list_groups, test_todo_list_order_in_a_group,
-         test_todo_list_holds_visible_tasks_without_a_place, test_a_day_has_four_parts,
+         test_todo_list_holds_visible_tasks_without_a_place, test_todo_list_done_group,
+         test_start_of_today_follows_the_local_date, test_a_day_has_four_parts,
          test_order_inside_a_part, test_done_tasks_keep_their_position,
          test_card_start_and_length, test_len_undo_line,
          test_len_undo_line_only_while_on_offer_and_visible, test_moved_line,
@@ -407,6 +463,8 @@ class _Todo(Install):
     """todo_list again, with places to plant a bug."""
     groups = ((3, "High"), (2, "Medium"), (1, "Low"), (0, "No priority"))
     show_empty = False
+    done_heading = "Done"
+    done_first = False
 
     def listed(self, task):
         return self.visible(task) and self.value(task, "place") is None
@@ -417,13 +475,28 @@ class _Todo(Install):
     def order(self, task):
         return (self.value(task, "created"), task.encode())
 
+    def is_done(self, task):
+        return self.value(task, "done") is not None
+
+    def since(self):
+        return self.today_start()
+
+    def done_order(self, task):
+        return (-self.value(task, "done"), task.encode())
+
     def todo_list(self):
         out = []
         for prio, heading in self.groups:
             group = sorted((t for t in self.task_ids()
-                            if self.listed(t) and self.prio(t) == prio), key=self.order)
+                            if self.listed(t) and not self.is_done(t) and self.prio(t) == prio),
+                           key=self.order)
             if group or self.show_empty:
                 out.append((heading, group))
+        done = sorted((t for t in self.task_ids() if self.listed(t) and self.is_done(t)
+                       and self.value(t, "done") >= self.since()), key=self.done_order)
+        if done:
+            out.insert(0, (self.done_heading, done)) if self.done_first else \
+                out.append((self.done_heading, done))
         return out
 
 
@@ -480,9 +553,46 @@ class TodoByTitle(_Todo):
         return (self.value(task, "title"), self.value(task, "created"), task.encode())
 
 
-class TodoDoneLast(_Todo):
-    def order(self, task):
-        return (self.value(task, "done") is not None,) + super().order(task)
+class TodoDoneStaysInItsGroup(_Todo):
+    def is_done(self, task):
+        return False
+
+
+class TodoDoneOldestFirst(_Todo):
+    def done_order(self, task):
+        return (self.value(task, "done"), task.encode())
+
+
+class TodoDoneByIdOnly(_Todo):
+    def done_order(self, task):
+        return task.encode()
+
+
+class TodoDoneGroupFirst(_Todo):
+    done_first = True
+
+
+class TodoDoneHeadingLowercase(_Todo):
+    done_heading = "done"
+
+
+class TodoKeepsDoneForever(_Todo):
+    def since(self):
+        return 0
+
+
+class TodoDoneForADayFromNow(_Todo):
+    def since(self):
+        return self.now() - 86_400_000
+
+
+class TodoDoneAfterTheStart(_Todo):
+    def todo_list(self):
+        out = super().todo_list()
+        if out and out[-1][0] == "Done":
+            kept = [t for t in out[-1][1] if self.value(t, "done") > self.since()]
+            out = out[:-1] + ([("Done", kept)] if kept else [])
+        return out
 
 
 class TodoHidesDone(_Todo):
@@ -981,7 +1091,14 @@ PLANTED = [
     (TodoByIdOnly, test_todo_list_order_in_a_group),
     (TodoByCreatedOnly, test_todo_list_order_in_a_group),
     (TodoByTitle, test_todo_list_order_in_a_group),
-    (TodoDoneLast, test_todo_list_order_in_a_group),
+    (TodoDoneStaysInItsGroup, test_todo_list_order_in_a_group),
+    (TodoDoneOldestFirst, test_todo_list_done_group),
+    (TodoDoneByIdOnly, test_todo_list_done_group),
+    (TodoDoneGroupFirst, test_todo_list_done_group),
+    (TodoDoneHeadingLowercase, test_todo_list_done_group),
+    (TodoKeepsDoneForever, test_todo_list_done_group),
+    (TodoDoneForADayFromNow, test_todo_list_done_group),
+    (TodoDoneAfterTheStart, test_todo_list_done_group),
     (TodoRawCreated, test_todo_list_order_in_a_group),
     (TodoHidesDone, test_todo_list_holds_visible_tasks_without_a_place),
     (TodoShowsDeleted, test_todo_list_holds_visible_tasks_without_a_place),

@@ -287,7 +287,6 @@ def scene(new):
     for n in (100, 101, 102):
         sample(a, n, "write report", 20)        # 08:00 to 09:00
     report = task(a, 1, "Write report", MONDAY, 1)
-    later(a, a.set_length, report, 90)
     later(a, a.set_start, report, 570)
     later(a, a.set_priority, report, 3)
     later(a, a.set_icon, report, "code")
@@ -295,16 +294,19 @@ def scene(new):
     step(a, 2, report, "draft")
     later(a, a.tick_step, s1)
     call = task(a, 2, "Call the bank", MONDAY, 0)
-    later(a, a.set_length, call, 30)
     big = task(a, 3, "Clear the attic", MONDAY, 2)
-    later(a, a.set_length, big, 400)
     moved = task(a, 4, "Dentist", MONDAY, 3)
-    later(a, a.put_on_day, moved, TUESDAY, 3)
     gone = task(a, 5, "Old idea", MONDAY, 3)
-    later(a, a.delete, gone)
     later(a, a.press, "start_timer", call)
     a.clock.jump_to(a.now() - a.now() % DAY + 10 * 60 * M - 12 * M)
     later(a, a.press, "start_timer", call)      # running already: nothing
+    # The changes with an Undo are made in the last 10 seconds (7.4).
+    a.clock.jump_to(a.now() - a.now() % DAY + 10 * 60 * M - 10)
+    later(a, a.set_length, report, 90)
+    later(a, a.set_length, call, 30)
+    later(a, a.set_length, big, 400)
+    later(a, a.put_on_day, moved, TUESDAY, 3)
+    later(a, a.delete, gone)
     a.clock.jump_to(a.now() - a.now() % DAY + 10 * 60 * M)
     a.field_changed(create_task(3), "Buy milk")
     return a, report, call, big, moved, gone
@@ -402,21 +404,34 @@ def test_the_whole_screen(new=Install):
     note = {"task": report, "use": "Use 20 min", "keep": "Keep 1 h 30", "minutes": 20}
     assert a.screen() == dict(expected, task=task_view, note=note)
 
+    # The Deleted line shows in every view (7.5): seen in copies, while it is
+    # on offer (7.4: 10 seconds).  An App is not copied so (its fakes are).
+    for view in ("todo", "settings") if not isinstance(a, App) else ():
+        other = a.clone()
+        other.press("show_view", view)
+        assert other.screen()["deleted"] == expected["deleted"] is not None
+
     # The question of 6.5, in every view.
     a.clock.advance(M)
     call_card["texts"] = [text("Now · 30 min over", AMBER)]
     call_card["timer_display"] = "%d:%02d" % (gone_ms // M + 1, gone_ms % M // 1000)
     question = {"text": "Did you forget this timer?", "minutes_spent": field("")}
     expected["next_change"] = None              # it has come
+    # A minute on, the Undo offers are gone (7.4: 10 seconds).
+    for card in (report_card, call_card, big_card):
+        card["len_undo"] = card["len_undo_stamp"] = None
+    expected["day"]["moved"] = expected["deleted"] = None
+    task_view["card"] = dict(report_card, fold=None)
     assert a.screen() == dict(expected, task=task_view, note=note, question=question)
     later(a, a.press, "show_view", "todo")
     todo = {"moved": None, "create": field(""),
-            "groups": [{"heading": "No priority", "cards": [
+            # 4.1: ticked today, so in "Done", the last ticked first.
+            "groups": [{"heading": "Done", "cards": [
                 {"task": tid(n), "icon": "task", "title": "write report", "ticked": True,
                  "priority": None, "texts": [text("took 20 min")], "timer": None,
                  "timer_display": None, "len_undo": None, "len_undo_stamp": None,
                  "fold": None, "steps": []}
-                for n in (100, 101, 102)]}]}
+                for n in (102, 101, 100)]}]}
     assert a.screen() == dict(expected, day=None, next_days=None, view="todo", todo=todo,
                               question=question)
     later(a, a.press, "show_view", "settings")

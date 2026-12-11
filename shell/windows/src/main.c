@@ -10,9 +10,14 @@
  *                               to DIR, exits 0 (README.md)
  *   waypoint.exe --install      Start Menu and Startup shortcuts (install.c)
  *   waypoint.exe --uninstall
+ *   waypoint.exe --probe        exits with WPW_PROBE_EXIT: the updater's
+ *                               check that a downloaded exe starts
+ *   waypoint.exe --update-fetch DIR --as TAG   the update check (updater.c)
  *
  * For tests only: --data DIR runs the app with its app-private storage in
- * DIR\Waypoint; --install-root DIR installs into DIR (tests/test_desktop.c).
+ * DIR\Waypoint; --install-root DIR installs into DIR; with --data,
+ * "--as TAG" makes the app take TAG as its own release tag
+ * (tests/test_desktop.c).
  */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -42,7 +47,14 @@
 #include "render.h"
 #include "resource.h"
 #include "ui.h"
+#include "update.h"
 #include "wtf8.h"
+
+/* The release tag of this build (update.h), set by CI for the builds it
+   publishes; other builds have none and never update. */
+#ifndef WPW_RELEASE
+#define WPW_RELEASE ""
+#endif
 
 #define WM_APP_SCREEN (WM_APP + 1)
 #define WM_APP_RELAYOUT (WM_APP + 16) /* after unfocus(): callers may still hold hits */
@@ -50,6 +62,9 @@
 #define SMOKE_TIMER 1
 #define WATCH_TIMER 2
 #define DRAG_TIMER 3 /* scrolls while a drag is held near an edge */
+#define UPDATE_TIMER 4
+#define UPDATE_FIRST_MS (60 * 1000)        /* the first check, after start */
+#define UPDATE_EVERY_MS (24 * 3600 * 1000) /* then daily */
 #define DRAG_TIMER_MS 30
 #define DRAG_EDGE 48.0f /* DIPs from the top or bottom of a column */
 #define DRAG_SCROLL_MAX 18.0f
@@ -67,7 +82,8 @@ typedef struct app {
     WNDPROC edit_proc;
     HFONT edit_font;
     HBRUSH edit_brush;
-    HBRUSH bg_brush; /* the window class's: what a resize uncovers first */
+    wpw_colour edit_bg; /* what lies under the edit control: edit_brush is of this colour */
+    HBRUSH bg_brush;    /* the window class's: what a resize uncovers first */
     wpw_render *render;
     wpw_bridge *bridge;
     wpw_core_thread core;
@@ -99,6 +115,14 @@ typedef struct app {
     unsigned watch_passes; /* WPW_ACT_FOLDER_CHANGED posted by the watch */
     wchar_t placement_path[MAX_PATH + 32];
     bool maximized;
+    int hover_band;      /* wpw_layout_band under the pointer, or -1 */
+    bool tracking_leave; /* TrackMouseEvent asked for WM_MOUSELEAVE */
+    /* Updates (updater.c): this build's tag, the update folder, the check
+       running now, and Restart was clicked. */
+    char release[WPW_UPDATE_TAG_CAP];
+    wchar_t update_dir[MAX_PATH + 32];
+    HANDLE update_check;
+    bool restart;
 } app;
 
 static app g;
@@ -295,8 +319,9 @@ static bool same_field(wp_field a, wp_field b)
 static void unfocus(void)
 {
     g.focus = FOCUS_NONE;
-    if (g.st.typing) {
+    if (g.st.typing || g.st.inserting) {
         g.st.typing = false;
+        g.st.inserting = false; /* the row of a clicked "+" goes with its focus */
         PostMessageW(g.hwnd, WM_APP_RELAYOUT, 0, 0);
     }
     ShowWindow(g.edit, SW_HIDE);
@@ -313,6 +338,8 @@ static void make_edit_font(void)
                               DEFAULT_PITCH, L"Figtree");
     SendMessageW(g.edit, WM_SETFONT, (WPARAM)g.edit_font, TRUE);
 }
+
+static COLORREF theme_colour(wpw_colour k);
 
 /* Puts the edit control over the hit area of the focused field, with the
    screen's content when nothing the user did is still waiting (0.7: the
@@ -334,6 +361,14 @@ static void place_edit(void)
         unfocus();
         return;
     }
+    if (g.edit_bg != found->bg) {
+        g.edit_bg = found->bg;
+        if (g.edit_brush != NULL) {
+            DeleteObject(g.edit_brush);
+        }
+        g.edit_brush = CreateSolidBrush(theme_colour(g.edit_bg));
+        InvalidateRect(g.edit, NULL, TRUE);
+    }
     int x = px(found->r.x + 12), y = px(found->r.y + 1);
     int w = px(found->r.w - 24), h = px(found->r.h - 2);
     int line = px(20);
@@ -347,6 +382,10 @@ static void place_edit(void)
 
 static void focus_hit(const wpw_hit *h)
 {
+    if (g.st.inserting && !(h->kind == WPW_HIT_FIELD && h->field.kind == WP_FIELD_CREATE_TASK &&
+                            h->field.index == g.st.insert_index)) {
+        g.st.inserting = false; /* another field: the row of the "+" goes */
+    }
     g.focus = h->kind == WPW_HIT_START ? FOCUS_START : FOCUS_FIELD;
     g.field = h->field;
     g.start_task = h->action.id;
@@ -393,6 +432,13 @@ static void edit_enter(void)
         memset(&a, 0, sizeof a);
         a.kind = WPW_ACT_FIELD_ENTER;
         a.field = g.field;
+        /* The field of a clicked "+": the task goes before that card
+           (core_thread.c). */
+        if (g.field.kind == WP_FIELD_CREATE_TASK && g.st.inserting &&
+            g.st.insert_index == g.field.index && g.st.insert_has_before) {
+            a.flag = true;
+            a.id2 = g.st.insert_before;
+        }
         post(&a);
     } else if (g.focus == FOCUS_START) {
         char *t = edit_wtf8();
@@ -467,12 +513,50 @@ static void pick_folder(void)
 }
 
 static void toggle_theme(void);
+static void set_pref(const wchar_t *name, DWORD v);
 static void toggle_sidebar(void);
 static void set_days_view(int view);
+
+static void relayout_paint(void)
+{
+    relayout();
+    place_edit();
+    InvalidateRect(g.hwnd, NULL, FALSE);
+}
+
+/* A "+" between cards: its part's create field comes at that spot and
+   takes the focus. */
+static void start_insert(const wpw_hit *h)
+{
+    g.st.inserting = true;
+    g.st.insert_index = h->action.n;
+    g.st.insert_has_before = h->action.flag;
+    g.st.insert_before = h->action.id2;
+    g.st.hover = false;
+    relayout();
+    for (size_t i = 0; i < g.layout.hit_count; i++) {
+        const wpw_hit *f = &g.layout.hits[i];
+        if (f->kind == WPW_HIT_FIELD && f->field.kind == WP_FIELD_CREATE_TASK &&
+            f->field.index == g.st.insert_index && f->enabled) {
+            focus_hit(f);
+            return;
+        }
+    }
+    g.st.inserting = false;
+    relayout_paint();
+}
 
 static void click(float x, float y)
 {
     const wpw_hit *h = wpw_layout_hit(&g.layout, x, y);
+    /* An open menu: a click outside it only closes it. */
+    if (g.st.menu != WPW_MENU_NONE && (h == NULL || !h->in_menu) &&
+        (h == NULL || h->kind != WPW_HIT_MENU || h->delta != g.st.menu)) {
+        g.st.menu = WPW_MENU_NONE;
+        g.st.menu_month = 0;
+        relayout_paint();
+        return;
+    }
     if (h == NULL) {
         if (g.focus != FOCUS_NONE) {
             unfocus();
@@ -493,13 +577,35 @@ static void click(float x, float y)
         wpw_action a = h->action;
         a.text = dup_text(h->arg);
         a.text2 = NULL;
+        /* The task view's Date and Time of day show where it was put
+           while no day shown holds it (ui.h). */
+        if (a.kind == WPW_ACT_PUT_ON_DAY || a.kind == WPW_ACT_PUT_ON_TODO) {
+            g.st.placed_task = a.id;
+            g.st.placed_day = a.day;
+            g.st.placed_part = a.kind == WPW_ACT_PUT_ON_DAY ? a.n : -1;
+        }
+        bool closes = h->in_menu;
         post(&a);
+        if (closes) {
+            g.st.menu = WPW_MENU_NONE;
+            g.st.menu_month = 0;
+            relayout_paint();
+        }
         break;
     }
-    case WPW_HIT_TARGET_DAY:
-        g.st.target_delta += h->delta;
-        relayout();
-        InvalidateRect(g.hwnd, NULL, FALSE);
+    case WPW_HIT_MENU:
+        if (h->delta >= 0) {
+            g.st.menu = g.st.menu == h->delta ? WPW_MENU_NONE : h->delta;
+            g.st.menu_month = 0;
+            relayout_paint();
+        }
+        break;
+    case WPW_HIT_MONTH:
+        g.st.menu_month += h->delta;
+        relayout_paint();
+        break;
+    case WPW_HIT_INSERT:
+        start_insert(h);
         break;
     case WPW_HIT_PICK_FOLDER:
         pick_folder();
@@ -513,10 +619,46 @@ static void click(float x, float y)
     case WPW_HIT_DAYS:
         set_days_view(h->delta);
         break;
+    case WPW_HIT_FOLD:
+        g.st.todo_folded ^= (unsigned)h->delta;
+        set_pref(L"TodoFolded", g.st.todo_folded);
+        relayout();
+        place_edit();
+        InvalidateRect(g.hwnd, NULL, FALSE);
+        break;
+    case WPW_HIT_RESTART:
+        PostMessageW(g.hwnd, WPW_MSG_TEST_RESTART, 0, 0);
+        break;
+    case WPW_HIT_LATER:
+        g.st.update_ready = false; /* it is put in at the next start */
+        relayout_paint();
+        break;
     case WPW_HIT_FIELD:
     case WPW_HIT_START:
         break;
     }
+}
+
+/* The pointer moved (x < 0: it left the window): a "+" shows on the band
+   between cards under it (ui.h); the layout is built again only when
+   that band changes. */
+static void hover_at(float x, float y);
+
+static void hover_to(float x, float y)
+{
+    if (x >= 0 && !g.tracking_leave) {
+        TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, g.hwnd, 0};
+        g.tracking_leave = TrackMouseEvent(&t) != FALSE;
+    }
+    int band = x >= 0 ? wpw_layout_band(&g.layout, x, y) : -1;
+    g.st.hover = x >= 0;
+    g.st.hover_x = x;
+    g.st.hover_y = y;
+    if (band != g.hover_band) {
+        g.hover_band = band;
+        relayout_paint();
+    }
+    hover_at(x, y);
 }
 
 /* ---- Drag and drop (drag.h) ---------------------------------------------- */
@@ -524,6 +666,22 @@ static void click(float x, float y)
 static float dip(int pixels)
 {
     return (float)pixels * 96.0f / g.dpi;
+}
+
+/* The To-do card under the mouse shows its quick controls (ui.h, hover);
+   (-1, -1) when the mouse left the window.  Called by hover_to. */
+static void hover_at(float x, float y)
+{
+    wp_id id;
+    memset(&id, 0, sizeof id);
+    bool on = x >= 0 && wpw_layout_todo_at(&g.layout, x, y, &id);
+    if (on == g.st.todo_hovering && (!on || memcmp(&id, &g.st.todo_hover, sizeof id) == 0)) {
+        return;
+    }
+    g.st.todo_hovering = on;
+    g.st.todo_hover = id;
+    relayout();
+    InvalidateRect(g.hwnd, NULL, FALSE);
 }
 
 /* The drag distance of the system, in DIPs. */
@@ -672,7 +830,8 @@ static void take_screen(void)
     const wp_screen *old = g.snap != NULL ? &g.snap->screen : NULL;
     if (old == NULL || old->task == NULL || s->screen.task == NULL ||
         strcmp(old->task->task.text, s->screen.task->task.text) != 0) {
-        g.st.target_delta = 0;
+        g.st.menu = WPW_MENU_NONE;
+        g.st.menu_month = 0;
         g.st.pane_scroll = 0;
     }
     if (old == NULL || old->view != s->screen.view ||
@@ -833,10 +992,13 @@ static void smoke(void)
         a.kind = WPW_ACT_SHOW_VIEW;
         a.n = WP_VIEW_DAY;
         break;
-    case 6: /* 3 days, then Agenda: three days, two layouts */
+    case 6: /* 3 days, then Agenda's two weeks */
+        a.kind = WPW_ACT_SET_DAY_COUNT;
+        a.n = WPW_THREE_DAYS;
+        break;
     case 7:
         a.kind = WPW_ACT_SET_DAY_COUNT;
-        a.n = WP_DAYS_MAX;
+        a.n = WPW_AGENDA_DAYS;
         break;
     default:
         g.exit_code = 0;
@@ -885,7 +1047,7 @@ static void apply_theme(void)
     if (g.edit_brush != NULL) {
         DeleteObject(g.edit_brush);
     }
-    g.edit_brush = CreateSolidBrush(theme_colour(WPW_C_CARD));
+    g.edit_brush = CreateSolidBrush(theme_colour(g.edit_bg));
     /* What Windows fills a newly uncovered strip with during a resize,
        before the app has drawn it: the app's own background, so the edge
        of a growing window never flashes white or black. */
@@ -937,6 +1099,7 @@ static void load_prefs(void)
     g.st.sidebar = pref(L"Sidebar", 1) != 0;
     DWORD v = pref(L"DaysView", WPW_DAYS_ONE);
     g.st.days_view = v < (DWORD)WPW_DAYS_COUNT ? (int)v : WPW_DAYS_ONE;
+    g.st.todo_folded = pref(L"TodoFolded", WPW_TODO_FOLDED_AT_START) & 0x1f;
 }
 
 static void toggle_sidebar(void)
@@ -953,14 +1116,15 @@ static void toggle_sidebar(void)
     InvalidateRect(g.hwnd, NULL, FALSE);
 }
 
-/* The core shows 1 day for Day, 3 for 3 days and Agenda (wp_set_day_count;
-   the shell keeps the choice and sets it after wp_open). */
+/* The core shows 1 day for Day, 3 for 3 days, 14 for Agenda
+   (wpw_days_view_count, wp_set_day_count; the shell keeps the choice and
+   sets it after wp_open). */
 static void post_day_count(void)
 {
     wpw_action a;
     memset(&a, 0, sizeof a);
     a.kind = WPW_ACT_SET_DAY_COUNT;
-    a.n = g.st.days_view == WPW_DAYS_ONE ? 1 : WP_DAYS_MAX;
+    a.n = wpw_days_view_count(g.st.days_view);
     post(&a);
 }
 
@@ -969,7 +1133,7 @@ static void set_days_view(int view)
     if (view < 0 || view >= WPW_DAYS_COUNT || view == g.st.days_view) {
         return;
     }
-    bool count = (view == WPW_DAYS_ONE) != (g.st.days_view == WPW_DAYS_ONE);
+    bool count = wpw_days_view_count(view) != wpw_days_view_count(g.st.days_view);
     g.st.days_view = view;
     if (count) {
         post_day_count();
@@ -1100,7 +1264,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEMOVE:
         if (g.st.drag.phase != WPW_DRAG_NONE && (wp & MK_LBUTTON)) {
             drag_to(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
+        } else {
+            hover_to(dip(GET_X_LPARAM(lp)), dip(GET_Y_LPARAM(lp)));
         }
+        return 0;
+    case WM_MOUSELEAVE:
+        g.tracking_leave = false;
+        hover_to(-1, -1);
         return 0;
     case WM_LBUTTONUP:
         if (g.st.drag.phase != WPW_DRAG_NONE) {
@@ -1121,6 +1291,11 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KEYDOWN:
         if (wp == VK_ESCAPE && g.st.drag.phase != WPW_DRAG_NONE) {
             drag_stop();
+            return 0;
+        }
+        if (wp == VK_ESCAPE && g.st.menu != WPW_MENU_NONE) {
+            g.st.menu = WPW_MENU_NONE;
+            relayout_paint();
             return 0;
         }
         break;
@@ -1179,7 +1354,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CTLCOLOREDIT: {
         HDC dc = (HDC)wp;
         uint32_t t = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_TEXT];
-        uint32_t b = WPW_THEME[g.st.dark ? 1 : 0][WPW_C_CARD];
+        uint32_t b = WPW_THEME[g.st.dark ? 1 : 0][g.edit_bg];
         SetTextColor(dc, RGB((t >> 16) & 0xFF, (t >> 8) & 0xFF, t & 0xFF));
         SetBkColor(dc, RGB((b >> 16) & 0xFF, (b >> 8) & 0xFF, b & 0xFF));
         return (LRESULT)g.edit_brush;
@@ -1203,11 +1378,22 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             post_kind(WPW_ACT_FOLDER_CHANGED); /* 1.8: a file in the folder changed */
             return 0;
         }
+        if (wp == UPDATE_TIMER) {
+            SetTimer(hwnd, UPDATE_TIMER, UPDATE_EVERY_MS, NULL);
+            if (g.update_check == NULL) {
+                g.update_check = wpw_update_spawn(g.update_dir, g.release);
+            }
+            return 0;
+        }
         if (wp == SMOKE_TIMER) {
             say(L"smoke: timed out at step %d\n", g.smoke_step);
             g.exit_code = 2;
             DestroyWindow(hwnd);
         }
+        return 0;
+    case WPW_MSG_TEST_RESTART:
+        g.restart = true; /* the end of wWinMain puts the new build in */
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
         return 0;
     case WM_CLOSE:
         save_placement();
@@ -1224,6 +1410,56 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 /* ---- Start and end -------------------------------------------------------- */
 
+/* This build's release tag into g.release: WPW_RELEASE, or under --data
+   the test hook "--as TAG" anywhere on the line.  False on a --as that is
+   not a valid tag. */
+static bool release_tag(wchar_t **argv, int argc)
+{
+    snprintf(g.release, sizeof g.release, "%s", WPW_RELEASE);
+    bool test = false;
+    for (int i = 1; argv != NULL && i < argc; i++) {
+        test = test || wcscmp(argv[i], L"--data") == 0 || wcscmp(argv[i], L"--update-fetch") == 0;
+    }
+    for (int i = 1; test && i + 1 < argc; i++) {
+        if (wcscmp(argv[i], L"--as") != 0) {
+            continue;
+        }
+        size_t len = wcslen(argv[i + 1]);
+        if (len >= sizeof g.release) {
+            return false;
+        }
+        for (size_t k = 0; k <= len; k++) {
+            g.release[k] = argv[i + 1][k] < 128 ? (char)argv[i + 1][k] : '?';
+        }
+        return wpw_update_tag_valid(g.release);
+    }
+    return true;
+}
+
+/* The update check ended: a newer build is ready to go in. */
+static void update_checked(void)
+{
+    DWORD code = 0;
+    GetExitCodeProcess(g.update_check, &code);
+    CloseHandle(g.update_check);
+    g.update_check = NULL;
+    if (code == WPW_UPDATE_EXIT_READY && !g.st.update_ready) {
+        g.st.update_ready = true;
+        relayout_paint();
+    }
+}
+
+/* Starts `exe` as this process was started: under --data with that, so
+   a test's run stays in its folder. */
+static void relaunch(const wchar_t *exe)
+{
+    wchar_t args[MAX_PATH + 16] = L"";
+    if (g.data_root != NULL && g.smoke_dir == NULL) {
+        swprintf(args, sizeof args / sizeof args[0], L"--data \"%ls\"", g.data_root);
+    }
+    wpw_update_launch(exe, args);
+}
+
 static const void *resource(int id, size_t *size)
 {
     HRSRC r = FindResourceW(NULL, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
@@ -1236,9 +1472,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     (void)prev;
     (void)cmd;
-    SetCurrentProcessExplicitAppUserModelID(WPW_AUMID);
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv != NULL && argc == 2 && wcscmp(argv[1], L"--probe") == 0) {
+        LocalFree(argv);
+        return WPW_PROBE_EXIT;
+    }
+    if (!release_tag(argv, argc)) {
+        LocalFree(argv);
+        return WPW_UPDATE_EXIT_FAILED;
+    }
+    if (argv != NULL && argc == 5 && wcscmp(argv[1], L"--update-fetch") == 0) {
+        int code = wpw_update_fetch(argv[2], g.release);
+        LocalFree(argv);
+        return code;
+    }
+    SetCurrentProcessExplicitAppUserModelID(WPW_AUMID);
     if (argv != NULL && argc >= 2 &&
         (wcscmp(argv[1], L"--install") == 0 || wcscmp(argv[1], L"--uninstall") == 0)) {
         const wchar_t *root = argc >= 4 && wcscmp(argv[2], L"--install-root") == 0 ? argv[3] : NULL;
@@ -1278,6 +1527,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         }
         swprintf(g.placement_path, sizeof g.placement_path / sizeof g.placement_path[0],
                  L"%ls\\window", private_dir);
+        swprintf(g.update_dir, sizeof g.update_dir / sizeof g.update_dir[0], L"%ls\\update",
+                 private_dir);
+    }
+    /* A newer build downloaded earlier goes in before anything opens:
+       this process ends and the new exe starts in its place. */
+    bool updates = g.smoke_dir == NULL && g.update_dir[0] != L'\0' && g.release[0] != '\0';
+    wchar_t new_exe[1024];
+    if (updates && wpw_update_apply(g.update_dir, g.release, new_exe)) {
+        if (instance_mutex != NULL) {
+            CloseHandle(instance_mutex);
+        }
+        relaunch(new_exe);
+        LocalFree(argv);
+        return 0;
     }
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 
@@ -1349,6 +1612,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g.edit_proc = (WNDPROC)SetWindowLongPtrW(g.edit, GWLP_WNDPROC, (LONG_PTR)edit_proc);
     make_edit_font();
     load_prefs();
+    g.hover_band = -1;
     apply_theme();
     wpw_layout_init(&g.layout);
     resized();
@@ -1377,20 +1641,37 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
             (int)g.dpi);
         SetTimer(g.hwnd, SMOKE_TIMER, 60000, NULL);
     }
+    if (updates) {
+        SetTimer(g.hwnd, UPDATE_TIMER, UPDATE_FIRST_MS, NULL);
+    }
     /* Not shown yet: the first screen shows the window (take_screen). */
 
-    /* The event loop, which also waits for changes in the folder (1.8,
-       WIN-5: one handle).  A change (re)starts a short timer, so a burst
-       (a sync tool's temp file, then its rename) is one read pass. */
+    /* The event loop, which also waits for changes in the folder (1.8)
+       and for the update check to end (WIN-5: two handles at most).  A
+       change (re)starts a short timer, so a burst (a sync tool's temp
+       file, then its rename) is one read pass. */
     for (bool running = true; running;) {
-        HANDLE h = g.watch.handle;
-        DWORD n = h != NULL ? 1 : 0;
-        DWORD r = MsgWaitForMultipleObjectsEx(n, &h, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (n == 1 && r == WAIT_OBJECT_0) {
+        HANDLE hs[2];
+        DWORD n = 0;
+        int watch = -1, check = -1;
+        if (g.watch.handle != NULL) {
+            watch = (int)n;
+            hs[n++] = g.watch.handle;
+        }
+        if (g.update_check != NULL) {
+            check = (int)n;
+            hs[n++] = g.update_check;
+        }
+        DWORD r = MsgWaitForMultipleObjectsEx(n, hs, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (watch >= 0 && r == WAIT_OBJECT_0 + (DWORD)watch) {
             wpw_watch_next(&g.watch);
             if (IsWindow(g.hwnd)) {
                 SetTimer(g.hwnd, WATCH_TIMER, WATCH_QUIET_MS, NULL);
             }
+            continue;
+        }
+        if (check >= 0 && r == WAIT_OBJECT_0 + (DWORD)check) {
+            update_checked();
             continue;
         }
         MSG msg;
@@ -1427,8 +1708,21 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
         fclose(smoke_log);
     }
     wpw_watch_free(&g.watch);
+    if (g.update_check != NULL) {
+        CloseHandle(g.update_check); /* it ends on its own */
+    }
     if (instance_mutex != NULL) {
         CloseHandle(instance_mutex);
+    }
+    /* Restart: the core is closed and this process holds nothing; the
+       newer build goes in (or, when that fails, this one starts again). */
+    if (g.restart) {
+        wchar_t self[1024];
+        bool updated = updates && wpw_update_apply(g.update_dir, g.release, self);
+        DWORD n = updated ? 1 : GetModuleFileNameW(NULL, self, 1024);
+        if (n > 0 && n < 1024) {
+            relaunch(self);
+        }
     }
     LocalFree(argv);
     CoUninitialize();

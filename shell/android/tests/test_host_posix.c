@@ -53,6 +53,11 @@ int main(void)
     CHECK(y >= 2024 && m >= 1 && m <= 12 && d >= 1 && d <= 31);
     int64_t left = wpa_host_ms_to_next_date(h);
     CHECK(left >= 0 && left <= 86400000);
+    /* The start of today: today, at most a day (and an hour of clock
+       change) before now. */
+    int64_t start = host.clock.today_start_ms(host.clock.ctx);
+    int64_t now = host.clock.now_ms(host.clock.ctx);
+    CHECK(start <= now && now - start < 25 * 3600000LL);
     uint8_t a[8] = {0}, b[8] = {0};
     host.random.bytes(host.random.ctx, a, sizeof a);
     host.random.bytes(host.random.ctx, b, sizeof b);

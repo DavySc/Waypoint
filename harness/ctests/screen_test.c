@@ -410,6 +410,19 @@ static void slots_load(const vec_file *v, wp_undo_slots *undo, const char *text)
 }
 #endif
 
+/* The start of today (0.1) for a clock reading, as the reference's FakeClock gives it at UTC
+   offset 0 (the generator's clock): local midnight of the reading's day, replaced like a clock
+   reading (wp_hlc_now). */
+static int64_t today_start_of(long long reading)
+{
+    long long day = reading / 86400000;
+    if (reading % 86400000 != 0 && reading < 0)
+        day--;
+    if (day > INT64_MAX / 86400000 || day < INT64_MIN / 86400000)
+        return 0;
+    return wp_hlc_now(day * 86400000);
+}
+
 static void row(const vec_file *v, long number)
 {
     static state s;
@@ -445,6 +458,7 @@ static void row(const vec_file *v, long number)
     in.items = &s.items;
     in.now = wp_hlc_now(reading);
     in.clock_in_range = reading >= 0 && reading < ((long long)1 << 53);
+    in.today_start = today_start_of(reading);
 #ifdef WP_HAS_M4_SCREEN
     /* The M3 rows: no slot, a local date (the day line is not part of their projection). */
     wp_undo_slots undo;
@@ -547,6 +561,7 @@ static void direct_state(state *s, wp_screen_in *in, const char *lines_hex, cons
     in->items = &s->items;
     in->now = 1800000000000;
     in->clock_in_range = true;
+    in->today_start = today_start_of(1800000000000);
 #ifdef WP_HAS_M4_SCREEN
     wp_undo_free(&direct_undo);
     wp_undo_init(&direct_undo, (wp_date){2026, 12, 8});

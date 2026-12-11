@@ -1,8 +1,57 @@
 #include "core_thread.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define THIRTY_SECONDS 30000
+
+/* Enter in the field of a "+" between two cards (ui.h): 3.2 creates the
+   task at the end of its part, then 3.6 drops it before the card the "+"
+   was over.  The drop is in the task's own part of its own day, so it
+   writes only `pos` and leaves no undo offer (7.1).  The new task is the
+   card of that part that was not there before. */
+static wp_status create_before(wp_core *core, const wpw_action *a)
+{
+    int d = a->field.index / WP_PART_COUNT, p = a->field.index % WP_PART_COUNT;
+    const wp_screen *s = wp_screen_now(core);
+    if (s == NULL || s->view != WP_VIEW_DAY || d < 0 || (size_t)d >= s->day_count ||
+        a->field.index < 0) {
+        return wp_field_enter(core, a->field);
+    }
+    wp_day day = s->days[d].day;
+    size_t n = s->days[d].parts[p].card_count;
+    wp_id *old = malloc((n + 1) * sizeof *old);
+    if (old == NULL) {
+        return WP_NO_MEMORY;
+    }
+    for (size_t i = 0; i < n; i++) {
+        old[i] = s->days[d].parts[p].cards[i].task;
+    }
+    wp_status st = wp_field_enter(core, a->field);
+    s = st == WP_OK ? wp_screen_now(core) : NULL;
+    const wp_id *made = NULL;
+    size_t found = 0;
+    if (s != NULL && (size_t)d < s->day_count && strcmp(s->days[d].day.text, day.text) == 0) {
+        const wp_part *pt = &s->days[d].parts[p];
+        for (size_t i = 0; i < pt->card_count; i++) {
+            bool seen = false;
+            for (size_t j = 0; j < n && !seen; j++) {
+                seen = strcmp(old[j].text, pt->cards[i].task.text) == 0;
+            }
+            if (!seen) {
+                made = &pt->cards[i].task;
+                found++;
+            }
+        }
+    }
+    if (found == 1) {
+        wp_id task = *made;
+        st = wp_drop_on_day(core, task, day, p, &a->id2);
+    }
+    free(old);
+    return st;
+}
 
 wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
 {
@@ -10,6 +59,9 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
     case WPW_ACT_FIELD_CHANGED:
         return wp_field_changed(core, a->field, a->text != NULL ? a->text : "", a->text2);
     case WPW_ACT_FIELD_ENTER:
+        if (a->field.kind == WP_FIELD_CREATE_TASK && a->flag) {
+            return create_before(core, a);
+        }
         return wp_field_enter(core, a->field);
     case WPW_ACT_SHOW_VIEW:
         return wp_show_view(core, (wp_view)a->n);
@@ -85,6 +137,8 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
         return wp_use_usual(core, a->id, a->n);
     case WPW_ACT_KEEP_LENGTH:
         return wp_keep_length(core, a->id);
+    case WPW_ACT_PUT_ON_TODAY: /* made a PUT_ON_DAY by the core thread (on_today) */
+        break;
     case WPW_ACT_FOLDER_CHANGED:
         return wp_folder_changed(core);
     case WPW_ACT_TIME_PASSED:
@@ -151,6 +205,23 @@ static void read_date(state *st, int out[3])
 {
     const wp_clock *c = &st->t->host.clock;
     c->local_date(c->ctx, &out[0], &out[1], &out[2]);
+}
+
+/* WPW_ACT_PUT_ON_TODAY becomes WPW_ACT_PUT_ON_DAY on today's Anytime,
+   today as the host's clock reads it now. */
+static void on_today(state *st, wpw_action *a)
+{
+    if (a->kind != WPW_ACT_PUT_ON_TODAY) {
+        return;
+    }
+    int d[3];
+    read_date(st, d);
+    if (d[0] < 1970 || d[0] > 9999 || d[1] < 1 || d[1] > 12 || d[2] < 1 || d[2] > 31) {
+        return; /* left as it is: applying it does nothing */
+    }
+    snprintf(a->day.text, sizeof a->day.text, "%04d-%02d-%02d", d[0], d[1], d[2]);
+    a->n = WP_PART_ANYTIME;
+    a->kind = WPW_ACT_PUT_ON_DAY;
 }
 
 /* Opens the core.  False when it cannot run: an exit screen was put. */
@@ -237,6 +308,7 @@ static void run(void *arg)
                 wp_close(st.core);
                 return;
             }
+            on_today(&st, &a);
             wp_status s = wpw_core_apply(st.core, &a);
             st.seq = seq;
             if (a.kind == WPW_ACT_FOLDER_CHANGED) {

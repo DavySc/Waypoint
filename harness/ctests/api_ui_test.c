@@ -950,8 +950,8 @@ static void test_invalid_arguments(void)
         }
     b.n = 99;
     BAD(wp_show_view(core, (wp_view)99));
-    /* 10.2: a number of days other than 1 and 3. */
-    static const int bad_counts[] = {-1, 0, 2, 4, 99, 2000000000};
+    /* 10.2: a number of days other than 1, 3 and 14. */
+    static const int bad_counts[] = {-1, 0, 2, 4, 7, 13, 15, 99, 2000000000};
     for (size_t i = 0; i < COUNT(bad_counts); i++) {
         b.n = bad_counts[i];
         BAD(wp_set_day_count(core, bad_counts[i]));
@@ -1746,6 +1746,9 @@ static void test_session(void)
            what the own log holds, the screen can be drawn, and it is what a new core reading the
            same folder shows once it is in the same view. */
         wp_test_fail_cache(q.core, 0, 0);
+        /* 10 seconds on, the survivor's undo slots are gone (7.4), as a new core has none: its
+           next_change is then the same. */
+        q.dev.now_ms += WP_UNDO_MS;
         vec_check(wp_folder_changed(q.core) == WP_OK, NULL, "1.12",
                   "the read pass after the session with allocation %ld failing", k);
         vec_check(wp_show_view(q.core, WP_VIEW_DAY) == WP_OK && wp_show_today(q.core) == WP_OK,

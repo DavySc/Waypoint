@@ -115,15 +115,9 @@ int main(void)
             CHECK(h->action.id.text[0] == 't');
         }
     }
-    /* One create field per part, with its index (WP_FIELD_CREATE_TASK). */
-    int parts_seen = 0;
-    for (size_t i = 0; i < l.hit_count; i++) {
-        if (l.hits[i].kind == WPW_HIT_FIELD && l.hits[i].field.kind == WP_FIELD_CREATE_TASK) {
-            parts_seen |= 1 << l.hits[i].field.index;
-            CHECK(l.hits[i].enabled);
-        }
-    }
-    CHECK(parts_seen == 15);
+    /* Each part takes a new task (3.2) through a "+": a band over the
+       line above each card and one under the last (ui.c show_band). */
+    CHECK(l.band_count == cards + WP_PART_COUNT);
     /* The stub's day is over: the day line opens the panel. */
     CHECK(s->days[0].day_line.tappable == (count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_PANEL) == 1));
 
@@ -166,6 +160,83 @@ int main(void)
         side = l.hits[i].kind == WPW_HIT_SIDEBAR ? &l.hits[i] : side;
     }
     CHECK(side != NULL && side->r.x > l.sidebar.w && at_centre(&l, side) == side);
+    /* Each To-do card has its tick, which wins the click; no quick
+       controls until the mouse is over a card. */
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_TICK) + count(&l, WPW_HIT_ACTION, WPW_ACT_UNTICK) ==
+          cards + todo_cards);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_TODAY) == 0);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_DELETE_TASK) == 0);
+    {
+        /* The mouse over the first To-do card: wpw_layout_todo_at finds
+           it, and with it hovered it shows "Today" and delete, on top,
+           inside the card and left of its tick. */
+        const wp_card *first = &s->groups[0].cards[0];
+        const wpw_hit *open = NULL;
+        for (size_t i = 0; i < l.hit_count && open == NULL; i++) {
+            if (l.hits[i].action.kind == WPW_ACT_OPEN_TASK && l.hits[i].r.x < l.sidebar.w &&
+                strcmp(l.hits[i].action.id.text, first->task.text) == 0) {
+                open = &l.hits[i];
+            }
+        }
+        CHECK(open != NULL);
+        wpw_rect card_r = open->r;
+        wp_id under;
+        CHECK(wpw_layout_todo_at(&l, card_r.x + 20, card_r.y + card_r.h / 2, &under));
+        CHECK(strcmp(under.text, first->task.text) == 0);
+        CHECK(!wpw_layout_todo_at(&l, l.sidebar.w + 200, 300, &under)); /* a day's card area */
+        st.todo_hovering = true;
+        st.todo_hover = under;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        sound(&l, W, H);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_TODAY) == 1);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_DELETE_TASK) == 1);
+        const wpw_hit *today = find(&l, WPW_ACT_PUT_ON_TODAY, 0);
+        const wpw_hit *del = find(&l, WPW_ACT_DELETE_TASK, 0);
+        const wpw_hit *tk = NULL;
+        for (size_t i = 0; i < l.hit_count; i++) {
+            const wpw_hit *h = &l.hits[i];
+            if ((h->action.kind == WPW_ACT_TICK || h->action.kind == WPW_ACT_UNTICK) &&
+                strcmp(h->action.id.text, first->task.text) == 0) {
+                tk = h;
+            }
+        }
+        CHECK(today != NULL && del != NULL && tk != NULL);
+        CHECK(at_centre(&l, today) == today && at_centre(&l, del) == del);
+        CHECK(strcmp(today->action.id.text, first->task.text) == 0);
+        CHECK(strcmp(del->action.id.text, first->task.text) == 0);
+        CHECK(today->r.x >= card_r.x && today->r.x + today->r.w <= del->r.x);
+        CHECK(del->r.x + del->r.w <= tk->r.x);
+        CHECK(today->r.y >= card_r.y && del->r.y + del->r.h <= card_r.y + card_r.h);
+        /* Not while dragging. */
+        st.drag.phase = WPW_DRAG_DRAGGING;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_TODAY) == 0);
+        st.drag.phase = WPW_DRAG_NONE;
+        st.todo_hovering = false;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+    }
+    /* Each group's heading folds it (SPEC 4.1 lets an interface fold a
+       group): folded, its cards are gone from the sidebar, and the count
+       under "To-do" stays. */
+    {
+        CHECK(count(&l, WPW_HIT_FOLD, 0) == s->group_count);
+        const wpw_hit *fold = NULL;
+        for (size_t i = 0; i < l.hit_count && fold == NULL; i++) {
+            fold = l.hits[i].kind == WPW_HIT_FOLD ? &l.hits[i] : NULL;
+        }
+        CHECK(fold != NULL && fold->delta == (int)wpw_todo_bit(s->groups[0].heading));
+        CHECK(at_centre(&l, fold) == fold);
+        size_t open_before = count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK);
+        st.todo_folded = (unsigned)fold->delta;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        sound(&l, W, H);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_TASK) ==
+              open_before - s->groups[0].card_count);
+        st.todo_folded = 0;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        CHECK(wpw_todo_bit("High") == 1u && wpw_todo_bit("Done") == WPW_TODO_FOLDED_AT_START);
+        CHECK(wpw_todo_bit("Someday") == 0 && wpw_todo_bit(NULL) == 0);
+    }
     /* Too narrow to dock: hidden, then a drawer over the day on top of it. */
     wpw_layout_build(&l, s, &st, 520, H, &M);
     sound(&l, 520, H);
@@ -183,31 +254,49 @@ int main(void)
     CHECK(add_todo != NULL && at_centre(&l, add_todo) == add_todo);
     st.drawer = false;
 
-    /* 3 days and Agenda on the core's three days: in 3 days each part of
-       each day shown has its field (index day * 4 + part); Agenda has none
-       (Desktop.dc.html draws no "Add a task" row there).  Each day shown has
-       its own panel; 3 days drops the days that do not fit (fit.h), Agenda
-       keeps all three. */
-    CHECK(wp_set_day_count(core, WP_DAYS_MAX) == WP_OK);
-    const wp_screen *s3 = wp_screen_now(core);
-    CHECK(s3->day_count == WP_DAYS_MAX);
+    /* 3 days on the core's three days, Agenda on its two weeks: in 3 days
+       each part of each day shown has its field (index day * 4 + part);
+       Agenda has none (Desktop.dc.html draws no "Add a task" row there).
+       Each day shown has its own panel; 3 days drops the days that do not
+       fit (fit.h), Agenda keeps them all, a row each, and scrolls. */
+    CHECK(wpw_days_view_count(WPW_DAYS_ONE) == 1 && wpw_days_view_count(WPW_DAYS_THREE) == 3 &&
+          wpw_days_view_count(WPW_DAYS_AGENDA) == 14 && (int)WPW_AGENDA_DAYS == (int)WP_DAYS_MAX);
     for (int v = WPW_DAYS_THREE; v <= WPW_DAYS_AGENDA; v++) {
         st.days_view = v;
+        CHECK(wp_set_day_count(core, wpw_days_view_count(v)) == WP_OK);
+        const wp_screen *s3 = wp_screen_now(core);
+        CHECK(s3->day_count == (size_t)wpw_days_view_count(v));
         const float ws[3] = {1600, W, 700};
-        const int days_shown[2][3] = {{3, 3, 1}, {3, 3, 3}};
+        const int days_shown[2][3] = {{3, 3, 1}, {14, 14, 14}};
         for (int k = 0; k < 3; k++) {
-            /* Tall enough that no field is cut off below. */
-            wpw_layout_build(&l, s3, &st, ws[k], 4 * H, &M);
-            sound(&l, ws[k], 4 * H);
-            int seen = 0;
+            /* Tall enough that nothing is cut off below. */
+            const float tall = v == WPW_DAYS_AGENDA ? 12 * H : 4 * H;
+            wpw_layout_build(&l, s3, &st, ws[k], tall, &M);
+            sound(&l, ws[k], tall);
+            /* No create field until a "+" is clicked: an empty part's
+               "Nothing planned" is one (field index day * 4 + part), a
+               part with cards has a band over each line between them and
+               one under the last (ui.c show_band). */
+            long long seen = 0;
             for (size_t i = 0; i < l.hit_count; i++) {
-                if (l.hits[i].kind == WPW_HIT_FIELD &&
-                    l.hits[i].field.kind == WP_FIELD_CREATE_TASK) {
-                    seen |= 1 << l.hits[i].field.index;
+                CHECK(!(l.hits[i].kind == WPW_HIT_FIELD &&
+                        l.hits[i].field.kind == WP_FIELD_CREATE_TASK));
+                if (l.hits[i].kind == WPW_HIT_INSERT) {
+                    seen |= 1LL << l.hits[i].action.n;
                 }
             }
             int n = days_shown[v - WPW_DAYS_THREE][k];
-            CHECK(seen == (v == WPW_DAYS_AGENDA ? 0 : (1 << (4 * n)) - 1));
+            size_t want_bands = 0;
+            long long empty = 0;
+            for (int d = 0; d < n && v != WPW_DAYS_AGENDA; d++) {
+                for (int p = 0; p < WP_PART_COUNT; p++) {
+                    size_t cc = s3->days[d].parts[p].card_count;
+                    want_bands += cc + 1;
+                    empty |= cc == 0 ? 1LL << (4 * d + p) : 0;
+                }
+            }
+            CHECK(seen == empty);
+            CHECK(l.band_count == want_bands);
             size_t panels = 0;
             for (int d = 0; d < n; d++) {
                 panels += s3->days[d].day_line.tappable;
@@ -223,6 +312,16 @@ int main(void)
             }
             CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_PANEL) == panels);
         }
+        if (v == WPW_DAYS_AGENDA) {
+            /* Two weeks do not fit a window: the column scrolls to the last. */
+            wpw_layout_build(&l, s3, &st, W, H, &M);
+            sound(&l, W, H);
+            CHECK(l.content_height > l.view_height);
+            st.scroll = l.content_height - l.view_height;
+            wpw_layout_build(&l, s3, &st, W, H, &M);
+            sound(&l, W, H);
+            st.scroll = 0;
+        }
     }
     CHECK(wp_set_day_count(core, 2) == WP_INVALID_ARGUMENT);
     CHECK(wp_set_day_count(core, 1) == WP_OK);
@@ -230,17 +329,56 @@ int main(void)
     st.days_view = WPW_DAYS_ONE;
     st.sidebar = false;
 
-    /* Typing in a part's "Add a task" row: its placeholder goes (the edit
-       control shows the text) and the row gets the accent focus ring. */
+    /* The "+" between two cards: on hover over the line between the first
+       two cards of a part, a "+" adds a task before the second; clicked
+       (ui_state.inserting), the part's create field comes at that spot,
+       and typing in it takes its placeholder and gives the focus ring. */
     {
+        int part = -1;
+        for (int p = 0; p < WP_PART_COUNT && part < 0; p++) {
+            part = s->days[0].parts[p].card_count >= 2 ? p : -1;
+        }
+        CHECK(part >= 0);
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        size_t b = 0;
+        for (int p = 0; p < part; p++) {
+            size_t cc = s->days[0].parts[p].card_count;
+            b += cc + 1;
+        }
+        b += 1; /* the line above the second card */
+        CHECK(b < l.band_count);
+        size_t all_bands = l.band_count;
+        wpw_rect band = l.bands[b];
+        CHECK(wpw_layout_band(&l, band.x + band.w / 2, band.y + band.h / 2) == (int)b);
+        CHECK(count(&l, WPW_HIT_INSERT, 0) == 0);
+        st.hover = true;
+        st.hover_x = band.x + band.w / 2;
+        st.hover_y = band.y + band.h / 2;
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        sound(&l, W, H);
+        const wpw_hit *ih = wpw_layout_hit(&l, st.hover_x, st.hover_y);
+        CHECK(ih != NULL && ih->kind == WPW_HIT_INSERT);
+        CHECK(ih->action.n == part && ih->action.flag);
+        CHECK(strcmp(ih->action.id2.text, s->days[0].parts[part].cards[1].task.text) == 0);
+        const wp_id before = ih->action.id2; /* `ih` goes with the next build */
+        st.hover = false;
+
+        st.inserting = true;
+        st.insert_index = part;
+        st.insert_has_before = true;
+        st.insert_before = before;
         size_t adds = 0, rings = 0;
         wpw_layout_build(&l, s, &st, W, H, &M);
+        sound(&l, W, H);
+        /* This part has none while inserting. */
+        CHECK(l.band_count == all_bands - s->days[0].parts[part].card_count - 1);
         for (size_t i = 0; i < l.op_count; i++) {
             adds += l.ops[i].kind == WPW_OP_TEXT && strcmp(l.ops[i].text, "Add a task") == 0;
             rings += l.ops[i].kind == WPW_OP_STROKE && l.ops[i].colour == WPW_C_ACCENT;
         }
+        CHECK(adds == 1);
         st.typing = true;
-        st.typing_field = (wp_field){WP_FIELD_CREATE_TASK, {{0}}, 1};
+        st.typing_field = (wp_field){WP_FIELD_CREATE_TASK, {{0}}, part};
         wpw_layout_build(&l, s, &st, W, H, &M);
         sound(&l, W, H);
         size_t adds2 = 0, rings2 = 0;
@@ -248,47 +386,102 @@ int main(void)
             adds2 += l.ops[i].kind == WPW_OP_TEXT && strcmp(l.ops[i].text, "Add a task") == 0;
             rings2 += l.ops[i].kind == WPW_OP_STROKE && l.ops[i].colour == WPW_C_ACCENT;
         }
-        CHECK(adds > 0 && adds2 == adds - 1);
+        CHECK(adds2 == 0);
         CHECK(rings2 == rings + 1);
-        /* The field is still there to type in. */
-        const wpw_hit *fh = NULL;
+        /* The field lies between the first and the second card. */
+        const wpw_hit *fh = NULL, *second = NULL;
         for (size_t i = 0; i < l.hit_count; i++) {
             if (l.hits[i].kind == WPW_HIT_FIELD && l.hits[i].field.kind == WP_FIELD_CREATE_TASK &&
-                l.hits[i].field.index == 1) {
+                l.hits[i].field.index == part) {
                 fh = &l.hits[i];
             }
+            if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_OPEN_TASK &&
+                strcmp(l.hits[i].action.id.text, before.text) == 0) {
+                second = &l.hits[i];
+            }
         }
-        CHECK(fh != NULL);
+        CHECK(fh != NULL && second != NULL);
+        if (fh != NULL && second != NULL) {
+            CHECK(fh->r.y < second->r.y);
+        }
         st.typing = false;
+        st.inserting = false;
     }
 
     /* The task view of the task with steps. */
     wp_open_task(core, s->days[0].parts[2].cards[0].task);
     s = wp_screen_now(core);
     CHECK(s->task != NULL);
-    st.target_delta = 2;
+    st.last_day = s->days[0].day;
     wpw_layout_build(&l, s, &st, W, H, &M);
     sound(&l, W, H);
     CHECK(l.pane.w == WPW_PANE_W);
-    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_ICON) == 12);
-    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_PRIORITY) == 4);
+    /* Closed menus: their four openers (icon, time of day, date,
+       priority), none of their choices. */
+    CHECK(count(&l, WPW_HIT_MENU, 0) == 4);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_ICON) == 0);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_PRIORITY) == 0);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_DAY) == 0);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_CLOSE_TASK) == 1);
-    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_TODO) == 1);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_DELETE_TASK) == 1);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_DELETE_STEP) == s->step_count);
     CHECK(count(&l, WPW_HIT_START, 0) == 1);
-    for (int p = 0; p < WP_PART_COUNT; p++) {
-        const wpw_hit *h = find(&l, WPW_ACT_PUT_ON_DAY, p);
-        CHECK(h != NULL && h->pane && strcmp(h->action.day.text, "2026-12-09") == 0);
-    }
     for (size_t i = 0; i < l.hit_count; i++) {
-        if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_SET_ICON) {
-            CHECK(l.hits[i].arg != NULL && l.hits[i].action.text == NULL);
-        }
         if (l.hits[i].kind == WPW_HIT_FIELD && l.hits[i].field.kind == WP_FIELD_TITLE) {
             CHECK(strcmp(l.hits[i].field.item.text, s->task->task.text) == 0);
         }
     }
+    /* Each menu open: its choices, on top of what lies under them. */
+    st.menu = WPW_MENU_ICON;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_ICON) == 12);
+    for (size_t i = 0; i < l.hit_count; i++) {
+        if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_SET_ICON) {
+            CHECK(l.hits[i].arg != NULL && l.hits[i].action.text == NULL && l.hits[i].in_menu);
+            CHECK(at_centre(&l, &l.hits[i]) == &l.hits[i]);
+        }
+    }
+    st.menu = WPW_MENU_PRIO;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_PRIORITY) == 4);
+    for (int p = 0; p < 4; p++) {
+        const wpw_hit *h = find(&l, WPW_ACT_SET_PRIORITY, p);
+        CHECK(h != NULL && h->in_menu && at_centre(&l, h) == h);
+    }
+    st.menu = WPW_MENU_PART;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_TODO) == 1);
+    for (int p = 0; p < WP_PART_COUNT; p++) {
+        const wpw_hit *h = find(&l, WPW_ACT_PUT_ON_DAY, p);
+        CHECK(h != NULL && h->pane && strcmp(h->action.day.text, s->days[0].day.text) == 0);
+        CHECK(at_centre(&l, h) == h);
+    }
+    st.menu = WPW_MENU_DATE;
+    wpw_layout_build(&l, s, &st, W, 2 * H, &M);
+    sound(&l, W, 2 * H);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_TODO) == 1);
+    CHECK(count(&l, WPW_HIT_MONTH, 0) == 2);
+    {
+        /* The task is in part 2 of the day shown: every day of its month,
+           each into part 2. */
+        size_t days = count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_DAY);
+        CHECK(days >= 28 && days <= 31);
+        const wpw_hit *h = find(&l, WPW_ACT_PUT_ON_DAY, 2);
+        CHECK(h != NULL && h->in_menu && at_centre(&l, h) == h);
+        CHECK(find(&l, WPW_ACT_PUT_ON_DAY, 0) == NULL);
+    }
+    st.menu_month = 1;
+    wpw_layout_build(&l, s, &st, W, 2 * H, &M);
+    sound(&l, W, 2 * H);
+    {
+        const wpw_hit *h = find(&l, WPW_ACT_PUT_ON_DAY, 2);
+        CHECK(h != NULL && strncmp(h->action.day.text, "2027-01-", 8) == 0);
+    }
+    st.menu = WPW_MENU_NONE;
+    st.menu_month = 0;
 
     /* The panel. */
     wp_open_panel(core, s->days[0].day);
@@ -389,6 +582,35 @@ int main(void)
         }
         CHECK(hits == 1);
     }
+
+    /* The update toast (updater.c) sits above the Undo toast, on nothing
+       else's place, at every width from the smallest window up. */
+    st.update_ready = true;
+    for (float w = WPW_MIN_CLIENT_W; w <= W; w += 40) {
+        wpw_layout_build(&l, s, &st, w, H, &M);
+        sound(&l, w, H);
+        CHECK(count(&l, WPW_HIT_RESTART, 0) == 1 && count(&l, WPW_HIT_LATER, 0) == 1);
+        const wpw_hit *undo_hit = NULL, *restart = NULL, *later = NULL;
+        for (size_t i = 0; i < l.hit_count; i++) {
+            const wpw_hit *h = &l.hits[i];
+            if (h->kind == WPW_HIT_ACTION && h->action.kind == WPW_ACT_UNDO &&
+                h->action.undo_field == s->delete_undo.field) {
+                undo_hit = h;
+            }
+            restart = h->kind == WPW_HIT_RESTART ? h : restart;
+            later = h->kind == WPW_HIT_LATER ? h : later;
+        }
+        CHECK(undo_hit != NULL && restart != NULL && later != NULL);
+        if (undo_hit != NULL && restart != NULL && later != NULL) {
+            CHECK(at_centre(&l, undo_hit) == undo_hit && at_centre(&l, restart) == restart &&
+                  at_centre(&l, later) == later);
+            CHECK(restart->r.y + restart->r.h < undo_hit->r.y);
+            CHECK(restart->r.x + restart->r.w <= later->r.x);
+        }
+    }
+    st.update_ready = false;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    CHECK(count(&l, WPW_HIT_RESTART, 0) == 0 && count(&l, WPW_HIT_LATER, 0) == 0);
 
     /* Taking each Undo takes its line away. */
     wpw_action undo[3];
