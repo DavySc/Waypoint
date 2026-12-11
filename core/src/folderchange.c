@@ -101,7 +101,9 @@ static wp_err folderchange_copy(wp_store *store, const char *path, int64_t now,
         if (!wp_files_append(f, path, to, store->bytes.data, store->bytes.len) ||
             (store->bytes.len == 0 && !f->flush(f->ctx, path, to))) {
             *failed = true;
-        } else if (different) {
+        } else {
+            /* Every name written is taken, a log's own name too: a later
+               log's .from- name must not be one of them (3.10 step 2). */
             e = wp_buf_append(&added, out.data, out.len + 1);
         }
     }
