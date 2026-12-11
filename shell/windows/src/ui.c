@@ -417,11 +417,18 @@ static void icon_dot(ctx *c, float x, float y, const char *name, bool ticked)
     icon(c, (wpw_rect){x + 7, y + 7, 16, 16}, ticked ? "check" : name, fg);
 }
 
+/* The design (Desktop.dc.html) draws every text under a card's title in
+   --muted, "· guess", a kept "usually N" and the grey lines of an opened
+   note too; amber is --warn. */
 static wpw_colour text_colour(wp_colour colour)
 {
-    return colour == WP_COLOUR_AMBER  ? WPW_C_WARN
-           : colour == WP_COLOUR_GREY ? WPW_C_LINE
-                                      : WPW_C_MUTED;
+    return colour == WP_COLOUR_AMBER ? WPW_C_WARN : WPW_C_MUTED;
+}
+
+/* The opened note (8.5) is the one of task `id`. */
+static bool note_of(const wp_screen *s, wp_id id)
+{
+    return s->note_use != NULL && same_id(s->note_task, id);
 }
 
 /* The texts of a card in one line, joined by the separator (10.7).  A
@@ -455,7 +462,9 @@ static void texts_line(ctx *c, float x, float y, float w, const wp_card *k, bool
         text(c, r, t->text, WPW_F_SMALL, text_colour(t->colour),
              t->tappable ? WPW_TEXT_UNDERLINE : 0);
         if (t->tappable) {
-            wpw_hit *h = act(c, r, WPW_ACT_OPEN_NOTE);
+            /* The design's note text opens the note and, tapped again, closes it. */
+            bool open = note_of(c->s, k->task);
+            wpw_hit *h = act(c, r, open ? WPW_ACT_CLOSE_NOTE : WPW_ACT_OPEN_NOTE);
             if (h != NULL) {
                 h->action.id = k->task;
                 h->action.flag = in_task_view;
@@ -531,6 +540,41 @@ static void step_bar(ctx *c, float x, float y, const wp_card *k, unsigned done, 
          0);
 }
 
+/* 8.5, 8.6: the opened note, drawn under its card (or in the task view)
+   as the design's panel: "Last three times: ...", the line of the day,
+   then "Use N" (filled) and "Keep N'" (outlined).  Returns its height. */
+static float note_panel(ctx *c, float x, float y, float w)
+{
+    const wp_screen *s = c->s;
+    float top = y;
+    for (size_t i = 0; i < s->note_line_count && i < 2; i++) {
+        const wp_text *t = &s->note_lines[i];
+        if (t->text == NULL) {
+            continue;
+        }
+        wpw_font f = i == 0 ? WPW_F_SMALL : WPW_F_TINY_BOLD;
+        float lh = height(c, f, t->text, w);
+        text(c, (wpw_rect){x, y, w, lh}, t->text, f, text_colour(t->colour), WPW_TEXT_WRAP);
+        y += lh + 6;
+    }
+    y += 2;
+    float uw = pill(c, x, y, 36, s->note_use, false, true);
+    if (s->can_edit) {
+        wpw_hit *h = act(c, (wpw_rect){x, y, uw, 36}, WPW_ACT_USE_USUAL);
+        if (h != NULL) {
+            h->action.id = s->note_task;
+            h->action.n = s->note_minutes;
+        }
+    }
+    if (s->note_keep != NULL) {
+        float kw = pill(c, x + uw + 8, y, 36, s->note_keep, false, false);
+        if (s->can_edit) {
+            act_id(c, (wpw_rect){x + uw + 8, y, kw, 36}, WPW_ACT_KEEP_LENGTH, s->note_task);
+        }
+    }
+    return y + 36 + 10 - top;
+}
+
 /* A card (10.7) at (x, y), `w` wide; returns its height.  The whole card
    opens the task view; the tick (`ticks`) and the tappable note are controls of
    their own, so their hits come after (on top). */
@@ -568,6 +612,12 @@ static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open
     }
     if (k->length_undo.text != NULL) {
         h += undo_line(c, tx, y + h - 6, tw, &k->length_undo, WPW_C_MUTED);
+    }
+    /* A note opened in the task view is drawn there (a note opened on a
+       card closes the task view, 8.5). */
+    bool in_view = c->s->task != NULL && same_id(c->s->task->task, k->task);
+    if (note_of(c->s, k->task) && !in_view) {
+        h += note_panel(c, tx, y + h, w - (tx - x) - 12);
     }
     return h;
 }
@@ -1420,6 +1470,9 @@ static float task_pane(ctx *c, float x, float y, float w)
     if (k->length_undo.text != NULL) {
         y += undo_line(c, x + 4, y, w - 8, &k->length_undo, WPW_C_MUTED) + 4;
     }
+    if (note_of(s, k->task)) {
+        y += note_panel(c, x + 4, y, w - 8);
+    }
 
     /* The settings card. */
     wp_day day;
@@ -1678,36 +1731,6 @@ static float panel_pane(ctx *c, float x, float y, float w)
         y += 10;
     }
     return y;
-}
-
-/* 8.5: the opened note, above the column. */
-static float note_box(ctx *c, float x, float y, float w)
-{
-    const wp_screen *s = c->s;
-    if (s->note_use == NULL) {
-        return y;
-    }
-    size_t bg = fill(c, (wpw_rect){x, y, w, 60}, WPW_C_CARD, WPW_RADIUS);
-    (void)bg;
-    stroke(c, (wpw_rect){x, y, w, 60}, WPW_C_WARN, WPW_RADIUS, 1.0f, false);
-    float bx = x + 12;
-    float uw = pill(c, bx, y + 12, 36, s->note_use, false, true);
-    if (s->can_edit) {
-        wpw_hit *h = act(c, (wpw_rect){bx, y + 12, uw, 36}, WPW_ACT_USE_USUAL);
-        if (h != NULL) {
-            h->action.id = s->note_task;
-            h->action.n = s->note_minutes;
-        }
-    }
-    bx += uw + 8;
-    if (s->note_keep != NULL) {
-        float kw = pill(c, bx, y + 12, 36, s->note_keep, false, false);
-        if (s->can_edit) {
-            act_id(c, (wpw_rect){bx, y + 12, kw, 36}, WPW_ACT_KEEP_LENGTH, s->note_task);
-        }
-    }
-    close_button(c, x + w - 44, y + 12, WPW_ACT_CLOSE_NOTE, &s->note_task);
-    return y + 72;
 }
 
 /* ---- The window --------------------------------------------------------- */
@@ -2055,9 +2078,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
     float y0 = top + 16 - st->scroll;
     float y;
     if (day) {
-        float nw = f.days > 1 || st->days_view == WPW_DAYS_AGENDA ? mainr.w - 2 * WPW_PAD : f.col_w;
-        float nx = f.days > 1 || st->days_view == WPW_DAYS_AGENDA ? mainr.x + WPW_PAD : f.col_x;
-        y = note_box(&c, nx, y0, nw);
+        y = y0;
         wpw_rect col = {f.col_x, y, f.col_w, 0};
         if (st->days_view == WPW_DAYS_AGENDA) {
             col = (wpw_rect){mainr.x + WPW_PAD, y, mainr.w - 2 * WPW_PAD, 0};
@@ -2067,7 +2088,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
         float cw = mainr.w - 2 * WPW_PAD;
         cw = cw > WPW_DAY_MAX_W ? WPW_DAY_MAX_W : cw;
         float cx = mainr.x + (mainr.w - cw) / 2;
-        y = note_box(&c, cx, y0, cw);
+        y = y0;
         y = s->view == WP_VIEW_TODO ? todo_list(&c, cx, y, cw) : settings_view(&c, cx, y, cw);
         if (s->view == WP_VIEW_TODO) {
             add_drop(&c, WPW_DROP_TODO, mainr); /* a card moves by hand in its group (3.6) */
