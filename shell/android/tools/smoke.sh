@@ -33,7 +33,7 @@ for n in 01-day 02-task 03-panel 04-todo 05-settings 06-focus 07-day-dark 08-dra
     fi
 done
 if ! $ok; then
-    grep -E 'AndroidRuntime|waypoint' "$OUT/logcat.txt" | tail -60 || true
+    grep -E 'AndroidRuntime|[VDIWEF] waypoint' "$OUT/logcat.txt" | tail -150 || true
     echo "smoke: the test failed" >&2
     exit 1
 fi
