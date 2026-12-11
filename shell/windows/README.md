@@ -103,7 +103,7 @@ carries its release tag, `windows-YYYYMMDD-HHMM-sha` (its commit's UTC time
 and the commit), as `WPW_RELEASE`; every other build has none and never
 updates. Each release also carries `Waypoint.exe` and `Waypoint.exe.sha256`.
 
-- **When.** A minute after start, then every 24 hours, the app starts
+- **When.** Right at start, then every 24 hours, the app starts
   `Waypoint.exe --update-fetch DIR` (DIR: `%LOCALAPPDATA%\Waypoint\update`).
   The network calls block, so they run in that process (ARCH-4), not on a
   thread (ARCH-3); the event loop waits on its handle beside the folder
