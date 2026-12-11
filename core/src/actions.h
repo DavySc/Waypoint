@@ -49,6 +49,10 @@ wp_err wp_actions_set_icon(const wp_act *a, const wp_id *task, int icon, wp_act_
 wp_err wp_actions_set_priority(const wp_act *a, const wp_id *task, int prio, wp_act_result *result);
 wp_err wp_actions_set_length(const wp_act *a, const wp_id *task, int64_t minutes,
                              wp_act_result *result);
+/* 8.5: "Use N" writes `len` = N; "Keep" writes `kept` = N (5..1440). */
+wp_err wp_actions_use_usual(const wp_act *a, const wp_id *task, int minutes, wp_act_result *result);
+wp_err wp_actions_keep_length(const wp_act *a, const wp_id *task, int minutes,
+                              wp_act_result *result);
 /* 3.4, 3.5.  The timer rule is M5's: it adds its writes here. */
 wp_err wp_actions_tick(const wp_act *a, const wp_id *task, wp_act_result *result);
 wp_err wp_actions_untick(const wp_act *a, const wp_id *task, wp_act_result *result);

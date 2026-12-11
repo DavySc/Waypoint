@@ -96,6 +96,25 @@ class Usually:
         return {"text": "usually " + items.minutes_text(usual),
                 "colour": colour, "tappable": True}
 
+    def note_lines(self, task, n):
+        """8.6: the lines of the opened note of `task` with N `n`, as
+        [(text, colour), ...]: "Last three times", then for a task on a
+        day what the day would have after "Use N"."""
+        samples = self.samples(task)
+        lines = [("Last three times: " + " \u00b7 ".join(
+            items.minutes_text(self.measured_minutes(t)) for t in samples), GREY)]
+        place = self.value(task, "place")
+        if place is not None:
+            name = items.weekday(place["day"])
+            r = self.free(place["day"]) - (n - self.value(task, "len"))
+            if r > 0:
+                lines.append(("%s would have %s free" % (name, items.minutes_text(r)), GREY))
+            elif r == 0:
+                lines.append(("%s would fit exactly" % name, GREY))
+            else:
+                lines.append(("%s would be %s over" % (name, items.minutes_text(-r)), AMBER))
+        return lines
+
     def use_usual(self, task, n):
         """8.5, "Use N"."""
         self._act(self.now(), [(task, "len", n)])

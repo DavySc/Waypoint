@@ -573,6 +573,10 @@ typedef struct wp_screen {
     const char *note_keep; /* "Keep N'" */
     wp_id note_task;       /* the task it belongs to */
     int note_minutes;      /* the N of "Use N" (8.5), for wp_use_usual */
+    /* 8.6, drawn above "Use N" and "Keep N'": "Last three times: ...",
+       then for a task on a day "<weekday> would ...".  Not tappable. */
+    wp_text note_lines[2];
+    size_t note_line_count; /* 0 when closed, else 1 or 2 */
 
     /* 6.5: "Did you forget this timer?", or NULL when it is not shown. */
     const char *question;
