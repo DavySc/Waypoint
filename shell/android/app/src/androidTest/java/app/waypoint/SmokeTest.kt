@@ -3,6 +3,7 @@ package app.waypoint
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -42,7 +43,13 @@ class SmokeTest {
     private val screen: Screen? get() = CoreBridge.snapshot?.screen
 
     private fun until(what: String, cond: (Screen) -> Boolean) {
-        rule.waitUntil(10_000) { screen?.let(cond) == true && !CoreBridge.waiting }
+        try {
+            rule.waitUntil(10_000) { screen?.let(cond) == true && !CoreBridge.waiting }
+        } catch (e: ComposeTimeoutException) {
+            // What was waited for, and what the screen looked like then.
+            shotScreen("99-failed")
+            throw AssertionError("not seen in 10 s: $what", e)
+        }
         rule.waitForIdle()
         assertTrue(what, screen?.let(cond) == true)
     }
