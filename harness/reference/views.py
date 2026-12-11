@@ -139,6 +139,13 @@ class Views:
         return [t for day in self.shown_days() for part in self.day_parts(day)
                 for t in part] + todo
 
+    def todo_tasks_shown(self):
+        """The tasks whose cards the To-do list shows, in the To-do view and
+        beside the days in the Day view (10.2)."""
+        if self.ui.view not in ("day", "todo"):
+            return []
+        return [t for _, group in self.todo_list() for t in group]
+
     def card_shown(self, task):
         """True when the card of `task` is on the screen: in the view, or
         as the open task view, which shows everything the card shows
@@ -308,7 +315,10 @@ class Views:
             note = self.card_note(task)
             where = task == ui.task if args[1] else task in self.view_tasks()
             return where and note is not None and note["tappable"]
-        if name in ("set_icon", "set_priority", "delete_task"):
+        if name == "delete_task":
+            # 10.7: in the task view, and on a card of the To-do list.
+            return task is not None and (task == ui.task or task in self.todo_tasks_shown())
+        if name in ("set_icon", "set_priority"):
             return task is not None and task == ui.task
         if name in ("set_start", "clear_start"):                        # 3.7
             return task is not None and task == ui.task \

@@ -1047,6 +1047,10 @@ KNOWN_MISSES = {
         "takes): two tasks of one list with the same `pos` whose old key and id order "
         "differ; test_hand_order.py finds it (a plant on this list is left out of the scoped "
         "runs too; the M4 scope found it at sequence 554)",
+    "test_views.DeleteOnAListedTaskNotShown":
+        "reachable, rare (not within the first 1000 sequences): a delete pressed for a "
+        "task of the To-do list while Settings is shown, where the list and its delete "
+        "control are not (10.7); test_views.py finds it",
     "test_fields.TodoInputOfAnyName": _NO_SUCH_EVENT
         + " (the corpus names the four inputs of the To-do groups, \"todo0\" to \"todo3\", "
         "only; a core refuses any other index with WP_INVALID_ARGUMENT)",
