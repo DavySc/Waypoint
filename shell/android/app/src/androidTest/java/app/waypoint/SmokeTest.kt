@@ -161,7 +161,7 @@ class SmokeTest {
         val cafe = screen!!.groups.flatMap { it.cards }.first { it.title == "Smoke test caf\u00e9" }
         rule.onNodeWithTag("card:${cafe.task}").performScrollTo().performTouchInput {
             // A finger dragged left in steps, as a person swipes (past a third of the card).
-            down(Offset(width * 0.8f, centerY))
+            down(Offset(width * 0.45f, centerY))
             repeat(12) { moveBy(Offset(-width * 0.06f, 0f)) }
             up()
         }
