@@ -377,10 +377,20 @@ wp_status wp_untick(wp_core *core, wp_id task)
     return ui_run(core, &task, wp_api_values_task_id(&task), ui_card_done, wp_actions_untick);
 }
 
+/* 10.7: the delete control of the task view, and of a card on the To-do list. */
+static bool ui_deletable(const wp_core *core, const wp_id *task)
+{
+    if (ui_open_task_is(core, task))
+        return true;
+    const wp_task_rec *t = ui_task(core, task);
+    return t != NULL && t->visible && !t->place.on_day &&
+           (core->ui.view == WP_VIEW_DAY || core->ui.view == WP_VIEW_TODO) &&
+           ui_on_todo_list(core, t);
+}
+
 wp_status wp_delete_task(wp_core *core, wp_id task)
 {
-    return ui_run(core, &task, wp_api_values_task_id(&task), ui_open_task_is,
-                  wp_actions_delete_task);
+    return ui_run(core, &task, wp_api_values_task_id(&task), ui_deletable, wp_actions_delete_task);
 }
 
 wp_status wp_put_on_todo(wp_core *core, wp_id task)
