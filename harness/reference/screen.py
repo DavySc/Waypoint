@@ -40,6 +40,7 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
         {"card": card, "title": field, "length": field,
          "start": time of day | None,
          "has_start_control": bool,                                 3.7
+         "has_repeat_control": bool, "repeat": as on a card,       3.11
          "steps": [{"step": id, "title": field, "ticked": bool,
                     "icon": name of 10.6}, ...],                     3.8
          "create_step": field},
@@ -65,10 +66,13 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
             "len_undo_stamp": stamp | None,
             "fold": "folded" | "unfolded" | None,                   10.7
             "steps": [{"step": id, "title": str, "ticked": bool,
-                       "icon": name of 10.6}, ...]}
+                       "icon": name of 10.6}, ...],
                                     the steps of an unfolded card (4.3);
                                     [] when folded, with no step, and on
                                     the card of the task view
+            "repeat": "day" | "weekday" | "week" | "month" | None}
+                                    3.11: the rule of an occurrence's
+                                    series; None for Never
     undo line = {"task": id, "text": "... · Undo", "stamp": stamp}
     stamp = [l, c, d]: the stamp of the slot an "Undo" control offers
             (7.1).  It is not drawn; a shell reports it back with a tap
@@ -130,7 +134,7 @@ class Screen:
             texts.append(dict(note))
         steps = self.steps(task)                                    # text 4
         if steps:
-            done = sum(1 for s in steps if self.value(s, "done"))
+            done = sum(1 for s in steps if self.step_ticked(task, s))
             texts.append(text("%d/%d" % (done, len(steps))))
         return texts
 
@@ -151,12 +155,13 @@ class Screen:
                 "timer_display": self.timer_display(task),
                 "len_undo": self.len_undo_line(task),
                 "len_undo_stamp": self._slot_stamp(
-                    task, "len", self.len_undo_line(task) is not None),
+                    self.series_of(task), "len", self.len_undo_line(task) is not None),
                 "fold": fold,
                 "steps": [{"step": s, "title": self.value(s, "title"),
-                           "ticked": self.value(s, "done"),
+                           "ticked": self.step_ticked(task, s),
                            "icon": self.value(s, "icon")}          # 10.6, 1.6
-                          for s in self.steps(task)] if fold == "unfolded" else []}
+                          for s in self.steps(task)] if fold == "unfolded" else [],
+                "repeat": self.repeat_shown(task)}                  # 3.11
 
     def _slot_stamp(self, task, field, offered=True):
         """7.1: the stamp of an offer's slot as plain data, or None."""
@@ -212,8 +217,10 @@ class Screen:
                 "length": self.field(LENGTH),
                 "start": None if place is None else place["start"],
                 "has_start_control": place is not None,
+                "has_repeat_control": self.has_repeat_control(task),     # 3.11
+                "repeat": self.repeat_shown(task),
                 "steps": [{"step": s, "title": self.field(step_title(s)),
-                           "ticked": self.value(s, "done"),
+                           "ticked": self.step_ticked(task, s),
                            "icon": self.value(s, "icon")}
                           for s in self.steps(task)],
                 "create_step": self.field(CREATE_STEP)}

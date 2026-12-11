@@ -29,7 +29,14 @@ named after the draft core API (`wp_tick` is "tick"):
                                     is None                      (3.6)
     set_start(task, start)   clear_start(task)                  (3.7)
     tick_step(step)   untick_step(step)   in the task view, or
-                                    on an unfolded card (10.7)
+                                    on an unfolded card (10.7): of the
+                                    task view when it shows the step,
+                                    else of the step's own task
+    tick_step_of(task, step)   untick_step_of(task, step)
+                                    the same on the card or task view
+                                    of `task` (an occurrence, 2.7)
+    set_repeat(task, every)         an `every` of 2.1, or None for
+                                    Never                       (3.11)
     delete_step(step)   set_step_icon(step, icon)   in the task view
     move_step(step, before)         before the step `before`, or
                                     at the end when it is None   (3.8)
@@ -82,7 +89,8 @@ UNDO_FIELDS = ("place", "len", "deleted")
 EDITING = frozenset((
     "set_icon", "set_priority", "tick", "untick", "delete_task",
     "put_on_todo", "put_on_day", "drop_on_todo", "drop_on_day", "set_start", "clear_start", "tick_step",
-    "untick_step", "delete_step", "set_step_icon", "move_step", "move_to_next_day",
+    "untick_step", "tick_step_of", "untick_step_of", "set_repeat",
+    "delete_step", "set_step_icon", "move_step", "move_to_next_day",
     "start_timer", "stop_timer", "still_working", "stop_now",
     "save_minutes_spent", "undo", "use_usual", "keep_length"))
 
@@ -159,14 +167,22 @@ class Views:
             return None
         return "unfolded" if task in self.ui.unfolded else "folded"
 
-    def step_shown(self, step):
-        """True when `step` is shown with its tick control: a step of the
-        open task view, or of an unfolded card in the view (10.7)."""
+    def step_task(self, step):
+        """The task whose step control `tick_step(step)` is: the open task
+        view's when it shows the step, else the step's own task."""
         ui = self.ui
         if ui.task is not None and step in self.steps(ui.task):
-            return True
-        task = self.value(step, "task")
-        return task in ui.unfolded and step in self.steps(task) and task in self.view_tasks()
+            return ui.task
+        return self.value(step, "task")
+
+    def step_shown(self, step, task):
+        """True when `step` is shown with its tick control on `task`: a
+        step of the open task view, or of an unfolded card in the view
+        (10.7)."""
+        ui = self.ui
+        if step not in self.steps(task):
+            return False
+        return task == ui.task or (task in ui.unfolded and task in self.view_tasks())
 
     def question(self):
         """6.5: "Did you forget this timer?" is shown (with a folder, not
@@ -299,8 +315,11 @@ class Views:
             return True
         if name in ("show_previous_day", "show_next_day", "show_today", "set_day_count"):
             return ui.view == "day"
-        if name in ("open_task", "put_on_todo", "put_on_day"):
+        if name in ("open_task", "put_on_day"):
             return self.card_shown(task)
+        if name == "put_on_todo":
+            # 3.6: an occurrence's task view has no "To-do" control.
+            return self.card_shown(task) and self.occurrence(task) is None
         if name in ("drop_on_todo", "drop_on_day"):
             # 0.1: "only if the task it was dropped before, if it was not
             # dropped at the end, is still a visible task on the target".
@@ -336,10 +355,14 @@ class Views:
         if name in ("set_start", "clear_start"):                        # 3.7
             return task is not None and task == ui.task \
                 and self.value(task, "place") is not None
-        if name in ("tick_step", "untick_step"):
-            # 10.7: the task view's steps, and those of an unfolded card.
-            return self.step_shown(task) \
-                and self.value(task, "done") == (name == "untick_step")
+        if name in ("tick_step", "untick_step", "tick_step_of", "untick_step_of"):
+            # 10.7: the task view's steps, and those of an unfolded card;
+            # 0.1: "of the same task".
+            step, on = (args[1], task) if name.endswith("_of") else (task, self.step_task(task))
+            return self.step_shown(step, on) \
+                and self.step_ticked(on, step) == name.startswith("untick")
+        if name == "set_repeat":                                        # 3.11
+            return task is not None and task == ui.task and self.has_repeat_control(task)
         if name in ("fold_steps", "unfold_steps"):
             # 0.1: a fold control that has become an unfold control does
             # not stand for the same action.  Only a card in the view has
@@ -387,7 +410,9 @@ class Views:
         """7.5: the stamp of the slot whose offer is shown, or None."""
         if field == "len":
             shown = self.card_shown(task) and self.len_undo_line(task) is not None
-        elif field == "place":
+            # 7.5: the slot is the series' for an occurrence.
+            return self._slots()[self.series_of(task), field][2] if shown else None
+        if field == "place":
             shown = any(line is not None and line["task"] == task
                         for line in self.shown_moved_lines())
         else:
@@ -442,7 +467,8 @@ class Views:
                   "move_to_next_day": 1, "start_timer": 1, "stop_timer": 1,
                   "undo": 3, "use_usual": 2, "keep_length": 1, "close_task": 1,
                   "close_note": 1, "set_day_count": 1, "open_panel": 1,
-                  "fold_steps": 1, "unfold_steps": 1}
+                  "fold_steps": 1, "unfold_steps": 1,
+                  "tick_step_of": 2, "untick_step_of": 2, "set_repeat": 2}
         if name == "open_note" and len(args) == 1:
             args = args + (False,)
         if len(args) != counts.get(name, 0) and len(args) not in Views.SHORT.get(name, ()):
@@ -461,7 +487,9 @@ class Views:
                                             or items.to_date(args[0]) is None)
                # 3.3: the controls offer only these.
                or name in ("set_icon", "set_step_icon") and args[1] not in items.ICONS
-               or name == "set_priority" and not items.is_int(args[1], 0, 4))
+               or name == "set_priority" and not items.is_int(args[1], 0, 4)
+               or name == "set_repeat" and args[1] is not None
+               and args[1] not in items.REPEATS)
         if bad:
             raise ValueError("wrong arguments for %r: %r" % (name, args))
         return args
@@ -541,9 +569,29 @@ class Views:
             return result
         if name == "move_to_next_day":
             return self.move(args[0], ui.panel)
+        if name in ("tick_step", "untick_step", "tick_step_of", "untick_step_of"):
+            step, on = (args[1], args[0]) if name.endswith("_of") \
+                else (args[0], self.step_task(args[0]))
+            rule = getattr(self, name[:-3] if name.endswith("_of") else name)
+            # The step's own task: the rule of 3.8 as it was.
+            return rule(step) if self.occurrence(on) is None else rule(step, on)
+        if name == "set_repeat":
+            return self._set_repeat(*args)
         rule = {"delete_task": self.delete, "save_minutes_spent": self._save,
                 "clear_start": lambda task: self.set_start(task, None)}
         return (rule[name] if name in rule else getattr(self, name))(*args)
+
+    def _set_repeat(self, task, every):
+        """3.11; the task view (and the fold state) of a task that became a
+        series is its first occurrence's."""
+        ui = self.ui
+        self.set_repeat(task, every)
+        if self.is_series(task):
+            first = items.occ_id(task, self.value(task, "place")["day"])
+            if ui.task == task:
+                ui.task = first
+            if task in ui.unfolded:
+                ui.unfolded.add(first)
 
     def _save(self):
         """6.5, "Save": the commit of the field "Minutes actually spent"."""

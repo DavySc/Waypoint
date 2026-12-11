@@ -107,6 +107,7 @@ class Timer:
             writes = self._end_writes(run, now, now)[:-1]
             for _, _, seg in writes:
                 last = max(last, seg["end"])
+        writes += self.occ_writes(task)                                # 2.7
         writes.append(("r" + self.id, "run", {"task": task, "start": max(now, last)}))
         self._act(now, writes)
 

@@ -71,9 +71,10 @@ class Lists:
 
     def len_undo_line(self, task):
         """7.5: the line on the task's card, or None."""
-        if not self.visible(task) or not self.undo_offered(task, "len"):
+        series = self.series_of(task)          # 7.5: an occurrence's is its series'
+        if not self.visible(task) or not self.undo_offered(series, "len"):
             return None
-        before = self._slots()[task, "len"][0]
+        before = self._slots()[series, "len"][0]
         if before == 0:
             return "Changed from no length · Undo"
         return "Changed from %s · Undo" % items.minutes_text(before)

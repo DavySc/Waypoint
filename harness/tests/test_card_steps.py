@@ -308,24 +308,22 @@ class FoldForgottenWithoutSteps(Install):
 
 
 class TickOnAFoldedCard(Install):
-    def step_shown(self, step):
-        task = self.value(step, "task")
-        return super().step_shown(step) or (step in self.steps(task)
-                                             and task in self.view_tasks())
+    def step_shown(self, step, task):
+        return super().step_shown(step, task) or (step in self.steps(task)
+                                                   and task in self.view_tasks())
 
 
 class TickOnACardOffTheView(Install):
-    def step_shown(self, step):
-        task = self.value(step, "task")
-        return super().step_shown(step) or (task in self.ui.unfolded
-                                             and step in self.steps(task))
+    def step_shown(self, step, task):
+        return super().step_shown(step, task) or (task in self.ui.unfolded
+                                                   and step in self.steps(task))
 
 
 class TickFromTheCardWritesTheTask(Install):
-    def tick_step(self, step):
+    def tick_step(self, step, task=None):
         if self.ui.task is None:
             return self.tick(self.value(step, "task"))
-        return super().tick_step(step)
+        return super().tick_step(step, task)
 
 
 class FoldIsAnEdit(App):

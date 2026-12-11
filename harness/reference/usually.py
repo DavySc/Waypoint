@@ -98,8 +98,8 @@ class Usually:
 
     def use_usual(self, task, n):
         """8.5, "Use N"."""
-        self._act(self.now(), [(task, "len", n)])
+        self._act(self.now(), [(self.series_of(task), "len", n)])
 
     def keep_length(self, task, n):
         """8.5, "Keep"."""
-        self._act(self.now(), [(task, "kept", n)])
+        self._act(self.now(), [(self.series_of(task), "kept", n)])
