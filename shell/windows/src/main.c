@@ -63,7 +63,6 @@
 #define WATCH_TIMER 2
 #define DRAG_TIMER 3 /* scrolls while a drag is held near an edge */
 #define UPDATE_TIMER 4
-#define UPDATE_FIRST_MS (60 * 1000)        /* the first check, after start */
 #define UPDATE_EVERY_MS (24 * 3600 * 1000) /* then daily */
 #define DRAG_TIMER_MS 30
 #define DRAG_EDGE 48.0f /* DIPs from the top or bottom of a column */
@@ -1671,8 +1670,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
             (int)g.dpi);
         SetTimer(g.hwnd, SMOKE_TIMER, 60000, NULL);
     }
-    if (updates) {
-        SetTimer(g.hwnd, UPDATE_TIMER, UPDATE_FIRST_MS, NULL);
+    /* The update check starts at once, in its own process, so nothing
+       waits for it (Davy, 2026-12-11); then daily.  Not under --data: a
+       test's run stays off the network. */
+    if (updates && g.data_root == NULL) {
+        g.update_check = wpw_update_spawn(g.update_dir, g.release);
+        SetTimer(g.hwnd, UPDATE_TIMER, UPDATE_EVERY_MS, NULL);
     }
     /* Not shown yet: the first screen shows the window (take_screen). */
 
