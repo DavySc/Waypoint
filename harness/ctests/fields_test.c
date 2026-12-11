@@ -32,8 +32,8 @@
 
 #define ID "0123456789abcdef"
 
-static const char *kind_name[] = {"title",       "length",      "step_title",    "budget",
-                                  "create_task", "create_todo", "create_step",   "minutes_spent"};
+static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
+                                  "create_task", "create_todo", "create_step", "minutes_spent"};
 
 static char *dup_text(const char *s)
 {
@@ -203,8 +203,9 @@ static void set_ui(wp_ui *ui, const char *text)
         vec_die("bad ui %s", text);
     *task++ = '\0';
     memset(ui, 0, sizeof *ui);
-    ui->view = strcmp(view, "day") == 0 ? WP_VIEW_DAY : strcmp(view, "todo") == 0 ? WP_VIEW_TODO
-                                                                                  : WP_VIEW_SETTINGS;
+    ui->view = strcmp(view, "day") == 0    ? WP_VIEW_DAY
+               : strcmp(view, "todo") == 0 ? WP_VIEW_TODO
+                                           : WP_VIEW_SETTINGS;
     if (!wp_day_parse((const uint8_t *)day, strlen(day), &ui->day))
         vec_die("bad ui day %s", day);
     if (strcmp(task, "-") != 0) {
@@ -227,7 +228,7 @@ static wp_fields_slot *slot_of(wp_fields *f, wp_field field)
     case WP_FIELD_CREATE_TASK:
         return &f->create_task[field.index];
     case WP_FIELD_CREATE_TODO:
-        return &f->create_todo;
+        return &f->create_todo[field.index];
     case WP_FIELD_CREATE_STEP:
         return &f->create_step;
     case WP_FIELD_MINUTES_SPENT:
@@ -275,13 +276,14 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + 4 };
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 3 };
     const wp_fields_slot *slots[SLOTS];
     size_t count = 0;
     slots[count++] = &f->existing;
     for (int i = 0; i < WP_DAYS_MAX * WP_PART_COUNT; i++)
         slots[count++] = &f->create_task[i];
-    slots[count++] = &f->create_todo;
+    for (int i = 0; i < WP_PRIO_COUNT; i++)
+        slots[count++] = &f->create_todo[i];
     slots[count++] = &f->create_step;
     slots[count++] = &f->minutes_spent;
     char *rows[SLOTS];
@@ -334,8 +336,11 @@ static void check_slots(const vec_file *v, const wp_fields *f)
                       (f->create_task[p].field.kind == WP_FIELD_CREATE_TASK &&
                        f->create_task[p].field.index == p),
                   v, "0.7", "create_task slot %d holds another field", p);
-    vec_check(!f->create_todo.dirty || f->create_todo.field.kind == WP_FIELD_CREATE_TODO, v, "0.7",
-              "the create_todo slot holds another field");
+    for (int q = 0; q < WP_PRIO_COUNT; q++)
+        vec_check(!f->create_todo[q].dirty ||
+                      (f->create_todo[q].field.kind == WP_FIELD_CREATE_TODO &&
+                       f->create_todo[q].field.index == q),
+                  v, "0.7", "create_todo slot %d holds another field", q);
     vec_check(!f->create_step.dirty || f->create_step.field.kind == WP_FIELD_CREATE_STEP, v, "0.7",
               "the create_step slot holds another field");
     vec_check(!f->minutes_spent.dirty || f->minutes_spent.field.kind == WP_FIELD_MINUTES_SPENT, v,
@@ -434,13 +439,14 @@ static void check_dirty_queries(const vec_file *v, wp_fields *f, const char *wan
         vec_check(wp_fields_equal(e, f->existing.field), v, "0.7",
                   "wp_fields_existing_dirty gave another field");
     /* Clean each dirty field: it is no longer dirty, and its buffer keeps its memory (MEM-7). */
-    enum { ALL = WP_DAYS_MAX * WP_PART_COUNT + 4 };
+    enum { ALL = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 3 };
     wp_fields_slot *all[ALL];
     size_t count = 0;
     all[count++] = &f->existing;
     for (int i = 0; i < WP_DAYS_MAX * WP_PART_COUNT; i++)
         all[count++] = &f->create_task[i];
-    all[count++] = &f->create_todo;
+    for (int i = 0; i < WP_PRIO_COUNT; i++)
+        all[count++] = &f->create_todo[i];
     all[count++] = &f->create_step;
     all[count++] = &f->minutes_spent;
     for (size_t i = 0; i < count; i++) {

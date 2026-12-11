@@ -70,6 +70,7 @@ typedef enum wpw_hit_kind {
     WPW_HIT_FOLD,        /* a To-do group's heading: fold or open it, `delta` its wpw_todo_bit */
     WPW_HIT_RESTART,     /* the update toast: close, put the new build in, start it */
     WPW_HIT_LATER,       /* the update toast goes; the new build goes in at the next start */
+    WPW_HIT_ADD_TODO,    /* a To-do group's "+": type in its input, `delta` its priority */
 } wpw_hit_kind;
 
 typedef struct wpw_hit {

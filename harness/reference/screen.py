@@ -27,8 +27,9 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
      "todo": None, or in the To-do view and beside the days in the
              Day view                                               4.1
         {"moved": undo line | None,
-         "groups": [{"heading": "High", "cards": [card, ...]}, ...],
-         "create": field},
+         "groups": [{"heading": "High", "cards": [card, ...],
+                     "create": field}, ... "Low", "To-do" always,
+                    then "Done" if it has a task, with "create": None]},
      "settings": None, or in Settings
         {"budgets": [field, ... seven, Monday first],
          "folder": absolute path,
@@ -179,9 +180,11 @@ class Screen:
         lines = self.shown_moved_lines()
         return {"moved": self._undo_line(lines[-1] if lines else None, "place"),
                 "groups": [{"heading": heading,
-                            "cards": [self.shown_card(t) for t in group]}
-                           for heading, group in self.todo_list()],
-                "create": self.field(create_task("todo"))}
+                            "cards": [self.shown_card(t) for t in group],
+                            "create": self.field(create_task("todo%d" % prio))
+                            if prio is not None else None}
+                           for (heading, group), prio
+                           in zip(self.todo_list(), (3, 2, 1, 0, None))]}
 
     def _settings(self):
         return {"budgets": [self.field(budget(i)) for i in range(7)],

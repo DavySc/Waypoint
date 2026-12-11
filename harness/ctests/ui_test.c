@@ -156,13 +156,14 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + 4 };
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 3 };
     const wp_fields_slot *slots[SLOTS];
     size_t count = 0;
     slots[count++] = &f->existing;
     for (int i = 0; i < WP_DAYS_MAX * WP_PART_COUNT; i++)
         slots[count++] = &f->create_task[i];
-    slots[count++] = &f->create_todo;
+    for (int i = 0; i < WP_PRIO_COUNT; i++)
+        slots[count++] = &f->create_todo[i];
     slots[count++] = &f->create_step;
     slots[count++] = &f->minutes_spent;
     char *rows[SLOTS];

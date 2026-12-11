@@ -117,12 +117,12 @@ static void walk(cursor *c, wp_screen *s)
         wp_group grp = groups[g];
         grp.heading = text(c, grp.heading);
         grp.cards = cards(c, grp.cards, grp.card_count);
+        winput(c, &grp.create);
         if (gdst != NULL) {
             gdst[g] = grp;
         }
     }
     s->groups = gdst;
-    winput(c, &s->create_todo);
     offer(c, &s->move_undo);
 
     for (size_t d = 0; d < 7; d++) {
