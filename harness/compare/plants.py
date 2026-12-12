@@ -1006,11 +1006,8 @@ KNOWN_MISSES = {
         "needs an edit in the last step of a read pass that stops at step 2 of "
         "1.12: the own log would have to change between the pass's read and its "
         "last step, inside one event",
-    # Two that a sequence can find and the first 1000 do not (the report
-    # of measure.py --budget 5000 --known says where they are found):
-    "test_views.ANoteOfAnyTaskInTheTaskView":
-        "reachable, rare (not within the first 1000 sequences): a task view is open, another card has a note to tap, and "
-        "the event says that note was tapped in the task view (the \"stray\" step)",
+    # One that a sequence can find and the first 1000 do not (the report
+    # of measure.py --budget 5000 --known says where it is found):
     "test_views.ActsAfterTheAppHasEnded":
         "changes what view is kept after the app has ended; screen() is then only "
         "the exit reason, and the next start opens the day view",
@@ -1022,36 +1019,31 @@ KNOWN_MISSES = {
         "reachable, rare: it needs two of the three days shown over at once and the "
         "panel of one open while the day total of the other is tapped; test_views.py "
         "finds it",
-    # The hand order (docs/PLAN.md D-O-7) changed the corpus; four plants
-    # that the earlier corpus found late (sequences 105, 110 and 455) it
-    # finds later still.
-    "test_steps.PosNotCapped":
-        "reachable, rare (not within the first 1000 sequences; sequence 1099 finds it): "
-        "a step created on a task with a step at pos 2^53 - 1 written elsewhere; "
-        "test_steps.py finds it",
-    "test_steps.PosCappedTooLow":
-        "reachable, rare (not within the first 1000 sequences; sequence 1099 finds it): "
-        "a step created on a task with a step at pos 2^53 - 1 written elsewhere; "
-        "test_steps.py finds it",
+    # Step icons (docs/PLAN.md D-I-5) changed the corpus: three plants the
+    # earlier corpus found late (sequences 360 and later) it finds later still;
+    # measured again after the Done group of 4.1 (#52) and the To-do groups
+    # always shown (#56), still missed.
     "test_fields.SaveWithoutTheCommitBefore":
-        "reachable, rare (not within the first 1000 sequences; sequence 2038 finds it): "
-        "Save of the question of 6.5 while a field of the task view is dirty; "
-        "test_fields.py finds it",
-    "test_views.FolderErrorGoneWhenNothingIsInput":
-        "reachable, rare (not within the first 1000 sequences; sequence 1970 finds it): "
-        "the folder error of 3.10 shown while a field changes in a way that is no input "
-        "(0.7); test_views.py finds it",
-    "test_hand_order.PosThenId":
-        "reachable, rare (not within the first 2500 sequences of the whole comparison since "
-        "4.1 moves a ticked To-do task into \"Done\", which changed the paths the corpus "
-        "takes): two tasks of one list with the same `pos` whose old key and id order "
-        "differ; test_hand_order.py finds it (a plant on this list is left out of the scoped "
-        "runs too; the M4 scope found it at sequence 554)",
-    "test_views.DeleteOnAListedTaskNotShown":
-        "reachable, rare (not within the first 1000 sequences): a delete pressed for a "
-        "task of the To-do list while Settings is shown, where the list and its delete "
-        "control are not (10.7); test_views.py finds it",
+        "reachable, rare (not within the first 1000 sequences since step icons changed "
+        "the corpus): Save of the question of 6.5 while a field of the task view is "
+        "dirty; test_fields.py finds it",
+    "test_hand_order.PosOrdersTasksWithAStart":
+        "reachable, rare (not within the first 1000 sequences since step icons changed "
+        "the corpus): two tasks with a start time in one part whose `pos` and start "
+        "order differ; the M4 scope and test_hand_order.py find it",
+    "test_views.ANoteOfAnyTaskInTheTaskView":
+        "reachable, rare (not within the first 1000 sequences since step icons changed "
+        "the corpus): a task view is open, another card has a note to tap, and the event "
+        "says that note was tapped in the task view (the \"stray\" step); test_views.py "
+        "finds it",
     "test_fields.TodoInputOfAnyName": _NO_SUCH_EVENT
         + " (the corpus names the four inputs of the To-do groups, \"todo0\" to \"todo3\", "
         "only; a core refuses any other index with WP_INVALID_ARGUMENT)",
+    # The steps on cards and the step icons with the note's lines of 8.6 (#62)
+    # in one corpus: found at sequence 629 without the steps of PR 57.
+    "test_usually.LinesSayNoneFree":
+        "reachable, rare (not within the first 1000 sequences of the corpus with the "
+        "steps on cards and the step icons): an open note with a line of a day that the "
+        "usual length would fill exactly (0 min free); test_usually.py and the vectors "
+        "of api_ui4 (budget 170) find it",
 }

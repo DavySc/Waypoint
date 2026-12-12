@@ -52,7 +52,9 @@ none starts while another is in progress. A user action that had to wait
 for a read pass or another action is carried out only if the control it
 used is still shown and enabled when its turn comes and still stands for
 the same action on the same item (a tick control that has become an
-un-tick control does not; an "Undo" control only with the same slot
+un-tick control does not, nor does a fold control (10.7) that has become
+an unfold control; a step's tick control only while that step is still
+shown with it, in the task view or on an unfolded card; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
 a drop of a task at a position (3.6) only if the task it was dropped

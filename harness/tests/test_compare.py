@@ -92,7 +92,9 @@ def test_a_stale_hint_costs_only_time():
 # ---- what the corpus reaches --------------------------------------------------
 
 REACHED = Reach()
-for _n in range(120):
+# 300: the corpus of steps on cards (PLAN D-S) with the suggestions of 4.5
+# first takes a suggestion back in sequence 279.
+for _n in range(300):
     record(generate.sequence(_n), reach=REACHED)
 
 OUTCOMES = {"written", "dropped", "behind", "refused", "failed", "rebuilt",
@@ -112,7 +114,9 @@ def test_every_step_and_event_runs():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 40  # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; suggestions: 3.11, 4.5
+    # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
+    # set_step_icon: D-I-4; suggestions: 3.11, 4.5
+    assert len(controls) == 43
     assert {"press " + name for name in controls} <= set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
@@ -162,6 +166,9 @@ def test_every_part_of_the_screen_held_something():
                 "todo.groups.cards.title", "todo.moved.text", "todo.groups.create.content",
                 "task.title.content", "task.length.content", "task.create_step.content",
                 "task.steps.title.content", "task.steps.ticked = True", "task.start",
+                "day.parts.cards.fold", "day.parts.cards.steps.title",
+                "day.parts.cards.steps.ticked = True", "todo.groups.cards.steps.title",
+                "task.steps.icon", "day.parts.cards.steps.icon",
                 "note.use", "note.keep", "panel.task", "question.text",
                 "question.minutes_spent.content", "settings.budgets.content",
                 "settings.damaged", "settings.clock_warning", "settings.folder_error",
@@ -520,7 +527,9 @@ def test_an_implementation_never_gets_an_operation_of_a_later_milestone():
 def test_the_scope_reaches_every_event_of_the_milestone():
     pressed = {name[len("press "):] for name in SCOPED.events if name.startswith("press ")}
     assert pressed == set(PRESSES) - M3.presses
-    assert len(pressed) == 24  # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6
+    # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
+    # set_step_icon: D-I-4
+    assert len(pressed) == 27
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
                   "put", "unreadable", "fault_at", "power",

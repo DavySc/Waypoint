@@ -120,6 +120,7 @@ VOCABULARY = {
     "close_panel": (1, ("d",)),
     "open_note": (4, ("d", 8, 2)),
     "close_note": (1, ("d",)),
+    "fold": (3, ("d", 8)),
     # user actions (section 3, 5.6, 6, 7.3, 8.5)
     # covers: 1.1, 2.3, 2.4, 2.6, 3.4, 3.5, 3.6, 3.7, 3.8, 3.10, 4.4
     # covers: 5.1, 5.3, 5.4, 5.5, 5.6, 6.1, 6.2, 6.4, 6.5, 7.1, 7.2, 7.3, 7.5
@@ -138,6 +139,8 @@ VOCABULARY = {
     "untick_step": (2, ("d", 4)),
     "delete_step": (3, ("d", 4)),
     "move_step": (3, ("d", 4, 4)),
+    "card_step": (3, ("d", 8, 4)),
+    "step_icon": (3, ("d", 4, len(items.ICONS) + 1)),
     "folder": (2, ("d", len(PATHS) + 1)),
     "move": (4, ("d", 4)),
     "start": (6, ("d", 8)),
@@ -174,7 +177,7 @@ VOCABULARY = {
     "rival": (4, ("d", 8, 8, 4)),
     "conflict": (2, ("d", 8)),
     "damage": (2, ("d", 6)),
-    "odd": (7, ("d", 36, 8)),
+    "odd": (7, ("d", 38, 8)),
     "litter": (2, ("d", 5)),
     "copy": (3, ("d", len(PATHS), 7)),
     # stopped edits (1.12 steps 2, 3, 5, 6) and other faults
@@ -289,7 +292,9 @@ class Resolver:
         for card in all_cards(screen):
             if card["task"] not in self.tasks:
                 self.tasks.append(card["task"])
-        for step in (screen.get("task") or {"steps": []})["steps"]:
+        shown = (screen.get("task") or {"steps": []})["steps"] \
+            + [s for card in view_cards(screen) for s in card.get("steps") or []]
+        for step in shown:
             if step["step"] not in self.steps:
                 self.steps.append(step["step"])
 
@@ -665,6 +670,50 @@ class Resolver:
         steps = screen["task"]["steps"]
         return pick([s for s in steps if wanted(s)] or steps, n)
 
+    def _folding(self, d, n):
+        """The cards of the view that have a fold control (10.7), after
+        leaving Settings, which has no cards."""
+        if self.screens[d].get("view") == "settings":
+            yield ("press", d, "show_view", ("day", "todo")[n % 2])
+        return [c for c in view_cards(self.screens[d]) if c.get("fold")]
+
+    def _fold(self, d, n):
+        """10.7: the fold control of the n-th card that has one.  For n 7
+        the other control of any card, which it does not show (0.1: a fold
+        control that has become an unfold control, or a card with no
+        visible step, does nothing)."""
+        cards = yield from self._folding(d, n)
+        if n == 7:
+            card = pick(view_cards(self.screens[d]), n)
+            if card is not None:
+                yield ("press", d, "fold_steps" if card.get("fold") != "unfolded"
+                       else "unfold_steps", card["task"])
+            return
+        card = pick(cards, n)
+        if card is not None:
+            yield ("press", d, "unfold_steps" if card["fold"] == "folded" else "fold_steps",
+                   card["task"])
+
+    def _card_step(self, d, n, m):
+        """3.8 from a card (10.7): the m-th step of the n-th card with steps
+        ticked or un-ticked, after unfolding the card if it is folded.  For
+        m 3 the press had to wait while Settings was opened, where no card
+        is shown (0.1: it does nothing)."""
+        cards = yield from self._folding(d, n)
+        card = pick(cards, n)
+        if card is None:
+            return
+        if card["fold"] == "folded":
+            yield ("press", d, "unfold_steps", card["task"])
+            card = next((c for c in view_cards(self.screens[d]) if c["task"] == card["task"]),
+                        None)
+        step = pick(card["steps"], m) if card else None
+        if step is None:
+            return
+        if m == 3:
+            yield ("press", d, "show_view", "settings")
+        yield ("press", d, "untick_step" if step["ticked"] else "tick_step", step["step"])
+
     def _tick_step(self, d, n):
         step = yield from self._a_step(d, n, lambda s: not s["ticked"])
         if step is not None:
@@ -674,6 +723,29 @@ class Resolver:
         step = yield from self._a_step(d, n, lambda s: s["ticked"])
         if step is not None:
             yield ("press", d, "untick_step", step["step"])
+
+    def _step_icon(self, d, n, icon):
+        """3.8 (docs/PLAN.md D-I-2, D-I-3): the icon control of the n-th
+        step of the task view.  For the last `icon` the press had to wait
+        while the task view was closed and the card unfolded: the step is
+        on the card with its tick control only (0.1: it does nothing).
+        For a quarter of the others the step's title is dirty first, so
+        its commit comes before the icon is written (0.7)."""
+        step = yield from self._a_step(d, n)
+        if step is None:
+            return
+        if icon < len(items.ICONS) and icon % 4 == n:
+            field = ("step_title", step["step"])
+            self.typed[d] = field
+            yield ("field_changed", d, field, "Renamed %d" % icon)
+        if icon == len(items.ICONS):
+            task = self.screens[d]["task"]["card"]["task"]
+            other = items.ICONS[(items.ICONS.index(step["icon"]) + 1) % len(items.ICONS)]
+            yield ("press", d, "close_task", task)
+            yield ("press", d, "unfold_steps", task)
+            yield ("press", d, "set_step_icon", step["step"], other)
+            return
+        yield ("press", d, "set_step_icon", step["step"], items.ICONS[icon])
 
     def _delete_step(self, d, n):
         step = yield from self._a_step(d, n)
@@ -1699,6 +1771,9 @@ class Resolver:
              for field, value in (("created", now), ("title", "Same start %d" % k),
                                   ("place", {"day": today, "part": items.part_of(600), "start": 600,
                                              "at": now + 5 - 5 * k}))],
+            # a step's icon (2.2, D-I-1): allowed, and values that are not (shown as `task`)
+            pair([(one, "pos", 1), (one, "icon", "home")], [(two, "pos", 2), (two, "icon", "Home")]),
+            pair([(one, "icon", 3)], [(two, "icon", "people"), (two, "done", True)]),
         )
         yield ("append", d, REMOTE_LOG, self._line(d, table[which]))
         yield ("read_pass", d)

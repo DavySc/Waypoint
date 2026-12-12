@@ -50,7 +50,7 @@ jobs:
           fi
           changed=$(git diff --name-only "$BASE"...HEAD)
           echo "$changed"
-          if echo "$changed" | grep -E '^(spec/|core/include/|\.github/workflows/|harness/)' |
+          if echo "$changed" | grep -E '^(spec/|core/include/|\.github/workflows/harness\.yml|harness/)' |
                grep -Ev '^harness/(ctests|vectors|build_checks|fakes/c|fuzz|mutation)/' |
                grep -Ev '^harness/coverage/(uncovered|skips)\.tsv$' | grep -q .; then
             echo "selftest=true" >> "$GITHUB_OUTPUT"
@@ -104,7 +104,7 @@ jobs:
 
   selftest:
     # The harness's own tests, with the model replays.  The fast tests on
-    # one runner; the slow ones (marked `slow`) split over four runners
+    # one runner; the slow ones (marked `slow`) split over eight runners
     # by WAYPOINT_SHARD, balanced by harness/tests/durations.json; pytest-xdist uses every core of each.
     needs: changes
     if: needs.changes.outputs.selftest == 'true'
@@ -113,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [fast, slow-0/4, slow-1/4, slow-2/4, slow-3/4]
+        part: [fast, slow-0/8, slow-1/8, slow-2/8, slow-3/8, slow-4/8, slow-5/8, slow-6/8, slow-7/8]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
