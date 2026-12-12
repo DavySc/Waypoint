@@ -162,6 +162,7 @@ FIELDS = {
     "s": {
         "task": (lambda v: isinstance(v, str), ""),
         "title": (_is_title, ""),
+        "icon": (lambda v: isinstance(v, str) and v in ICONS, "task"),
         "pos": (is_time, 0),
         "done": (_is_bool, False),
         "deleted": (_is_bool, False),

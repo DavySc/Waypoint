@@ -15,7 +15,7 @@ replays, the comparison).  It does not load the C core: nothing sets
 |---|---|---|
 | `core` (gcc, clang) | every run | rule coverage, format, build with sanitizers, ctest, symbol check |
 | `windows-wine`, `windows-msvc` | every run | MinGW under Wine, MSVC natively |
-| `selftest` (fast, slow 0/4 to 3/4) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`, `fakes/c/`), `spec/`, `core/include/` or the workflow, and a push to main that does; every night | `pytest harness/tests`, split over five runners, each with pytest-xdist |
+| `selftest` (fast, slow 0/8 to 7/8) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`, `fakes/c/`), `spec/`, `core/include/` or `harness.yml`, and a push to main that does; every night | `pytest harness/tests`, split over nine runners, each with pytest-xdist |
 | `android` | every run | the core and every C check built with NDK r27c for x86_64 and run on an API 34 emulator (`harness/build_checks/android_ctest.py`) |
 | `core-python` (checks, replay 0/6 to 5/6) | every run | the core as a shared library; the Python checks listed in `harness/build_checks/core_pytests.txt` against it (`WAYPOINT_CORE_LIB`). The `test_replay.py` ids run split over six runners (`WAYPOINT_REPLAY_SPLIT=i/6`): the model's states are dealt out as whole subtrees of a breadth-first spanning tree, balanced by step count, and each part takes the steps out of its own states, so together they take every step once and each about a sixth; the others run in part `checks` |
 | `check-drift` | every run | `tools/evidence/check_drift.py`: fails a PR that removes or weakens a check unless its description has `CHECK-CHANGE: <why>` (docs/PLAN.md H20); about two minutes, beside `core` |

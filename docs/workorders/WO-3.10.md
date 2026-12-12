@@ -90,7 +90,7 @@ To-do list have an input for creating a task (3.2); one created in the
 To-do list's input gets no `place`. To-do view: 4.1. Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
 
-10.6 **Icons.** The allowed `icon` values are exactly: `task`, `code`,
+10.6 **Icons.** The allowed `icon` values, of a task and of a step, are exactly: `task`, `code`,
 `cards`, `ask`, `run`, `home`, `mail`, `phone`, `shop`, `book`, `health`,
 `people`. Any other value is shown as `task` (1.6). The drawing for each
 name is in the design tokens file (`STACK.md`).
@@ -109,15 +109,33 @@ below, in this order, joined by " · " when more than one is present:
 4. the **step text**, when the task has at least one visible step:
    "k/n", `n` = its visible steps, `k` = those with `done` true.
 
+**Steps on a card.** The card of a task with at least one visible step
+is **folded** or **unfolded**, and has a control that unfolds a folded
+card and one that folds an unfolded card. A folded card shows its steps
+only as the step text above. An unfolded card also shows the task's
+visible steps in the order of 4.3, each with its icon, its title and a tick
+control (ticked when `done` is true) for tick / un-tick of 3.8; it has
+no other control of 3.8. A card with no visible step has neither control
+and shows no steps. Folding is kept per task, in memory only, while the
+app runs: a task's card is folded until the user unfolds it, also when it
+is shown in another view or on another day, when it has had no visible
+step for a while, and when the task view is open; nothing else folds or
+unfolds a card, and every start of the app shows every card folded
+(10.1). Folding and unfolding are user actions that make no edit (so
+they stay enabled in "Folder unavailable" mode, 1.10) and open or close
+nothing.
+
 The task view shows everything the task's card shows (the texts above,
 the tick control, the timer control of 10.3, the large timer display, and
-the `len` line of 7.5), and in addition controls for 3.3 (title, icon,
+the `len` line of 7.5), except the fold controls and the steps of an
+unfolded card, and in addition controls for 3.3 (title, icon,
 priority, length), 3.6 (the two controls named there), 3.7 (start time,
-only when the task is on a day), 3.5 (delete), and the task's steps (4.3) with the controls of 3.8. Nothing
-else shows steps. If the task stops being visible while its task view is
+only when the task is on a day), 3.5 (delete), and the task's steps (4.3), each with its icon, with the controls of 3.8. Nothing
+else but an unfolded card shows steps. If the task stops being visible while its task view is
 open, the task view closes after that edit or read pass. A tap on a card
 anywhere but on one of its controls (the tick control, the timer control,
-the "Undo" control of 7.5) or on the text of a tappable note (8.4) opens
+the "Undo" control of 7.5, the fold controls, the tick control of a step)
+or on the text of a tappable note (8.4) opens
 the task's task view.
 
 4.4 A card shows the start time only when `start` is not null, and the
