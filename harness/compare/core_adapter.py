@@ -897,6 +897,25 @@ class Core(Implementation):
                    ctypes.byref(text))
         return from_c_text(text.value)
 
+    def after_read_pass(self, now):
+        """wp_test_after_read_pass: the last step of a read pass (6.3)."""
+        self._test("wp_test_after_read_pass", c_int64(now))
+
+    def own_run(self):
+        """wp_test_own_run: None or {"task": id, "start": time} (2.4)."""
+        running, task, start = c_bool(), WpId(), c_int64()
+        self._test("wp_test_own_run", ctypes.byref(running), ctypes.byref(task),
+                   ctypes.byref(start))
+        if not running.value:
+            return None
+        return {"task": task.text.decode("ascii"), "start": start.value}
+
+    def measured_minutes(self, task):
+        """wp_test_measured_minutes: 6.4."""
+        minutes = c_int64()
+        self._test("wp_test_measured_minutes", id_to_c(task), ctypes.byref(minutes))
+        return minutes.value
+
     def edit(self, writes):
         """wp_test_edit: one edit of raw writes [(item, field, value)] as a
         user action at the clock's now; the outcome as
@@ -1155,6 +1174,34 @@ class CoreReplayInstall:
 
     def apply_line(self, line):
         return self.core.apply_line(line)
+
+    # ---- what harness/replay/timer_driver.py asks besides (H12c) -----------
+
+    @property
+    def log(self):
+        """The bytes of this install's own log (the one log of its folder:
+        other installs' lines come by apply_line)."""
+        own_log = getattr(self.core, "own_log", None)
+        if own_log is not None:         # a stand-in with no folder (harness/tests)
+            return own_log()
+        logs = [bytes(data) for folder in self.disk.folders.values()
+                for name, data in folder.files.items() if name.endswith(".log")]
+        if len(logs) > 1:
+            raise HarnessError("more than one log in the folder of a replay install")
+        return logs[0] if logs else b""
+
+    def after_read_pass(self, now):
+        return self.core.after_read_pass(now)
+
+    def own_run(self):
+        return self.core.own_run()
+
+    def measured_minutes(self, task):
+        return self.core.measured_minutes(task)
+
+    def question_shown(self):
+        """6.5: the question is on the screen."""
+        return self.core.screen()["question"] is not None
 
 
 for _name in USER_ACTIONS:

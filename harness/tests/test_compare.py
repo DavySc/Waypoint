@@ -841,3 +841,146 @@ def test_the_regressions_the_m4_scope_admits_hold_under_it():
             admitted += 1
             compare(steps, reference(M4.app(App)), scope=M4)
     assert admitted > 0
+
+
+# ---- the M5 scope (scope.py, docs/PLAN.md H13d) -----------------------------------
+
+M5 = scope.M5
+M5_CORPUS = measure.Corpus(scope=M5)
+M5_HINTS = measure.load_hints(M5)
+M5_PLANTS = [(n, cls) for n, cls in EVERY
+             if M5.has_plant(n, cls) and n not in plants.KNOWN_MISSES]
+M5_MISSES = scope.M5_KNOWN_MISSES
+M5_REACHED = 400                        # sequences of the M5 corpus the reach test looks at
+M5_ADDED_PRESSES = {"start_timer", "stop_timer", "still_working", "stop_now",
+                    "save_minutes_spent"}
+
+
+def test_the_m5_scope_adds_the_timer_and_the_question_to_m4():
+    assert M5.presses == M4.presses - M5_ADDED_PRESSES
+    assert {"use_usual", "keep_length", "open_note", "add_suggestion"} <= M5.presses
+    assert M5.fields == frozenset()
+    assert M5.left_out == M4.left_out - {"minutes", "start", "stop", "still", "stop_now", "save"}
+    assert M5.rules == M4.rules | {"6.1", "6.2", "6.3", "6.4", "6.5", "10.3", "10.4", "10.5"}
+    assert M5.allows(("press", 0, "start_timer", "t" + "0" * 16))
+    assert M5.allows(("press", 0, "stop_now"))
+    assert M5.allows(("field_changed", 0, ("minutes_spent", None), "5"))
+    assert not M5.allows(("press", 0, "open_note", "t" + "0" * 16, True))
+    assert not M5.allows(("press", 0, "use_usual", "t" + "0" * 16, 30))
+    assert set(M5_MISSES) <= {n for n, _ in M5_PLANTS}
+
+
+def test_the_m5_projection_keeps_the_timer_and_the_question():
+    screen = record([("create", 0, 0, "x")])[-1][2][0][0]
+    shown = M5.project(screen)
+    assert "note" not in shown and "question" in shown
+    assert {"deleted", "panel"} <= set(shown)
+    card = shown["day"]["parts"][0]["cards"][0]
+    assert {"timer", "timer_display", "len_undo", "len_undo_stamp"} <= set(card)
+
+
+def test_the_m5_reference_has_the_timer_and_no_note():
+    # covers: 6.1, 6.2
+    device = __import__("harness.compare.world", fromlist=["Device"]).Device(0)
+    app = M5.app(App)(device.clock, device.rng, device.private, device.disk)
+    assert M5.app(App) is M5.app(App)
+    task = app.create_task("x")
+    assert app.note(task) is None and app.timer_control(task) == "start"
+    app.start_timer(task)
+    assert app.own_run()["task"] == task and app.running_card() == task
+    assert app.timer_control(task) == "stop" and app.question() is False
+    device.clock.advance(120 * 60_000)
+    assert app.question() is True
+    app.stop_now()
+    assert app.own_run() is None and app.measured_minutes(task) == 120
+
+
+def test_the_reference_equals_itself_under_the_m5_scope():
+    for number in range(12):
+        assert check(M5_CORPUS.recording(number), reference(M5.app(App)), scope=M5) is None
+    for number in range(8):
+        for _, _, seen in M5_CORPUS.recording(number):
+            for screen, second, _ in seen.values():
+                for shown in (screen, second):
+                    if shown is not None and "exit" not in shown:
+                        assert "note" not in shown
+
+
+@settings(max_examples=15, deadline=None, database=None, derandomize=True,
+          suppress_health_check=list(HealthCheck))
+@given(generate.sequences(scope=M5))
+def test_the_reference_equals_itself_under_the_m5_scope_on_hypothesis_sequences(steps):
+    assert all(generate.well_formed(step, M5) for step in steps)
+    compare(steps, reference(M5.app(App)), scope=M5)
+
+
+def test_the_m5_scope_reaches_the_timer_and_the_question():
+    # covers: 6.1, 6.2, 6.3, 6.5, 10.3, 10.4, 10.5
+    reach = Reach()
+    forms = set()
+    for number in range(M5_REACHED):
+        for _, _, seen in record(generate.sequence(number, M5), reach=reach, scope=M5):
+            for observed in seen.values():
+                for screen in observed[:2]:
+                    if screen is None or "exit" in screen:
+                        continue
+                    if screen["question"]:
+                        forms.add("question")
+                        if screen["question"]["minutes_spent"]["content"]:
+                            forms.add("minutes typed")
+                    for card in scope._cards(screen):
+                        if card["timer"] == "stop":
+                            forms.add("running card")
+                            if any(t["colour"] == "amber" for t in card["texts"]):
+                                forms.add("running card, amber")
+                        if card["timer"] is None and not card["ticked"]:
+                            forms.add("no control")
+                        if any(t["text"].startswith("took ") for t in card["texts"]):
+                            forms.add("took")
+    assert forms == {"question", "minutes typed", "running card", "running card, amber",
+                     "no control", "took"}, forms
+    for name in sorted(M5_ADDED_PRESSES):
+        assert reach.events["press " + name] > 0, name
+    assert reach.events["field_changed minutes_spent"] > 0
+    assert reach.events["field_enter minutes_spent"] > 0
+    assert set(reach.steps) == set(M5.vocabulary)
+    # 6.3 after a read pass: the edit in the pass's last step.
+    assert reach.outcomes["last step: written"] > 0
+
+
+def test_there_are_plants_on_the_rules_of_m5():
+    assert len(M5_PLANTS) > len(M4_PLANTS)
+    assert set(M5_HINTS) <= {n for n, _ in M5_PLANTS}
+    assert all(len(reason) > 20 for reason in M5_MISSES.values())
+    on_6 = [n for n, cls in M5_PLANTS if n.startswith("compare.") and re.search(
+        r"\b6\.\d\b", (cls.__doc__ or "").split(":")[0])]
+    assert len(on_6) >= 8
+
+
+def test_every_plant_on_the_rules_of_m5_is_found_under_the_scope_within_the_budget():
+    # covers: 6.1, 6.2, 6.3, 6.4, 6.5, 10.3, 10.4, 10.5
+    missed = [name for name, cls in M5_PLANTS if name not in M5_MISSES
+              and M5_CORPUS.found_at(cls, measure.BUDGET, M5_HINTS.get(name))[0] is None]
+    assert missed == []
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", sorted(M5_MISSES))
+def test_the_misses_under_the_m5_scope_are_still_missed(name):
+    assert M5_CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] is None, name
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", [n for n, _ in M5_PLANTS if n not in M5_MISSES])
+def test_the_hints_under_the_m5_scope_are_the_first_sequence_that_finds(name):
+    assert M5_CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] == M5_HINTS.get(name), name
+
+
+def test_the_regressions_the_m5_scope_admits_hold_under_it():
+    admitted = 0
+    for path in REGRESSIONS:
+        steps = load(path)["SEQUENCE"]
+        if all(generate.well_formed(step, M5) for step in steps):
+            admitted += 1
+            compare(steps, reference(M5.app(App)), scope=M5)
+    assert admitted > 0

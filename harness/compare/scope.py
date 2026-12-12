@@ -270,6 +270,37 @@ M4 = Scope(
 )
 
 
+@functools.lru_cache(maxsize=None)
+def _m5_app(new_app):
+    class WithoutLaterFeatures(new_app):
+        """The note of M6 off (docs/PLAN.md H13d).  The timer, its rule in
+        a tick and a delete, 6.3 after a read pass, the question and "took"
+        are the reference's own."""
+        def note(self, task):
+            return None
+    WithoutLaterFeatures.__name__ = new_app.__name__
+    return WithoutLaterFeatures
+
+
+# The operations M5 adds to M4: the timer (6.1, 6.2) and the question (6.5).
+_M5_PRESSES = ("start_timer", "stop_timer", "still_working", "stop_now", "save_minutes_spent")
+_M5_STEPS = ("minutes", "start", "stop", "still", "stop_now", "save")
+
+M5 = Scope(
+    "m5",
+    presses=tuple(p for p in M4.presses if p not in _M5_PRESSES),
+    fields=(),
+    steps=tuple(k for k in M4.left_out if k not in _M5_STEPS),
+    app_off=_m5_app,
+    drop=(("note",), ("todo", "suggested")),
+    card_drop=(),
+    # The rules of M4, and 6.1-6.5, 10.3-10.5 (docs/PLAN.md "M5 decomposition")
+    rules=sorted(M4.rules) + ["6.%d" % i for i in range(1, 6)] + ["10.3", "10.4", "10.5"],
+    plant_files=tuple(M4.plant_files) + ("test_timer_on_folder",),
+    card_notes=True,
+)
+
+
 # Plants on the rules of M3 (`Scope.has_plant`) that the scope's corpus does
 # not tell from the reference, and why: each differs only in a part of the
 # app that a later milestone owns, which the scope leaves out (D-M3-13).
@@ -475,6 +506,9 @@ M4_KNOWN_MISSES = dict(
     })
 
 
+M5_KNOWN_MISSES = {}
+
+
 def misses(scope):
     """The plants on the rules of `scope` that its corpus does not find."""
-    return {"m3": KNOWN_MISSES, "m4": M4_KNOWN_MISSES}[scope.name]
+    return {"m3": KNOWN_MISSES, "m4": M4_KNOWN_MISSES, "m5": M5_KNOWN_MISSES}[scope.name]
