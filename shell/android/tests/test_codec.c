@@ -128,6 +128,9 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
     s->note_keep = "Keep 45'";
     s->note_task = id("t00000000000000a1");
     s->note_minutes = 50;
+    s->note_lines[0] = (wp_text){"Last three times: 40 \u00b7 50 \u00b7 45", WP_COLOUR_GREY, false};
+    s->note_lines[1] = (wp_text){"Tuesday would be 20 over", WP_COLOUR_AMBER, false};
+    s->note_line_count = 2;
     s->question = "Did you forget this timer?";
     s->minutes_spent = in("12", true);
     s->next_change = INT64_MAX;

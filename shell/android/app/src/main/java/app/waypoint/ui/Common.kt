@@ -470,12 +470,19 @@ fun StepsBar(k: Int, n: Int, modifier: Modifier = Modifier) {
 /** An opened note (8.5) under its card: "Use N" and "Keep N'". */
 @Composable
 fun NoteButtons(s: Screen, modifier: Modifier = Modifier) {
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(s.noteUse ?: "", {
-            CoreBridge.post(Action(Act.USE_USUAL, id = s.noteTask, n = s.noteMinutes))
-        }, enabled = s.canEdit, filled = true, tag = "note:use")
-        Button(s.noteKeep ?: "", { CoreBridge.post(Act.KEEP_LENGTH, s.noteTask) },
-            enabled = s.canEdit, tag = "note:keep")
+    Column(modifier = modifier) {
+        // 8.6: the note's history lines, above its buttons; not tappable.
+        s.noteLines.forEachIndexed { i, line ->
+            T(line.text, Theme.type.small, colourOf(line.colour), Modifier.testTag("note:line$i"))
+        }
+        if (s.noteLines.isNotEmpty()) Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(s.noteUse ?: "", {
+                CoreBridge.post(Action(Act.USE_USUAL, id = s.noteTask, n = s.noteMinutes))
+            }, enabled = s.canEdit, filled = true, tag = "note:use")
+            Button(s.noteKeep ?: "", { CoreBridge.post(Act.KEEP_LENGTH, s.noteTask) },
+                enabled = s.canEdit, tag = "note:keep")
+        }
     }
 }
 
