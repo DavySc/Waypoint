@@ -9,7 +9,7 @@ import java.nio.ByteOrder
  * tests/golden/screen.bin pins them (test_codec.c, ScreenCodecTest).
  */
 object ScreenCodec {
-    const val VERSION = 4
+    const val VERSION = 5
 
     class FormatException(message: String) : Exception(message)
 
