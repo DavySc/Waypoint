@@ -3,6 +3,8 @@ package app.waypoint
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
@@ -104,6 +106,14 @@ class SmokeTest {
             rule.onNodeWithTag("fold:${folded.task}").performScrollTo().performClick()
             until("the card folds") { scr -> allCards(scr).any { it.task == folded.task && it.fold == Fold.FOLDED } }
         }
+
+        // Swiped sideways, the Day view goes to the next day, and back.
+        val today = screen!!.day
+        rule.onNodeWithTag("weekday").performScrollTo()
+        rule.onNodeWithTag("view").performTouchInput { swipeLeft() }
+        until("a left swipe shows the next day") { it.day != today && it.day > today }
+        rule.onNodeWithTag("view").performTouchInput { swipeRight() }
+        until("a right swipe comes back") { it.day == today }
 
         // The first task with steps (a "k/n" text), else the first card.
         val cards = allCards(screen!!)

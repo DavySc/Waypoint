@@ -28,6 +28,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.offset
@@ -161,7 +165,11 @@ private fun WeekStrip(s: Screen) {
                     onDragEnd = {
                         if (swiped < -80f) stepDays(7) else if (swiped > 80f) stepDays(-7)
                     },
-                ) { _, dx -> swiped += dx }
+                ) { change, dx ->
+                    // Consumed: the Day view's own swipe (one day) must not also act.
+                    change.consume()
+                    swiped += dx
+                }
             },
     ) {
         val drag = LocalDrag.current
@@ -569,6 +577,8 @@ fun FocusView(s: Screen, t: TaskView?) {
 fun ViewBar(selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier) {
     val p = Theme.colours
     val names = listOf(Labels.TODO, Labels.TODAY, Labels.FOCUS)
+    // Davy (2026-12-12): icons, not names, as Tiimo's bar; the names stay for screen readers.
+    val icons = listOf("list", "day", "focus")
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -595,11 +605,15 @@ fun ViewBar(selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier)
                     .clip(RoundedCornerShape(Size.pillRadius))
                     .background(if (on) p.card else p.well)
                     .border(2.dp, if (hot) p.accent else Color.Transparent, RoundedCornerShape(Size.pillRadius))
-                    .clickable { onPick(i) }
+                    .clickable(role = Role.Tab) { onPick(i) }
+                    .semantics {
+                        contentDescription = name
+                        this.selected = i == selected
+                    }
                     .testTag("tab:$i")
-                    .padding(vertical = 11.dp),
+                    .padding(vertical = 10.dp),
             ) {
-                T(name, if (on) Theme.type.bodyBold else Theme.type.body, if (on) p.text else p.muted)
+                Icon(icons[i], if (on) p.text else p.muted, size = 24.dp)
             }
         }
     }
