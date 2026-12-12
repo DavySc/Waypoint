@@ -62,12 +62,11 @@ void wp_test_cache_faults_left(const wp_core *core, size_t *good, size_t *failin
    stay valid until the next call on the core.
 
    A read that finds the cache unreadable (1.9) makes the cache again from
-   the logs and returns WP_OK without an answer, as wp_test_entry does:
-   *found is false, *refused is false, *l and *c are 0 and *json, the damaged
-   text and the clock warning are NULL.  wp_test_each_entry may have called
-   `each` for entries before the error.  This holds for wp_test_entry,
-   wp_test_next_stamp, wp_test_newest_lc, wp_test_value, wp_test_each_entry,
-   wp_test_store_shown and wp_test_apply_line. */
+   the logs and returns WP_OK without an answer: *found is false, *refused
+   is false, *l and *c are 0 and *json, the damaged text and the clock
+   warning are NULL.  This holds for the entry, next stamp, newest (L, C),
+   value, each-entry, store-shown and apply-line entry points below; the
+   each-entry one may have called `each` for entries before the error. */
 
 /* An independent copy of the core: its cache is copied to the
    `cache_path` of `host` and it uses `host` from then on (the replays
