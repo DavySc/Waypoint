@@ -122,6 +122,8 @@ typedef struct app {
     wchar_t update_dir[MAX_PATH + 32];
     HANDLE update_check;
     bool restart;
+    /* 12.1: the WPW_ACT_EXPORT waiting for its result (0: none). */
+    uint64_t export_seq;
 } app;
 
 static app g;
@@ -511,6 +513,59 @@ static void pick_folder(void)
     d->lpVtbl->Release(d);
 }
 
+/* 12.1: "Export…": the save dialog offers "Waypoint <today>.csv"; the
+   core thread writes the file and the next screen says how it went. */
+static void export_csv(void)
+{
+    IFileSaveDialog *d = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_FileSaveDialog, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IFileSaveDialog, (void **)&d))) {
+        g.st.export_note = "Could not export";
+        relayout();
+        InvalidateRect(g.hwnd, NULL, FALSE);
+        return;
+    }
+    static const COMDLG_FILTERSPEC types[1] = {{L"CSV (comma separated)", L"*.csv"}};
+    d->lpVtbl->SetFileTypes(d, 1, types);
+    d->lpVtbl->SetDefaultExtension(d, L"csv");
+    wchar_t name[64];
+    SYSTEMTIME t; /* <today>: the device's local date (0.1) */
+    GetLocalTime(&t);
+    swprintf(name, 64, L"Waypoint %04u-%02u-%02u.csv", (unsigned)t.wYear, (unsigned)t.wMonth,
+             (unsigned)t.wDay);
+    d->lpVtbl->SetFileName(d, name);
+    DWORD opts = 0;
+    d->lpVtbl->GetOptions(d, &opts);
+    d->lpVtbl->SetOptions(d, opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+    IShellItem *item = NULL;
+    PWSTR path = NULL;
+    /* Cancelled: nothing happens (12.1). */
+    if (SUCCEEDED(d->lpVtbl->Show(d, g.hwnd)) && SUCCEEDED(d->lpVtbl->GetResult(d, &item)) &&
+        SUCCEEDED(item->lpVtbl->GetDisplayName(item, SIGDN_FILESYSPATH, &path))) {
+        size_t n = wcslen(path);
+        size_t len = wpw_wtf8_from_utf16((const uint16_t *)path, n, NULL);
+        wpw_action a;
+        memset(&a, 0, sizeof a);
+        a.kind = WPW_ACT_EXPORT;
+        a.text = malloc(len + 1);
+        if (a.text != NULL) {
+            wpw_wtf8_from_utf16((const uint16_t *)path, n, a.text);
+            a.text[len] = '\0';
+            uint64_t seq = wpw_bridge_post(g.bridge, &a);
+            if (seq != 0) {
+                g.last_sent = seq;
+                g.export_seq = seq;
+                g.st.export_note = NULL;
+            }
+        }
+        CoTaskMemFree(path);
+    }
+    if (item != NULL) {
+        item->lpVtbl->Release(item);
+    }
+    d->lpVtbl->Release(d);
+}
+
 static void toggle_theme(void);
 static void set_pref(const wchar_t *name, DWORD v);
 static void toggle_sidebar(void);
@@ -637,6 +692,9 @@ static void click(float x, float y)
         break;
     case WPW_HIT_PICK_FOLDER:
         pick_folder();
+        break;
+    case WPW_HIT_EXPORT:
+        export_csv();
         break;
     case WPW_HIT_THEME:
         toggle_theme();
@@ -869,6 +927,14 @@ static void take_screen(void)
     }
     if (s->screen.view == WP_VIEW_DAY) {
         g.st.last_day = s->screen.days[0].day;
+    }
+    if (s->screen.view != WP_VIEW_SETTINGS) {
+        g.st.export_note = NULL; /* said once, in Settings */
+    }
+    if (g.export_seq != 0 && s->export_seq >= g.export_seq) {
+        g.st.export_note =
+            s->export_seq == g.export_seq && s->export_ok ? "Exported" : "Could not export";
+        g.export_seq = 0;
     }
     wpw_snapshot_free(g.snap);
     g.snap = s;
@@ -1655,6 +1721,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g.core.bridge = g.bridge;
     g.core.ms_to_next_date = wpw_host_win_ms_to_next_date;
     g.core.watch_folder = wpw_host_win_watch_folder;
+    g.core.write_file = wpw_host_win_write_file;
     g.core.ctx = g.host;
     g.core_running = wpw_core_thread_start(&g.core);
     if (!g.core_running) {

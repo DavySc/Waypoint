@@ -71,6 +71,7 @@ typedef enum wpw_hit_kind {
     WPW_HIT_RESTART,     /* the update toast: close, put the new build in, start it */
     WPW_HIT_LATER,       /* the update toast goes; the new build goes in at the next start */
     WPW_HIT_ADD_TODO,    /* a To-do group's "+": type in its input, `delta` its priority */
+    WPW_HIT_EXPORT,      /* Settings "Export…" (12.1): ask where, then post WPW_ACT_EXPORT */
 } wpw_hit_kind;
 
 typedef struct wpw_hit {
@@ -205,6 +206,9 @@ typedef struct wpw_ui_state {
     /* A newer build is downloaded and checked (main.c, updater.c): the
        update toast shows. */
     bool update_ready;
+    /* 12.1: "Exported" or "Could not export" under "Export…" in
+       Settings after an export (main.c), or NULL. */
+    const char *export_note;
 } wpw_ui_state;
 
 /* The bit of a To-do group (by its heading) in wpw_ui_state.todo_folded. */

@@ -19,9 +19,12 @@
 #include <inttypes.h>
 
 #include "buf.h"
+#include "core.h"
+#include "crc32.h"
 #include "export.h"
 #include "fakes.h"
 #include "waypoint.h"
+#include "waypoint_test.h"
 
 #define ROOT "/private/logs"
 #define OTHER_LOG "0123456789abcdef.log" /* the lines' own install (gen.py EFF_ID) */
@@ -73,7 +76,8 @@ static void deliver(device *d, const char *hex)
 
 static bool same_text(const char *got, size_t got_len, const uint8_t *want, size_t want_len)
 {
-    return got != NULL && got_len == want_len && (want_len == 0 || memcmp(got, want, want_len) == 0);
+    return got != NULL && got_len == want_len &&
+           (want_len == 0 || memcmp(got, want, want_len) == 0);
 }
 
 static void row_export(const vec_file *v)
@@ -192,7 +196,8 @@ static void test_folder_unavailable(void)
     if (wp_folder_changed(d.core) != WP_OK)
         vec_die("read pass failed");
     const wp_screen *s = wp_screen_now(d.core);
-    vec_check(s && s->banner != NULL && !s->can_edit, NULL, "12.1", "the folder did not become unavailable");
+    vec_check(s && s->banner != NULL && !s->can_edit, NULL, "12.1",
+              "the folder did not become unavailable");
     text = wp_export_text(d.core, &len);
     vec_check(same_text(text, len, (const uint8_t *)was, was_len), NULL, "12.1",
               "export in \"Folder unavailable\" mode differs from the cache");
@@ -200,37 +205,129 @@ static void test_folder_unavailable(void)
     close_device(&d);
 }
 
+/* Lines from another install that add `count` tasks with long titles, so
+   that the items, the screen and the export text all need more memory at
+   the next call. */
+static void grow(device *d, int count)
+{
+    static int l = 1000; /* every line newer than the last */
+    static int next = 0x700;
+    wp_fake_folder *f = wp_fake_mkdir(&d->fake, ROOT);
+    wp_fake_file *log = wp_fake_file_find(f, OTHER_LOG);
+    wp_buf all;
+    wp_buf_init(&all);
+    if (log && log->exists && wp_buf_append(&all, log->data, log->len) != WP_ERR_OK)
+        vec_die("out of memory");
+    for (int k = 0; k < count; k++) {
+        char json[400], line[440], title[201];
+        memset(title, 'a' + k % 26, 200);
+        title[200] = '\0';
+        snprintf(
+            json, sizeof json,
+            "{\"l\":%d,\"c\":0,\"d\":\"0123456789abcdef\",\"w\":[[\"t%016x\",\"title\",\"%s\"]]}",
+            l++, next++, title);
+        uint32_t crc = wp_crc32((const uint8_t *)json, strlen(json));
+        snprintf(line, sizeof line, "%08" PRIx32 " %s\n", crc, json);
+        if (wp_buf_append(&all, line, strlen(line)) != WP_ERR_OK)
+            vec_die("out of memory");
+    }
+    wp_fake_deliver(f, OTHER_LOG, all.data, all.len);
+    wp_buf_free(&all);
+    (void)wp_folder_changed(d->core); /* may fail under cache faults */
+}
+
+/* Every allocation failing in turn: NULL, and the text again at the next
+   call.  Before each try the folder grows, so that the call must allocate. */
 static void test_no_memory(void)
 {
     device d;
     open_device(&d);
     add_task(&d);
-    size_t len = 0;
-    const char *text = wp_export_text(d.core, &len);
-    char *was = malloc(len ? len : 1);
-    if (!text || !was)
-        vec_die("no export text");
-    memcpy(was, text, len);
-    size_t was_len = len;
     bool finished = false;
-    for (long n = 0; n < 200 && !finished; n++) {
+    long failed = 0;
+    for (long n = 0; n < 2000 && !finished; n++) {
+        grow(&d, 8);
         wp_buf_fail_after(n);
-        text = wp_export_text(d.core, &len);
+        size_t len = 0;
+        const char *text = wp_export_text(d.core, &len);
         wp_buf_fail_after(-1);
-        if (text) {
-            finished = true;
-            vec_check(same_text(text, len, (const uint8_t *)was, was_len), NULL, "12.1",
-                      "export with allocation %ld failing gave another text", n);
-        } else {
-            vec_check(len == 0, NULL, "12.1", "NULL export with a length");
-        }
-        text = wp_export_text(d.core, &len);
-        vec_check(same_text(text, len, (const uint8_t *)was, was_len), NULL, "12.1",
-                  "export after allocation %ld failed differs", n);
+        finished = text != NULL;
+        failed += text == NULL;
+        vec_check(text != NULL || len == 0, NULL, "12.1", "NULL export with a length");
+        size_t again_len = 0;
+        const char *again = wp_export_text(d.core, &again_len);
+        vec_check(again != NULL && (!text || (len == again_len && memcmp(text, again, len) == 0)),
+                  NULL, "12.1", "export after allocation %ld failed differs", n);
     }
-    vec_check(finished, NULL, "12.1", "export never finished within 200 allocations");
-    free(was);
+    vec_check(finished && failed > 0, NULL, "12.1",
+              "export never failed, or never finished within 2000 allocations (%ld failed)",
+              failed);
     close_device(&d);
+}
+
+/* wp_export_build with an arena that cannot give the sort keys. */
+static void test_build_no_memory(void)
+{
+    device d;
+    open_device(&d);
+    add_task(&d);
+    size_t len = 0;
+    if (!wp_export_text(d.core, &len))
+        vec_die("no export text");
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_buf out;
+    wp_buf_init(&out);
+    wp_buf_fail_after(0);
+    wp_err e = wp_export_build(&d.core->items, arena, &out);
+    wp_buf_fail_after(-1);
+    vec_check(e == WP_ERR_NO_MEMORY, NULL, "12.2", "no memory for the keys gave %d", (int)e);
+    wp_buf_free(&out);
+    wp_arena_free(arena);
+    close_device(&d);
+}
+
+/* Cache transactions failing from the `good`-th on: no text, or the text
+   of the cache, and never a half one; after the faults the text again. */
+static void test_cache_faults(void)
+{
+    long nulls = 0;
+    for (size_t good = 0; good < 12; good++) {
+        device d;
+        open_device(&d);
+        add_task(&d);
+        size_t len = 0;
+        const char *text = wp_export_text(d.core, &len);
+        char *was = malloc(len ? len : 1);
+        if (!text || !was)
+            vec_die("no export text");
+        memcpy(was, text, len);
+        size_t was_len = len;
+        wp_test_fail_cache(d.core, good, 1000);
+        grow(&d, 1); /* a read pass that cannot write the cache */
+        text = wp_export_text(d.core, &len);
+        if (text) { /* the new task is in it */
+            free(was);
+            was = malloc(len);
+            if (!was)
+                vec_die("out of memory");
+            memcpy(was, text, len);
+            was_len = len;
+        }
+        nulls += text == NULL;
+        vec_check(text != NULL || len == 0, NULL, "12.1", "NULL export with a length");
+        wp_test_fail_cache(d.core, 0, 0);
+        /* NULL means: ask again after the next call; after an exit status
+           (1.9: the cache could not be made) there is none. */
+        wp_status st = wp_folder_changed(d.core);
+        text = wp_export_text(d.core, &len);
+        vec_check(st != WP_OK ? text == NULL : text != NULL && len >= was_len, NULL, "12.1",
+                  "export after the cache faults ended (good %zu, status %d)", good, (int)st);
+        free(was);
+        close_device(&d);
+    }
+    vec_check(nulls > 0, NULL, "12.1", "no cache fault gave a NULL export");
 }
 
 int main(int argc, char **argv)
@@ -251,5 +348,7 @@ int main(int argc, char **argv)
     test_no_edit_no_commit();
     test_folder_unavailable();
     test_no_memory();
+    test_build_no_memory();
+    test_cache_faults();
     return vec_done("export");
 }

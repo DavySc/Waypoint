@@ -71,28 +71,48 @@ size_t wp_export_utc(int64_t t, char out[WP_EXPORT_UTC_CAP])
 
 /* ---- 12.4: quoting ---------------------------------------------------------------------- */
 
-wp_err wp_export_field(wp_buf *out, const uint8_t *field, size_t len)
+/* The text being written, with the first error kept: once an append
+   failed, every later one does nothing. */
+typedef struct wp_export_out {
+    wp_buf *buf;
+    wp_err err;
+} wp_export_out;
+
+static void wp_export_put(wp_export_out *o, const void *data, size_t len)
+{
+    if (o->err == WP_ERR_OK)
+        o->err = wp_buf_append(o->buf, data, len);
+}
+
+static void wp_export_quoted(wp_export_out *o, const uint8_t *field, size_t len)
 {
     bool quote = false;
-    for (size_t i = 0; i < len && !quote; i++)
-        quote = field[i] == ',' || field[i] == '"' || field[i] == '\r' || field[i] == '\n';
-    if (!quote)
-        return wp_buf_append(out, field, len);
-    wp_err e = wp_buf_append_byte(out, '"');
+    for (size_t i = 0; i < len; i++) {
+        if (field[i] == ',' || field[i] == '"' || field[i] == '\r' || field[i] == '\n')
+            quote = true;
+    }
+    if (!quote) {
+        wp_export_put(o, field, len);
+        return;
+    }
+    wp_export_put(o, "\"", 1);
     size_t from = 0;
-    for (size_t i = 0; i < len && e == WP_ERR_OK; i++) {
+    for (size_t i = 0; i < len; i++) {
         if (field[i] != '"')
             continue;
-        e = wp_buf_append(out, field + from, i + 1 - from); /* up to and with the '"' */
-        if (e == WP_ERR_OK)
-            e = wp_buf_append_byte(out, '"');
+        wp_export_put(o, field + from, i + 1 - from); /* up to and with the '"' */
+        wp_export_put(o, "\"", 1);
         from = i + 1;
     }
-    if (e == WP_ERR_OK)
-        e = wp_buf_append(out, field + from, len - from);
-    if (e == WP_ERR_OK)
-        e = wp_buf_append_byte(out, '"');
-    return e;
+    wp_export_put(o, field + from, len - from);
+    wp_export_put(o, "\"", 1);
+}
+
+wp_err wp_export_field(wp_buf *out, const uint8_t *field, size_t len)
+{
+    wp_export_out o = {out, WP_ERR_OK};
+    wp_export_quoted(&o, field, len);
+    return o.err;
 }
 
 /* ---- 12.2: lines ------------------------------------------------------------------------ */
@@ -107,21 +127,17 @@ static wp_export_span wp_export_str(const char *s)
     return (wp_export_span){(const uint8_t *)s, strlen(s)};
 }
 
-static wp_err wp_export_line(wp_buf *out, const wp_export_span fields[WP_EXPORT_FIELDS])
+static void wp_export_line(wp_export_out *o, const wp_export_span fields[WP_EXPORT_FIELDS])
 {
-    wp_err e = WP_ERR_OK;
-    for (size_t i = 0; i < WP_EXPORT_FIELDS && e == WP_ERR_OK; i++) {
+    for (size_t i = 0; i < WP_EXPORT_FIELDS; i++) {
         if (i > 0)
-            e = wp_buf_append_byte(out, ',');
-        if (e == WP_ERR_OK)
-            e = wp_export_field(out, fields[i].bytes, fields[i].len);
+            wp_export_put(o, ",", 1);
+        wp_export_quoted(o, fields[i].bytes, fields[i].len);
     }
-    if (e == WP_ERR_OK)
-        e = wp_buf_append(out, "\r\n", 2);
-    return e;
+    wp_export_put(o, "\r\n", 2);
 }
 
-static wp_err wp_export_task(wp_buf *out, const wp_task_rec *t)
+static void wp_export_task(wp_export_out *o, const wp_task_rec *t)
 {
     char day[11] = "";
     char start[24] = "";
@@ -152,10 +168,10 @@ static wp_err wp_export_task(wp_buf *out, const wp_task_rec *t)
         wp_export_str(measured), wp_export_str(t->done ? "yes" : ""),
         wp_export_str(done_utc), wp_export_str(created_utc),
     };
-    return wp_export_line(out, fields);
+    wp_export_line(o, fields);
 }
 
-static wp_err wp_export_step(wp_buf *out, const wp_task_rec *task, const wp_step_rec *s)
+static void wp_export_step(wp_export_out *o, const wp_task_rec *task, const wp_step_rec *s)
 {
     const wp_export_span none = wp_export_str("");
     const wp_export_span fields[WP_EXPORT_FIELDS] = {
@@ -174,7 +190,7 @@ static wp_err wp_export_step(wp_buf *out, const wp_task_rec *task, const wp_step
         none,
         none,
     };
-    return wp_export_line(out, fields);
+    wp_export_line(o, fields);
 }
 
 /* ---- 12.2: the order -------------------------------------------------------------------- */
@@ -241,10 +257,12 @@ wp_err wp_export_build(const wp_items *items, wp_arena *arena, wp_buf *out)
 {
     const size_t n = items->task_count;
     const size_t ns = items->step_count;
-    wp_export_task_key *tasks = wp_arena_alloc(arena, n * sizeof *tasks);
-    wp_export_step_key *steps = wp_arena_alloc(arena, ns * sizeof *steps);
-    if (tasks == NULL || steps == NULL)
+    /* One block for both key arrays: the step keys after the task keys. */
+    wp_export_task_key *tasks =
+        wp_arena_alloc(arena, n * sizeof(wp_export_task_key) + ns * sizeof(wp_export_step_key));
+    if (tasks == NULL)
         return WP_ERR_NO_MEMORY;
+    wp_export_step_key *steps = (wp_export_step_key *)(void *)(tasks + n);
     size_t m = 0;
     for (size_t i = 0; i < n; i++) {
         const wp_task_rec *t = &items->tasks[i];
@@ -277,27 +295,25 @@ wp_err wp_export_build(const wp_items *items, wp_arena *arena, wp_buf *out)
     }
     qsort(steps, ms, sizeof *steps, wp_export_compare_step);
 
-    wp_err e = wp_buf_append(out, "\xEF\xBB\xBF", 3); /* U+FEFF */
-    if (e == WP_ERR_OK)
-        e = wp_buf_append_str(out, wp_export_header);
-    if (e == WP_ERR_OK)
-        e = wp_buf_append(out, "\r\n", 2);
-    for (size_t k = 0; k < m && e == WP_ERR_OK; k++) {
+    wp_export_out o = {out, WP_ERR_OK};
+    wp_export_put(&o, "\xEF\xBB\xBF", 3); /* U+FEFF */
+    wp_export_put(&o, wp_export_header, sizeof wp_export_header - 1);
+    wp_export_put(&o, "\r\n", 2);
+    for (size_t k = 0; k < m; k++) {
         const size_t ti = tasks[k].task;
         const wp_task_rec *t = &items->tasks[ti];
-        e = wp_export_task(out, t);
-        /* The steps are sorted by task index: find this task's run. */
+        wp_export_task(&o, t);
         size_t lo = 0;
         size_t hi = ms;
-        while (lo < hi) {
+        while (lo < hi) { /* the first step of this task (steps are sorted by task), or ms */
             const size_t mid = lo + (hi - lo) / 2;
             if (steps[mid].task < ti)
                 lo = mid + 1;
             else
                 hi = mid;
         }
-        for (size_t j = lo; j < ms && steps[j].task == ti && e == WP_ERR_OK; j++)
-            e = wp_export_step(out, t, &items->steps[steps[j].step]);
+        for (size_t j = lo; j < ms && steps[j].task == ti; j++)
+            wp_export_step(&o, t, &items->steps[steps[j].step]);
     }
-    return e;
+    return o.err;
 }

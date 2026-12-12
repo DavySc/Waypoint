@@ -60,6 +60,11 @@ typedef enum wpw_action_kind {
     WPW_ACT_ADD_SUGGESTION,         /* text = title, text2 = reason (3.11, 4.5) */
     WPW_ACT_TAKE_BACK_SUGGESTION,   /* text = title, text2 = reason (3.11) */
     WPW_ACT_SHOW_OTHER_SUGGESTIONS, /* 4.5 */
+    /* 12.1: text = where to write the export text (UTF-8; on Windows
+       WTF-8).  Not a user action of the core: the core thread asks
+       wp_export_text and writes it with wpw_core_thread.write_file; the
+       next screens carry the result (wpw_snapshot.export_seq). */
+    WPW_ACT_EXPORT,
     /* Host events, not user actions. */
     WPW_ACT_FOLDER_CHANGED, /* a file in the folder changed (1.8) */
     WPW_ACT_TIME_PASSED,    /* the date, zone or clock changed */

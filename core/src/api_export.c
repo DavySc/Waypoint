@@ -9,13 +9,10 @@ const char *wp_export_text(wp_core *core, size_t *len)
     bool go = false;
     *len = 0;
     /* As wp_screen_now: false `go` after an exit status, out of memory, or
-       a cache that cannot be read. */
+       a cache that cannot be read.  With `go` the refresh has loaded the
+       items as the cache holds them now (wp_ui_refresh, wp_ui_items). */
     (void)wp_ui_begin(core, &go);
     if (!go)
-        return NULL;
-    bool ok = false;
-    (void)wp_ui_items(core, &ok); /* ok only with WP_ERR_OK */
-    if (!ok)
         return NULL;
     /* 12.1: no edit, no field, nothing shown: only the items are read. */
     wp_arena_reset(store->arena);
