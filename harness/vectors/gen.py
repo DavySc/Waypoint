@@ -6193,9 +6193,11 @@ class _SugSeq(_Api4Seq):
         self.rows.append(("screen", str(now), *self.outputs(), _canon(shown)))
 
 
-def _sug_writes(rng, today):
+def _sug_writes(rng, today, repeats=False):
     """A history around `today` (4.5): tasks done on recent days, some on the same weekdays or
-    parts, tasks with steps half done, tasks on the To-do list or ahead that take a key."""
+    parts, tasks with steps half done, tasks on the To-do list or ahead that take a key.  With
+    `repeats` (docs/PLAN.md D-R-17) some of them repeat, with or without an end, and have
+    occurrences of recent days that were ticked, deleted or moved."""
     writes = [("settings", "budget", [1440] * 7)]
     ids = list(SUG_IDS)
     rng.shuffle(ids)
@@ -6237,6 +6239,32 @@ def _sug_writes(rng, today):
                            (st, "pos", rng.randrange(0, 4))]
                 if rng.random() < 0.5:
                     writes.append((st, "done", True))
+    if repeats:
+        for t in ids:
+            if rng.random() >= 0.4:
+                continue
+            until = rng.choice([None, None, None, -29, -8, -1, 0, 1, 5])
+            writes.append((t, "repeat", {
+                "every": rng.choice(items.REPEATS),
+                "until": None if until is None else _o_shift(today, until)}))
+            series = [w[2]["task"] for w in writes if w[1] == "occ"] + [t]
+            for _ in range(rng.randrange(0, 7)):
+                s = rng.choice(series)
+                day = _o_shift(today, -rng.choice([7, 14, 21, 28] * 3 + [6, 13, 20, 27, 1, 2, 0]))
+                o = items.occ_id(s, day)
+                writes.append((o, "occ", {"task": s, "day": day}))
+                r = rng.random()
+                if r < 0.6:
+                    writes.append((o, "done", rng.randrange(1, 2 ** 40)))
+                elif r < 0.7:
+                    writes.append((o, "deleted", True))
+                for st in [w[0] for w in writes if w[1] == "task" and w[2] == s]:
+                    if rng.random() < 0.5:      # its own tick of a step of the series (4.3)
+                        writes.append((o, st, True))
+                if rng.random() < 0.15:
+                    writes.append((o, "place", {"day": _o_shift(today, rng.choice([-3, 0, 2])),
+                                                "part": rng.randrange(0, 4), "start": None,
+                                                "at": 1}))
     return writes
 
 
@@ -6267,9 +6295,12 @@ SUG_PRESSES = (["add_suggestion"] * 14 + ["take_back_suggestion"] * 8 +
                ["put_on_todo"] * 2 + ["undo"] * 3 + ["open_task"] * 2)
 
 
-def _sug_one(rows, number, rng):
+SUG_REPEAT_PRESSES = SUG_PRESSES + ["set_repeat"] * 8 + ["open_task"] * 6 + ["set_day_count"] * 2
+
+
+def _sug_one(rows, number, rng, repeats=False):
     today = "2027-01-15"                # W3_NOW, a Friday
-    lines = _m4_lines(_sug_writes(rng, today))
+    lines = _m4_lines(_sug_writes(rng, today, repeats))
     q = _SugSeq(rows, number, lines, None, rng.choice(["todo", "day", "day", "todo", "settings"]),
                 today, None)
     q.stamps = []
@@ -6288,9 +6319,14 @@ def _sug_one(rows, number, rng):
         elif kind == "fault":
             q.fault(rng.choice(["unavail", "failappend"]), rng.choice([0, 0, 1]))
         else:
-            name = rng.choice(SUG_PRESSES)
+            name = rng.choice(SUG_REPEAT_PRESSES if repeats else SUG_PRESSES)
             if name in ("add_suggestion", "take_back_suggestion"):
                 args = _sug_args(rng, q, name)
+            elif name == "set_repeat":
+                args = [ui.task if ui.task is not None else rng.choice(SUG_IDS),
+                        rng.choice((None,) + items.REPEATS)]
+            elif name == "set_day_count":
+                args = [rng.choice([1, 3, 14])]
             elif name == "show_view":
                 args = [rng.choice(["todo", "day", "settings"])]
             elif name in ("tick_step", "untick_step"):
@@ -6315,10 +6351,63 @@ def _sug_one(rows, number, rng):
     q.end()
 
 
+def _sug_series_script(rows, number):
+    """docs/PLAN.md D-R-17: a stopped series whose only written occurrence is deleted counts,
+    for the occurrences nothing was written to, in the test of the next steps; one that is not
+    stopped takes its key; with no title or deleted it does neither."""
+    today = "2027-01-15"
+    deck, older, series, gone = SUG_IDS[:4]
+    s1, s2, s3, s4 = SUG_STEPS[:4]
+    first = _o_shift(today, -5)
+
+    def place(day):
+        return {"day": day, "part": 1, "start": None, "at": 1}
+    writes = [("settings", "budget", [1440] * 7)]
+    for t, title, created in ((deck, "Deck", 100), (older, "Later deck", 300)):
+        writes += [(t, "title", title), (t, "created", created), (t, "place", place(today))]
+    for st, t, title, done in ((s1, deck, "slides", True), (s2, deck, "Pack  BAG", False),
+                               (s3, older, "notes", True), (s4, older, "send", False)):
+        writes += [(st, "task", t), (st, "title", title), (st, "pos", 1)]
+        if done:
+            writes.append((st, "done", True))
+    writes += [(series, "title", "Pack bag"), (series, "created", 200),
+               (series, "place", place(first)),
+               (series, "repeat", {"every": "day", "until": _o_shift(today, -3)}),
+               (items.occ_id(series, first), "occ", {"task": series, "day": first}),
+               (items.occ_id(series, first), "deleted", True)]
+    lines = _m4_lines(writes)
+    q = _SugSeq(rows, number, lines, None, "todo", today, None)
+    q.stamps = []
+    now = [W3_NOW]
+
+    def write(item, field, value):
+        now[0] += 1
+        q.deliver(ref_line.write_line(now[0], 0, W3_OTHER, [(item, field, value)]))
+        q.pass_(now[0])
+        q.screen(now[0])
+    q.screen(now[0])                    # not the step of the task made before the series
+    write(series, "repeat", {"every": "day", "until": _o_shift(today, -1)})
+    write(series, "repeat", {"every": "day", "until": today})           # taken
+    write(series, "repeat", {"every": "week", "until": None})
+    write(series, "repeat", {"every": "day", "until": _o_shift(today, -3)})
+    write(series, "deleted", True)      # no series: both steps
+    write(series, "deleted", False)
+    write(series, "title", "")
+    write(series, "title", "PACK bag")
+    write(series, "place", place(_o_shift(today, 2)))   # its first day is ahead of its end
+    write(series, "place", None)        # a task of the To-do list with a rule (D-R-15)
+    write(series, "repeat", None)
+    q.end()
+
+
 @generator("api_ui_sug")
 def gen_api_ui_sug(rows):
     for number in range(160):
         _sug_one(rows, number, random.Random(11000 + number))
+    # Tasks that repeat (docs/PLAN.md D-R-17).
+    for number in range(160, 280):
+        _sug_one(rows, number, random.Random(11000 + number), repeats=True)
+    _sug_series_script(rows, 280)
 
 def main(argv):
     if len(argv) < 2:

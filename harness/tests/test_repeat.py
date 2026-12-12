@@ -374,6 +374,92 @@ def test_timer_and_usually(new=Install):
     assert a.usually(occ(t, THURSDAY)) == 20
 
 
+# ---- 4.5: a task that repeats is not suggested (docs/PLAN.md D-R-17) ---------------
+
+def suggested(a):
+    return [(s["title"], s["reason"]) for s in a.screen()["todo"]["suggested"]]
+
+
+def test_a_repeating_task_is_not_suggested(new=Install):
+    # covers: 4.5, 2.7
+    a = install(new)                            # Monday 2026-12-07
+    later(a, a.press, "show_view", "todo")
+    # A task made before the series whose next step has the routine's key.
+    x = task(a, 5, "Frames", MONDAY, 2)
+    s1 = step(a, 0x40, x, "outline")
+    step(a, 0x41, x, "morning  ROUTINE")
+    later(a, a.tick_step, s1)
+    assert suggested(a) == [("morning  ROUTINE", "Next step of Frames")]
+    # The routine of every Monday since 9 November, done on three of them.
+    t = task(a, 1, "Morning routine", "2026-11-09", 1)
+    later(a, a.set_repeat, t, "week")
+    for day in ("2026-11-09", "2026-11-16", "2026-11-23"):
+        later(a, a.tick, occ(t, day))
+    # Its key is taken: no "Usual on Mondays" from its own past days, and no
+    # next step with its key.
+    assert a.value(t, "repeat") == {"every": "week", "until": None}
+    assert suggested(a) == []
+    # Whatever is done to today's occurrence.
+    later(a, a.delete, occ(t, MONDAY))
+    assert suggested(a) == []
+    # Stopped after 30 November (Never on that occurrence): from then on it
+    # is history like any other.  The series still counts for its
+    # occurrences in the test of the next steps: it was created after x.
+    later(a, a.set_repeat, occ(t, "2026-11-30"), None)
+    assert a.value(t, "repeat") == {"every": "week", "until": "2026-11-30"}
+    assert suggested(a) == [("Morning routine", "Usual on Mondays")]
+    # Stopped today: today is still a day of it.
+    later(a, a.set_repeat, occ(t, "2026-11-30"), "week")
+    later(a, a.set_repeat, occ(t, MONDAY), None)
+    assert a.value(t, "repeat") == {"every": "week", "until": MONDAY}
+    assert suggested(a) == []
+    # A series that starts later takes its key from now on (its first day).
+    later(a, a.set_repeat, occ(t, "2026-11-30"), None)
+    u = task(a, 2, "morning routine", NEXT_MONDAY, 1)
+    assert suggested(a) == []                   # u itself is ahead (4.5)
+    later(a, a.set_repeat, u, "day")
+    assert suggested(a) == []
+    raw(a, u, "repeat", {"every": "day", "until": SUNDAY})
+    assert suggested(a) == []                   # an `until` before its first day
+    # A series with no title or deleted takes nothing.
+    later(a, a.delete, occ(u, NEXT_MONDAY))
+    assert suggested(a) == []
+    raw(a, u, "deleted", True)
+    assert suggested(a) == [("Morning routine", "Usual on Mondays")]
+    # The occurrences nothing was written to are visible tasks too (2.7), made
+    # when their series was: a stopped series whose only written occurrence
+    # is deleted still leaves out the next step of an older task.
+    y = task(a, 6, "Deck", MONDAY, 2)
+    s2 = step(a, 0x42, y, "slides")
+    step(a, 0x43, y, "Pack bag")
+    later(a, a.tick_step, s2)
+    assert suggested(a) == [("Pack bag", "Next step of Deck"),
+                            ("Morning routine", "Usual on Mondays")]
+    v = task(a, 3, "pack bag", "2026-11-10", 1)
+    later(a, a.set_repeat, v, "day")
+    assert suggested(a) == [("Morning routine", "Usual on Mondays")]
+    later(a, a.set_repeat, occ(v, "2026-11-12"), None)
+    later(a, a.delete, occ(v, "2026-11-10"))
+    assert a.visible(occ(v, "2026-11-11")) and not a.visible(occ(v, "2026-11-10"))
+    assert suggested(a) == [("Morning routine", "Usual on Mondays")]
+
+
+def test_the_next_step_of_an_occurrence(new=Install):
+    # covers: 4.5, 4.3, 2.7
+    a = install(new)
+    t, s = routine(a)                           # B is ticked on Monday's
+    later(a, a.press, "close_task", occ(t, MONDAY))
+    later(a, a.press, "show_view", "todo")
+    assert suggested(a) == [("A", "Next step of Morning routine")]
+    # The ticks are the occurrence's (4.3), not the `done` of the series' steps.
+    later(a, a.tick_step, s[0], occ(t, MONDAY))
+    assert suggested(a) == []
+    later(a, a.untick_step, s[1], occ(t, MONDAY))
+    assert suggested(a) == [("B", "Next step of Morning routine")]
+    later(a, a.untick_step, s[0], occ(t, MONDAY))
+    assert suggested(a) == []                   # none ticked on it
+
+
 # ---- planted bugs (TEST-5) -----------------------------------------------------
 
 class SeriesShown(Install):
@@ -482,7 +568,31 @@ class OccurrenceIdOfTheDayOnly(Install):
         return [t for t in super().occurrences_on(day) if items.to_date(day).weekday() != 5]
 
 
+class RepeatingTaskSuggested(Install):
+    def still_repeats(self, series, today):
+        return False
+
+
+class SeriesForgottenByTheNextSteps(Install):
+    def series_created(self):
+        return []
+
+
+class NextStepByTheSeriesSteps(Install):
+    def open_steps(self, task):
+        return [s for s in self.steps(task) if not self.value(s, "done")]
+
+
+class StoppedSeriesKeepsItsKey(Install):
+    def still_repeats(self, series, today):
+        return True
+
+
 PLANTED = [
+    (RepeatingTaskSuggested, test_a_repeating_task_is_not_suggested),
+    (SeriesForgottenByTheNextSteps, test_a_repeating_task_is_not_suggested),
+    (StoppedSeriesKeepsItsKey, test_a_repeating_task_is_not_suggested),
+    (NextStepByTheSeriesSteps, test_the_next_step_of_an_occurrence),
     (SeriesShown, test_set_the_repeat),
     (WeekdayIncludesSaturday, test_set_the_repeat),
     (WeekdayIncludesSaturday, test_rule_days),
@@ -513,7 +623,9 @@ def test_planted_bugs_are_caught(planted, test):
 
 @pytest.mark.parametrize("test", [test_set_the_repeat, test_an_occurrence_keeps_its_own,
                                   test_edits_of_the_series, test_time_of_day,
-                                  test_stop_and_change_the_repeat, test_move_to_next_day])
+                                  test_stop_and_change_the_repeat, test_move_to_next_day,
+                                  test_a_repeating_task_is_not_suggested,
+                                  test_the_next_step_of_an_occurrence])
 def test_on_the_app(test):
     # covers: 2.7, 3.12
     test(App)

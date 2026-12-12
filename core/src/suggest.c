@@ -114,7 +114,7 @@ wp_err wp_suggest_counting(const wp_task_rec *tasks, size_t n, const wp_suggest_
     return WP_ERR_OK;
 }
 
-/* ---- the key table: every visible task's key, `created` and taken ----------------------- */
+/* ---- the key table: every visible task's key, `created` and taken (and each series', D-R-17)  */
 
 typedef struct sg_entry {
     sg_key key;
@@ -310,6 +310,16 @@ static bool sg_step_before(const wp_step_rec *a, const wp_step_rec *b)
     return strcmp(a->id.text, b->id.text) < 0;
 }
 
+/* 4.3: `step` is ticked on the occurrence `occ`. */
+static bool sg_ticked(const wp_task_rec *occ, const wp_step_rec *step)
+{
+    for (size_t k = 0; k < occ->tick_count; k++) {
+        if (strcmp(occ->ticks[k].text, step->id.text) == 0)
+            return true;
+    }
+    return false;
+}
+
 /* Kind 1. */
 static wp_err sg_next_steps(sg_ctx *c)
 {
@@ -325,11 +335,24 @@ static wp_err sg_next_steps(sg_ctx *c)
         first[i] = SIZE_MAX;
     for (size_t j = 0; j < c->ns; j++) {
         const wp_step_rec *s = &c->steps[j];
-        if (!s->visible || s->done || s->task_index >= c->n)
+        if (!s->visible || s->done || s->task_index >= c->n || c->tasks[s->task_index].occurrence)
             continue;
         size_t *f = &first[s->task_index];
         if (*f == SIZE_MAX || sg_step_before(s, &c->steps[*f]))
             *f = j;
+    }
+    /* 4.3: an occurrence has the steps of its series, each ticked by its own tick. */
+    for (size_t i = 0; i < c->n; i++) {
+        const wp_task_rec *t = &c->tasks[i];
+        if (!t->occurrence || !t->visible || t->done || t->steps_done == 0)
+            continue;
+        for (size_t j = 0; j < c->ns; j++) {
+            const wp_step_rec *s = &c->steps[j];
+            if (!s->visible || s->task_index != t->series_index || sg_ticked(t, s))
+                continue;
+            if (first[i] == SIZE_MAX || sg_step_before(s, &c->steps[first[i]]))
+                first[i] = j;
+        }
     }
     size_t m = 0;
     for (size_t i = 0; i < c->n; i++) {
@@ -423,6 +446,13 @@ static wp_err sg_usual(sg_ctx *c)
     return WP_ERR_OK;
 }
 
+/* 4.5: a series has no `until`, or its `until` or its first day is not before today. */
+static bool sg_still_repeats(const wp_task_rec *series, wp_date today)
+{
+    return !series->repeat.has_until || wp_day_compare(series->repeat.until, today) >= 0 ||
+           wp_day_compare(series->place.day, today) >= 0;
+}
+
 static wp_err sg_list(sg_ctx *c, int64_t today_start, const wp_suggest_added *added,
                       size_t added_count, const wp_suggest_item **out, size_t *count)
 {
@@ -447,8 +477,17 @@ static wp_err sg_list(sg_ctx *c, int64_t today_start, const wp_suggest_added *ad
     c->table_count = 0;
     for (size_t i = 0; i < n; i++) {
         const wp_task_rec *t = &c->tasks[i];
-        if (!t->visible)
+        if (!t->visible) {
+            /* 4.5 (docs/PLAN.md D-R-17): a series with a title, not deleted, stands for its
+               occurrences in the test of the next steps, and takes its key while it repeats. */
+            if (!t->series || t->title_len == 0 || t->deleted)
+                continue;
+            sg_key key = {NULL, 0};
+            if ((e = sg_key_of(c->arena, &c->tmp, t->title, t->title_len, &key)) != WP_ERR_OK)
+                return e;
+            c->table[c->table_count++] = (sg_entry){key, t->created, sg_still_repeats(t, c->today)};
             continue;
+        }
         const bool on_list = !t->place.on_day && (!t->done || t->done_at >= today_start);
         const bool ahead = t->place.on_day && wp_day_compare(t->place.day, c->today) >= 0;
         c->table[c->table_count++] = (sg_entry){c->keys[i], counting[i] ? -1 : t->created,

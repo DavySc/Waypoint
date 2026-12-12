@@ -74,7 +74,24 @@ class Suggest:
             on_list = place is None and (done is None or done >= start)
             if on_list or (place is not None and place["day"] >= today):
                 taken.add(key)
+        # A series that still repeats (2.7; docs/PLAN.md D-R-17): it is not
+        # visible, so it has no row.
+        for s in self.task_ids():
+            if self.live_series(s) and self.still_repeats(s, today):
+                taken.add(self.key(s))
         return taken
+
+    def open_steps(self, task):
+        """4.3: the steps of `task` that are not ticked on it (an occurrence
+        has its own ticks of its series' steps, 2.7)."""
+        return [s for s in self.steps(task) if not self.step_ticked(task, s)]
+
+    def series_created(self):
+        """4.5 (docs/PLAN.md D-R-17): the key and `created` of each series
+        whose occurrences can be visible; it counts for them in the test
+        of the next steps."""
+        return [(self.key(s), self.value(s, "created"))
+                for s in self.task_ids() if self.live_series(s)]
 
     def candidates(self, rows=None, counting=None):
         """4.5: [{"title", "icon", "len", "reason", "key"}, ...] in order."""
@@ -89,6 +106,8 @@ class Suggest:
         for t, (_, _, created, k) in rows.items():
             if t not in counting:
                 created_by_key[k] = max(created_by_key.get(k, -1), created)
+        for k, created in self.series_created():
+            created_by_key[k] = max(created_by_key.get(k, -1), created)
         nexts = []
         for x, (place, done, created, _) in rows.items():
             if done is not None:
@@ -96,7 +115,7 @@ class Suggest:
             if place is not None and place["day"] != today and place["day"] not in recent:
                 continue
             steps = self.steps(x)
-            open_steps = [s for s in steps if not self.value(s, "done")]
+            open_steps = self.open_steps(x)
             if not open_steps or len(open_steps) == len(steps):
                 continue
             title = self.value(open_steps[0], "title")

@@ -54,6 +54,13 @@ class Repeat:
         return (self.is_series(task) and self._own(task, "title") != ""
                 and not self._own(task, "deleted"))
 
+    def still_repeats(self, series, today):
+        """4.5 (docs/PLAN.md D-R-17): a series with no `until`, or whose
+        `until` or first day is not before `today`."""
+        until = self._own(series, "repeat")["until"]
+        return (until is None or until >= today
+                or self._own(series, "place")["day"] >= today)
+
     def is_rule_day(self, series, day):
         return self.is_series(series) and items.rule_day(
             self._own(series, "repeat"), self._own(series, "place")["day"], day)

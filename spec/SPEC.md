@@ -785,7 +785,16 @@ it. An added task **counts** while it is visible, its `place` is null,
 its `done` is null and the key of its title equals its key in the list. A key
 is **taken** when a visible task with that key that is not an added task
 that counts is on the To-do list (4.1, "Done" included) or has
-`place.day` ≥ `T`.
+`place.day` ≥ `T`. A key is also taken when it is the key of the `title`
+of a series (2.7) whose `title` is not `""` and whose `deleted` is
+false, and of which one of these holds: its `repeat.until` is null, its
+`repeat.until` is ≥ `T`, or its `place.day` is ≥ `T`. (A series is not
+visible, and its occurrence of a day has no entry in the cache until an
+edit names it; so a task that still repeats is not suggested from its
+own past days, whatever was done to the occurrence of today.) In the
+test that leaves a next step out (1 below), a series whose `title` is
+not `""` and whose `deleted` is false counts as a visible task with the
+key of its `title` and its `created`, for its occurrences.
 
 The **candidates** are, in this order, each a title, an icon, a length
 and a reason:
