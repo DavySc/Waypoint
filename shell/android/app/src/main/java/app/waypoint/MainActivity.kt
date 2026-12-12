@@ -54,6 +54,11 @@ class MainActivity : ComponentActivity() {
     /** "Change" sent the user to grant all-files access; the picker follows on return. */
     private var askedForAccess = false
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Updater.ACTION_STATUS) Updater.onStatus(this, intent)
+    }
+
     override fun onResume() {
         super.onResume()
         // Files may have come in through sync while the app was away.

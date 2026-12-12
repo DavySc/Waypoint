@@ -124,6 +124,13 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
     s->offers = offer;
     s->offer_count = 1;
 
+    static const wp_suggestion sugs[2] = {
+        {"Run the frame tests", "code", "Next step of Frames", false},
+        {"Long run", "run", "Usual on Sundays", true},
+    };
+    s->suggestions = sugs;
+    s->suggestion_count = 2;
+
     s->note_use = "Use 50";
     s->note_keep = "Keep 45'";
     s->note_task = id("t00000000000000a1");

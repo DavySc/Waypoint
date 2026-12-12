@@ -155,6 +155,13 @@ static void encode_screen(out *o, const wp_screen *s)
         input(o, &s->groups[g].create);
     }
     undo(o, &s->move_undo);
+    i32(o, (int64_t)s->suggestion_count);
+    for (size_t i = 0; i < s->suggestion_count; i++) {
+        str(o, s->suggestions[i].title);
+        str(o, s->suggestions[i].icon);
+        str(o, s->suggestions[i].reason);
+        boolean(o, s->suggestions[i].added);
+    }
 
     for (size_t b = 0; b < 7; b++) {
         input(o, &s->budgets[b]);

@@ -1,6 +1,16 @@
 package app.waypoint.ui
 
 import androidx.activity.compose.BackHandler
+import app.waypoint.Updater
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.border
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -105,6 +115,7 @@ fun App(s: Screen, onChangeFolder: () -> Unit) {
                         }
                     }
                     Toast(s.deleteUndo, Modifier.padding(horizontal = Size.pad).align(Alignment.CenterHorizontally), tag = "undo:delete")
+                    UpdateToast(Modifier.padding(horizontal = Size.pad).align(Alignment.CenterHorizontally))
                     ViewBar(tab, { pick ->
                         val wasFocus = focus
                         focus = pick == TAB_FOCUS
@@ -152,5 +163,31 @@ fun Message(text: String?, button: String? = null, onButton: () -> Unit = {}) {
                 Button(button, onButton, tag = "message:button")
             }
         }
+    }
+}
+
+/** "A new version of Waypoint is ready" with Install and Later (README.md "Updates"). */
+@Composable
+private fun UpdateToast(modifier: Modifier) {
+    if (Updater.ready == null || Updater.later) return
+    val activity = LocalContext.current as? Activity ?: return
+    val p = Theme.colours
+    val shape = RoundedCornerShape(Size.cardRadius)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .padding(top = 6.dp)
+            .shadow(6.dp, shape)
+            .clip(shape)
+            .background(p.card)
+            .border(1.dp, p.edge, shape)
+            .testTag("update")
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+    ) {
+        T(Labels.UPDATE_READY, Theme.type.body, p.text, Modifier.weight(1f, fill = false), maxLines = 2)
+        Spacer(Modifier.width(10.dp))
+        Button(Labels.LATER, { Updater.later = true }, tag = "update:later")
+        Spacer(Modifier.width(6.dp))
+        Button(Labels.INSTALL, { Updater.install(activity) }, filled = true, tag = "update:install")
     }
 }

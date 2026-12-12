@@ -174,6 +174,17 @@ class SmokeTest {
         rule.onNodeWithTag("undo:delete").performClick()
         until("Undo brings it back") { scr -> scr.groups.any { g -> g.cards.any { it.task == cafe.task } } }
 
+        // 4.5: a suggested task's "+" adds it to To-do (the stub always has some;
+        // the real core only once there is history).
+        screen?.suggestions?.firstOrNull()?.let { first ->
+            if (first.added) return@let
+            rule.onNodeWithTag("suggestion:0").performScrollTo().performClick()
+            until("the suggestion is added") { scr ->
+                scr.suggestions.any { it.title == first.title && it.added }
+            }
+            shot("11-suggested")
+        }
+
         rule.onNodeWithTag("tab:1").performClick()
         until("the Day view comes back") { it.view == View.DAY }
         tap("settings")

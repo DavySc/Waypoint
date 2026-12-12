@@ -20,13 +20,13 @@ adb logcat -d > "$OUT/logcat.txt" || true
 ok=true
 grep -q '^OK (1 test)' "$OUT/instrument.txt" || ok=false
 # The PNGs are copied also when the test failed: the last ones show where.
-for n in 01-day 02-task 03-panel 04-todo 05-settings 06-focus 07-day-dark 08-drag 09-task-menu 10-deleted-toast 99-failed; do
+for n in 01-day 02-task 03-panel 04-todo 05-settings 06-focus 07-day-dark 08-drag 09-task-menu 10-deleted-toast 11-suggested 99-failed; do
     adb exec-out run-as app.waypoint cat "files/smoke/$n.png" > "$OUT/$n.png" 2>/dev/null || true
     # run-as writes its error to stdout when the file is not there.
     head -c 4 "$OUT/$n.png" | grep -q PNG || rm -f "$OUT/$n.png"
     if [ ! -s "$OUT/$n.png" ]; then
         rm -f "$OUT/$n.png"
-        [ "$n" = 03-panel ] || [ "$n" = 99-failed ] && continue
+        [ "$n" = 03-panel ] || [ "$n" = 11-suggested ] || [ "$n" = 99-failed ] && continue
         $ok || continue
         echo "smoke: $n.png missing" >&2
         exit 1

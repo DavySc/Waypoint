@@ -94,6 +94,9 @@ static const wpw_action_kind KINDS[] = {
     WPW_ACT_PUT_ON_TODAY,
     WPW_ACT_DROP_ON_TODO,
     WPW_ACT_DROP_ON_DAY,
+    WPW_ACT_ADD_SUGGESTION,
+    WPW_ACT_TAKE_BACK_SUGGESTION,
+    WPW_ACT_SHOW_OTHER_SUGGESTIONS,
 };
 
 /* ---- The core thread's side ------------------------------------------------ */
