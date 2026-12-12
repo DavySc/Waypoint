@@ -94,6 +94,8 @@ static inline void sj_input(wp_buf *b, const wp_input *in)
 
 /* 1 while screen_json_m4 writes: the cards carry the undo line of their length. */
 static int sj_m4;
+/* 4.5: the To-do list also holds "suggested" (screen_json_sug). */
+static int sj_sug;
 
 static inline void sj_stamp(wp_buf *b, const wp_stamp *s)
 {
@@ -379,6 +381,22 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
             sj_put(out, ",\"moved\":");
             sj_undo_line(out, &s->move_undo);
         }
+        if (sj_sug) {
+            sj_put(out, ",\"suggested\":[");
+            for (size_t i = 0; i < s->suggestion_count; i++) {
+                const wp_suggestion *g = &s->suggestions[i];
+                sj_put(out, i ? ",{\"added\":" : "{\"added\":");
+                sj_put(out, g->added ? "true" : "false");
+                sj_put(out, ",\"icon\":");
+                sj_string(out, g->icon);
+                sj_put(out, ",\"reason\":");
+                sj_string(out, g->reason);
+                sj_put(out, ",\"title\":");
+                sj_string(out, g->title);
+                sj_put(out, "}");
+            }
+            sj_put(out, "]");
+        }
         sj_put(out, "}");
     } else {
         sj_put(out, "null");
@@ -396,6 +414,14 @@ static inline void screen_json_m4(wp_buf *out, const wp_screen *s)
     sj_m4 = 1;
     screen_json(out, s);
     sj_m4 = 0;
+}
+
+/* The M4 projection with the suggested tasks of 4.5 (api_ui_sug.tsv). */
+static inline void screen_json_sug(wp_buf *out, const wp_screen *s)
+{
+    sj_sug = 1;
+    screen_json_m4(out, s);
+    sj_sug = 0;
 }
 
 /* ---- What the projection leaves out must still be zero ----------------------------------- */

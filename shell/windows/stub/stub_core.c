@@ -85,6 +85,11 @@ struct wp_core {
     wp_card cards[WP_DAYS_MAX][WP_PART_COUNT][MAX_TASKS];
     wp_card todo_cards[5][MAX_TASKS];
     wp_group groups[5];
+    /* 4.5: the design's six suggestions in two pages (Desktop.dc.html), added or not. */
+    bool empty; /* WPW_STUB_EMPTY: no sample data, no suggestion */
+    int sug_page;
+    bool sug_added[6];
+    wp_suggestion sugs[WP_SUGGESTED_PAGE];
     wp_card task_card;
     wp_step steps[MAX_STEPS];
     wp_offer offers[MAX_TASKS];
@@ -187,6 +192,27 @@ static wp_id new_id(wp_core *c, char kind)
     wp_id id;
     snprintf(id.text, sizeof id.text, "%c%016lx", kind, (unsigned long)++c->next_id);
     return id;
+}
+
+static stub_task *add(wp_core *c, long day, int part, const char *title, const char *icon, int len,
+                      int start, int prio);
+
+/* 4.5: the design's suggestions (Desktop.dc.html), three to a page. */
+typedef struct stub_sug {
+    const char *title, *icon, *reason;
+} stub_sug;
+static const stub_sug STUB_SUGS[6] = {
+    {"Run the frame tests", "code", "Next step of Frames"},
+    {"Long run", "run", "Usual on Sundays"},
+    {"Plan tomorrow", "task", "Usual in the evening"},
+    {"All-caps [ID] names", "code", "Usual on Mondays"},
+    {"Anki reviews", "cards", "Usual in the morning"},
+    {"Stretch", "run", "Usual in the evening"},
+};
+
+static void add_task_stub(wp_core *c, const char *title, const char *icon)
+{
+    (void)add(c, -1, 0, title, icon, 0, -1, 0);
 }
 
 static stub_task *add(wp_core *c, long day, int part, const char *title, const char *icon, int len,
@@ -491,6 +517,15 @@ static void build(wp_core *c)
         }
         s->groups = c->groups;
         s->group_count = g;
+        if (!c->empty) {
+            for (int i = 0; i < WP_SUGGESTED_PAGE; i++) {
+                const stub_sug *sg = &STUB_SUGS[c->sug_page * WP_SUGGESTED_PAGE + i];
+                c->sugs[i] = (wp_suggestion){sg->title, sg->icon, sg->reason,
+                                             c->sug_added[c->sug_page * WP_SUGGESTED_PAGE + i]};
+            }
+            s->suggestions = c->sugs;
+            s->suggestion_count = WP_SUGGESTED_PAGE;
+        }
     }
     if (c->view == WP_VIEW_SETTINGS) {
         for (int d = 0; d < 7; d++) {
@@ -639,6 +674,8 @@ wp_status wp_open(const wp_host *host, wp_core **core)
     const char *empty = getenv("WPW_STUB_EMPTY");
     if (empty == NULL || empty[0] == '\0') {
         seed(c);
+    } else {
+        c->empty = true;
     }
     *core = c;
     return WP_OK;
@@ -1198,6 +1235,42 @@ wp_status wp_keep_length(wp_core *c, wp_id task)
         t->kept = c->note_n;
         c->note_task = -1;
     }
+    return WP_OK;
+}
+
+/* 4.5, 3.11 in the stub: the suggestion of that title on the page is added to To-do, or its
+   check taken back (the stub does not delete the task again). */
+static wp_status stub_suggestion(wp_core *c, const char *title, const char *reason, bool add)
+{
+    if (title == NULL || reason == NULL) {
+        return WP_INVALID_ARGUMENT;
+    }
+    for (int i = 0; i < WP_SUGGESTED_PAGE; i++) {
+        int k = c->sug_page * WP_SUGGESTED_PAGE + i;
+        if (strcmp(STUB_SUGS[k].title, title) == 0 && c->sug_added[k] != add) {
+            if (add) {
+                add_task_stub(c, STUB_SUGS[k].title, STUB_SUGS[k].icon);
+            }
+            c->sug_added[k] = add;
+        }
+    }
+    return WP_OK;
+}
+
+wp_status wp_add_suggestion(wp_core *c, const char *title, const char *reason)
+{
+    return stub_suggestion(c, title, reason, true);
+}
+
+wp_status wp_take_back_suggestion(wp_core *c, const char *title, const char *reason)
+{
+    return stub_suggestion(c, title, reason, false);
+}
+
+wp_status wp_show_other_suggestions(wp_core *c)
+{
+    c->sug_page = 1 - c->sug_page;
+    memset(c->sug_added, 0, sizeof c->sug_added);
     return WP_OK;
 }
 

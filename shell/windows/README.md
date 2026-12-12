@@ -207,8 +207,10 @@ updates. Each release also carries `Waypoint.exe` and `Waypoint.exe.sha256`.
   four parts side by side. Which of the three, and whether the sidebar
   shows, are the shell's own choices, kept in `HKCU\Software\Waypoint`
   (`DaysView`, `Sidebar`); `screen_days()` in `ui.c` is the one place that
-  reads the screen's days. The design's "Suggested tasks" under the list
-  have no core feature yet and are not drawn.
+  reads the screen's days. The design's "Suggested tasks" (SPEC 4.5) are
+  drawn under the To-do list (at the sidebar's foot when there is room):
+  heading, "From your own history", a refresh button for "Show other
+  suggestions", and the page of three with a + / check button each (3.11).
 - **Task view and adding tasks as Davy's reference** (2026-12-10; the
   canvas draws no Windows task view). The task view: a close button; the
   title on a card with the task's icon, which opens the icon menu (10.6);

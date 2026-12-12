@@ -85,7 +85,9 @@ SAMPLE_ARGS = {
     "move_to_next_day": (TASK,), "start_timer": (TASK,), "stop_timer": (TASK,),
     "undo": (TASK, "len", [5, 0, "0123456789abcdef"]), "use_usual": (TASK, 30),
     "keep_length": (TASK,), "close_task": (TASK,), "close_note": (TASK,),
-    "open_panel": ("2026-12-08",), "set_day_count": (3,)}
+    "open_panel": ("2026-12-08",), "set_day_count": (3,),
+    "add_suggestion": ("Long run", "Usual on Sundays"),
+    "take_back_suggestion": ("Long run", "Usual on Sundays")}
 
 
 def test_every_event_has_a_function_in_the_header():
@@ -96,7 +98,7 @@ def test_every_event_has_a_function_in_the_header():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 37 and controls == set(ca.PRESSES)
+    assert len(controls) == 40 and controls == set(ca.PRESSES)
     assert views.EDITING <= controls
     app = Device(App).start()
     for name, (function, convert) in ca.PRESSES.items():

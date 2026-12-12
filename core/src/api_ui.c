@@ -3,6 +3,8 @@
 #include "api_values.h"
 #include "hlc.h"
 #include "id.h"
+#include "input.h"
+#include "key.h"
 #include "offers.h"
 #include "ownrun.h"
 #include "screen.h"
@@ -673,6 +675,144 @@ wp_status wp_keep_length(wp_core *core, wp_id task)
     return ui_note_tap(core, &task, wp_api_values_task_id(&task), false, 0, false);
 }
 
+/* ---- 4.5, 3.11: the suggested tasks ----------------------------------------- */
+
+/* The suggestions now, in a->arena; *first the first one of the page shown. */
+static wp_err ui_suggestions(wp_core *core, wp_arena *arena, const wp_suggest_item **list,
+                             size_t *count, size_t *first)
+{
+    const wp_items *items = &core->items;
+    wp_err e = wp_suggest_list(items->tasks, items->task_count, items->steps, items->step_count,
+                               core->today, core->today_start, core->suggest.added,
+                               core->suggest.added_count, arena, list, count);
+    *first = WP_SUGGESTED_PAGE * core->suggest.page < *count
+                 ? WP_SUGGESTED_PAGE * core->suggest.page
+                 : 0;
+    return e;
+}
+
+/* 0.1: the suggestion on the page shown with the key of `title` and `reason`, added or not as
+   `added`, or NULL.  `title` is cleaned as a field's text (0.3) before its key is taken. */
+static wp_err ui_suggestion_shown(wp_core *core, wp_arena *arena, const char *title,
+                                  const char *reason, bool added, const wp_suggest_item **found)
+{
+    *found = NULL;
+    if (core->ui.view == WP_VIEW_SETTINGS)
+        return WP_ERR_OK;
+    const wp_suggest_item *list = NULL;
+    size_t count = 0, first = 0;
+    wp_buf clean, key;
+    wp_buf_init(&clean);
+    wp_buf_init(&key);
+    wp_err e = ui_suggestions(core, arena, &list, &count, &first);
+    if (e == WP_ERR_OK)
+        e = wp_input_clean(&clean, (const uint8_t *)title, strlen(title));
+    if (e == WP_ERR_OK)
+        e = wp_key(&key, clean.data, clean.len);
+    for (size_t i = first; e == WP_ERR_OK && i < count && i < first + WP_SUGGESTED_PAGE; i++) {
+        const wp_suggest_item *it = &list[i];
+        if (it->added == added && it->key_len == key.len &&
+            (key.len == 0 || memcmp(it->key, key.data, key.len) == 0) &&
+            strcmp(it->reason, reason) == 0)
+            *found = it;
+    }
+    wp_buf_free(&clean);
+    wp_buf_free(&key);
+    return e;
+}
+
+wp_status wp_add_suggestion(wp_core *core, const char *title, const char *reason)
+{
+    bool go;
+    wp_status status = ui_start(core, title != NULL && reason != NULL, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable) {
+        const wp_act act = wp_ui_act(core);
+        const wp_suggest_item *it;
+        e = ui_suggestion_shown(core, act.arena, title, reason, false, &it);
+        if (e == WP_ERR_OK && it != NULL)
+            e = wp_suggest_state_reserve(&core->suggest, it->key, it->key_len);
+        if (e == WP_ERR_OK && it != NULL) {
+            wp_id id;
+            wp_act_result result = {0};
+            e = wp_actions_add_suggestion(&act, it->title, it->title_len, it->icon, it->len, &id,
+                                          &result);
+            /* 3.11: an added task when steps 5 and 6 of 1.12 succeeded. */
+            wp_suggest_state_commit(&core->suggest, &id,
+                                    e == WP_ERR_OK && result.edited &&
+                                        result.outcome == WP_EDITS_WRITTEN);
+        }
+    }
+    return ui_leave(core, e);
+}
+
+static int ui_id_cmp(const void *a, const void *b)
+{
+    return strcmp(((const wp_id *)a)->text, ((const wp_id *)b)->text);
+}
+
+wp_status wp_take_back_suggestion(wp_core *core, const char *title, const char *reason)
+{
+    bool go;
+    wp_status status = ui_start(core, title != NULL && reason != NULL, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable) {
+        const wp_act act = wp_ui_act(core);
+        const wp_suggest_item *it;
+        const wp_suggest_state *st = &core->suggest;
+        e = ui_suggestion_shown(core, act.arena, title, reason, true, &it);
+        bool *counts = NULL;
+        wp_id *ids = NULL;
+        if (e == WP_ERR_OK && it != NULL) {
+            counts = wp_arena_alloc(act.arena, st->added_count * sizeof *counts);
+            ids = wp_arena_alloc(act.arena, st->added_count * sizeof *ids);
+            if (counts == NULL || ids == NULL)
+                e = WP_ERR_NO_MEMORY;
+            else
+                e = wp_suggest_counting(core->items.tasks, core->items.task_count, st->added,
+                                        st->added_count, act.arena, counts);
+        }
+        if (e == WP_ERR_OK && it != NULL) {
+            /* Every added task that counts with the suggestion's key, in order of id. */
+            size_t n = 0;
+            for (size_t i = 0; i < st->added_count; i++)
+                if (counts[i] && st->added[i].key_len == it->key_len &&
+                    (it->key_len == 0 || memcmp(st->added[i].key, it->key, it->key_len) == 0))
+                    ids[n++] = st->added[i].task;
+            qsort(ids, n, sizeof *ids, ui_id_cmp);
+            wp_act_result result = {0};
+            e = wp_actions_delete_tasks(&act, ids, n, &result);
+        }
+    }
+    return ui_leave(core, e);
+}
+
+wp_status wp_show_other_suggestions(wp_core *core)
+{
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (core->ui.view != WP_VIEW_SETTINGS) {
+        const wp_suggest_item *list = NULL;
+        size_t count = 0, first = 0;
+        wp_arena_reset(core->act);
+        e = ui_suggestions(core, core->act, &list, &count, &first);
+        if (e == WP_ERR_OK && count > 0) {
+            /* 4.5: s the page shown; the next one, or 0 after the last; the added tasks go. */
+            const size_t s = first / WP_SUGGESTED_PAGE;
+            core->suggest.page = WP_SUGGESTED_PAGE * (s + 1) < count ? s + 1 : 0;
+            wp_suggest_state_clear(&core->suggest);
+        }
+    }
+    return ui_leave(core, e);
+}
+
 /* ---- 10 ------------------------------------------------------------------ */
 
 wp_status wp_time_passed(wp_core *core)
@@ -707,7 +847,8 @@ const wp_screen *wp_screen_now(wp_core *core)
                              .clock_in_range = reading == now,
                              .undo = &core->undo,
                              .today = core->today,
-                             .today_start = core->today_start};
+                             .today_start = core->today_start,
+                             .suggest = &core->suggest};
     wp_arena_reset(core->shown);
     e = wp_screen_build(&in, core->shown, &core->screen);
     if (e == WP_ERR_CACHE) {

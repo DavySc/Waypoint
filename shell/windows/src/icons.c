@@ -43,6 +43,7 @@ static const icon ICONS[] = {
     {"right", "M9 6l6 6-6 6"},
     {"down", "M6 9l6 6 6-6"},
     {"up", "M6 15l6-6 6 6"}, /* an open To-do group's chevron */
+    {"refresh", "M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"}, /* 4.5 */
     {"grip", "M9 6v.01M15 6v.01M9 12v.01M15 12v.01M9 18v.01M15 18v.01"}, /* drag a step (3.8) */
 };
 

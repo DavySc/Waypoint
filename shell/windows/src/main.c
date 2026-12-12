@@ -604,7 +604,7 @@ static void click(float x, float y)
     case WPW_HIT_ACTION: {
         wpw_action a = h->action;
         a.text = dup_text(h->arg);
-        a.text2 = NULL;
+        a.text2 = dup_text(h->arg2);
         /* The task view's Date and Time of day show where it was put
            while no day shown holds it (ui.h). */
         if (a.kind == WPW_ACT_PUT_ON_DAY || a.kind == WPW_ACT_PUT_ON_TODO) {

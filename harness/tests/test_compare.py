@@ -112,7 +112,7 @@ def test_every_step_and_event_runs():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 37  # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6
+    assert len(controls) == 40  # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; suggestions: 3.11, 4.5
     assert {"press " + name for name in controls} <= set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
@@ -373,7 +373,7 @@ LATER_CARD_KEYS = ("timer", "timer_display", "len_undo", "len_undo_stamp")
 
 
 def test_the_scope_names_controls_and_steps_that_exist():
-    assert M3.presses <= set(PRESSES) and len(M3.presses) == 13
+    assert M3.presses <= set(PRESSES) and len(M3.presses) == 16
     assert M3.fields == {"minutes_spent"}
     assert M3.left_out < set(VOCABULARY)
     assert set(M3.vocabulary) == set(VOCABULARY) - M3.left_out

@@ -1,4 +1,4 @@
-// covers: 0.1, 0.7, 2.6, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7
+// covers: 0.1, 0.7, 2.6, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7
 /* Checks of WO-3.12 (core/src/api_ui.c, and the control tests of api_store.c) on the C fakes of H11:
    every control of waypoint.h, wp_time_passed and wp_screen_now of the real core (wp_open), with
    harness/vectors api_ui.tsv from reference/views.py and reference/storage.py App under the M3
@@ -75,6 +75,8 @@ static const char *cache_dir;
 static long cache_serial;
 /* The rows of api_ui4.tsv are being replayed (WO-4.09). */
 static bool m4_file;
+/* The rows of api_ui_sug.tsv (4.5, 3.11): as api_ui4.tsv, the screens with the suggested tasks. */
+static bool sug_file;
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
                                   "create_task", "create_todo", "create_step", "minutes_spent"};
@@ -556,6 +558,18 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
         st = wp_use_usual(core, id_of(a[0]), atoi(a[1]));
     else if (IS("keep_length"))
         st = wp_keep_length(core, id_of(a[0]));
+    else if (IS("add_suggestion") || IS("take_back_suggestion")) {
+        /* 4.5, 3.11: the title and the reason as hex (UTF-8), NUL-terminated here. */
+        size_t tn, rn;
+        uint8_t *t = unhex(a[0], &tn), *r = unhex(a[1], &rn);
+        t[tn] = '\0';
+        r[rn] = '\0';
+        st = IS("add_suggestion") ? wp_add_suggestion(core, (const char *)t, (const char *)r)
+                                  : wp_take_back_suggestion(core, (const char *)t, (const char *)r);
+        free(t);
+        free(r);
+    } else if (IS("show_other_suggestions"))
+        st = wp_show_other_suggestions(core);
     else
         vec_die("unknown control %s in a vector", name);
 #undef IS
@@ -696,7 +710,9 @@ static void run_seq(vec_file *v, long *events)
                 wp_buf got;
                 wp_buf_init(&got);
 #ifdef WP_HAS_M4_SCREEN
-                if (m4_file)
+                if (sug_file)
+                    screen_json_sug(&got, s);
+                else if (m4_file)
                     screen_json_m4(&got, s);
                 else
 #endif
@@ -2140,6 +2156,13 @@ int main(int argc, char **argv)
     m4_file = false;
     vec_check(seqs4 > 150 && events4 > 1500, NULL, "5.6", "%ld M4 sequences, %ld events", seqs4,
               events4);
+    /* 4.5, 3.11: the suggested tasks, their controls and the page. */
+    m4_file = sug_file = true;
+    long events_sug = 0;
+    long seqs_sug = replay(vec_path(argc, argv, "api_ui_sug.tsv"), &events_sug);
+    m4_file = sug_file = false;
+    vec_check(seqs_sug >= 160 && events_sug > 2500, NULL, "4.5",
+              "%ld suggestion sequences, %ld events", seqs_sug, events_sug);
 #endif
     test_invalid_arguments();
     test_after_exit();

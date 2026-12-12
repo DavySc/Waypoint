@@ -290,6 +290,52 @@ done:
     return e;
 }
 
+wp_err wp_actions_add_suggestion(const wp_act *a, const uint8_t *title, size_t title_len,
+                                 const char *icon, int len, wp_id *id, wp_act_result *result)
+{
+    wp_buf vals;
+    wp_buf_init(&vals);
+    act_write w[4];
+    act_new_id(a, 't', id);
+    w[0] = (act_write){*id, 17, "created", {vals.len, 0}};
+    wp_err e = wp_json_write_int(&vals, a->now);
+    w[0].value.len = vals.len;
+    w[1] = (act_write){*id, 17, "title", {vals.len, 0}};
+    if (e == WP_ERR_OK)
+        e = act_put_string(&vals, title, title_len);
+    w[1].value.len = vals.len - w[1].value.off;
+    w[2] = (act_write){*id, 17, "icon", {vals.len, 0}};
+    if (e == WP_ERR_OK)
+        e = act_put_string(&vals, (const uint8_t *)icon, strlen(icon));
+    w[2].value.len = vals.len - w[2].value.off;
+    w[3] = (act_write){*id, 17, "len", {vals.len, 0}};
+    if (e == WP_ERR_OK)
+        e = wp_json_write_int(&vals, len);
+    w[3].value.len = vals.len - w[3].value.off;
+    if (e == WP_ERR_OK)
+        e = act_edit(a, w, 4, &vals, (act_mode){false, true}, result);
+    wp_buf_free(&vals);
+    return e;
+}
+
+wp_err wp_actions_delete_tasks(const wp_act *a, const wp_id *tasks, size_t n, wp_act_result *result)
+{
+    if (n == 0) {
+        act_nothing(result);
+        return WP_ERR_OK;
+    }
+    wp_buf vals;
+    wp_buf_init(&vals);
+    act_write *w = wp_arena_alloc(a->arena, n * sizeof *w);
+    wp_err e = w == NULL ? WP_ERR_NO_MEMORY : wp_buf_append_str(&vals, "true");
+    for (size_t i = 0; e == WP_ERR_OK && i < n; i++)
+        w[i] = (act_write){tasks[i], 17, "deleted", {0, vals.len}};
+    if (e == WP_ERR_OK)
+        e = act_edit(a, w, n, &vals, (act_mode){true, false}, result);
+    wp_buf_free(&vals);
+    return e;
+}
+
 wp_err wp_actions_set_title(const wp_act *a, const wp_id *task, const uint8_t *text, size_t len,
                             wp_act_result *result)
 {

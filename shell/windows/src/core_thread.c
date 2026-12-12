@@ -137,6 +137,14 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
         return wp_use_usual(core, a->id, a->n);
     case WPW_ACT_KEEP_LENGTH:
         return wp_keep_length(core, a->id);
+    case WPW_ACT_ADD_SUGGESTION:
+        return wp_add_suggestion(core, a->text != NULL ? a->text : "",
+                                 a->text2 != NULL ? a->text2 : "");
+    case WPW_ACT_TAKE_BACK_SUGGESTION:
+        return wp_take_back_suggestion(core, a->text != NULL ? a->text : "",
+                                       a->text2 != NULL ? a->text2 : "");
+    case WPW_ACT_SHOW_OTHER_SUGGESTIONS:
+        return wp_show_other_suggestions(core);
     case WPW_ACT_PUT_ON_TODAY: /* made a PUT_ON_DAY by the core thread (on_today) */
         break;
     case WPW_ACT_FOLDER_CHANGED:
