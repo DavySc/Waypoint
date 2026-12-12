@@ -181,7 +181,8 @@ class WpOffer(Structure):
 
 
 class WpChip(Structure):
-    _fields_ = [("task", WpId), ("icon", c_char_p), ("title", c_char_p), ("ticked", c_bool)]
+    _fields_ = [("task", WpId), ("icon", c_char_p), ("title", c_char_p), ("ticked", c_bool),
+                ("part", c_int)]
 
 
 class WpMonthDay(Structure):
@@ -574,7 +575,8 @@ def _month_day(d):
             "in_month": bool(d.in_month), "today": bool(d.today),
             "chips": [{"task": _id(d.chips[k].task), "icon": from_c_text(d.chips[k].icon),
                        "title": from_c_text(d.chips[k].title),
-                       "ticked": bool(d.chips[k].ticked)} for k in range(d.chip_count)]}
+                       "ticked": bool(d.chips[k].ticked), "part": d.chips[k].part}
+                      for k in range(d.chip_count)]}
 
 
 def screen_to_c(screen):
@@ -699,7 +701,7 @@ def screen_to_c(screen):
         days = []
         for d in month["days"]:
             chips = array(WpChip, [WpChip(c_id(k["task"]), text(k["icon"]), text(k["title"]),
-                                          k["ticked"]) for k in d["chips"]])
+                                          k["ticked"], k["part"]) for k in d["chips"]])
             days.append(WpMonthDay(WpDay((d["day"] or "").encode("ascii")), text(d["number"]),
                                    d["in_month"], d["today"], chips, len(d["chips"])))
         c.month_days, c.month_day_count = array(WpMonthDay, days), len(days)

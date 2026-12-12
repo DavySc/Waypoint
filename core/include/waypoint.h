@@ -630,6 +630,7 @@ typedef struct wp_chip {
     const char *icon; /* a name of 10.6 */
     const char *title;
     bool ticked;
+    int part; /* 0..3: the part it is in, for a drag onto another day (10.9) */
 } wp_chip;
 
 /* 10.9: a place of the Month view's grid.  An empty place (before

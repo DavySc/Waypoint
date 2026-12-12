@@ -1735,6 +1735,9 @@ title
 bool
 ticked
 ;
+int
+part
+;
 }
 wp_chip
 ;

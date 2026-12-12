@@ -535,6 +535,7 @@ static wp_err chips_make(sctx *c, wp_date date, wp_month_day *out)
             chip->task = t->id;
             chip->icon = t->icon;
             chip->ticked = t->done;
+            chip->part = p;
             e = copy_text(c, t->title, t->title_len, &chip->title);
         }
     }

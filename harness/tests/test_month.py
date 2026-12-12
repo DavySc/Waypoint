@@ -102,6 +102,7 @@ def test_chips_in_the_order_of_the_parts(new=Install):
     assert chips(a, MONDAY) == [(anytime, "Read", False), (morning, "Run", True),
                                 (evening, "Dinner", False)]
     assert chips(a, TUESDAY) == [(other, "Shop", False)]
+    assert [c["part"] for c in place(a, MONDAY)["chips"]] == [0, 1, 3]   # for a drag (10.9)
     raw(a, anytime, "icon", "book")
     assert place(a, MONDAY)["chips"][0]["icon"] == "book"
 
@@ -279,6 +280,16 @@ class NoEmptyPlaces(Install):
         return [d for d in super().month_days() if d["day"] is not None]
 
 
+class ChipPartAnytime(Install):
+    """10.9: a chip carries its own part."""
+    def _month(self):
+        out = super()._month()
+        for d in out["days"]:
+            for chip in d["chips"]:
+                chip["part"] = 0
+        return out
+
+
 class NoTodoInputBesideTheMonth(Install):
     """10.2: the To-do list, with its inputs, is beside the month."""
     def field_shown(self, field):
@@ -288,6 +299,7 @@ class NoTodoInputBesideTheMonth(Install):
 
 
 MONTH_PLANTED = [
+    (ChipPartAnytime, test_chips_in_the_order_of_the_parts),
     (NoTodoInputBesideTheMonth, test_the_todo_list_is_beside_the_month),
     (SundayFirst, test_going_to_the_month_view_shows_the_month_of_the_first_day),
     (ChipsByTitle, test_chips_in_the_order_of_the_parts),

@@ -102,7 +102,7 @@ static int sj_sug;
 /* 10.9, 3.12: the top level also holds "month" and "add" (screen_json_ma). */
 static int sj_ma;
 
-/* 10.9: "month":null|{"days":[{"chips":[{"icon","task","ticked","title"}],"day":S|null,
+/* 10.9: "month":null|{"days":[{"chips":[{"icon","part","task","ticked","title"}],"day":S|null,
    "in_month","number":S|null,"today"}],"month":"YYYY-MM","title"} */
 static inline void sj_month(wp_buf *b, const wp_screen *s)
 {
@@ -118,6 +118,8 @@ static inline void sj_month(wp_buf *b, const wp_screen *s)
             const wp_chip *c = &d->chips[k];
             sj_put(b, k ? ",{\"icon\":" : "{\"icon\":");
             sj_string(b, c->icon);
+            sj_put(b, ",\"part\":");
+            sj_int(b, c->part);
             sj_put(b, ",\"task\":");
             sj_string(b, c->task.text);
             sj_put(b, ",\"ticked\":");

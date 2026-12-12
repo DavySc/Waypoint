@@ -1234,7 +1234,8 @@ leading zero ("7"); whether it is in the month shown (the days of the
 weeks before and after it are shown too); whether it is today; and every
 visible task on that day, in the order of the parts (Anytime, Morning,
 Afternoon, Evening) and inside a part in the order of 4.2, each as a
-**chip**: its icon, its title, and ticked when `done` is not null. An
+**chip**: its icon, its title, its part, and ticked when `done` is not
+null. An
 interface that cannot show all of a day's chips shows the first ones and
 "+N more", N the number not shown. Controls: "previous month" and "next
 month" move the month by one (on January 1970 and December 9999

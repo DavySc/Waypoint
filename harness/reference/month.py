@@ -107,6 +107,7 @@ class Month:
                          "in_month": d["in_month"], "today": d["day"] == today,
                          "chips": [{"task": t, "icon": self.value(t, "icon"),
                                     "title": self.value(t, "title"),
-                                    "ticked": self.value(t, "done") is not None}
+                                    "ticked": self.value(t, "done") is not None,
+                                    "part": self.value(t, "place")["part"]}
                                    for t in d["tasks"]]})
         return {"month": self.ui.month[:7], "title": month_title(self.ui.month), "days": days}
