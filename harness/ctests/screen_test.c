@@ -36,6 +36,7 @@
 
 #include "buf.h"
 #include "cache.h"
+#include "crc32.h"
 #include "entries.h"
 #include "fields.h"
 #include "hlc.h"
@@ -392,6 +393,46 @@ static int64_t today_start_of(long long reading)
     return wp_hlc_now(day * 86400000);
 }
 
+/* Every allocation of the screen's arena failing in turn: the arena already holds all but `room`
+   bytes of its first block, so that the allocation that does not fit needs a new block, which the
+   failing hook refuses (a plain sweep of wp_buf_fail_after only fails the first block, which holds
+   the whole screen); for each room, the first k allocations of every kind failing as well.  An
+   error, or the screen `want`. */
+static void tight_sweep(const vec_file *v, const wp_screen_in *in, const char *want, bool m4,
+                        bool json_only)
+{
+    for (long room = 0; room <= 9216; room += 16) {
+        bool fits = false;
+        for (long k = 0; k < 200 && !fits; k++) {
+            wp_arena *arena;
+            wp_screen out;
+            if (wp_arena_new(&arena) != WP_ERR_OK ||
+                wp_arena_alloc(arena, 65536 - (size_t)room) == NULL)
+                vec_die("out of memory");
+            garbage(&out);
+            wp_buf_fail_after(k);
+            wp_err e = wp_screen_build(in, arena, &out);
+            wp_buf_fail_after(-1);
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, v, "10.2",
+                      "room %ld, allocation %ld failing: error %d", room, k, (int)e);
+            if (e == WP_ERR_OK && json_only) {
+                wp_buf got;
+                wp_buf_init(&got);
+                screen_json_m4(&got, &out);
+                vec_check(strcmp((const char *)got.data, want) == 0, v, "10.2",
+                          "tight sweep: the screen differs\n  got  %s\n  want %s",
+                          (const char *)got.data, want);
+                wp_buf_free(&got);
+            } else if (e == WP_ERR_OK) {
+                check_same(v, "tight sweep", &out, want, m4);
+            }
+            fits = e != WP_ERR_NO_MEMORY;
+            wp_arena_free(arena);
+        }
+        vec_check(fits, v, "10.2", "room %ld: still fails with 200 allocations allowed", room);
+    }
+}
+
 static void row(const vec_file *v, long number)
 {
     static state s;
@@ -495,6 +536,26 @@ static void row(const vec_file *v, long number)
         vec_check(done, v, "10.2", "still fails with 5000 allocations allowed");
         wp_arena_free(arena);
     }
+    /* The arena's own allocations failing in turn (tight_sweep): on every 25th row, a fourth of
+       those with the panel open, a ninth of those of Settings and a third of those with damaged
+       lines. */
+    {
+        if (e == WP_ERR_OK &&
+            (number % 25 == 0 || (s.ui.panel && number % 4 == 0) ||
+             (s.ui.view == WP_VIEW_SETTINGS && number % 9 == 0) ||
+             (s.ui.view == WP_VIEW_SETTINGS && vec_int(v, 6) > 0 && number % 3 == 0))) {
+            wp_items_free(&s.items);
+            wp_items_init(&s.items);
+            if (wp_items_get(&s.items, &s.store) != WP_ERR_OK)
+                vec_die("%s:%ld: wp_items_get failed", v->path, v->number);
+            in.items = &s.items;
+#ifdef WP_HAS_M4_SCREEN
+            if (m4)
+                slots_load(v, &undo, vec_str(v, 10));
+#endif
+            tight_sweep(v, &in, want, m4, false);
+        }
+    }
 #ifdef WP_HAS_M4_SCREEN
     wp_undo_free(&undo);
 #endif
@@ -596,6 +657,163 @@ static void test_cache_error(void)
         }
     }
 }
+/* 1.9: the newest (L, C) of the entries read in Settings out of range is a cache that cannot be
+   read (WP_ERR_CACHE), where N and this install's run read well. */
+static void test_newest_out_of_range(void)
+{
+    static state s;
+    wp_screen_in in;
+    direct_state(&s, &in, "-", "settings,2026-12-08,-");
+    char *msg = NULL;
+    if (sqlite3_exec(wp_cache_db(s.cache),
+                     "INSERT INTO entries(item, field, l, c, d, value) VALUES(x'7a', x'7a', "
+                     "9223372036854775807, 0, '0123456789abcdef', x'00')",
+                     NULL, NULL, &msg) != SQLITE_OK)
+        vec_die("cannot insert an entry: %s", msg ? msg : "?");
+    wp_arena *arena;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_screen out;
+    garbage(&out);
+    wp_err e = wp_screen_build(&in, arena, &out);
+    vec_check(e == WP_ERR_CACHE, NULL, "1.9",
+              "Settings with an entry of L out of range: error %d, want WP_ERR_CACHE", (int)e);
+    wp_arena_free(arena);
+    state_close(&s);
+}
+
+/* ---- The note of 8.4 to 8.6 under a failing allocation --------------------------------------------- */
+
+/* The line `l` of the other writer with `writes` (JSON members), as hex joined onto `lines`. */
+static void add_line(char *lines, size_t cap, int l, const char *writes)
+{
+    char text[1024];
+    int n = snprintf(text, sizeof text, "{\"l\":%d,\"c\":1,\"d\":\"0123456789abcdef\",\"w\":[%s]}",
+                     l, writes);
+    uint32_t crc = wp_crc32((const uint8_t *)text, (size_t)n);
+    char line[1100];
+    int m = snprintf(line, sizeof line, "%08x %s\n", (unsigned)crc, text);
+    size_t at = strlen(lines);
+    if (n <= 0 || m <= 0 || at + 2 * (size_t)m + 2 > cap)
+        vec_die("line too long");
+    if (at > 0)
+        lines[at++] = ';';
+    for (int i = 0; i < m; i++)
+        snprintf(lines + at + 2 * (size_t)i, 3, "%02x", (unsigned char)line[i]);
+}
+
+/* Three done tasks "Report" of 30, 31 and 29 minutes measured (8.2: a "usually"), a task of 60
+   minutes on 2027-01-15 and, with `todo`, one of 90 minutes on the To-do list with the same key and four
+   tasks with next steps. */
+static void note_lines(char *lines, size_t cap, bool todo, bool tight)
+{
+    static const struct {
+        const char *id, *seg;
+        long start, end;
+    } done[3] = {{"t00000000000000c1", "g00000000000000d1", 1799964000000, 1799965800000},
+                 {"t00000000000000c2", "g00000000000000d2", 1799965860000, 1799967720000},
+                 {"t00000000000000c3", "g00000000000000d3", 1799967780000, 1799969520000}};
+    int l = 1;
+    lines[0] = '\0';
+    if (tight) /* 30 minutes a day: the 60 minutes of the task on 2027-01-15 are over (5.3) */
+        add_line(lines, cap, l++, "[\"settings\",\"budget\",[30,30,30,30,30,30,30]]");
+    for (int i = 0; i < 3; i++) {
+        char w[512];
+        snprintf(w, sizeof w, "[\"%s\",\"title\",\"Report\"]", done[i].id);
+        add_line(lines, cap, l++, w);
+        snprintf(w, sizeof w, "[\"%s\",\"done\",%ld]", done[i].id, done[i].end);
+        add_line(lines, cap, l++, w);
+        snprintf(w, sizeof w,
+                 "[\"%s\",\"seg\",{\"task\":\"%s\",\"by\":\"00000000000000bb\",\"start\":%ld,"
+                 "\"end\":%ld}]",
+                 done[i].seg, done[i].id, done[i].start, done[i].end);
+        add_line(lines, cap, l++, w);
+    }
+    add_line(lines, cap, l++, "[\"t0000000000000001\",\"title\",\"Report\"]");
+    add_line(lines, cap, l++, "[\"t0000000000000001\",\"len\",60]");
+    add_line(lines, cap, l++,
+             "[\"t0000000000000001\",\"place\",{\"day\":\"2027-01-15\",\"part\":1,\"start\":null,"
+             "\"at\":1}]");
+    if (!todo)
+        return;
+    add_line(lines, cap, l++, "[\"t0000000000000004\",\"title\",\"REPORT\"]");
+    add_line(lines, cap, l++, "[\"t0000000000000004\",\"len\",90]");
+    /* 4.5: four tasks with a step done and one to do: four next steps, three on a page. */
+    for (int i = 0; i < 4; i++) {
+        char w[1024];
+        snprintf(
+            w, sizeof w,
+            "[\"t000000000000002%d\",\"title\",\"Plan %d\"],"
+            "[\"s00000000000000%da\",\"task\",\"t000000000000002%d\"],"
+            "[\"s00000000000000%da\",\"title\",\"First %d\"],[\"s00000000000000%da\",\"pos\",1],"
+            "[\"s00000000000000%da\",\"done\",true],"
+            "[\"s00000000000000%db\",\"task\",\"t000000000000002%d\"],"
+            "[\"s00000000000000%db\",\"title\",\"Next %d\"],[\"s00000000000000%db\",\"pos\",2],"
+            "[\"s00000000000000%db\",\"done\",false]",
+            i, i, i, i, i, i, i, i, i, i, i, i, i, i);
+        add_line(lines, cap, l++, w);
+    }
+}
+
+/* A card with a note on a day and one on the To-do list, with the note opened on each, and the task
+   view of one, built with every allocation failing in turn. */
+static void test_note_sweep(void)
+{
+#ifdef WP_HAS_M4_SCREEN
+    static char lines[16384];
+    static const struct {
+        const char *ui, *note;
+        bool todo, tight;
+    } cases[] = {
+        {"day,2027-01-15,-", "", true, false},
+        {"day,2027-01-15,-", "t0000000000000001", true, false},
+        {"day,2027-01-15,-", "t0000000000000004", true, false},
+        {"day,2027-01-15,t0000000000000001", "", true, false},
+        {"day,2027-01-15,t0000000000000001", "t0000000000000001", true, false},
+        {"day,2027-01-15,t0000000000000001", "t0000000000000004", true, false},
+        /* The note of a card on a day, the To-do view with nothing on its list: nothing has made the
+           scratch text of the screen grow before the note's. */
+        {"todo,2027-01-15,-", "t0000000000000001", false, false},
+        /* The panel of a day open beside the To-do view (a state a refresh does not leave, but the
+           builder is given): nothing before the panel's text has made the scratch text grow. */
+        {"todo,2027-01-15,-,1", "", false, true},
+    };
+    for (size_t n = 0; n < sizeof cases / sizeof cases[0]; n++) {
+        static state s;
+        wp_screen_in in;
+        note_lines(lines, sizeof lines, cases[n].todo, cases[n].tight);
+        direct_state(&s, &in, lines, cases[n].ui);
+        if (cases[n].note[0]) {
+            s.ui.note_open = true;
+            memcpy(s.ui.note_task.text, cases[n].note, 18);
+            s.ui.note_minutes = 30;
+        }
+        in.today = (wp_date){2027, 1, 15};
+        wp_arena *arena;
+        if (wp_arena_new(&arena) != WP_ERR_OK)
+            vec_die("out of memory");
+        wp_screen out;
+        wp_err e = wp_screen_build(&in, arena, &out);
+        vec_check(e == WP_ERR_OK, NULL, "10.2", "the note state %zu: error %d", n, (int)e);
+        vec_check(out.suggestion_count == (cases[n].todo ? 3u : 0u), NULL, "4.5",
+                  "the note state %zu: %zu suggestions", n, out.suggestion_count);
+        vec_check(out.panel_open == cases[n].tight, NULL, "5.3", "the note state %zu: panel %d", n,
+                  (int)out.panel_open);
+        vec_check(out.note_use != NULL || !cases[n].note[0], NULL, "8.5",
+                  "the note state %zu: no opened note", n);
+        wp_buf json;
+        wp_buf_init(&json);
+        screen_json_m4(&json, &out);
+        if (e == WP_ERR_OK) {
+            vec_file v = {.path = "(note)", .number = (long)n};
+            tight_sweep(&v, &in, (const char *)json.data, true, cases[n].tight);
+        }
+        wp_buf_free(&json);
+        wp_arena_free(arena);
+        state_close(&s);
+    }
+#endif
+}
 
 #ifndef _WIN32
 /* WO-3.10 requirement 7: a task view of a task that is not a visible task of the snapshot is a
@@ -650,6 +868,8 @@ int main(int argc, char **argv)
     vec_check(rows > 400, NULL, "10.2", "%ld rows", rows);
     vec_check(m4_rows > 400, NULL, "5.4", "%ld screen4 rows", m4_rows);
     test_cache_error();
+    test_note_sweep();
+    test_newest_out_of_range();
 #ifndef _WIN32
     test_assert("day,2026-12-08,t00000000000000aa");
     test_assert("settings,2026-12-08,s0000000000000001");
