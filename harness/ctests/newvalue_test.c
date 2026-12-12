@@ -135,8 +135,8 @@ static void check_json(const vec_file *v, const char *rule, json_fn fn, const vo
             wp_buf_free(&b);
             continue;
         }
-        vec_check(e == WP_ERR_OK && b.len == 2 + len, v, rule,
-                  "allocation %ld failing: error %d", n, (int)e);
+        vec_check(e == WP_ERR_OK && b.len == 2 + len, v, rule, "allocation %ld failing: error %d",
+                  n, (int)e);
         wp_buf_free(&b);
         break;
     }
@@ -233,8 +233,8 @@ int main(int argc, char **argv)
                     len += (size_t)snprintf(got + len, sizeof got - len, "%s%zu", i ? "," : "",
                                             order[i]);
                 vec_check(moved && strcmp(got, want) == 0, &v, "3.8",
-                          "moving %zu before %zu of %zu gives %s (moved %d), want %s", from,
-                          before, n, got, moved, want);
+                          "moving %zu before %zu of %zu gives %s (moved %d), want %s", from, before,
+                          n, got, moved, want);
             }
         } else if (strcmp(kind, "hand_order") == 0) {
             size_t n = (size_t)vec_int(&v, 1), self = (size_t)vec_int(&v, 3),
@@ -268,5 +268,31 @@ int main(int argc, char **argv)
             vec_die("%s:%ld: unknown row kind %s", v.path, v.number, kind);
         }
     }
+    /* CONV-4: the buffer's first growth failing at every position of the budget text: the error
+       is reported and the buffer is as it was (the padding puts the growth at each byte). */
+    static const int budget[7] = {10, 20, 30, 40, 50, 60, 70};
+    static const char budget_text[] = "[10,20,30,40,50,60,70]";
+    bool grew = false;
+    for (size_t pad = 0; pad < 140; pad++) {
+        wp_buf b;
+        wp_buf_init(&b);
+        for (size_t i = 0; i < pad; i++)
+            if (wp_buf_append_byte(&b, 'x') != WP_ERR_OK)
+                vec_die("out of memory");
+        wp_buf_fail_after(0);
+        wp_err e = wp_newvalue_budget_json(&b, budget);
+        wp_buf_fail_after(-1);
+        if (e == WP_ERR_OK) {
+            vec_check(b.len == pad + sizeof budget_text - 1 &&
+                          memcmp(b.data + pad, budget_text, sizeof budget_text - 1) == 0,
+                      NULL, "1.12", "budget text after %zu bytes differs", pad);
+        } else {
+            grew = true;
+            vec_check(e == WP_ERR_NO_MEMORY && b.len == pad, NULL, "CONV-4",
+                      "budget_json after %zu bytes: error %d, length %zu", pad, (int)e, b.len);
+        }
+        wp_buf_free(&b);
+    }
+    vec_check(grew, NULL, "CONV-4", "the budget text never needed to grow the buffer");
     return vec_done("newvalue");
 }

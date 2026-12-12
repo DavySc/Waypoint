@@ -14,7 +14,10 @@
 
    edits_test VECTOR_DIR [CACHE_DIR]
    The cache files of the scenarios go to CACHE_DIR (default: VECTOR_DIR); the checks of the logs of the cache need a file, not memory. */
+#include <sqlite3.h>
+
 #include "scenario.h"
+#include "sqfail.h"
 
 #include "app_model.h"
 #include "crc32.h"
@@ -958,8 +961,267 @@ static void test_out_of_memory(void)
     device_down(&dev, &a);
 }
 
+/* ---- the cache failing under an edit, and the edits that cannot be applied --------- */
+
+/* 1.9: a cache failure met by an edit before step 5 writes nothing; the rebuild is due. */
+static void test_cache_failures(void)
+{
+    wp_fake dev;
+    app a;
+    wp_stamp st;
+    wp_err e;
+    bool kept[1];
+    wp_out_write w = W(TASK, "len", "30");
+
+    /* A cache that cannot say where the own log stands (step 2). */
+    up(&dev, &a);
+    one(&a, T, TASK, "title", "\"A\"", &st);
+    size_t len = own_len(&dev, &a);
+    char *msg = NULL;
+    vec_check(sqlite3_exec(wp_cache_db(a.store.cache), "DROP TABLE logs", NULL, NULL, &msg) ==
+                  SQLITE_OK,
+              NULL, "1.9", "cannot break the cache");
+    sqlite3_free(msg);
+    wp_edits_outcome o = make(&a, T + 1, &w, 1, kept, &st, &e);
+    vec_check(e == WP_ERR_OK && o == WP_EDITS_REBUILT && a.store.due == WP_DUE_REBUILD &&
+                  a.store.exit == WP_OK && own_len(&dev, &a) == len,
+              NULL, "1.9", "step 2 on a broken cache: error %d, outcome %d, due %d", (int)e, (int)o,
+              (int)a.store.due);
+    device_down(&dev, &a);
+
+    /* A cache whose newest entry is out of range (step 3). */
+    up(&dev, &a);
+    one(&a, T, TASK, "title", "\"A\"", &st);
+    len = own_len(&dev, &a);
+    vec_check(sqlite3_exec(wp_cache_db(a.store.cache),
+                           "INSERT INTO entries VALUES(x'7a', x'7a', 9007199254740992, 0, "
+                           "'0000000000000000', x'31')",
+                           NULL, NULL, &msg) == SQLITE_OK,
+              NULL, "1.9", "cannot poison the cache");
+    sqlite3_free(msg);
+    o = make(&a, T + 1, &w, 1, kept, &st, &e);
+    vec_check(e == WP_ERR_OK && o == WP_EDITS_REBUILT && a.store.due == WP_DUE_REBUILD &&
+                  own_len(&dev, &a) == len,
+              NULL, "1.9", "step 3 on a broken cache: error %d, outcome %d, due %d", (int)e, (int)o,
+              (int)a.store.due);
+    device_down(&dev, &a);
+
+    /* 1.9, 1.10: no cache (a rebuild ran out of memory before) and the rebuild the edit makes
+       first ends the app (the cache cannot be made), or leaves "Folder unavailable": DISABLED. */
+    up(&dev, &a);
+    wp_cache_close(a.store.cache);
+    a.store.cache = NULL;
+    a.store.cache_serial++;
+    app_set_faults(&a, 0, 1);
+    o = make(&a, T + 1, &w, 1, kept, &st, &e);
+    app_rearm(&a);
+    vec_check(e == WP_ERR_OK && o == WP_EDITS_DISABLED && a.store.exit == WP_EXIT_NO_LOCAL_DATA &&
+                  own_len(&dev, &a) == 0,
+              NULL, "1.9", "an edit whose rebuild fails: error %d, outcome %d, exit %d", (int)e,
+              (int)o, (int)a.store.exit);
+    device_down(&dev, &a);
+
+    up(&dev, &a);
+    wp_cache_close(a.store.cache);
+    a.store.cache = NULL;
+    a.store.cache_serial++;
+    folder_unlistable(&dev, &a);
+    o = make(&a, T + 1, &w, 1, kept, &st, &e);
+    vec_check(e == WP_ERR_OK && o == WP_EDITS_DISABLED && a.store.unavailable &&
+                  a.store.exit == WP_OK,
+              NULL, "1.10", "an edit whose rebuild cannot read the folder: error %d, outcome %d",
+              (int)e, (int)o);
+    device_down(&dev, &a);
+
+    /* The rebuild before the edit running out of memory: the error is reported, nothing is
+       written, and the next action makes the cache. */
+    bool made = false;
+    for (long k = 0; k < 60 && !made; k++) {
+        up(&dev, &a);
+        wp_cache_close(a.store.cache);
+        a.store.cache = NULL;
+        a.store.cache_serial++;
+        wp_edits_outcome out = NONE_YET;
+        if (k % 2 == 0)
+            wp_buf_fail_after(k / 2);
+        else
+            sq_fail_after(k / 2);
+        e = wp_edits_make(&a.store, T + 1, &w, 1, kept, &out, &st);
+        wp_buf_fail_after(-1);
+        sq_fail_after(-1);
+        vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.9",
+                  "no cache, allocation %ld failing: error %d", k, (int)e);
+        if (e == WP_ERR_OK) {
+            made = true;
+            vec_check(out == WP_EDITS_WRITTEN || out == WP_EDITS_REBUILT, NULL, "1.9",
+                      "no cache, allocation %ld passing: outcome %d", k, (int)out);
+        } else {
+            a.store.due = WP_DUE_REBUILD;
+            app_after_action(&a);
+        }
+        device_down(&dev, &a);
+    }
+    vec_check(made, NULL, "1.9", "an edit without a cache never succeeded");
+
+    /* SQLite's allocator failing in turn through a whole edit: step 2 (the own log's position),
+       step 3 and step 6 each meet the failure, which is reported as out of memory (or, when
+       the line is already in the log, leaves the catch-up due). */
+    bool reached_end = false;
+    for (long k = 0; k < 400 && !reached_end; k++) {
+        up(&dev, &a);
+        one(&a, T, TASK, "title", "\"Before\"", &st);
+        wp_out_write ws[2] = {W(TASK, "title", "\"After\""), W(TASK2, "len", "40")};
+        bool kept2[2] = {false, false};
+        wp_edits_outcome out = NONE_YET;
+        size_t before = own_len(&dev, &a);
+        sq_fail_after(k);
+        e = wp_edits_make(&a.store, T + 2, ws, 2, kept2, &out, &st);
+        sq_fail_after(-1);
+        vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                  "an edit with SQLite allocation %ld failing gave error %d", k, (int)e);
+        bool in_log = own_len(&dev, &a) > before;
+        vec_check(e == WP_ERR_OK || !in_log || a.store.due == WP_DUE_CATCH_UP, NULL, "1.12",
+                  "k=%ld: out of memory hid a written line (due %d)", k, (int)a.store.due);
+        if (e == WP_ERR_OK)
+            reached_end = out == WP_EDITS_WRITTEN;
+        a.store.due = WP_DUE_CATCH_UP;
+        app_after_action(&a);
+        vec_check(a.store.exit == WP_OK && own_caught_up(&dev, &a), NULL, "1.12",
+                  "k=%ld: not caught up after an edit with SQLite out of memory", k);
+        device_down(&dev, &a);
+    }
+    vec_check(reached_end, NULL, "1.12",
+              "the edit still failed with 400 SQLite allocations allowed");
+}
+
+/* The host's append, with the cache broken as the line reaches the log: step 6 then finds the
+   cache unable to say where the own log stands. */
+static bool (*g_real_append)(void *ctx, const char *folder, const char *name, const uint8_t *data,
+                             size_t len);
+static sqlite3 *g_break_db;
+
+static bool breaking_append(void *ctx, const char *folder, const char *name, const uint8_t *data,
+                            size_t len)
+{
+    char *msg = NULL;
+    vec_check(sqlite3_exec(g_break_db, "DROP TABLE logs", NULL, NULL, &msg) == SQLITE_OK, NULL,
+              "1.9", "cannot break the cache");
+    sqlite3_free(msg);
+    return g_real_append(ctx, folder, name, data, len);
+}
+
+static void test_cache_broken_in_step_6(void)
+{
+    wp_fake dev;
+    app a;
+    wp_stamp st;
+    up(&dev, &a);
+    one(&a, T, TASK, "title", "\"A\"", &st);
+    size_t len = own_len(&dev, &a);
+    g_real_append = a.store.host.folder.append;
+    g_break_db = wp_cache_db(a.store.cache);
+    a.store.host.folder.append = breaking_append;
+    wp_edits_outcome o = one(&a, T + 1, TASK, "len", "30", &st);
+    a.store.host.folder.append = g_real_append;
+    vec_check(o == WP_EDITS_REBUILT && a.store.due == WP_DUE_REBUILD && a.store.exit == WP_OK &&
+                  own_len(&dev, &a) > len,
+              NULL, "1.9", "step 6 on a broken cache: outcome %d, due %d, line in the log %d",
+              (int)o, (int)a.store.due, own_len(&dev, &a) > len);
+    device_down(&dev, &a);
+}
+
+/* 1.3 g: a line with the same (item, field) twice is not valid, so it is not an edit: the line
+   still goes to the log, and step 6 moves pos and head past it without applying anything, so
+   the own log stays caught up (1.7). */
+static void test_invalid_line(void)
+{
+    wp_fake dev;
+    app a;
+    up(&dev, &a);
+    wp_stamp st;
+    one(&a, T, TASK, "title", "\"A\"", &st);
+    size_t len = own_len(&dev, &a);
+    wp_out_write w[2] = {W(TASK, "title", "\"B\""), W(TASK, "title", "\"C\"")};
+    bool kept[2];
+    wp_err e;
+    wp_edits_outcome o = make(&a, T + 1, w, 2, kept, &st, &e);
+    vec_check(e == WP_ERR_OK && o == WP_EDITS_WRITTEN, NULL, "1.12",
+              "an edit with a repeated pair: error %d, outcome %d", (int)e, (int)o);
+    vec_check(own_len(&dev, &a) > len && own_caught_up(&dev, &a) &&
+                  entry_is(&a, TASK, "title", "\"A\""),
+              NULL, "1.3", "a line that is not valid was applied, or the own log is not caught up");
+    device_down(&dev, &a);
+}
+
+/* One edit of `count` writes with allocation k failing; true when the edit was made. */
+static bool big_edit(const wp_out_write *w, bool *kept, size_t count, const char *last_item, long k)
+{
+    wp_fake dev;
+    app a;
+    wp_stamp st;
+    up(&dev, &a);
+    one(&a, T, TASK, "title", "\"Before\"", &st);
+    wp_edits_outcome o = NONE_YET;
+    size_t before = own_len(&dev, &a);
+    wp_buf_fail_after(k);
+    wp_err e = wp_edits_make(&a.store, T + 1, w, count, kept, &o, &st);
+    wp_buf_fail_after(-1);
+    vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+              "a big edit with allocation %ld failing gave error %d", k, (int)e);
+    if (e == WP_ERR_OK)
+        vec_check(o == WP_EDITS_WRITTEN && own_len(&dev, &a) > before &&
+                      entry_is(&a, last_item, "len", "7"),
+                  NULL, "1.12", "the big edit after %ld passing allocations: outcome %d", k,
+                  (int)o);
+    else
+        vec_check(own_len(&dev, &a) == before || a.store.due == WP_DUE_CATCH_UP, NULL, "1.12",
+                  "k=%ld: out of memory hid a written line", k);
+    a.store.due = WP_DUE_CATCH_UP;
+    app_after_action(&a);
+    vec_check(a.store.exit == WP_OK && own_caught_up(&dev, &a), NULL, "1.12",
+              "k=%ld: not caught up after a big edit out of memory", k);
+    device_down(&dev, &a);
+    return e == WP_ERR_OK;
+}
+
+/* An edit of 1,400 writes: their copy needs more than the arena's first block, so the arena
+   itself must allocate.  The edit makes thousands of allocations (step 1 makes some for each
+   write): the first count that lets it pass is found by halving, and every allocation from just
+   before it, and the first few, fail in turn. */
+static void test_many_writes(void)
+{
+    enum { COUNT = 1400 };
+    wp_out_write *w = calloc(COUNT, sizeof *w);
+    bool *kept = calloc(COUNT, sizeof *kept);
+    char(*item)[18] = calloc(COUNT, sizeof *item);
+    if (!w || !kept || !item)
+        vec_die("out of memory");
+    for (size_t i = 0; i < COUNT; i++) {
+        snprintf(item[i], sizeof item[i], "t%016zx", i + 16);
+        w[i] = W(item[i], "len", "7");
+    }
+    long lo = 0, hi = 20000;
+    vec_check(big_edit(w, kept, COUNT, item[COUNT - 1], hi), NULL, "1.12",
+              "the big edit fails with 20000 allocations allowed");
+    while (hi - lo > 1) {
+        long mid = lo + (hi - lo) / 2;
+        if (big_edit(w, kept, COUNT, item[COUNT - 1], mid))
+            hi = mid;
+        else
+            lo = mid;
+    }
+    for (long k = 0; k < 12; k++)
+        big_edit(w, kept, COUNT, item[COUNT - 1], k);
+    for (long k = hi > 80 ? hi - 80 : 0; k <= hi; k++)
+        big_edit(w, kept, COUNT, item[COUNT - 1], k);
+    free(w);
+    free(kept);
+    free(item);
+}
+
 int main(int argc, char **argv)
 {
+    sq_install();
     const char *vectors = vec_path(argc, argv, "storage.tsv");
     app a;
     memset(&a, 0, sizeof a);
@@ -991,5 +1253,9 @@ int main(int argc, char **argv)
     test_step6();
     test_step6_in_last_step();
     test_out_of_memory();
+    test_cache_failures();
+    test_cache_broken_in_step_6();
+    test_invalid_line();
+    test_many_writes();
     return vec_done("edits");
 }
