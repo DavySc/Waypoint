@@ -172,7 +172,7 @@ static inline const char *sweep_label(sweep_kind kind)
     return kind == SW_ALLOC ? "allocation" : kind == SW_INTERRUPT ? "interrupt" : "denied prepare";
 }
 
-enum { SWEEP_MAX = 600 };
+enum { SWEEP_MAX = 4000 };
 
 /* Arm a connection, or every connection opened next when db is NULL. */
 static inline void arm(sqlite3 *db, sweep_kind kind, long k)
