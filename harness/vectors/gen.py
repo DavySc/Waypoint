@@ -2568,6 +2568,24 @@ def gen_actions(rows):
     # The hand order (3.6, 5.6, docs/PLAN.md "Hand order"): states with `pos`, drops at a
     # position and the puts with none.
     _o_rows(rows, random.Random(4063))
+    # Step icons (3.8, docs/PLAN.md "Step icons"): last (TEST-11).
+    _i_rows(rows, random.Random(4064))
+
+
+def _i_rows(rows, rng):
+    """3.8 (D-I-1, D-I-2): set_step_icon on states whose steps have icons, allowed or not, with the
+    faults of 1.12; the same icon again (1.12 step 1), a step that is missing."""
+    for n in range(160):
+        writes = _w3_state_writes(rng)
+        for s in W3_STEPS:
+            if rng.random() < 0.5:
+                writes.append((s, "icon", rng.choice(items.ICONS + ("bogus", "Task", 3))))
+        lines, inst = _w3_lines(writes)
+        step = rng.choice(W3_STEPS + W3_STEPS + [W3_MISSING_STEP])
+        icon = inst.value(step, "icon") if rng.random() < 0.2 else rng.choice(items.ICONS)
+        fault = rng.choice([None] * 6 + W3_FAULTS[:-1])
+        _a_row(rows, "set_step_icon", [step, icon], [step, str(items.ICONS.index(icon))], lines,
+               None, W3_NOW, fault, b"")
 
 
 def _o_rows(rows, rng):
@@ -3204,9 +3222,10 @@ class _M3Install(_M3Off, Install):
 
 
 def _s_card(c):
-    """H13b (c): a card without the timer and undo parts."""
+    """H13b (c): a card without the timer and undo parts; with its steps (D-S-2)."""
     return {"task": c["task"], "icon": c["icon"], "title": c["title"], "ticked": c["ticked"],
-            "priority": c["priority"], "texts": c["texts"]}
+            "priority": c["priority"], "texts": c["texts"], "fold": c["fold"],
+            "steps": c["steps"]}
 
 
 def _project(s):
@@ -3395,6 +3414,8 @@ def gen_screen(rows):
             inst.ui.view = "settings"
             _s_row(rows, inst, lines, now, False, False, 0, S_FOLDERS[0], rng)
     _s4_rows(rows)      # M4 (WO-4.07): last, so the rows above stay as they were
+    _s5_rows(rows)      # steps on cards (docs/PLAN.md D-S-5): after them (TEST-11)
+    _s6_rows(rows)      # step icons (docs/PLAN.md "Step icons"): last (TEST-11)
 
 
 # ---- ui (WO-3.11): 0.1, 0.7, 10.1 ---------------------------------------------------------
@@ -4978,10 +4999,14 @@ def _s4_row(rows, inst, lines, unavailable, ferr, damaged, folder):
 
 
 def _s4_ui_text(ui):
-    """UI of a screen4 row: "view,day,task,panel[,days]", the panel "0", "1" (of the first day)
-    or its day; the number of days only when it is not 1 (screen_test.c set_ui)."""
+    """UI of a screen4 row: "view,day,task,panel[,days[,unfolded]]", the panel "0", "1" (of the
+    first day) or its day; the number of days only when it is not 1 or cards are unfolded; the
+    unfolded cards (10.7) as task ids joined by "+", only when there are any (screen_test.c
+    set_ui)."""
     panel = "0" if ui.panel is None else "1" if ui.panel == ui.day else ui.panel
     text = "%s,%s,%s,%s" % (ui.view, ui.day, ui.task or "-", panel)
+    if ui.unfolded:
+        return text + ",%d,%s" % (ui.days, "+".join(sorted(ui.unfolded)))
     return text if ui.days == 1 else text + ",%d" % ui.days
 
 
@@ -5118,6 +5143,93 @@ def _s4_rows(rows):
                  "len undo in the task view", ("deleted", "day"), ("deleted", "todo"),
                  ("deleted", "settings")]:
         assert want in flags, ("screen4 corpus lacks", want)
+
+
+def _s5_rows(rows):
+    """Steps on cards (10.7, docs/PLAN.md D-S-2): screen4 rows with unfolded cards, in the Day
+    view (one and three days, the To-do list beside them), the To-do view, Settings, with a task
+    view open, a task with no visible step, steps not visible, and "Folder unavailable"."""
+    day = "2026-12-09"
+    a1, a2, a3, b0 = ["t%016x" % n for n in (0xa1, 0xa2, 0xa3, 0xb0)]
+    steps = ["s%016x" % n for n in range(0xc0, 0xc8)]
+
+    def task(t, title, d=day, part=1):
+        w = [(t, "title", title)]
+        if d:
+            w.append((t, "place", {"day": d, "part": part, "start": None, "at": 1}))
+        return w
+
+    def step(s, t, title, pos, done=False, deleted=False):
+        w = [(s, "task", t), (s, "title", title), (s, "pos", pos)]
+        if done:
+            w.append((s, "done", True))
+        if deleted:
+            w.append((s, "deleted", True))
+        return w
+
+    writes = [("settings", "budget", [480] * 7)] + task(a1, "Frames") + task(a2, "Run", part=2) \
+        + task(a3, "Plan", d=None) + task(b0, "Later", d=_o_shift(day, 2), part=0) \
+        + step(steps[0], a1, "outline", 3) + step(steps[1], a1, "draft", 1, done=True) \
+        + step(steps[2], a1, "gone", 2, deleted=True) + step(steps[3], a1, "tie", 1) \
+        + step(steps[4], a3, "on the list", 1) + step(steps[5], a3, "", 2) \
+        + step(steps[6], a2, "only hidden", 1, deleted=True) \
+        + step(steps[7], b0, "later\u0000cut", 0, done=True) \
+        + [("s%016x" % 0xcf, "task", "t%016x" % 0xee), ("s%016x" % 0xcf, "title", "no task")]
+    lines = _m4_lines(writes)
+
+    def fixed(unfolded, view="day", task_open=None, days=1, unavailable=False, ui_day=day):
+        inst = _M4Install(EFF_ID, _o_clock_for(day), FakeRandom(5))
+        for ln in lines:
+            assert inst.apply_line(ln)
+        inst.ui.view, inst.ui.day, inst.ui.task, inst.ui.days = view, ui_day, task_open, days
+        inst.ui.unfolded = set(unfolded)
+        _s4_row(rows, inst, list(lines), unavailable, False, 0, M4_FOLDERS[0])
+
+    every = (a1, a2, a3, b0)
+    for unfolded in ((), (a1,), (a3,), (a1, a3), every, (a2,), ("t%016x" % 0xee,)):
+        fixed(unfolded)
+        fixed(unfolded, days=3)
+        fixed(unfolded, view="todo")
+    fixed(every, view="settings")
+    fixed(every, task_open=a1)
+    fixed(every, task_open=a3, days=3)
+    fixed(every, unavailable=True, days=3)
+    fixed(every, ui_day=_o_shift(day, 1), days=3)
+
+
+def _s6_rows(rows):
+    """Step icons (2.2, 10.6, 10.7, docs/PLAN.md D-I-1, D-I-3): screen4 rows whose steps have
+    icons, allowed, not allowed (shown as `task`) or none, on unfolded cards and in the task
+    view, with a task icon that differs from its steps'."""
+    day = "2026-12-09"
+    a1, a2 = "t%016x" % 0xa1, "t%016x" % 0xa2
+    steps = ["s%016x" % n for n in range(0xe0, 0xe8)]
+    icons = ["home", "health", None, "bogus", "Task", 7, "people", "task"]
+    writes = [("settings", "budget", [480] * 7), (a1, "title", "Morning routine"),
+              (a1, "icon", "run"),
+              (a1, "place", {"day": day, "part": 1, "start": None, "at": 1}),
+              (a2, "title", "List"), (a2, "icon", "mail")]
+    for k, (s, icon) in enumerate(zip(steps, icons)):
+        writes += [(s, "task", a1 if k < 6 else a2), (s, "title", "step %d" % k), (s, "pos", k)]
+        if icon is not None:
+            writes.append((s, "icon", icon))
+    writes.append((steps[1], "done", True))
+    lines = _m4_lines(writes)
+
+    def fixed(unfolded, view="day", task_open=None, days=1, unavailable=False):
+        inst = _M4Install(EFF_ID, _o_clock_for(day), FakeRandom(5))
+        for ln in lines:
+            assert inst.apply_line(ln)
+        inst.ui.view, inst.ui.day, inst.ui.task, inst.ui.days = view, day, task_open, days
+        inst.ui.unfolded = set(unfolded)
+        _s4_row(rows, inst, list(lines), unavailable, False, 0, M4_FOLDERS[0])
+
+    for unfolded in ((), (a1,), (a2,), (a1, a2)):
+        fixed(unfolded)
+        fixed(unfolded, view="todo")
+        fixed(unfolded, task_open=a1)
+        fixed(unfolded, task_open=a2, days=3)
+    fixed((a1, a2), unavailable=True, task_open=a1)
 
 
 # ---- api_ui4 (WO-4.09): the controls of M4 and the panel in the refresh ---------------------
@@ -5576,7 +5688,137 @@ def gen_api_ui4(rows):
     S4_SEEN["flags"] = set()
     for number in range(150):
         _a4_one(rows, number, random.Random(4000 + number))
-    _a4_note_scripts(rows, _a4_scripts(rows, 1000))
+    assert _a4_note_scripts(rows, _a4_scripts(rows, 1000)) < 2000
+    _a5_scripts(rows, 2000)     # steps on cards (docs/PLAN.md D-S-5): after them (TEST-11)
+    _a6_scripts(rows, 2100)     # step icons (docs/PLAN.md "Step icons"): last (TEST-11)
+
+
+def _a6_scripts(rows, number):
+    """Step icons (3.8, 0.1, 0.7, 1.10; docs/PLAN.md D-I-2, D-I-3): the icon control of a step,
+    pressed in the task view and where it is not shown (an unfolded card, another task's view, a
+    step that is gone), after a dirty field, and in "Folder unavailable" mode."""
+    today = "2027-01-15"
+    a1, a2 = M4_IDS[:2]
+    s1, s2, s3 = ["s%016x" % n for n in (0xe1, 0xe2, 0xe3)]
+    writes = [(a1, "title", "Frames"), (a2, "title", "Run"), (a1, "icon", "code"),
+              (a1, "place", {"day": today, "part": 0, "start": None, "at": 1}),
+              (a2, "place", {"day": today, "part": 2, "start": None, "at": 1})]
+    for st, t, title, pos in ((s1, a1, "outline", 2), (s2, a1, "draft", 1), (s3, a2, "list", 1)):
+        writes += [(st, "task", t), (st, "title", title), (st, "pos", pos)]
+    writes += [(s1, "icon", "book")]
+    lines = _m4_lines(writes)
+    q = _Api4Seq(rows, number + 1, lines, None, "day", today, None)
+    q.stamps = []
+    t0 = W3_NOW
+    k = [0]
+
+    def press(name, *args):
+        k[0] += 1
+        q.press(name, list(args), list(args), t0 + k[0], bytes([k[0]]) * 8)
+
+    q.screen(t0)
+    press("set_step_icon", s1, "mail")           # no task view: no icon control
+    press("unfold_steps", a1)
+    press("set_step_icon", s2, "mail")           # an unfolded card has none either
+    q.screen(t0 + k[0])
+    press("open_task", a1)
+    press("set_step_icon", s2, "health")         # 3.8
+    press("set_step_icon", s2, "health")         # the same icon: 1.12 step 1
+    press("set_step_icon", s1, "task")           # back to `task`
+    press("set_step_icon", s3, "shop")           # a step of another task
+    q.screen(t0 + k[0])
+    for icon in items.ICONS:
+        press("set_step_icon", s2, icon)
+    q.screen(t0 + k[0])
+    q.chg(("step_title", s1), "outline 2", None, t0 + k[0], b"\x31" * 8)
+    press("set_step_icon", s1, "people")         # commits the dirty step title first (0.7)
+    q.screen(t0 + k[0])
+    press("delete_step", s1)
+    press("set_step_icon", s1, "ask")            # a step that is gone (0.1)
+    q.screen(t0 + k[0])
+    q.fault("unavail")
+    q.pass_(t0 + k[0])
+    assert q.app.unavailable
+    press("set_step_icon", s2, "phone")          # an edit: disabled (1.10)
+    q.screen(t0 + k[0])
+    q.fault("unavail")
+    q.pass_(t0 + k[0])
+    press("set_step_icon", s2, "phone")
+    q.screen(t0 + k[0])
+    q.end()
+
+
+def _a5_scripts(rows, number):
+    """Steps on cards (10.7, 3.8, 0.1, 1.10): the fold controls and a step's tick control on a
+    card, pressed where they are shown and where they are not."""
+    today = "2027-01-15"
+    a1, a2, a3 = M4_IDS[:3]
+    s1, s2, s3, s4 = ["s%016x" % n for n in (0xd1, 0xd2, 0xd3, 0xd4)]
+    writes = [(a1, "title", "Frames"), (a2, "title", "Run"), (a3, "title", "Plan"),
+              (a1, "place", {"day": today, "part": 0, "start": None, "at": 1}),
+              (a2, "place", {"day": today, "part": 2, "start": None, "at": 1})]
+    for st, t, title, pos in ((s1, a1, "outline", 2), (s2, a1, "draft", 1), (s3, a3, "list", 1),
+                              (s4, a2, "hidden", 1)):
+        writes += [(st, "task", t), (st, "title", title), (st, "pos", pos)]
+    writes += [(s1, "done", True), (s4, "deleted", True)]
+    lines = _m4_lines(writes)
+    q = _Api4Seq(rows, number + 1, lines, None, "day", today, None)
+    q.stamps = []
+    t0 = W3_NOW
+    k = [0]
+
+    def press(name, *args):
+        k[0] += 1
+        q.press(name, list(args), list(args), t0 + k[0], bytes([k[0]]) * 8)
+
+    q.screen(t0)
+    press("tick_step", s2)                       # folded: no tick control on the card
+    press("fold_steps", a1)                      # folded: no fold control
+    press("unfold_steps", a1)
+    q.screen(t0 + k[0])
+    assert a1 in q.ui.unfolded
+    press("unfold_steps", a1)                    # an unfold control that became a fold control
+    press("tick_step", s2)                       # 3.8 from the card
+    press("untick_step", s1)
+    press("tick_step", s1)
+    press("untick_step", s1)
+    press("tick_step", s3)                       # the card of a3 is folded
+    press("unfold_steps", a2)                    # no visible step: no control
+    press("unfold_steps", a3)                    # beside the days (10.2)
+    press("tick_step", s3)
+    q.screen(t0 + k[0])
+    press("show_view", "todo")
+    press("fold_steps", a1)                      # not in this view
+    press("untick_step", s2)
+    q.screen(t0 + k[0])
+    press("show_view", "settings")
+    press("untick_step", s3)
+    press("show_view", "day")
+    press("set_day_count", 3)
+    q.screen(t0 + k[0])
+    press("open_task", a1)
+    press("fold_steps", a1)                      # the card behind the task view
+    press("untick_step", s1)                     # still in the task view
+    q.screen(t0 + k[0])
+    press("unfold_steps", a1)
+    q.chg(("length", None), "45", None, t0 + k[0], b"\x30" * 8)
+    press("fold_steps", a3)                      # commits the dirty length first (0.7)
+    q.screen(t0 + k[0])
+    press("close_task", a1)
+    q.fault("unavail")
+    q.pass_(t0 + k[0])
+    assert q.app.unavailable
+    press("fold_steps", a1)                      # no edit: works in the mode (1.10)
+    press("unfold_steps", a1)
+    press("tick_step", s2)                       # an edit: disabled
+    q.screen(t0 + k[0])
+    q.fault("unavail")
+    q.pass_(t0 + k[0])
+    press("show_next_day")
+    press("fold_steps", a1)                      # not shown on that day
+    press("show_previous_day")
+    q.screen(t0 + k[0])
+    q.end()
 
 
 # ---- ui4 (WO-4.09): the refresh closes the panel (5.3, 9.1) ------------------------------------

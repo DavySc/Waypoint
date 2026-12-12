@@ -74,6 +74,40 @@ static wp_err plain_text(sctx *c, wp_err formatted, wp_text *out)
     return scratch_text(c, &out->text);
 }
 
+/* 10.7: the fold control of a card in the view, and its steps while unfolded. */
+static wp_err card_steps_make(sctx *c, size_t index, wp_card *card)
+{
+    const wp_items *items = c->in->items;
+    const wp_task_rec *t = &items->tasks[index];
+    if (t->steps_visible == 0)
+        return WP_ERR_OK;
+    if (!wp_folds_unfolded(c->in->folds, &t->id)) {
+        card->fold = WP_FOLD_FOLDED;
+        return WP_ERR_OK;
+    }
+    card->fold = WP_FOLD_UNFOLDED;
+    const size_t *order = NULL;
+    size_t count = 0;
+    wp_err e = wp_lists_steps(items->steps, items->step_count, index, c->arena, &order, &count);
+    if (e != WP_ERR_OK)
+        return e;
+    wp_card_step *steps = wp_arena_alloc(c->arena, count * sizeof *steps);
+    if (!steps)
+        return WP_ERR_NO_MEMORY;
+    for (size_t i = 0; i < count; i++) {
+        const wp_step_rec *s = &items->steps[order[i]];
+        steps[i].step = s->id;
+        steps[i].ticked = s->done;
+        steps[i].icon = s->icon;
+        e = copy_text(c, s->title, s->title_len, &steps[i].title);
+        if (e != WP_ERR_OK)
+            return e;
+    }
+    card->steps = steps;
+    card->step_count = count;
+    return WP_ERR_OK;
+}
+
 /* 10.7 text 3: the note of 8.4, not on the running card (10.4). */
 static wp_err card_note(sctx *c, size_t index, wp_text *out, size_t *count)
 {
@@ -97,7 +131,8 @@ static wp_err card_note(sctx *c, size_t index, wp_text *out, size_t *count)
     return WP_ERR_OK;
 }
 
-static wp_err card_make(sctx *c, size_t index, wp_card *card)
+/* `in_view`: a card of the days shown or the To-do list, not the task view's (10.7). */
+static wp_err card_make(sctx *c, size_t index, bool in_view, wp_card *card)
 {
     const wp_task_rec *t = &c->in->items->tasks[index];
     memset(card, 0, sizeof *card);
@@ -139,7 +174,7 @@ static wp_err card_make(sctx *c, size_t index, wp_card *card)
     if (e != WP_ERR_OK)
         return e;
     card->length_undo = undo_offer(&u);
-    return WP_ERR_OK;
+    return in_view ? card_steps_make(c, index, card) : WP_ERR_OK;
 }
 
 /* The cards of the tasks `index[0..count)`, in one array (MEM-1). */
@@ -149,7 +184,7 @@ static wp_err cards_make(sctx *c, const size_t *index, size_t count, const wp_ca
     if (!cards)
         return WP_ERR_NO_MEMORY;
     for (size_t i = 0; i < count; i++) {
-        wp_err e = card_make(c, index[i], &cards[i]);
+        wp_err e = card_make(c, index[i], true, &cards[i]);
         if (e != WP_ERR_OK)
             return e;
     }
@@ -438,7 +473,7 @@ static wp_err task_view_make(sctx *c, wp_screen *out)
     wp_card *card = wp_arena_alloc(c->arena, sizeof *card);
     if (!card)
         return WP_ERR_NO_MEMORY;
-    wp_err e = card_make(c, index, card);
+    wp_err e = card_make(c, index, false, card);
     if (e != WP_ERR_OK)
         return e;
     out->task = card;
@@ -467,6 +502,7 @@ static wp_err task_view_make(sctx *c, wp_screen *out)
         wp_field st = {WP_FIELD_STEP_TITLE, s->id, 0};
         steps[i].step = s->id;
         steps[i].ticked = s->done;
+        steps[i].icon = s->icon;
         e = input_make(c, st, &steps[i].title);
         if (e != WP_ERR_OK)
             return e;

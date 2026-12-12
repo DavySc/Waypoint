@@ -7,6 +7,7 @@
 #include "views.h"
 #include "fields.h"
 #include "undo.h"
+#include "folds.h"
 #include "suggest.h"
 
 struct wp_core {
@@ -14,6 +15,7 @@ struct wp_core {
     wp_store store;
     wp_items items;           /* the snapshot (items.c), with its own arenas */
     wp_ui ui;                 /* views.c */
+    wp_folds folds;           /* folds.c: the unfolded cards (10.7); memory only */
     wp_fields fields;         /* fields.c; each dirty content owns its buffer */
     wp_arena *act;            /* one user action's writes (wp_act.arena); reset at
                         the start of each user action, the commit of 0.7

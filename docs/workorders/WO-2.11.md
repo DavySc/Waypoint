@@ -108,7 +108,7 @@ install id and no folder path in app-private storage uses the default
 folder too and stores its path. A start that finds no install id is a
 first run, whatever else is stored. Every start of the app,
 the first and the one after a folder change included, opens the Day view
-on today, showing one day.
+on today, showing one day, with every card folded (10.7).
 
 ## Requirements
 1. (1.13) host take_lock false: exit = WP_EXIT_ALREADY_RUNNING, nothing else done.

@@ -48,6 +48,7 @@ DAYS_MAX = 14                            # WP_DAYS_MAX
 VIEWS = ("day", "todo", "settings")
 COLOURS = ("plain", "amber", "grey")
 TIMERS = (None, "start", "stop")
+FOLDS = (None, "folded", "unfolded")             # wp_fold
 UNDO_FIELDS = ("place", "len", "deleted")
 FIELD_KINDS = ("title", "length", "step_title", "budget", "create_task",
                "create_todo", "create_step", "minutes_spent")
@@ -135,12 +136,17 @@ class WpUndoOffer(Structure):
     _fields_ = [("text", c_char_p), ("task", WpId), ("field", c_int), ("stamp", WpStamp)]
 
 
+class WpCardStep(Structure):
+    _fields_ = [("step", WpId), ("title", c_char_p), ("ticked", c_bool), ("icon", c_char_p)]
+
+
 class WpCard(Structure):
     _fields_ = [("task", WpId), ("icon", c_char_p), ("title", c_char_p),
                 ("ticked", c_bool), ("priority", c_char_p),
                 ("texts", WpText * 4), ("text_count", c_size_t),
                 ("timer", c_int), ("timer_display", c_char_p),
-                ("length_undo", WpUndoOffer)]
+                ("length_undo", WpUndoOffer),
+                ("fold", c_int), ("steps", POINTER(WpCardStep)), ("step_count", c_size_t)]
 
 
 class WpGroup(Structure):
@@ -159,7 +165,7 @@ class WpPart(Structure):
 
 
 class WpStep(Structure):
-    _fields_ = [("step", WpId), ("title", WpInput), ("ticked", c_bool)]
+    _fields_ = [("step", WpId), ("title", WpInput), ("ticked", c_bool), ("icon", c_char_p)]
 
 
 class WpShownDay(Structure):
@@ -199,7 +205,8 @@ class WpScreen(Structure):
 STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
            "wp_private": WpPrivate, "wp_host": WpHost, "wp_id": WpId,
            "wp_day": WpDay, "wp_field": WpField, "wp_text": WpText,
-           "wp_input": WpInput, "wp_stamp": WpStamp, "wp_undo_offer": WpUndoOffer, "wp_card": WpCard,
+           "wp_input": WpInput, "wp_stamp": WpStamp, "wp_undo_offer": WpUndoOffer,
+           "wp_card_step": WpCardStep, "wp_card": WpCard,
            "wp_group": WpGroup, "wp_part": WpPart, "wp_shown_day": WpShownDay,
            "wp_step": WpStep,
            "wp_offer": WpOffer, "wp_suggestion": WpSuggestion, "wp_screen": WpScreen}
@@ -438,7 +445,11 @@ def _card(card):
             "timer_display": from_c_text(card.timer_display),
             "len_undo": from_c_text(card.length_undo.text),
             "len_undo_stamp": None if card.length_undo.text is None
-            else _stamp(card.length_undo.stamp)}
+            else _stamp(card.length_undo.stamp),
+            "fold": FOLDS[card.fold],
+            "steps": [{"step": _id(card.steps[i].step), "title": from_c_text(card.steps[i].title),
+                       "ticked": bool(card.steps[i].ticked),
+                       "icon": from_c_text(card.steps[i].icon)} for i in range(card.step_count)]}
 
 
 def _cards(pointer, count):
@@ -492,7 +503,8 @@ def screen_from_c(c):
                        "has_start_control": bool(c.task_has_start_control),
                        "steps": [{"step": _id(c.steps[i].step),
                                   "title": _input(c.steps[i].title),
-                                  "ticked": bool(c.steps[i].ticked)}
+                                  "ticked": bool(c.steps[i].ticked),
+                                  "icon": from_c_text(c.steps[i].icon)}
                                  for i in range(c.step_count)],
                        "create_step": _input(c.create_step)}
     if c.panel_open:
@@ -547,6 +559,12 @@ def screen_to_c(screen):
         out.timer, out.timer_display = TIMERS.index(card["timer"]), text(card["timer_display"])
         out.length_undo = WpUndoOffer(text(card["len_undo"]), c_id(card["task"]), 1,
                                       stamp_to_c(card["len_undo_stamp"]))
+        out.fold = FOLDS.index(card["fold"])
+        if card["steps"]:
+            out.steps = array(WpCardStep, [WpCardStep(c_id(s["step"]), text(s["title"]),
+                                                      s["ticked"], text(s["icon"]))
+                                           for s in card["steps"]])
+        out.step_count = len(card["steps"])
         return out
 
     def array(kind, values):
@@ -595,7 +613,8 @@ def screen_to_c(screen):
         c.create_step = c_input(task["create_step"])
         c.task_has_start_control = task["has_start_control"]
         c.task_start = -1 if task["start"] is None else task["start"]
-        c.steps = array(WpStep, [WpStep(c_id(s["step"]), c_input(s["title"]), s["ticked"])
+        c.steps = array(WpStep, [WpStep(c_id(s["step"]), c_input(s["title"]), s["ticked"],
+                                        text(s["icon"]))
                                  for s in task["steps"]])
         c.step_count = len(task["steps"])
     if screen["panel"] is not None:
@@ -655,6 +674,8 @@ PRESSES = {
     "open_note": ("wp_open_note", lambda task, where=False: (
         WpId(task.encode("ascii")), c_bool(where))),
     "close_note": ("wp_close_note", lambda task: (id_to_c(task),)),
+    "fold_steps": ("wp_fold_steps", "task"),
+    "unfold_steps": ("wp_unfold_steps", "task"),
     "set_icon": ("wp_set_icon", lambda task, icon: (
         WpId(task.encode("ascii")), icon.encode("ascii"))),
     "set_priority": ("wp_set_priority", lambda task, prio: (
@@ -677,6 +698,8 @@ PRESSES = {
     "tick_step": ("wp_tick_step", "task"),
     "untick_step": ("wp_untick_step", "task"),
     "delete_step": ("wp_delete_step", "task"),
+    "set_step_icon": ("wp_set_step_icon", lambda step, icon: (
+        WpId(step.encode("ascii")), icon.encode("ascii"))),
     "move_step": ("wp_move_step", lambda step, before: (
         WpId(step.encode("ascii")),
         None if before is None else ctypes.pointer(WpId(before.encode("ascii"))))),

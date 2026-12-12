@@ -926,6 +926,137 @@ list change the task's priority (now it never does: the task goes to the
 nearest end of its own group)? (2) should the Undo of a move also take
 back the hand position it was given (now `pos` stays)?
 
+## Steps on cards
+
+Davy, 2026-12-10: a card shows its task's steps, folded or unfolded from
+the card, and a step can be ticked and un-ticked from the card.  SPEC
+changes: 0.1 (a fold control that has become an unfold control; a step's
+tick control on a card), 3.8 (tick / un-tick from an unfolded card, the
+same action), 10.1 (every start shows every card folded), 10.7 (steps on
+a card, the fold controls; the task view has neither).  This changes the
+frozen `waypoint.h` (one enum, one struct, three members at the end of
+`wp_card`, two functions; nothing else); the shells are told (below).
+
+The design (`design/canvas/Main.dc.html`, `Desktop.dc.html`; images
+`Main.png`, `Desktop.png`) shows a card with steps in one way only: a
+progress bar and "2 / 3 steps" under the card's texts, no list of steps.
+That is the folded card, so a card is folded by default; the rule book's
+step text "k/n" (10.7, text 4) stays what the folded card says (the
+design's README: the rule book decides every text; the bar is drawn from
+k and n).  No board shows an unfolded card: its layout is the shell's,
+inside the design's card.
+
+| # | Decision |
+|---|---|
+| D-S-1 | **Folding is view state.** Kept per task in memory only, like the open task view and the number of days (D-V-1): not written to the log, not synced, not stored by the shell.  Every start shows every card folded (10.1).  The state belongs to the task, not to the place of its card: the card stays unfolded when it is shown in the other view, on another day or in the To-do list beside the days, and when its last visible step goes and a new one comes.  Nothing but the two controls changes it (no navigation, no edit, no read pass); the core keeps the unfolded tasks in a growing list (`core/src/folds.c`) that only the controls change. |
+| D-S-2 | **What a card shows.** A card of a task with no visible step: no fold control, no steps (as before).  With at least one: `fold` says folded or unfolded; folded shows the step text "k/n" as before; unfolded shows that text too and, below, the visible steps of 4.3, each with its title (the stored title: a dirty step-title field of the task view does not change the card) and a tick control.  The card of the open task view (`wp_screen.task`) has neither: the task view lists the steps with all of 3.8.  No step control of the card other than tick / un-tick (no rename, delete, move, create). |
+| D-S-3 | **A tick from the card is the tick of 3.8.** `wp_tick_step` and `wp_untick_step` are pressed from the card as from the task view and write exactly the same edit (`done = true / false`), so lines, Undo (none) and 0.1 are as before; 0.1 now finds the step's tick control on an unfolded card of the view too.  No new function and no new event. |
+| D-S-4 | **API.** `wp_fold_steps(core, task)` and `wp_unfold_steps(core, task)`, `enum wp_fold { WP_FOLD_NONE, WP_FOLD_FOLDED, WP_FOLD_UNFOLDED }`, `struct wp_card_step { wp_id step; const char *title; bool ticked; }`, and at the end of `wp_card` the members `fold`, `steps`, `step_count` (`steps` NULL and `step_count` 0 unless unfolded).  Two functions, as `wp_tick`/`wp_untick`: 0.1 asks that a fold control that has become an unfold control does not act.  They act only while the task's card is in the view (the days shown, the To-do list) with that control; they make no edit, so they work in "Folder unavailable" mode, and like every control they commit a dirty field first (0.7) and close nothing.  A `task` that is not a task id is `WP_INVALID_ARGUMENT` (comment (D) unchanged: "not an id of the kind asked for"). |
+| D-S-5 | **Checks.** Reference: `Ui.unfolded`, `Views.fold`, `Views.step_shown`, `Views._control` (`fold_steps`, `unfold_steps`, the step's tick control on a card), `Screen.shown_card` (`fold`, `steps`); `harness/tests/test_card_steps.py` with its plants.  Core: `folds.c` (`folds_test.c`), `screen.c` (`card_make`), `api_ui.c` (`ui_fold`, `ui_tickable_step`).  Vectors (new phases, TEST-11): `screen` rows with unfolded cards (a sixth field of UI), and in `api_ui4` a scripted sequence of the two controls and of a step's tick on a card, also where they are not shown, with a dirty field and in "Folder unavailable" mode.  Layer 3: the steps `fold` (weight 3; for n 7 the control a card does not show) and `card_step` (weight 3; unfolds first; for m 3 the press waits while Settings opens), under the whole comparison and both scopes.  The corpus changed, so the hints of every scope were measured again (every plant from sequence 0).  Every plant of test_card_steps.py is found.  The new corpus finds five plants the old one missed in the whole comparison, which come off `plants.KNOWN_MISSES`: `test_fields.SaveWithoutTheCommitBefore`, `test_steps.PosNotCapped`, `test_steps.PosCappedTooLow`, `test_views.ANoteOfAnyTaskInTheTaskView`, `test_views.FolderErrorGoneWhenNothingIsInput`.  Under the scopes they count again: the first two plants of the question and the note go back on the M3 list (and so M4's) with the reasons they had before the hand order (`_QUESTION`, `_NOTE`); `FolderErrorGoneWhenNothingIsInput` is found under M4 but not within 1000 sequences of the M3 corpus.  Not found within the budget now, and listed with the reason (CHECK-CHANGE): under M3 `FolderErrorGoneWhenNothingIsInput`, `test_card_steps.FoldIsAToggle`, `test_card_steps.FoldForgottenWithoutSteps` and `test_hand_order.PosOrdersTasksWithAStart`; under M4 `test_fields.NothingClosesBetweenTheCommitAndTheAction`, `test_hand_order.PosThenId`, `test_hand_order.WaitedDropBeforeAMissingTaskGoesToTheEnd` and `test_views.MoveBeforeAStepThatIsGone` (each found by the whole comparison and its own test file).  `compare.TheRunningTaskIsOffered` is found under M4 again (sequence 27) and comes off its list. |
+| D-S-6 | **Folding a card is not folding a group.** Main's To-do list (#52, SPEC 4.1) lets an interface show the "Done" group folded, its heading only; the Windows shell folds any To-do group by its heading (kept in HKCU `TodoFolded`), Android the Done group.  That is the shell's presentation of a whole group: not in the core, not in `wp_screen`, no `wp_` name, no control of 0.1.  The folding of 10.7 is of one card's steps, core view state (D-S-1) with `wp_fold`, `wp_fold_steps` and `wp_unfold_steps`.  Both keep their words: in the rule book and the API, "fold", "folded", "unfolded" and "fold control" with no other noun mean a card's steps (10.7); the group's is always said with the group ("the Done group folded", "fold a group").  The two are independent: a card in a group the shell shows folded is still in the view for the core (4.1 lists it, 0.1 finds its controls), and keeps its own fold state; the shell simply draws none of its controls, so none is pressed.  Folding or opening a group changes no card's fold state, and a card's fold control does not fold its group.  No change to SPEC 4.1 or 10.7 was needed. |
+
+What a shell changes: nothing is required.  To show the feature: when
+`k->fold != WP_FOLD_NONE` draw a fold control that calls
+`wp_unfold_steps(core, k->task)` (folded) or `wp_fold_steps(core,
+k->task)` (unfolded); when unfolded draw `k->steps[0..k->step_count)`,
+each with its title and a tick control that calls `wp_tick_step` or
+`wp_untick_step` with `steps[i].step` as `ticked` says.  A shell that
+copies the screen copies `steps` and each `title` as it copies `texts`
+(the Windows `snapshot.c` does).  The stub core of `shell/windows/stub`
+gains the two functions (they do nothing there).
+
+Questions for Davy: (1) should the folding be kept across starts (stored
+by the shell, as the number of days is)? (2) should a card unfold by
+itself when its task gets its first step, or when a step is ticked from
+the task view? (3) should an unfolded card also offer rename or delete of
+a step, or only the tick (now only the tick)?
+
+## Step icons
+
+Davy, 2026-12-10: every step has an icon, shown beside its title in the
+task view's list of steps and in the steps of an unfolded card, as the
+task's icon is shown beside the task's title (his screenshot of the
+reference app, a task "Morning routine" with five steps, each with its
+own icon).  SPEC changes: 2.2 (the field `icon` of a step), 3.8 (edit a
+step's icon), 10.6 (the icon names are those of a task and of a step),
+10.7 (an unfolded card and the task view show each step's icon).  This
+changes the frozen `waypoint.h` (one function, one member at the end of
+`wp_card_step` and of `wp_step`; nothing else); the shells are told
+(below).
+
+| # | Decision |
+|---|---|
+| D-I-1 | **A step field `icon`, exactly as a task's.**  Allowed: one of the twelve names of 10.6; default `"task"`.  So a step line that writes no icon (every existing line), or writes a value that is not a name of 10.6, shows `task` (1.6), as for a task; a step has no "no icon".  It is written as any field is (1.12): a line with the write `[step, "icon", name]`, merged per field (S1-S4), with no Undo (steps have none, 3.8, U3).  Davy's screenshot draws emoji; the task's icon in it is drawn the same way, so a name of 10.6 drawn from the design tokens (`STACK.md`) is what both are, and no free text or emoji is stored. |
+| D-I-2 | **Set and clear: the edit of 3.8, as 3.3 is for a task.**  "Edit title or icon: write that field"; the step's icon control offers only the icons of 10.6.  Setting it back to `task` is how it is "cleared", as for a task (there is no other way to clear a task's icon either).  3.8 Create writes no `icon`: a new step shows `task` until the user picks one (the lines of a create are byte for byte what they were). |
+| D-I-3 | **Where it is shown and set.**  Shown: in the task view, beside each step's title field, as its icon control (as the task's icon in the task view); on an unfolded card, beside each step's title.  Set: only from the task view (10.7: the card keeps only the tick of a step, D-S-2).  0.1 needs no new words: the icon control of a step is shown while that step is a step of the open task view, as its delete control is. |
+| D-I-4 | **API.**  `wp_status wp_set_step_icon(wp_core *core, wp_id step, const char *icon)`, beside the other step actions of 3.8; at the end of `wp_card_step` and of `wp_step` the member `const char *icon` (a name of 10.6, never NULL).  As `wp_set_icon`: an icon that is not a name of 10.6, or a `step` that is not a step id, is `WP_INVALID_ARGUMENT` (comment (D) unchanged: "an icon that is not a name of 10.6", "`s` and 16 for a step"); it acts only while the step is a step of the open task view, and is disabled in "Folder unavailable" mode (an edit). |
+| D-I-5 | **Checks.** See "Checks of the step icons" below. |
+
+What a shell changes: nothing is required (`icon` is a new member at the
+end of two structs; a shell that does not read it draws what it drew).
+To show the feature: draw `steps[i].icon` of the task view and of an
+unfolded card with the icon drawing the task's card uses for its own
+`icon`; in the task view make it a control offering the twelve icons
+that calls `wp_set_step_icon(core, steps[i].step, name)`.  A shell that
+copies the screen copies the two `icon` pointers (they are static names
+in the core, but the stub core's are not).  The stub core of
+`shell/windows/stub` gains the function.
+
+Questions for Davy: (1) the twelve icons of 10.6 have nothing for "wake
+up", "brush teeth" or "drink water" in the screenshot: should the list
+grow (for tasks and steps alike), or should a step take any emoji? (2)
+should a new step start with its task's icon instead of `task`? (3)
+should the icon also be settable from an unfolded card?
+
+### Checks of the step icons
+
+Reference: the field `icon` of a step (`items.FIELDS`, default `task`),
+`set_step_icon` and its control in `Views._control` (a step of the open
+task view, not in "Folder unavailable" mode), `Screen.shown_card` and the
+task view (`icon` of each step); `harness/tests/test_step_icons.py` with
+seven plants.  Core: `record.c` (the step's `icon`), `values.c`,
+`actions.c` (`wp_actions_set_step_icon`, the icon write shared with
+3.3), `api_ui.c` (`wp_set_step_icon`), `screen.c` (`icon` of
+`wp_card_step` and `wp_step`).  Vectors (new phases, last in their
+generators, TEST-11): `actions` set_step_icon on states with step icons
+and with the faults of 1.12; `screen4` rows with step icons on unfolded
+cards and in the task view; an `api_ui4` script of the icon control, also
+where it is not shown and in "Folder unavailable" mode.  Layer 3: the
+step `step_icon` (weight 3; for a quarter of the presses the step's title
+is dirty first, so the commit of 0.7 comes before the icon is written; for
+the last `icon` the press waits while the task view closes and the card
+unfolds, where a step has no icon control), and two `odd` rows (a step's
+icon written elsewhere, allowed and not allowed), under the whole
+comparison and both scopes.  `core_adapter` maps the two `icon` members
+and the press.  The corpus changed, so the hints of every scope were
+measured again (every plant from sequence 0, budget 1000).  Every plant of
+test_step_icons.py is found by the whole comparison and both scopes.  Off
+the known misses, now found: under M3
+`test_views.FolderErrorGoneWhenNothingIsInput` and
+`test_card_steps.FoldIsAToggle`; under M4
+`test_fields.NothingClosesBetweenTheCommitAndTheAction`,
+`test_hand_order.PosThenId`,
+`test_hand_order.WaitedDropBeforeAMissingTaskGoesToTheEnd` and
+`test_views.MoveBeforeAStepThatIsGone`.  On them, with the reason
+(CHECK-CHANGE): in the whole comparison
+`test_fields.SaveWithoutTheCommitBefore`,
+`test_hand_order.PosOrdersTasksWithAStart` and
+`test_views.ANoteOfAnyTaskInTheTaskView` (each found by its own test
+file; so they leave the M3 list, which holds only plants the whole
+comparison finds); under M4 `test_views.MoveFromTheFirstDay` and
+`test_views.DeleteOnTheCard` (found by the whole comparison and
+test_views.py).
+
+After merging main (undo offers of 10 seconds, the Done group of 4.1,
+Agenda 14 days) the hints of every scope were measured again (every plant
+from sequence 0, budget 1000).  The whole comparison misses the same three
+as above and finds `test_views.FolderErrorGoneWhenNothingIsInput`
+(sequence 915) and `test_hand_order.PosThenId` (sequence 308), which main
+had listed, so both stay off `plants.KNOWN_MISSES`.  `PosThenId` counts
+under the scopes again: the M4 scope finds it (sequence 525), the M3 corpus
+does not within 1000 sequences, so it is back on the M3 list.  The M4 list
+is unchanged.
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a

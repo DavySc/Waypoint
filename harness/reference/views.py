@@ -19,6 +19,7 @@ named after the draft core API (`wp_tick` is "tick"):
     open_task(task)   close_task(task)                          (10.7)
     open_panel(day)   close_panel()  the panel of a day shown   (5.3)
     open_note(task, in_task_view=False)   close_note(task)      (8.5)
+    fold_steps(task)   unfold_steps(task)   the card of `task`  (10.7)
     set_icon(task, icon)   set_priority(task, prio)             (3.3)
     tick(task)   untick(task)   delete_task(task)               (3.4, 3.5)
     put_on_todo(task)   put_on_day(task, day, part)             (3.6)
@@ -27,7 +28,9 @@ named after the draft core API (`wp_tick` is "tick"):
                                     `before`, or at the end when it
                                     is None                      (3.6)
     set_start(task, start)   clear_start(task)                  (3.7)
-    tick_step(step)   untick_step(step)   delete_step(step)
+    tick_step(step)   untick_step(step)   in the task view, or
+                                    on an unfolded card (10.7)
+    delete_step(step)   set_step_icon(step, icon)   in the task view
     move_step(step, before)         before the step `before`, or
                                     at the end when it is None   (3.8)
     change_folder_tapped()    change_folder(path)               (3.10)
@@ -48,7 +51,8 @@ only if, when its turn comes, a control that stands for the same action
 on the same item is shown and enabled: a tick control and not an un-tick
 control, the Stop control of that task's card, the "Undo" of the slot
 with that stamp, a step and the step it was dropped before that are both
-steps of the open task view, "Use N" of that task's note with the same
+steps of the open task view, a step's tick control of the task view or
+of an unfolded card, a fold control and not an unfold control, "Use N" of that task's note with the same
 N, the close control of that task's view or note.  The commit of 0.7 is made first, also
 before a press that is then not carried out, and the test is made once,
 after it.
@@ -82,7 +86,7 @@ UNDO_FIELDS = ("place", "len", "deleted")
 EDITING = frozenset((
     "set_icon", "set_priority", "tick", "untick", "delete_task",
     "put_on_todo", "put_on_day", "drop_on_todo", "drop_on_day", "set_start", "clear_start", "tick_step",
-    "untick_step", "delete_step", "move_step", "move_to_next_day",
+    "untick_step", "delete_step", "set_step_icon", "move_step", "move_to_next_day",
     "start_timer", "stop_timer", "still_working", "stop_now",
     "save_minutes_spent", "undo", "use_usual", "keep_length",
     "add_suggestion", "take_back_suggestion"))
@@ -103,6 +107,7 @@ class Ui:
         self.task = None                # the task whose task view is open
         self.panel = None               # the day whose panel (5.3) is open
         self.note = None                # the opened note: (task, N of 8.5)
+        self.unfolded = set()           # tasks whose cards are unfolded (10.7)
         self.dirty = {}                 # field -> content (0.7)
         # 3.10: "Cannot use this folder" is shown in Settings until the
         # user's next action, whatever that action does.
@@ -117,6 +122,7 @@ class Ui:
         other = Ui(self.day)
         other.__dict__.update(self.__dict__)
         other.dirty = dict(self.dirty)
+        other.unfolded = set(self.unfolded)
         other.suggest_added = list(self.suggest_added)
         return other
 
@@ -162,6 +168,23 @@ class Views:
         as the open task view, which shows everything the card shows
         (10.7)."""
         return task is not None and (task == self.ui.task or task in self.view_tasks())
+
+    def fold(self, task):
+        """10.7: "folded" or "unfolded" for the card of a task with a
+        visible step, None for one with none.  The task view's card has no
+        fold control (`shown_card`)."""
+        if not self.steps(task):
+            return None
+        return "unfolded" if task in self.ui.unfolded else "folded"
+
+    def step_shown(self, step):
+        """True when `step` is shown with its tick control: a step of the
+        open task view, or of an unfolded card in the view (10.7)."""
+        ui = self.ui
+        if ui.task is not None and step in self.steps(ui.task):
+            return True
+        task = self.value(step, "task")
+        return task in ui.unfolded and step in self.steps(task) and task in self.view_tasks()
 
     def question(self):
         """6.5: "Did you forget this timer?" is shown (with a folder, not
@@ -337,9 +360,16 @@ class Views:
             return task is not None and task == ui.task \
                 and self.value(task, "place") is not None
         if name in ("tick_step", "untick_step"):
-            return ui.task is not None and task in self.steps(ui.task) \
+            # 10.7: the task view's steps, and those of an unfolded card.
+            return self.step_shown(task) \
                 and self.value(task, "done") == (name == "untick_step")
-        if name == "delete_step":
+        if name in ("fold_steps", "unfold_steps"):
+            # 0.1: a fold control that has become an unfold control does
+            # not stand for the same action.  Only a card in the view has
+            # them (10.7: not the task view's).
+            return task in self.view_tasks() \
+                and self.fold(task) == ("unfolded" if name == "fold_steps" else "folded")
+        if name in ("delete_step", "set_step_icon"):
             return ui.task is not None and task in self.steps(ui.task)
         if name == "move_step":
             # 0.1: "only if the step and the step it was dropped before,
@@ -439,10 +469,11 @@ class Views:
                   "put_on_todo": 1, "put_on_day": 3, "set_start": 2,
                   "drop_on_todo": 2, "drop_on_day": 4,
                   "clear_start": 1, "tick_step": 1, "untick_step": 1,
-                  "delete_step": 1, "move_step": 2, "change_folder": 1,
+                  "delete_step": 1, "set_step_icon": 2, "move_step": 2, "change_folder": 1,
                   "move_to_next_day": 1, "start_timer": 1, "stop_timer": 1,
                   "undo": 3, "use_usual": 2, "keep_length": 1, "close_task": 1,
                   "close_note": 1, "set_day_count": 1, "open_panel": 1,
+                  "fold_steps": 1, "unfold_steps": 1,
                   "add_suggestion": 2, "take_back_suggestion": 2}
         if name == "open_note" and len(args) == 1:
             args = args + (False,)
@@ -463,7 +494,7 @@ class Views:
                or name == "open_panel" and len(args) == 1 and (not isinstance(args[0], str)
                                             or items.to_date(args[0]) is None)
                # 3.3: the controls offer only these.
-               or name == "set_icon" and args[1] not in items.ICONS
+               or name in ("set_icon", "set_step_icon") and args[1] not in items.ICONS
                or name == "set_priority" and not items.is_int(args[1], 0, 4))
         if bad:
             raise ValueError("wrong arguments for %r: %r" % (name, args))
@@ -515,6 +546,12 @@ class Views:
             return self._open_note(*args)
         if name == "close_note":
             ui.note = None
+            return None
+        if name == "fold_steps":                                        # 10.7
+            ui.unfolded.discard(args[0])
+            return None
+        if name == "unfold_steps":
+            ui.unfolded.add(args[0])
             return None
         if name == "use_usual":
             return self._note_tap(self.use_usual)

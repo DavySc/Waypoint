@@ -122,7 +122,7 @@ install id and no folder path in app-private storage uses the default
 folder too and stores its path. A start that finds no install id is a
 first run, whatever else is stored. Every start of the app,
 the first and the one after a folder change included, opens the Day view
-on today, showing one day.
+on today, showing one day, with every card folded (10.7).
 
 ## Requirements
 1. (10.2) Mirror harness/reference/views.py: _go, _open_task, _close_task, _open_panel, _open_note and the close_panel / close_note branches of _perform, each exactly. The reference's "discard the task view's fields" is the caller's: return true instead.

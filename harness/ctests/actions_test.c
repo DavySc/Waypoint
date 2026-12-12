@@ -371,6 +371,10 @@ static wp_err call_action(run *r, const vec_file *v, const char *name, const cha
         NEED(2);
         wp_id id = id_of(g.part[0]);
         e = wp_actions_set_icon(&a, &id, atoi(g.part[1]), res);
+    } else if (strcmp(name, "set_step_icon") == 0) {
+        NEED(2);
+        wp_id id = id_of(g.part[0]);
+        e = wp_actions_set_step_icon(&a, &id, atoi(g.part[1]), res);
     } else if (strcmp(name, "set_priority") == 0) {
         NEED(2);
         wp_id id = id_of(g.part[0]);

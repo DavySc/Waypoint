@@ -118,6 +118,7 @@ void wp_record_step_init(wp_step_rec *step, const char id[18])
     step->task_len = 0;
     step->title = (const uint8_t *)"";
     step->title_len = 0;
+    step->icon = wp_values_icon_name(0);
     step->pos = 0;
     step->done = false;
     step->deleted = false;
@@ -200,6 +201,12 @@ wp_err wp_record_step_set(wp_step_rec *step, const uint8_t *field, size_t field_
             return err;
         step->title = p;
         step->title_len = len;
+    } else if (FIELD_IS("icon")) {
+        size_t len;
+        const uint8_t *s = node_text(doc, node, &len);
+        int index = wp_values_icon_index(s, len);
+        WP_ASSERT(index >= 0);
+        step->icon = wp_values_icon_name(index);
     } else if (FIELD_IS("pos")) {
         step->pos = int_of(doc, node);
     } else if (FIELD_IS("done")) {

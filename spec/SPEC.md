@@ -21,7 +21,9 @@ none starts while another is in progress. A user action that had to wait
 for a read pass or another action is carried out only if the control it
 used is still shown and enabled when its turn comes and still stands for
 the same action on the same item (a tick control that has become an
-un-tick control does not; an "Undo" control only with the same slot
+un-tick control does not, nor does a fold control (10.7) that has become
+an unfold control; a step's tick control only while that step is still
+shown with it, in the task view or on an unfolded card; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
 a drop of a task at a position (3.6) only if the task it was dropped
@@ -484,6 +486,7 @@ time (4.2); it is written only by 3.6 and 5.6.
 |---|---|---|
 | `task` | a string | `""` |
 | `title` | as for a task | `""` |
+| `icon` | as for a task | `"task"` |
 | `pos` | integer 0 ≤ pos < 2^53 | 0 |
 | `done` | `true` or `false` | `false` |
 | `deleted` | `true` or `false` | `false` |
@@ -590,8 +593,10 @@ start-time control.
 3.8 **Steps**. Create (clean the title; empty: do nothing): generate an
 id and write `task`, `title`, and `pos` = 1 + the largest `pos` among the
 task's visible steps (at most 2^53 − 1), or 1 if there are none. Edit
-title (clean it; empty: do nothing). Tick / un-tick: `done = true /
-false`. Delete: `deleted = true`. **Move** a step to a new place in the
+title (clean it; empty: do nothing) or icon: write that field; the
+icon control offers only the icons of 10.6. Tick / un-tick: `done = true /
+false`, from the task view or from the card of the task while the card
+is unfolded (10.7); both are the same action. Delete: `deleted = true`. **Move** a step to a new place in the
 list of 4.3, given as "before step s" (s another visible step of the
 task) or "at the end": one edit that writes `pos` = 1, 2, 3, … to the task's visible
 steps, in their new order from first to last (1.12 step 1 drops the
@@ -1022,7 +1027,7 @@ install id and no folder path in app-private storage uses the default
 folder too and stores its path. A start that finds no install id is a
 first run, whatever else is stored. Every start of the app,
 the first and the one after a folder change included, opens the Day view
-on today, showing one day.
+on today, showing one day, with every card folded (10.7).
 
 10.2 **Views.** Day view: one day (4.2), or three or fourteen days in a row, each
 with its day line (5.2; "day total" in 5.3 is the same line), and the
@@ -1097,7 +1102,7 @@ null and whose measured minutes (6.4) are N ≥ 1, text 2 of 10.7 is:
 if `len > 0`, the length text followed by " · took N"; if `len = 0`,
 "took N". Measured minutes are shown nowhere else.
 
-10.6 **Icons.** The allowed `icon` values are exactly: `task`, `code`,
+10.6 **Icons.** The allowed `icon` values, of a task and of a step, are exactly: `task`, `code`,
 `cards`, `ask`, `run`, `home`, `mail`, `phone`, `shop`, `book`, `health`,
 `people`. Any other value is shown as `task` (1.6). The drawing for each
 name is in the design tokens file (`STACK.md`).
@@ -1116,16 +1121,34 @@ below, in this order, joined by " · " when more than one is present:
 4. the **step text**, when the task has at least one visible step:
    "k/n", `n` = its visible steps, `k` = those with `done` true.
 
+**Steps on a card.** The card of a task with at least one visible step
+is **folded** or **unfolded**, and has a control that unfolds a folded
+card and one that folds an unfolded card. A folded card shows its steps
+only as the step text above. An unfolded card also shows the task's
+visible steps in the order of 4.3, each with its icon, its title and a tick
+control (ticked when `done` is true) for tick / un-tick of 3.8; it has
+no other control of 3.8. A card with no visible step has neither control
+and shows no steps. Folding is kept per task, in memory only, while the
+app runs: a task's card is folded until the user unfolds it, also when it
+is shown in another view or on another day, when it has had no visible
+step for a while, and when the task view is open; nothing else folds or
+unfolds a card, and every start of the app shows every card folded
+(10.1). Folding and unfolding are user actions that make no edit (so
+they stay enabled in "Folder unavailable" mode, 1.10) and open or close
+nothing.
+
 The task view shows everything the task's card shows (the texts above,
 the tick control, the timer control of 10.3, the large timer display, and
-the `len` line of 7.5), and in addition controls for 3.3 (title, icon,
+the `len` line of 7.5), except the fold controls and the steps of an
+unfolded card, and in addition controls for 3.3 (title, icon,
 priority, length), 3.6 (the two controls named there), 3.7 (start time,
-only when the task is on a day), 3.5 (delete), and the task's steps (4.3) with the controls of 3.8. Nothing
-else shows steps, except the title a suggestion of 4.5 takes from one. A card on the To-do list (4.1) also has a delete
+only when the task is on a day), 3.5 (delete), and the task's steps (4.3), each with its icon, with the controls of 3.8. Nothing
+else but an unfolded card shows steps, except the title a suggestion of 4.5 takes from one. A card on the To-do list (4.1) also has a delete
 control (3.5), so a task is handled from the list without opening it. If the task stops being visible while its task view is
 open, the task view closes after that edit or read pass. A tap on a card
 anywhere but on one of its controls (the tick control, the timer control,
-the "Undo" control of 7.5) or on the text of a tappable note (8.4) opens
+the "Undo" control of 7.5, the fold controls, the tick control of a step)
+or on the text of a tappable note (8.4) opens
 the task's task view.
 
 ## 11. What was run
