@@ -194,8 +194,11 @@ def test_note(new=Install):
     # covers: 8.4, 10.7
     a, x = with_samples(new, (30, 31, 29))
     assert a.usually(x) == 30
-    # Only with a length.
-    assert a.note(x) is None and texts(a, x) == []
+    # 3.2: created with len = U, so no note.
+    assert a.note(x) is None and texts(a, x) == ["30 min"]
+    # With no length, U is 10 or more away: the note (8.4).
+    later(a, a.set_length, x, 0)
+    assert a.note(x) == usual(AMBER) and texts(a, x) == ["usually 30 min"]
     for length, note in ((40, usual(AMBER)), (39, None), (30, None), (21, None),
                          (20, usual(AMBER)), (1, usual(AMBER)), (1440, usual(AMBER))):
         later(a, a.set_length, x, length)
@@ -369,7 +372,9 @@ def test_note_closes_by_itself(new=Install):
         if change == "near":
             later(a, a.set_length, x, 39)
         elif change == "no length":
+            # 8.4: no length and no U (with U the note stays, below).
             later(a, a.set_length, x, 0)
+            later(a, a.delete, tid(100))
         elif change == "tick":
             later(a, a.tick, x)
         elif change == "delete":
@@ -400,6 +405,10 @@ def test_note_closes_by_itself(new=Install):
     later(a, a.start_timer, task(a, 300, "else"))
     assert a.usually(x) == 120
     assert bare(a.screen()["note"]) == {"task": x, "use": "Use 30 min", "keep": "Keep 3 h 20", "minutes": 30}
+    # No length, with U 120: it stays, and its Keep says so (8.5).
+    later(a, a.set_length, x, 0)
+    assert bare(a.screen()["note"]) == {"task": x, "use": "Use 30 min", "keep": "Keep no length",
+                                        "minutes": 30}
 
 
 def note_lines(a):

@@ -29,7 +29,7 @@ from harness.reference.steps import Steps
 from harness.reference.line import LIMIT, Invalid, equal, parse_line, write_line
 from harness.reference.merge import fold, greatest_lc, next_stamp
 from harness.reference.timer import Timer
-from harness.reference.usually import Usually
+from harness.reference.usually import Usually, title_key
 from harness.reference.views import Ui, Views
 
 UNDO_MS = 10000                 # 7.4: an undo slot lives this long past its stamp's l
@@ -193,6 +193,8 @@ class Install(Screen, Views, Fields, Usually, Suggest, Timer, TaskEdits, Steps, 
         for item, field, value in kept:
             if items.kind_of(item) != "t" or field not in ("place", "len", "deleted"):
                 continue
+            if creating and field == "len":
+                continue                # 7.1: a `len` write made by 3.2 fills no slot
             was = before[item, field]
             if field == "place" and (creating or items.day_of(was) == items.day_of(value)):
                 slots.pop((item, field), None)
@@ -246,6 +248,9 @@ class Install(Screen, Views, Fields, Usually, Suggest, Timer, TaskEdits, Steps, 
                            {"day": day, "part": part, "start": None, "at": now}))
         if prio > 0:
             writes.append((task, "prio", prio))
+        usual = self.key_usually(title_key(title))     # 8.2: computed before the edit
+        if usual is not None:
+            writes.append((task, "len", usual))
         self._act(now, writes, creating=True)
         return task
 
