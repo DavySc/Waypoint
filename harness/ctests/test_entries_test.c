@@ -1949,7 +1949,16 @@ static void test_clone_fails(void)
     vec_check(wp_test_clone(core, &h, &copy) == WP_EXIT_NO_LOCAL_DATA && copy == NULL, NULL, "1.9",
               "wp_test_clone into a cache that cannot be made");
     end_device(&dev2);
-    /* Every allocation failing in turn. */
+    /* Every allocation failing in turn; the folder is 64 bytes long, as long as the first block of
+       the buffer that holds the copy, so that the NUL after it needs a second one. */
+    uint8_t saved[64];
+    const size_t saved_len = core->store.folder.len;
+    vec_check(saved_len <= sizeof saved, NULL, "H11", "setup: the folder is long");
+    memcpy(saved, core->store.folder.data, saved_len);
+    wp_buf_clear(&core->store.folder);
+    for (int i = 0; i < 64; i++)
+        vec_check(wp_buf_append_byte(&core->store.folder, '/') == WP_ERR_OK, NULL, "H11",
+                  "setup: the folder");
     bool done = false;
     long failed = 0;
     for (long k = 0; k < 200 && !done; k++) {
@@ -1975,6 +1984,10 @@ static void test_clone_fails(void)
         end_device(&dev2);
     }
     vec_check(done && failed > 5, NULL, "0.1", "%ld allocations failed the clone", failed);
+    wp_buf_clear(&core->store.folder);
+    vec_check(wp_buf_append(&core->store.folder, saved, saved_len) == WP_ERR_OK &&
+                  wp_buf_terminate(&core->store.folder) == WP_ERR_OK,
+              NULL, "H11", "restoring the folder");
     wp_close(core);
     end_device(&dev);
 }
