@@ -882,6 +882,18 @@ Template: "M4 decomposition" above.
 5. H13d: the M5 scope, its self-tests, hints (`measure.py`), `KNOWN_MISSES` judged by `WAYPOINT_SLOW=1 test_compare.py`; `test_m5_on_the_core`.
 6. The gate: both compilers, sanitizers, `core_pytests.txt`, the shells' builds.
 
+### Status (2026-12-12)
+
+Steps 1 to 6 are done on the branch. Under the M5 scope 549 of 583
+plants are found within the budget; the 34 that stay
+(`scope.M5_KNOWN_MISSES`) are 31 of the note (M6), `TextsAsObjects`, and
+two the corpus reaches after sequence 1000. Every miss of M4 for the
+timer, its rule, the question and "took" is now found. The timer
+driver's twelve CI configs give the reference's state and step counts on
+the core. The harness's cache files now go with their storage object
+(`core_adapter.cache_file`): a driver run kept one per state until its
+end.
+
 ### Ambiguities named
 
 - **`stop_timer` names the task** of the running card (0.1); an empty id
