@@ -329,6 +329,81 @@ static void run_offers(const vec_file *v, long row)
     free(run);
 }
 
+/* 5.3 with an arena that has only so much room left: whichever allocation of wp_offers_list
+   (candidates, the three arrays, a copied line) needs a new block and finds it failing, the call
+   is WP_ERR_NO_MEMORY with *list and *count untouched; the others give the offers of the run
+   with plenty of room.  The room is swept from nothing to more than the arrays need and the
+   failing allocation over the first thirty. */
+static void sweep_arena_room(void)
+{
+    enum { N = 100, BLOCK = 65536 };
+    static wp_task_rec t[N + 1];
+    int budget[7] = {480, 480, 480, 100, 480, 480, 480};
+    wp_date day = {2026, 12, 9}; /* a Wednesday: budget[2] */
+    budget[2] = 100;
+    wp_date next = {2026, 12, 10};
+    for (size_t i = 0; i < N; i++) {
+        char id[18];
+        snprintf(id, sizeof id, "t%016zx", i + 1);
+        wp_record_task_init(&t[i], id);
+        t[i].visible = true;
+        t[i].len = 1 + (int)(i % 7);
+        t[i].place.on_day = true;
+        t[i].place.day = day;
+        t[i].place.start = -1;
+    }
+    wp_record_task_init(&t[N], "t00000000000000ff");
+    t[N].visible = true;
+    t[N].len = 478;
+    t[N].place.on_day = true;
+    t[N].place.day = next;
+    t[N].place.start = 600;
+    budget[3] = 480;
+
+    wp_arena *base = NULL;
+    if (wp_arena_new(&base) != WP_ERR_OK)
+        vec_die("out of memory");
+    const wp_offers_offer *want = NULL;
+    size_t want_count = 0;
+    wp_err e = wp_offers_list(t, N + 1, budget, day, day, NULL, 0, base, &want, &want_count);
+    vec_check(e == WP_ERR_OK && want_count == N, NULL, "5.3", "the plain list: %d, %zu offers",
+              (int)e, want_count);
+    long failed = 0;
+    for (long room = 0; room <= 14000; room += 8) {
+        for (long k = 0; k < 30; k++) {
+            wp_arena *arena = NULL;
+            if (wp_arena_new(&arena) != WP_ERR_OK)
+                vec_die("out of memory");
+            if (wp_arena_alloc(arena, (size_t)(BLOCK - room)) == NULL)
+                vec_die("out of memory");
+            const wp_offers_offer *list = (const wp_offers_offer *)(uintptr_t)1;
+            size_t count = 99;
+            wp_buf_fail_after(k);
+            e = wp_offers_list(t, N + 1, budget, day, day, NULL, 0, arena, &list, &count);
+            wp_buf_fail_after(-1);
+            if (e == WP_ERR_NO_MEMORY) {
+                failed++;
+                vec_check(list == (const wp_offers_offer *)(uintptr_t)1 && count == 99, NULL,
+                          "5.3", "room %ld, allocation %ld failing changed the outputs", room, k);
+            } else {
+                bool same = e == WP_ERR_OK && count == want_count;
+                for (size_t j = 0; same && j < count; j++)
+                    same = list[j].task == want[j].task &&
+                           list[j].first_amber == want[j].first_amber &&
+                           list[j].blue == want[j].blue &&
+                           strcmp(list[j].first, want[j].first) == 0 &&
+                           (list[j].second == NULL) == (want[j].second == NULL) &&
+                           (list[j].second == NULL || strcmp(list[j].second, want[j].second) == 0);
+                vec_check(same, NULL, "5.3", "room %ld, allocation %ld failing: wrong list (%d)",
+                          room, k, (int)e);
+            }
+            wp_arena_free(arena);
+        }
+    }
+    vec_check(failed > 1000, NULL, "5.3", "only %ld failing runs", failed);
+    wp_arena_free(base);
+}
+
 int main(int argc, char **argv)
 {
     vec_file v;
@@ -348,6 +423,7 @@ int main(int argc, char **argv)
             vec_die("%s:%ld: unknown row kind %s", v.path, v.number, kind);
         }
     }
+    sweep_arena_room();
     vec_check(frees > 100 && offers > 300 && bulks == 3, NULL, "5.3", "%ld free, %ld offers rows",
               frees, offers);
     return vec_done("offers");
