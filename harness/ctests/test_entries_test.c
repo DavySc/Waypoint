@@ -40,6 +40,7 @@
 #include "core.h"
 #include "waypoint.h"
 #include "waypoint_test.h"
+#include "sqfail.h"
 
 #define ROOT "/private/logs"
 #define ME "00000000000000aa"
@@ -1514,6 +1515,176 @@ static void test_entry_points_out_of_memory(void)
     }
 }
 
+/* ---- a core without its cache (1.9), SQLite out of memory, the edit's own arena -------------- */
+
+/* A core whose cache is gone: a rebuild that ran out of memory leaves none and the rebuild due.
+   The same setup as test_rebuild_out_of_memory, with the allocation found once. */
+static wp_core *open_without_cache(wp_fake *dev)
+{
+    static long found = -1;
+    for (long k = found < 0 ? 0 : found; k < 200; k++) {
+        new_device(dev, "no-cache");
+        deliver_line(dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+        wp_core *core = start(dev);
+        wp_test_fail_cache(core, 0, 1);
+        uint8_t line[1200];
+        size_t n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+        bool valid = false;
+        wp_buf_fail_after(k);
+        wp_status s = wp_test_apply_line(core, line, n, &valid);
+        wp_buf_fail_after(-1);
+        wp_test_fail_cache(core, 0, 0);
+        if (s == WP_NO_MEMORY && core->store.cache == NULL) {
+            found = k;
+            return core;
+        }
+        wp_close(core);
+        end_device(dev);
+    }
+    vec_die("no allocation failure left the core without a cache");
+}
+
+/* 1.9: a call that finds the cache gone remakes it first; when that runs out of memory it says so
+   (WP_NO_MEMORY, nothing answered), and when the new cache cannot be made the app ends. */
+static void test_call_without_cache(void)
+{
+    wp_fake dev;
+    wp_core *core = open_without_cache(&dev);
+    wp_test_fail_cache(core, 0, 1);
+    int64_t l = -5, c = -5;
+    vec_check(wp_test_newest_lc(core, &l, &c) == WP_EXIT_NO_LOCAL_DATA && l == -5, NULL, "1.9",
+              "the cache cannot be made: the app does not end");
+    vec_check(wp_test_newest_lc(core, &l, &c) == WP_EXIT_NO_LOCAL_DATA, NULL, "1.9",
+              "after the exit the status stays");
+    wp_close(core);
+    end_device(&dev);
+    bool done = false;
+    long failed = 0;
+    for (long k = 0; k < 100 && !done; k++) {
+        core = open_without_cache(&dev);
+        wp_buf_fail_after(k);
+        wp_status s = wp_test_newest_lc(core, &l, &c);
+        wp_buf_fail_after(-1);
+        vec_check(s == WP_OK || s == WP_NO_MEMORY, NULL, "1.9",
+                  "no cache, allocation %ld failing: status %d", k, (int)s);
+        if (s == WP_OK)
+            done = true;
+        else
+            failed++;
+        vec_check(wp_folder_changed(core) == WP_OK &&
+                      entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"),
+                  NULL, "1.9", "the cache was not remade after allocation %ld failed", k);
+        wp_close(core);
+        end_device(&dev);
+    }
+    vec_check(done && failed > 0, NULL, "1.9", "no allocation failure reached the rebuild");
+}
+
+/* The edit's JSON read into an arena of its own: an item of `len` bytes fills the first block to
+   the end, so that each following allocation of wp_test_edit in turn needs a block that can fail. */
+static void test_edit_arena_out_of_memory(void)
+{
+    wp_fake dev;
+    new_device(&dev, "edit-arena");
+    wp_core *core = start(&dev);
+    const char *o = NULL;
+    vec_check(wp_test_edit(core, NULL, &o) == WP_INVALID_ARGUMENT, NULL, "1.12",
+              "wp_test_edit without writes");
+    static char json[70000];
+    long failed = 0, ok = 0;
+    for (size_t len = 65400; len <= 65536; len += 4) {
+        for (long k = 0; k < 80; k++) {
+            int n = snprintf(json, sizeof json, "[[\"");
+            memset(json + n, 'a', len);
+            n += (int)len;
+            n += snprintf(json + n, sizeof json - (size_t)n, "\",\"f\",1]]");
+            o = "stale";
+            wp_buf_fail_after(k);
+            wp_status s = wp_test_edit(core, json, &o);
+            wp_buf_fail_after(-1);
+            if (s == WP_NO_MEMORY) {
+                failed++;
+                continue;
+            }
+            ok++;
+            vec_check(s == WP_OK && o && strcmp(o, "stale") != 0, NULL, "1.12",
+                      "item of %zu bytes, allocation %ld failing: status %d", len, k, (int)s);
+            break;
+        }
+    }
+    vec_check(failed > 100 && ok > 20, NULL, "0.1", "%ld failed, %ld went well", failed, ok);
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* SQLite's allocator failing in turn under the entry points that read the cache. */
+static void test_cache_reads_out_of_memory(void)
+{
+    static const char *const names[] = {"wp_test_entry", "wp_test_value", "wp_test_each_entry",
+                                        "wp_test_store_shown"};
+    for (int which = 0; which < 4; which++) {
+        oom_world w;
+        char clean[512], out[512];
+        oom_open(&w, "sqoom", "t0000000000000007", "len", NULL);
+        vec_check(oom_run(&w, (oom_call)which, "t0000000000000007", "len", clean, sizeof clean) ==
+                      WP_OK,
+                  NULL, "0.1", "%s: the clean run", names[which]);
+        oom_close(&w);
+        bool done = false;
+        long failed = 0;
+        for (long k = 0; k < 400 && !done; k++) {
+            oom_open(&w, "sqoom", "t0000000000000007", "len", NULL);
+            sq_fail_after(k);
+            wp_status s = oom_run(&w, (oom_call)which, "t0000000000000007", "len", out, sizeof out);
+            sq_fail_after(-1);
+            vec_check(s == WP_OK || s == WP_NO_MEMORY, NULL, "0.1",
+                      "%s: SQLite allocation %ld failing: status %d", names[which], k, (int)s);
+            if (s == WP_OK) {
+                vec_check(strcmp(out, clean) == 0, NULL, "0.1",
+                          "%s: SQLite allocation %ld failing but the call went well: %s",
+                          names[which], k, out);
+                done = true;
+            } else {
+                failed++;
+                const char *json = NULL;
+                vec_check(wp_folder_changed(w.core) == WP_OK &&
+                              wp_test_value(w.core, "t0000000000000007", "len", &json) == WP_OK &&
+                              json && strcmp(json, "1") == 0,
+                          NULL, "1.9",
+                          "%s: SQLite allocation %ld failed and the core does not work",
+                          names[which], k);
+            }
+            oom_close(&w);
+        }
+        vec_check(done && failed > 0, NULL, "0.1", "%s: %ld SQLite allocations failed it",
+                  names[which], failed);
+    }
+    /* wp_test_read_cache_file: the cache file read from outside. */
+    wp_fake dev;
+    new_device(&dev, "peek-oom");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_core *core = start(&dev);
+    bool done = false;
+    long failed = 0;
+    for (long k = 0; k < 100 && !done; k++) {
+        bool exists = false;
+        uint64_t generation = 0;
+        sq_fail_after(k);
+        wp_status s = wp_test_read_cache_file(dev.cache_path, &exists, &generation, NULL, NULL);
+        sq_fail_after(-1);
+        vec_check(s == WP_OK || s == WP_NO_MEMORY, NULL, "0.1",
+                  "wp_test_read_cache_file, SQLite allocation %ld failing: status %d", k, (int)s);
+        if (s == WP_OK)
+            done = true;
+        else
+            failed++;
+    }
+    vec_check(done && failed > 0, NULL, "0.1",
+              "no SQLite allocation failed wp_test_read_cache_file");
+    wp_close(core);
+    end_device(&dev);
+}
+
 /* ---- main ---------------------------------------------------------------------------- */
 
 #ifdef WP_HAS_M4_ENTRIES
@@ -2244,6 +2415,7 @@ static void run_m4_entries(const char *path)
 
 int main(int argc, char **argv)
 {
+    sq_install();
     const char *vectors = vec_path(argc, argv, "storage.tsv");
     g_dir = argc > 2 ? argv[2] : argv[1];
     app a;
@@ -2296,6 +2468,9 @@ int main(int argc, char **argv)
     test_clone_fails();
     test_spoiled_cache();
     test_entry_points_out_of_memory();
+    test_call_without_cache();
+    test_edit_arena_out_of_memory();
+    test_cache_reads_out_of_memory();
 #ifdef WP_HAS_M4_ENTRIES
     run_m4_entries(vec_path(argc, argv, "entries4.tsv"));
 #endif
