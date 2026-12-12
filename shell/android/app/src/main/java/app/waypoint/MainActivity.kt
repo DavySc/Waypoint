@@ -31,6 +31,15 @@ class MainActivity : ComponentActivity() {
         CoreBridge.post(Action(Act.CHANGE_FOLDER, text = path))
     }
 
+    /** Settings "Export…" (12.1): where to save; cancelled is nothing. */
+    private val saveExport = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        Exporter.start(this, uri)
+    }
+
+    private fun export() {
+        runCatching { saveExport.launch(Exporter.suggestedName()) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -44,7 +53,7 @@ class MainActivity : ComponentActivity() {
                         // The app must end: at once, or after showing the text (waypoint.h).
                         if (snap.exitMessage == null) androidx.compose.runtime.LaunchedEffect(snap) { end() } else Message(snap.exitMessage, Labels.CLOSE) { end() }
                     }
-                    else -> App(snap.screen!!, ::changeFolder)
+                    else -> App(snap.screen!!, ::changeFolder, ::export)
                 }
             }
             if (dark != null) WaypointTheme(dark) { content() } else WaypointTheme { content() }

@@ -99,6 +99,17 @@ bytes for a screen that uses every field against `tests/golden/screen.bin`
 the same files and checks every value. Change both sides and regenerate
 with `test_codec tests/golden --write`.
 
+## Export (SPEC 12)
+
+Settings "Your data" has **Export…** (`ui/DataSection.kt`, `Exporter.kt`):
+the system's "create document" screen picks where (any folder or drive the
+phone offers), `Act.EXPORT` (44) asks the core thread to write the export
+text into the app's cache folder (`wpa_host_write_file`: a temporary file,
+then a rename), and once a screen reports it (`nativeExportResult`, kept by
+jni.c from the snapshot, no codec change) the file is copied to the chosen
+place on a thread of its own. Settings then says "Exported" or "Could not
+export". What leaves the device at all is in `docs/PRIVACY.md`.
+
 ## Decisions taken here
 
 - **One byte array per screen** across JNI rather than building Kotlin

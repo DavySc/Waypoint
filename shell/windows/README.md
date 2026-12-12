@@ -138,6 +138,16 @@ updates. Each release also carries `Waypoint.exe` and `Waypoint.exe.sha256`.
   SHA-256 or an older tag is dropped). The download itself is not run in
   CI: the API's limit per address makes it flaky on shared runners.
 
+## Export (SPEC 12)
+
+Settings "Your data" has **Export…**: a save dialog offers
+`Waypoint <today>.csv`, then `WPW_ACT_EXPORT` carries the path to the core
+thread, which asks `wp_export_text` and writes it with the host's
+`write_file` (`wpw_host_win_write_file`). Every later screen carries the
+result (`wpw_snapshot.export_seq`/`export_ok`), and Settings says
+"Exported" or "Could not export" until another view is shown. What leaves
+the device at all is in `docs/PRIVACY.md`.
+
 ## Decisions taken here
 
 - **One C++ file.** The SDK declares Direct2D and DirectWrite for C++ only,

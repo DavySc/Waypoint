@@ -54,7 +54,7 @@ private const val TAB_FOCUS = 2
  * whole-screen.
  */
 @Composable
-fun App(s: Screen, onChangeFolder: () -> Unit) {
+fun App(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
     val p = Theme.colours
     var focus by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
@@ -110,7 +110,7 @@ fun App(s: Screen, onChangeFolder: () -> Unit) {
                         when {
                             focus -> FocusView(s, focusTask)
                             s.view == View.TODO -> TodoView(s)
-                            s.view == View.SETTINGS -> SettingsView(s, onChangeFolder)
+                            s.view == View.SETTINGS -> SettingsView(s, onChangeFolder, onExport)
                             else -> DayView(s) { adding = true }
                         }
                     }
