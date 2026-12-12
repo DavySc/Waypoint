@@ -2,6 +2,7 @@ package app.waypoint.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import app.waypoint.Act
@@ -26,6 +30,7 @@ import app.waypoint.CoreBridge
 import app.waypoint.Screen
 import app.waypoint.Timer
 import app.waypoint.View
+import kotlinx.coroutines.delay
 
 /** The tabs of the phone canvas's bar. */
 private const val TAB_TODO = 0
@@ -52,56 +57,76 @@ fun App(s: Screen, onChangeFolder: () -> Unit) {
         }
     }
     val focusTask = s.task?.takeIf { focus && it.card.task == running?.task }
+    val drag = remember { DragState() }
+    val scroll = rememberScrollState()
+    // Scrolls while a lifted card is held at the top or bottom of the view.
+    LaunchedEffect(drag.active) {
+        while (drag.active) {
+            val v = drag.viewport
+            val y = drag.finger.y
+            val edge = 72f
+            if (v.height > 0f && y < v.top + edge) scroll.scrollBy(-14f)
+            else if (v.height > 0f && y > v.bottom - edge) scroll.scrollBy(14f)
+            delay(16)
+        }
+    }
     val tab = when {
         focus -> TAB_FOCUS
         s.view == View.TODO -> TAB_TODO
         s.view == View.DAY -> TAB_TODAY
         else -> -1
     }
-    Box(Modifier.fillMaxSize().background(p.bg).safeDrawingPadding()) {
-        Column(Modifier.fillMaxSize()) {
-            if (s.banner != null) {
-                T(
-                    s.banner, Theme.type.bodyBold, p.warn,
-                    Modifier.fillMaxWidth().background(p.well).padding(horizontal = Size.pad, vertical = 8.dp)
-                        .testTag("banner"),
-                )
-            }
-            Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = Size.pad, end = Size.pad, top = 28.dp, bottom = 8.dp)
-                    .testTag("view"),
-            ) {
-                when {
-                    focus -> FocusView(s, focusTask)
-                    s.view == View.TODO -> TodoView(s)
-                    s.view == View.SETTINGS -> SettingsView(s, onChangeFolder)
-                    else -> DayView(s) { adding = true }
-                }
-            }
-            UndoLine(s.deleteUndo, Modifier.padding(horizontal = Size.pad), tag = "undo:delete")
-            ViewBar(tab, { pick ->
-                val wasFocus = focus
-                focus = pick == TAB_FOCUS
-                adding = false
-                if (wasFocus && !focus) s.task?.let { CoreBridge.post(Act.CLOSE_TASK, it.card.task) }
-                when (pick) {
-                    TAB_TODO -> CoreBridge.post(Action(Act.SHOW_VIEW, n = View.TODO))
-                    else -> {
-                        // Today and Focus show today's Day view (10.2's "Today").
-                        CoreBridge.post(Action(Act.SHOW_VIEW, n = View.DAY))
-                        CoreBridge.post(Act.TODAY)
+    CompositionLocalProvider(LocalDrag provides drag) {
+        // The lifted card is drawn in the root's coordinates, outside the insets.
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().background(p.bg).safeDrawingPadding()) {
+                Column(Modifier.fillMaxSize()) {
+                    if (s.banner != null) {
+                        T(
+                            s.banner, Theme.type.bodyBold, p.warn,
+                            Modifier.fillMaxWidth().background(p.well).padding(horizontal = Size.pad, vertical = 8.dp)
+                                .testTag("banner"),
+                        )
                     }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .onGloballyPositioned { drag.viewport = it.boundsInRoot() }
+                            .verticalScroll(scroll, enabled = !drag.active)
+                            .padding(start = Size.pad, end = Size.pad, top = 28.dp, bottom = 8.dp)
+                            .testTag("view"),
+                    ) {
+                        when {
+                            focus -> FocusView(s, focusTask)
+                            s.view == View.TODO -> TodoView(s)
+                            s.view == View.SETTINGS -> SettingsView(s, onChangeFolder)
+                            else -> DayView(s) { adding = true }
+                        }
+                    }
+                    Toast(s.deleteUndo, Modifier.padding(horizontal = Size.pad).align(Alignment.CenterHorizontally), tag = "undo:delete")
+                    ViewBar(tab, { pick ->
+                        val wasFocus = focus
+                        focus = pick == TAB_FOCUS
+                        adding = false
+                        if (wasFocus && !focus) s.task?.let { CoreBridge.post(Act.CLOSE_TASK, it.card.task) }
+                        when (pick) {
+                            TAB_TODO -> CoreBridge.post(Action(Act.SHOW_VIEW, n = View.TODO))
+                            else -> {
+                                // Today and Focus show today's Day view (10.2's "Today").
+                                CoreBridge.post(Action(Act.SHOW_VIEW, n = View.DAY))
+                                CoreBridge.post(Act.TODAY)
+                            }
+                        }
+                    }, Modifier.padding(start = Size.pad, end = Size.pad, top = 8.dp, bottom = 20.dp))
                 }
-            }, Modifier.padding(start = Size.pad, end = Size.pad, top = 8.dp, bottom = 20.dp))
+                val task = s.task
+                if (task != null && focusTask == null) TaskSheet(s, task)
+                if (adding && s.view == View.DAY && !focus) AddSheet(s) { adding = false }
+                if (s.question != null) QuestionSheet(s)
+            }
+            DragOverlay(drag)
         }
-        val task = s.task
-        if (task != null && focusTask == null) TaskSheet(s, task)
-        if (adding && s.view == View.DAY && !focus) AddSheet(s) { adding = false }
-        if (s.question != null) QuestionSheet(s)
     }
     // Back closes what is on top, as its close control would.
     val task = s.task

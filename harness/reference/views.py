@@ -36,7 +36,7 @@ named after the draft core API (`wp_tick` is "tick"):
                                     the same on the card or task view
                                     of `task` (an occurrence, 2.7)
     set_repeat(task, every)         an `every` of 2.1, or None for
-                                    Never                       (3.11)
+                                    Never                       (3.12)
     delete_step(step)   set_step_icon(step, icon)   in the task view
     move_step(step, before)         before the step `before`, or
                                     at the end when it is None   (3.8)
@@ -47,6 +47,10 @@ named after the draft core API (`wp_tick` is "tick"):
     undo(task, field, stamp)        "place", "len" or "deleted" (7.3)
     use_usual(task, n)   keep_length(task)   of the note of `task`,
                                     "Use N" with its N           (8.5)
+    add_suggestion(title, reason)   take_back_suggestion(title, reason)
+                                    the "+" or the check of a
+                                    suggested task                (3.11)
+    show_other_suggestions()        the next page of them        (4.5)
 
 An action can have had to wait for a read pass or another action (0.1):
 the press then names a control of an earlier screen.  It is carried out
@@ -92,7 +96,8 @@ EDITING = frozenset((
     "untick_step", "tick_step_of", "untick_step_of", "set_repeat",
     "delete_step", "set_step_icon", "move_step", "move_to_next_day",
     "start_timer", "stop_timer", "still_working", "stop_now",
-    "save_minutes_spent", "undo", "use_usual", "keep_length"))
+    "save_minutes_spent", "undo", "use_usual", "keep_length",
+    "add_suggestion", "take_back_suggestion"))
 
 
 def day_before(day):
@@ -115,12 +120,18 @@ class Ui:
         # 3.10: "Cannot use this folder" is shown in Settings until the
         # user's next action, whatever that action does.
         self.folder_error = None
+        # 4.5: the page of suggested tasks and the added tasks, (task,
+        # key), memory only; forgotten when the date changes (9.1).
+        self.suggest_day = day
+        self.suggest_page = 0
+        self.suggest_added = []
 
     def clone(self):
         other = Ui(self.day)
         other.__dict__.update(self.__dict__)
         other.dirty = dict(self.dirty)
         other.unfolded = set(self.unfolded)
+        other.suggest_added = list(self.suggest_added)
         return other
 
 
@@ -152,6 +163,13 @@ class Views:
             return todo
         return [t for day in self.shown_days() for part in self.day_parts(day)
                 for t in part] + todo
+
+    def todo_tasks_shown(self):
+        """The tasks whose cards the To-do list shows, in the To-do view and
+        beside the days in the Day view (10.2)."""
+        if self.ui.view not in ("day", "todo"):
+            return []
+        return [t for _, group in self.todo_list() for t in group]
 
     def card_shown(self, task):
         """True when the card of `task` is on the screen: in the view, or
@@ -224,6 +242,8 @@ class Views:
             return
         ui = self.ui
         self._slots()                   # emptied when the date has changed
+        if self._suggest_state().suggest_page > 0:     # 4.5, 9.1 (page 0 stays 0)
+            self._page(len(self.suggestions()))
         if ui.task is not None and not self.visible(ui.task):
             self._close_task()
         if ui.panel is not None and not self.panel_offers():
@@ -350,7 +370,10 @@ class Views:
             note = self.card_note(task)
             where = task == ui.task if args[1] else task in self.view_tasks()
             return where and note is not None and note["tappable"]
-        if name in ("set_icon", "set_priority", "delete_task"):
+        if name == "delete_task":
+            # 10.7: in the task view, and on a card of the To-do list.
+            return task is not None and (task == ui.task or task in self.todo_tasks_shown())
+        if name in ("set_icon", "set_priority"):
             return task is not None and task == ui.task
         if name in ("set_start", "clear_start"):                        # 3.7
             return task is not None and task == ui.task \
@@ -361,7 +384,7 @@ class Views:
             step, on = (args[1], task) if name.endswith("_of") else (task, self.step_task(task))
             return self.step_shown(step, on) \
                 and self.step_ticked(on, step) == name.startswith("untick")
-        if name == "set_repeat":                                        # 3.11
+        if name == "set_repeat":                                        # 3.12
             return task is not None and task == ui.task and self.has_repeat_control(task)
         if name in ("fold_steps", "unfold_steps"):
             # 0.1: a fold control that has become an unfold control does
@@ -394,6 +417,14 @@ class Views:
             # 0.1: "an 'Undo' control only with the same slot stamp".
             stamp = self._undo_control(task, args[1])
             return stamp is not None and stamp == args[2]
+        if name in ("add_suggestion", "take_back_suggestion"):
+            # 0.1: "the control of a suggested task only for a suggestion
+            # with the same key and reason that is still shown on the
+            # page, added or not as it was".
+            return ui.view in ("day", "todo") and self.suggestion_shown(
+                args[0], args[1], name == "take_back_suggestion")
+        if name == "show_other_suggestions":
+            return ui.view in ("day", "todo") and bool(self.suggestions())
         if name == "use_usual":
             # 0.1: "a 'Use N' control (8.5) only with the same N".
             return ui.note is not None and ui.note == (task, args[1])
@@ -468,7 +499,8 @@ class Views:
                   "undo": 3, "use_usual": 2, "keep_length": 1, "close_task": 1,
                   "close_note": 1, "set_day_count": 1, "open_panel": 1,
                   "fold_steps": 1, "unfold_steps": 1,
-                  "tick_step_of": 2, "untick_step_of": 2, "set_repeat": 2}
+                  "tick_step_of": 2, "untick_step_of": 2, "set_repeat": 2,
+                  "add_suggestion": 2, "take_back_suggestion": 2}
         if name == "open_note" and len(args) == 1:
             args = args + (False,)
         if len(args) != counts.get(name, 0) and len(args) not in Views.SHORT.get(name, ()):
@@ -483,6 +515,8 @@ class Views:
                and not isinstance(args[-1], str)
                or name == "set_start" and not items.is_int(args[1], 0, 1440)
                or name == "set_day_count" and args[0] not in DAY_COUNTS
+               or name in ("add_suggestion", "take_back_suggestion")
+               and not (isinstance(args[0], str) and isinstance(args[1], str))
                or name == "open_panel" and len(args) == 1 and (not isinstance(args[0], str)
                                             or items.to_date(args[0]) is None)
                # 3.3: the controls offer only these.
@@ -582,7 +616,7 @@ class Views:
         return (rule[name] if name in rule else getattr(self, name))(*args)
 
     def _set_repeat(self, task, every):
-        """3.11; the task view (and the fold state) of a task that became a
+        """3.12; the task view (and the fold state) of a task that became a
         series is its first occurrence's."""
         ui = self.ui
         self.set_repeat(task, every)

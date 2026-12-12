@@ -91,7 +91,7 @@ wp_err wp_actions_untick_step(const wp_act *a, const wp_id *step, wp_act_result 
    step's `done`. */
 wp_err wp_actions_tick_step_of(const wp_act *a, const wp_id *task, const wp_id *step, bool done,
                                wp_act_result *result);
-/* 3.11: WP_REPEAT_NEVER stops the repeat of an occurrence's series after it. */
+/* 3.12: WP_REPEAT_NEVER stops the repeat of an occurrence's series after it. */
 wp_err wp_actions_set_repeat(const wp_act *a, const wp_id *task, wp_repeat every,
                              wp_act_result *result);
 wp_err wp_actions_delete_step(const wp_act *a, const wp_id *step, wp_act_result *result);
@@ -100,6 +100,16 @@ wp_err wp_actions_move_step(const wp_act *a, const wp_id *step, const wp_id *bef
 /* 3.9.  `weekday` 0 Monday .. 6. */
 wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
                                 wp_act_result *result);
+
+/* 3.11: add a suggested task: created, title, icon and len (1.12 step 1 drops the defaults), no
+   place; fills and empties no undo slot.  `title` is a cleaned title (3.1), `icon` a name of
+   10.6, `len` 0..1440.  *id is the new task's id. */
+wp_err wp_actions_add_suggestion(const wp_act *a, const uint8_t *title, size_t title_len,
+                                 const char *icon, int len, wp_id *id, wp_act_result *result);
+/* 3.11 "Take it back": one edit that deletes (3.5) each of tasks[0..n), in that order.  n 0:
+   nothing. */
+wp_err wp_actions_delete_tasks(const wp_act *a, const wp_id *tasks, size_t n,
+                               wp_act_result *result);
 
 /* 5.6: a tap on Move for `task` in the panel of `day`.  Acts only if the
    task is offered on `day` at this moment (offers.h with the snapshot,

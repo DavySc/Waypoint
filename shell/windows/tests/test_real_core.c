@@ -229,6 +229,21 @@ int main(void)
     lay_out(&s->screen);
     wpw_snapshot_free(s);
 
+    /* The To-do card's delete (SPEC 10.7), with no task view open: the
+       task leaves the list. */
+    type(t.bridge, WP_FIELD_CREATE_TODO, 2, "Water the plants");
+    s = screen_after(t.bridge, &w, last);
+    CHECK(s != NULL && s->status == WP_OK && s->screen.task == NULL);
+    k = s != NULL ? card_titled(&s->screen, "Water the plants") : NULL;
+    CHECK(k != NULL);
+    wp_id gone = k != NULL ? k->task : (wp_id){{0}};
+    wpw_snapshot_free(s);
+    act(t.bridge, WPW_ACT_DELETE_TASK, 0, gone);
+    s = screen_after(t.bridge, &w, last);
+    CHECK(s != NULL && s->status == WP_OK && card_titled(&s->screen, "Water the plants") == NULL);
+    lay_out(&s->screen);
+    wpw_snapshot_free(s);
+
     act(t.bridge, WPW_ACT_QUIT, 0, (wp_id){{0}});
     wpw_core_thread_join(&t);
     wpw_bridge_free(t.bridge);

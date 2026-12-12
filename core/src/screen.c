@@ -141,7 +141,7 @@ static wp_err card_make(sctx *c, size_t index, bool in_view, wp_card *card)
     card->icon = t->icon;
     card->ticked = t->done;
     card->priority = wp_labels_priority(t->prio);
-    card->repeat = t->repeat_shown; /* 3.11 */
+    card->repeat = t->repeat_shown; /* 3.12 */
     wp_err e = copy_text(c, t->title, t->title_len, &card->title);
     if (e != WP_ERR_OK)
         return e;
@@ -301,6 +301,37 @@ static wp_err days_make(sctx *c, wp_screen *out)
     return e;
 }
 
+/* 4.5: the suggestions of the page shown. */
+static wp_err suggestions_make(sctx *c, wp_screen *out)
+{
+    const wp_items *items = c->in->items;
+    const wp_suggest_state *st = c->in->suggest;
+    const wp_suggest_item *list = NULL;
+    size_t count = 0;
+    wp_err e = wp_suggest_list(items->tasks, items->task_count, items->steps, items->step_count,
+                               c->in->today, c->in->today_start, st->added, st->added_count,
+                               c->arena, &list, &count);
+    if (e != WP_ERR_OK)
+        return e;
+    const size_t first = WP_SUGGESTED_PAGE * st->page < count ? WP_SUGGESTED_PAGE * st->page : 0;
+    const size_t shown = count - first < WP_SUGGESTED_PAGE ? count - first : WP_SUGGESTED_PAGE;
+    wp_suggestion *s = wp_arena_alloc(c->arena, shown * sizeof *s);
+    if (s == NULL)
+        return WP_ERR_NO_MEMORY;
+    for (size_t i = 0; i < shown; i++) {
+        const wp_suggest_item *it = &list[first + i];
+        s[i].icon = it->icon;
+        s[i].reason = it->reason;
+        s[i].added = it->added;
+        e = copy_text(c, it->title, it->title_len, &s[i].title);
+        if (e != WP_ERR_OK)
+            return e;
+    }
+    out->suggestions = shown == 0 ? NULL : s;
+    out->suggestion_count = shown;
+    return WP_ERR_OK;
+}
+
 static wp_err todo_make(sctx *c, wp_screen *out)
 {
     wp_lists_group groups[WP_LISTS_TODO_GROUPS];
@@ -345,7 +376,7 @@ static wp_err todo_make(sctx *c, wp_screen *out)
     if (e != WP_ERR_OK)
         return e;
     out->move_undo = undo_offer(&moved);
-    return WP_ERR_OK;
+    return suggestions_make(c, out);
 }
 
 static wp_err settings_make(sctx *c, wp_screen *out)
@@ -460,7 +491,7 @@ static wp_err task_view_make(sctx *c, wp_screen *out)
         return e;
     out->task_has_start_control = t->place.on_day;
     out->task_start = t->place.start;
-    /* 3.11: for a task on a day and for an occurrence. */
+    /* 3.12: for a task on a day and for an occurrence. */
     out->task_has_repeat_control = t->place.on_day || t->occurrence;
     out->task_repeat = t->repeat_shown;
     const size_t *order;

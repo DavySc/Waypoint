@@ -16,7 +16,7 @@ Start Menu and starts it when you sign in.
 
 Updates
 -------
-Waypoint updates itself.  A minute after it starts, and then once a day,
+Waypoint updates itself.  When it starts, and then once a day,
 it looks for a newer build on github.com/DavySc/Waypoint/releases and
 downloads it in the background.  It keeps the download only when its
 SHA-256 matches the one published with it.  Then a note at the bottom of

@@ -29,7 +29,11 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
         {"moved": undo line | None,
          "groups": [{"heading": "High", "cards": [card, ...],
                      "create": field}, ... "Low", "To-do" always,
-                    then "Done" if it has a task, with "create": None]},
+                    then "Done" if it has a task, with "create": None],
+         "suggested": [{"title": str, "icon": name of 10.6,
+                        "reason": "Usual on Sundays", "added": bool},
+                       ...]   4.5: the page shown, at most three; [] when
+                              there is no suggestion (nothing is shown)},
      "settings": None, or in Settings
         {"budgets": [field, ... seven, Monday first],
          "folder": absolute path,
@@ -41,7 +45,7 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
         {"card": card, "title": field, "length": field,
          "start": time of day | None,
          "has_start_control": bool,                                 3.7
-         "has_repeat_control": bool, "repeat": as on a card,       3.11
+         "has_repeat_control": bool, "repeat": as on a card,       3.12
          "steps": [{"step": id, "title": field, "ticked": bool,
                     "icon": name of 10.6}, ...],                     3.8
          "create_step": field},
@@ -74,7 +78,7 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
                                     [] when folded, with no step, and on
                                     the card of the task view
             "repeat": "day" | "weekday" | "week" | "month" | None}
-                                    3.11: the rule of an occurrence's
+                                    3.12: the rule of an occurrence's
                                     series; None for Never
     undo line = {"task": id, "text": "... · Undo", "stamp": stamp}
     stamp = [l, c, d]: the stamp of the slot an "Undo" control offers
@@ -164,7 +168,7 @@ class Screen:
                            "ticked": self.step_ticked(task, s),
                            "icon": self.value(s, "icon")}          # 10.6, 1.6
                           for s in self.steps(task)] if fold == "unfolded" else [],
-                "repeat": self.repeat_shown(task)}                  # 3.11
+                "repeat": self.repeat_shown(task)}                  # 3.12
 
     def _slot_stamp(self, task, field, offered=True):
         """7.1: the stamp of an offer's slot as plain data, or None."""
@@ -205,7 +209,10 @@ class Screen:
                             "create": self.field(create_task("todo%d" % prio))
                             if prio is not None else None}
                            for (heading, group), prio
-                           in zip(self.todo_list(), (3, 2, 1, 0, None))]}
+                           in zip(self.todo_list(), (3, 2, 1, 0, None))],
+                "suggested": [{"title": s["title"], "icon": s["icon"],
+                               "reason": s["reason"], "added": s["added"]}
+                              for s in self.shown_suggestions()]}
 
     def _settings(self):
         return {"budgets": [self.field(budget(i)) for i in range(7)],
@@ -222,7 +229,7 @@ class Screen:
                 "length": self.field(LENGTH),
                 "start": None if place is None else place["start"],
                 "has_start_control": place is not None,
-                "has_repeat_control": self.has_repeat_control(task),     # 3.11
+                "has_repeat_control": self.has_repeat_control(task),     # 3.12
                 "repeat": self.repeat_shown(task),
                 "steps": [{"step": s, "title": self.field(step_title(s)),
                            "ticked": self.step_ticked(task, s),

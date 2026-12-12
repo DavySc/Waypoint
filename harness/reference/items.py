@@ -146,7 +146,7 @@ def _is_bool(v):
     return isinstance(v, bool)
 
 
-REPEATS = ("day", "weekday", "week", "month")                       # 2.1, 3.11
+REPEATS = ("day", "weekday", "week", "month")                       # 2.1, 3.12
 
 
 def _is_repeat(v):

@@ -8,6 +8,7 @@
 #include "fields.h"
 #include "undo.h"
 #include "folds.h"
+#include "suggest.h"
 
 /* What a screen is built from; every pointer is the caller's and is only
    read during the call (store: its cache is read). */
@@ -21,7 +22,8 @@ typedef struct wp_screen_in {
     bool clock_in_range;   /* that reading was 0 <= t < 2^53 (0.1) */
     const wp_undo_slots *undo;
     wp_date today;
-    int64_t today_start; /* the start of today (0.1), for the To-do list (4.1) */
+    int64_t today_start;             /* the start of today (0.1), for the To-do list (4.1) */
+    const wp_suggest_state *suggest; /* 4.5: the page and the added tasks */
 } wp_screen_in;
 
 /* Fill *out with what is shown.  Every text and array is allocated in

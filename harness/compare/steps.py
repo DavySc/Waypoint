@@ -110,7 +110,7 @@ VOCABULARY = {
     "redo": (2, ("d", 8, "u")),
     "reorder": (3, ("d", 8, 4, 4)),
     # navigation (10.2, 10.7)
-    # covers: 4.1, 4.2, 5.2, 5.3, 8.5, 10.2, 10.7
+    # covers: 3.11, 4.1, 4.2, 4.5, 5.2, 5.3, 8.5, 10.2, 10.7
     "view": (5, ("d", 3)),
     "next": (3, ("d",)),
     "prev": (2, ("d",)),
@@ -123,7 +123,7 @@ VOCABULARY = {
     "close_note": (1, ("d",)),
     "fold": (3, ("d", 8)),
     # user actions (section 3, 5.6, 6, 7.3, 8.5)
-    # covers: 1.1, 2.3, 2.4, 2.6, 2.7, 3.4, 3.5, 3.6, 3.7, 3.8, 3.10, 3.11, 4.4
+    # covers: 1.1, 2.3, 2.4, 2.6, 2.7, 3.4, 3.5, 3.6, 3.7, 3.8, 3.10, 3.12, 4.4
     # covers: 5.1, 5.3, 5.4, 5.5, 5.6, 6.1, 6.2, 6.4, 6.5, 7.1, 7.2, 7.3, 7.5
     # covers: 8.1, 8.2, 8.3, 8.4, 8.5, 10.3, 10.4, 10.5, 10.6
     "tick": (4, ("d", 8)),
@@ -477,6 +477,21 @@ class Resolver:
         else:
             yield ("press", d, "show_view", VIEWS[n])
 
+    def _suggest(self, d, shown):
+        """The first suggestion not added is added; with all added, the
+        first is taken back.  With none shown, in turn: the others are
+        asked for, or a suggestion that is not shown is added or taken
+        back, which 0.1 says does nothing."""
+        for name, added in (("add_suggestion", False), ("take_back_suggestion", True)):
+            for s in shown:
+                if s["added"] == added:
+                    return ("press", d, name, s["title"], s["reason"])
+        turn = sum(len(g["cards"]) for g in self.screens[d]["todo"]["groups"]) % 3
+        if turn == 0:
+            return ("press", d, "show_other_suggestions")
+        name = ("add_suggestion", "take_back_suggestion")[turn - 1]
+        return ("press", d, name, "Write report", "Usual on Mondays")
+
     def _next(self, d):
         yield ("press", d, "show_next_day")
 
@@ -520,7 +535,14 @@ class Resolver:
             yield ("press", d, "open_note", card["task"], False)
 
     def _close_note(self, d):
-        yield self.close_press(d, "close_note")
+        screen = self.screens[d]
+        if not screen.get("note") and not screen.get("task") and screen.get("todo"):
+            # No note to close: a control of the suggested tasks (3.11,
+            # 4.5) instead, as they have no step of their own (a new kind
+            # would change every sequence of the corpus).
+            yield self._suggest(d, screen["todo"]["suggested"])
+        else:
+            yield self.close_press(d, "close_note")
 
     def close_press(self, d, name):
         """The close control of the task view or the note the screen
@@ -740,7 +762,7 @@ class Resolver:
         yield ("press", d, "set_step_icon", step["step"], items.ICONS[icon])
 
     def _repeat(self, d, n, rule, how):
-        """3.11 (2.7; docs/PLAN.md D-R-1 to D-R-12): the repeat control of
+        """3.12 (2.7; docs/PLAN.md D-R-1 to D-R-12): the repeat control of
         the task view of the n-th card set to Never or to a rule.  For the
         last `rule` the press had to wait while the task view was closed,
         where there is no repeat control (0.1: it does nothing).  Never
@@ -773,7 +795,7 @@ class Resolver:
                     return
                 task = self.screens[d]["task"]["card"]["task"]
         if how == 1 and rule:
-            # a step ticked before: the first occurrence takes the tick (3.11)
+            # a step ticked before: the first occurrence takes the tick (3.12)
             step = pick([x for x in self.screens[d]["task"]["steps"] if not x["ticked"]], n)
             if step is not None:
                 yield ("press", d, "tick_step", step["step"])

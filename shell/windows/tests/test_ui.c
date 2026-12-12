@@ -731,6 +731,49 @@ int main(void)
             }
         }
     }
+    /* 4.5, Desktop.dc.html: the suggested tasks at the foot of the sidebar, each with its "+"
+       naming its title and reason; once added a check that takes it back (3.11); the refresh
+       button shows the other page. */
+    {
+        const float TALL = 2400; /* room for the whole To-do list the checks above left */
+        st.sidebar = true;
+        CHECK(wp_show_view(core, WP_VIEW_DAY) == WP_OK);
+        s = wp_screen_now(core);
+        CHECK(s->suggestion_count == WP_SUGGESTED_PAGE);
+        wpw_layout_build(&l, s, &st, W, TALL, &M);
+        sound(&l, W, TALL);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_ADD_SUGGESTION) == s->suggestion_count);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_TAKE_BACK_SUGGESTION) == 0);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SHOW_OTHER_SUGGESTIONS) == 1);
+        const wpw_hit *add = find(&l, WPW_ACT_ADD_SUGGESTION, 0);
+        CHECK(add != NULL && at_centre(&l, add) == add);
+        CHECK(add->r.x + add->r.w <= l.sidebar.x + l.sidebar.w);
+        CHECK(add->r.y + add->r.h > TALL - 300); /* at the foot of the sidebar (margin-top: auto) */
+        CHECK(strcmp(add->arg, s->suggestions[0].title) == 0 &&
+              strcmp(add->arg2, s->suggestions[0].reason) == 0);
+        char first[64];
+        snprintf(first, sizeof first, "%s", s->suggestions[0].title);
+        CHECK(wp_add_suggestion(core, add->arg, add->arg2) == WP_OK);
+        s = wp_screen_now(core);
+        CHECK(s->suggestions[0].added);
+        wpw_layout_build(&l, s, &st, W, TALL, &M);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_TAKE_BACK_SUGGESTION) == 1);
+        CHECK(wp_show_other_suggestions(core) == WP_OK);
+        s = wp_screen_now(core);
+        CHECK(strcmp(s->suggestions[0].title, first) != 0 && !s->suggestions[0].added);
+        /* Folder unavailable (can_edit false): shown, but "+" does nothing. */
+        wp_screen ro = *s;
+        ro.can_edit = false;
+        wpw_layout_build(&l, &ro, &st, W, TALL, &M);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_ADD_SUGGESTION) == 0);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SHOW_OTHER_SUGGESTIONS) == 1);
+        /* The To-do view: under the list. */
+        CHECK(wp_show_view(core, WP_VIEW_TODO) == WP_OK);
+        s = wp_screen_now(core);
+        wpw_layout_build(&l, s, &st, W, TALL, &M);
+        sound(&l, W, TALL);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_ADD_SUGGESTION) >= 1);
+    }
     wpw_layout_free(&l);
     wp_close(core);
 

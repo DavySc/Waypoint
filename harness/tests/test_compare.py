@@ -92,7 +92,9 @@ def test_a_stale_hint_costs_only_time():
 # ---- what the corpus reaches --------------------------------------------------
 
 REACHED = Reach()
-for _n in range(120):
+# 300: the corpus of steps on cards (PLAN D-S) with the suggestions of 4.5
+# first takes a suggestion back in sequence 279.
+for _n in range(300):
     record(generate.sequence(_n), reach=REACHED)
 
 OUTCOMES = {"written", "dropped", "behind", "refused", "failed", "rebuilt",
@@ -113,7 +115,8 @@ def test_every_step_and_event_runs():
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
     # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
-    # set_step_icon: D-I-4; tick_step_of, untick_step_of, set_repeat: D-R-12
+    # set_step_icon: D-I-4; suggestions: 3.11, 4.5; tick_step_of, untick_step_of,
+    # set_repeat: D-R-12
     assert len(controls) == 43
     assert {"press " + name for name in controls} <= set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
@@ -378,7 +381,7 @@ LATER_CARD_KEYS = ("timer", "timer_display", "len_undo", "len_undo_stamp")
 
 
 def test_the_scope_names_controls_and_steps_that_exist():
-    assert M3.presses <= set(PRESSES) and len(M3.presses) == 13
+    assert M3.presses <= set(PRESSES) and len(M3.presses) == 16
     assert M3.fields == {"minutes_spent"}
     assert M3.left_out < set(VOCABULARY)
     assert set(M3.vocabulary) == set(VOCABULARY) - M3.left_out

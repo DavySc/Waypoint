@@ -185,18 +185,19 @@ M3 = Scope(
     "m3",
     presses=("move_to_next_day", "start_timer", "stop_timer", "still_working", "stop_now",
              "save_minutes_spent", "undo", "use_usual", "keep_length", "open_panel",
-             "close_panel", "open_note", "close_note"),
+             "close_panel", "open_note", "close_note", "add_suggestion",
+             "take_back_suggestion", "show_other_suggestions"),
     fields=("minutes_spent",),
     steps=("minutes", "open_panel", "close_panel", "open_note", "close_note", "move",
            "start", "stop", "still", "stop_now", "save", "undo", "use", "keep"),
     app_off=_m3_app,
-    drop=(("day", "line"), ("day", "moved"), ("todo", "moved"), ("deleted",), ("panel",),
-          ("panel_day",), ("note",), ("question",)),
+    drop=(("day", "line"), ("day", "moved"), ("todo", "moved"), ("todo", "suggested"),
+          ("deleted",), ("panel",), ("panel_day",), ("note",), ("question",)),
     card_drop=("timer", "timer_display", "len_undo", "len_undo_stamp"),
     # 0.7, 2.1-2.6, 3.1-3.9, 4.1-4.4, 10.2: the rules of M3 (docs/PLAN.md, gate after wave 5)
-    # and 2.7, 3.11 (repeating tasks, docs/PLAN.md D-R-14)
+    # and 2.7, 3.12 (repeating tasks, docs/PLAN.md D-R-14)
     rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 8)]
-    + ["3.%d" % i for i in range(1, 10)] + ["3.11"] + ["4.%d" % i for i in range(1, 5)],
+    + ["3.%d" % i for i in range(1, 10)] + ["3.12"] + ["4.%d" % i for i in range(1, 5)],
     plant_files=("test_fields", "test_views", "test_screen", "test_lists", "test_steps",
                  "test_tasks", "test_values", "test_hand_order", "test_card_steps",
                  "test_step_icons", "test_repeat"),
@@ -261,7 +262,7 @@ M4 = Scope(
     fields=("minutes_spent",),
     steps=tuple(k for k in M3.left_out if k not in _M4_STEPS),
     app_off=_m4_app,
-    drop=(("note",), ("question",)),
+    drop=(("note",), ("question",), ("todo", "suggested")),
     card_drop=("timer", "timer_display"),
     # The rules of M3, and 5.1-5.6, 7.1-7.5, 9.1 (docs/PLAN.md "M4 decomposition")
     rules=sorted(M3.rules) + ["5.%d" % i for i in range(1, 7)]
@@ -446,6 +447,13 @@ KNOWN_MISSES = {
     "test_fields.SaveWithoutTheCommitBefore": _QUESTION,
     "test_lists.LenLineForAHiddenTask": _UNDO,
     "test_lists.LenLineForADeletedTaskOnly": _UNDO,
+    # The delete control of a To-do card (10.7, #63) with the steps of PR 57:
+    # the whole comparison finds this one now (sequence 479), so it is a
+    # plant of the scopes too.
+    "test_views.DeleteOnAListedTaskNotShown":
+        "reachable, rare (not within the first 1000 sequences of the M3 corpus): a delete "
+        "pressed for a task of the To-do list while Settings is shown, where the list and "
+        "its delete control are not (10.7); the whole comparison and test_views.py find it",
     "test_views.PanelOfTheFirstDayOnly": _PANEL,
     "test_views.PanelOfAnyDay": _PANEL,
     "test_views.MoveFromTheFirstDay": _PANEL,
@@ -487,6 +495,16 @@ M4_KNOWN_MISSES = dict(
             "repeating tasks changed it): a commit before Delete that a refresh would have "
             "followed by closing the task view; the whole comparison and test_fields.py "
             "find it",
+        "test_views.DeleteOnlyInTheTaskView":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
+            "sequence 1972 finds it): the delete of a To-do card with no task view open "
+            "(10.7); the whole comparison and the M3 scope find it, and test_views.py",
+        # As under M3: found by the whole comparison since the steps of PR 57
+        # (sequence 479), so a plant of the scope, which its corpus does not find.
+        "test_views.DeleteOnAListedTaskNotShown":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus): a delete "
+            "pressed for a task of the To-do list while Settings is shown, where the list and "
+            "its delete control are not (10.7); the whole comparison and test_views.py find it",
     })
 
 

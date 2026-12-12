@@ -73,7 +73,7 @@ def test_start(new=Install):
     empty = {"content": "", "enabled": True}
     assert shown["todo"] == {"moved": None, "groups": [
         {"heading": h, "cards": [], "create": empty}
-        for h in ("High", "Medium", "Low", "To-do")]}
+        for h in ("High", "Medium", "Low", "To-do")], "suggested": []}
     assert (shown["day"]["day"], shown["day"]["weekday"], shown["day"]["date"]) == \
         (MONDAY, "Monday", "7 December 2026")
     assert on_top(a) == (None, False, None)
@@ -923,6 +923,14 @@ def test_controls_of_the_task_view(new=Install):
             a.press(*bad)
     later(a, a.press, "delete_task", t)
     assert not a.visible(t) and a.screen()["task"] is None
+    # A card of the To-do list has its delete control too (10.7), in the
+    # To-do view and beside the days; not in Settings, where it is not shown.
+    later(a, a.press, "show_view", "settings")
+    later(a, a.press, "delete_task", listed)
+    assert a.visible(listed)
+    later(a, a.press, "show_view", "day")
+    later(a, a.press, "delete_task", listed)
+    assert last(a) == [(listed, "deleted", True)] and not a.visible(listed)
 
 
 def test_undo_controls(new=Install):
@@ -2023,6 +2031,16 @@ class DeleteOnTheCard(_Where):
         return name == "delete_task" and args[0] in self.view_tasks()
 
 
+class DeleteOnlyInTheTaskView(Install):
+    def todo_tasks_shown(self):
+        return []
+
+
+class DeleteOnAListedTaskNotShown(Install):
+    def todo_tasks_shown(self):
+        return [t for _, group in self.todo_list() for t in group]
+
+
 class IconAndPriorityOnTheCard(_Where):
     def also(self, name, args):
         return name in ("set_icon", "set_priority") and args[0] in self.view_tasks()
@@ -2528,6 +2546,8 @@ PLANTED = [
     (StillWorkingWithoutTheQuestion, test_the_stop_control_is_on_the_running_card),
     (NoTimerControlInTheTaskView, test_the_stop_control_is_on_the_running_card),
     (DeleteOnTheCard, test_controls_of_the_task_view),
+    (DeleteOnlyInTheTaskView, test_controls_of_the_task_view),
+    (DeleteOnAListedTaskNotShown, test_controls_of_the_task_view),
     (TickWhateverTheControlIsNow, test_actions_that_had_to_wait),
     (UndoOfAnyStamp, test_actions_that_had_to_wait),
     (MoveBeforeAStepThatIsGone, test_actions_that_had_to_wait),

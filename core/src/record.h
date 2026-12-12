@@ -53,7 +53,7 @@ typedef struct wp_task_rec {
     bool series;            /* a series (never visible) */
     size_t series_index;    /* of an occurrence: its series in the snapshot, or SIZE_MAX */
     wp_date rule_day;       /* of an occurrence */
-    wp_repeat repeat_shown; /* 3.11: what its repeat control and card show */
+    wp_repeat repeat_shown; /* 3.12: what its repeat control and card show */
     const wp_id *ticks;     /* of an occurrence: the steps ticked on it (its own
                               fields named by a step id that hold true), by id */
     size_t tick_count;

@@ -246,6 +246,8 @@ enum { WP_PRIO_COUNT = 4 };
 
 /* The most days the Day view shows at once (10.2: 1, 3 or 14). */
 enum { WP_DAYS_MAX = 14 };
+/* 4.5: the suggested tasks shown at once. */
+enum { WP_SUGGESTED_PAGE = 3 };
 
 /* ---- Fields (0.7) ---------------------------------------------------------- */
 
@@ -412,7 +414,7 @@ wp_status wp_set_step_icon(wp_core *core, wp_id step, const char *icon);
    (for a step of a series that is never shown: it does nothing). */
 wp_status wp_tick_step_of(wp_core *core, wp_id task, wp_id step);
 wp_status wp_untick_step_of(wp_core *core, wp_id task, wp_id step);
-/* 3.11: the repeat control of the open task view of `task` (shown while
+/* 3.12: the repeat control of the open task view of `task` (shown while
    wp_screen.task_has_repeat_control).  WP_REPEAT_NEVER stops the repeat
    after this occurrence (on a task that does not repeat: nothing).  A
    task that becomes a series is replaced by its first occurrence, whose
@@ -461,6 +463,18 @@ wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp
    control only with the same N". */
 wp_status wp_use_usual(wp_core *core, wp_id task, int minutes);
 wp_status wp_keep_length(wp_core *core, wp_id task);
+/* 3.11, 4.5: the control of a suggested task, "+" (wp_add_suggestion)
+   on one that is not added, and the check (wp_take_back_suggestion) on
+   one that is.  `title` and `reason` are the wp_suggestion's, as the
+   screen showed them (0.1: the same key and reason, still on the page
+   shown, added or not as it was).  NULL for either is
+   WP_INVALID_ARGUMENT. */
+wp_status wp_add_suggestion(wp_core *core, const char *title, const char *reason);
+wp_status wp_take_back_suggestion(wp_core *core, const char *title, const char *reason);
+/* 4.5: "Show other suggestions": the next page of suggested tasks; the
+   added tasks are forgotten.  Not an edit; shown wherever the
+   suggestions are, also in "Folder unavailable" mode. */
+wp_status wp_show_other_suggestions(wp_core *core);
 
 /* ---- What is shown (section 10) ------------------------------------------- */
 
@@ -536,7 +550,7 @@ typedef struct wp_card {
     wp_fold fold;
     const wp_card_step *steps;
     size_t step_count;
-    /* 3.11: the rule of an occurrence's series, WP_REPEAT_NEVER for a
+    /* 3.12: the rule of an occurrence's series, WP_REPEAT_NEVER for a
        task that does not repeat or whose series stops after it. */
     wp_repeat repeat;
 } wp_card;
@@ -552,6 +566,19 @@ typedef struct wp_group {
        has none, content "" and not enabled. */
     wp_input create;
 } wp_group;
+
+/* A suggested task (4.5), on the page shown. */
+typedef struct wp_suggestion {
+    const char *title;
+    const char *icon;   /* a name of 10.6 */
+    const char *reason; /* "Next step of Frames", "Usual on Sundays", ... */
+    bool added; /* true: its control is a check (wp_take_back_suggestion);
+                   false: a "+" (wp_add_suggestion) */
+} wp_suggestion;
+
+/* 4.5: the texts above the suggestions. */
+#define WP_SUGGESTED_HEADING "Suggested tasks"
+#define WP_SUGGESTED_LINE "From your own history"
 
 /* A part of a day of the Day view (10.2). */
 typedef struct wp_part {
@@ -605,6 +632,11 @@ typedef struct wp_screen {
     const wp_group *groups;
     size_t group_count;
     wp_undo_offer move_undo; /* 7.5, the top of the To-do list */
+    /* 4.5: under the To-do list, the suggested tasks of the page shown (at
+       most WP_SUGGESTED_PAGE); none: the heading, its line and the "Show
+       other suggestions" control are not shown either. */
+    const wp_suggestion *suggestions;
+    size_t suggestion_count;
 
     /* WP_VIEW_SETTINGS. */
     wp_input budgets[7];       /* Monday first */
@@ -660,7 +692,7 @@ typedef struct wp_screen {
        reaches this time. */
     int64_t next_change;
 
-    /* The task view (10.7), when open: the repeat control of 3.11 and
+    /* The task view (10.7), when open: the repeat control of 3.12 and
        the rule it shows (as wp_card.repeat). */
     bool task_has_repeat_control;
     wp_repeat task_repeat;

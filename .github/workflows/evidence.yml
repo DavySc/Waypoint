@@ -26,8 +26,10 @@ permissions:
   contents: read
   actions: read
 
+# One run per commit and kind: a light run after a merge must not cancel the full run of the
+# same commit (2026-12-11: the nightly run was cancelled that way after 2 hours).
 concurrency:
-  group: evidence-${{ github.event.workflow_run.head_sha || github.sha }}
+  group: evidence-${{ github.event_name }}-${{ github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -240,14 +242,18 @@ jobs:
             if apt-cache show mull-$n >/dev/null 2>&1; then v=$n; break; fi
           done
           test -n "$v"
-          sudo apt-get install -y -q mull-$v clang-$v llvm-$v
+          sudo apt-get install -y -q mull-$v clang-$v llvm-$v libclang-rt-$v-dev
           echo "MULL_LLVM=$v" >> "$GITHUB_ENV"
           mull-runner-$v --version
       - name: Build the C checks with Mull's mutants in the core
+        # With coverage instrumentation Mull runs each check once first and then tries only the
+        # mutants that check reaches: without it every check ran all ~5600 mutants of the core,
+        # and six checks hit the hour (2026-12-10).
         run: |
           export MULL_CONFIG=$PWD/harness/mutation/mull.yml
           cmake -S . -B build/mull -DCMAKE_C_COMPILER=clang-$MULL_LLVM \
-            -DCMAKE_C_FLAGS="-fpass-plugin=/usr/lib/mull-ir-frontend-$MULL_LLVM -g -grecord-command-line -O0"
+            -DCMAKE_C_FLAGS="-fpass-plugin=/usr/lib/mull-ir-frontend-$MULL_LLVM -g -grecord-command-line -O0 -fprofile-instr-generate -fcoverage-mapping" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate"
           MULL_CONFIG=$PWD/harness/mutation/mull.yml cmake --build build/mull -j 4
           python -I harness/vectors/gen.py build/mull/vectors
       - name: Mull, shard ${{ matrix.shard }} of 4
@@ -310,9 +316,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           run=${{ github.event.workflow_run.id }}
-          if [ -z "$run" ]; then   # by hand or nightly: the newest finished harness run of the commit
-            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/harness.yml/runs?head_sha=$SHA&status=completed&per_page=1" \
-                  --jq '.workflow_runs[0].id // empty')
+          if [ -z "$run" ]; then
+            # By hand or nightly: the newest harness run of the commit that ran to the end (a
+            # cancelled one, replaced by a newer push, says nothing about the commit).
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/harness.yml/runs?head_sha=$SHA&status=completed&per_page=20" \
+                  --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")][0].id // empty')
           fi
           echo "HARNESS_RUN=$run" >> "$GITHUB_ENV"
           mkdir -p raw

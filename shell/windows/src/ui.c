@@ -58,7 +58,8 @@ typedef struct ctx {
     const wpw_measure *m;
     wpw_rect clip; /* hits are cut to it */
     bool in_pane;
-    float card_body_h; /* the last card()'s height without its note panel */
+    float sidebar_bottom; /* the sidebar's foot, in content coordinates (4.5) */
+    float card_body_h;    /* the last card()'s height without its note panel */
 } ctx;
 
 static bool grow(void **p, size_t *cap, size_t count, size_t size)
@@ -1150,6 +1151,51 @@ static float todo_list(ctx *c, float x, float y, float w)
     return y;
 }
 
+/* 4.5, Desktop.dc.html "Suggested tasks": the heading, "From your own history" and the "Show
+   other suggestions" button, then each suggestion of the page as a card: its icon, title, reason
+   and a "+" that adds it to To-do, a check once added (a click takes it back, 3.11). */
+static float suggestions_height(const wp_screen *s)
+{
+    return s->suggestion_count == 0 ? 0.0f : 40.0f + 8.0f + (float)s->suggestion_count * (46 + 6);
+}
+
+static float suggested(ctx *c, float x, float y, float w)
+{
+    const wp_screen *s = c->s;
+    if (s->suggestion_count == 0) {
+        return y;
+    }
+    text(c, (wpw_rect){x, y, w - 44, 20}, WP_SUGGESTED_HEADING, WPW_F_BODY_BOLD, WPW_C_TEXT, 0);
+    text(c, (wpw_rect){x, y + 20, w - 44, 18}, WP_SUGGESTED_LINE, WPW_F_SMALL, WPW_C_MUTED, 0);
+    wpw_rect rr = {x + w - 36, y + 2, 36, 36};
+    icon(c, (wpw_rect){rr.x + 9, rr.y + 9, 18, 18}, "refresh", WPW_C_TEXT);
+    act(c, rr, WPW_ACT_SHOW_OTHER_SUGGESTIONS);
+    y += 40 + 8;
+    for (size_t i = 0; i < s->suggestion_count; i++) {
+        const wp_suggestion *g = &s->suggestions[i];
+        wpw_rect r = {x, y, w, 46};
+        fill(c, r, WPW_C_CARD, WPW_RADIUS);
+        stroke(c, r, WPW_C_EDGE, WPW_RADIUS, 1.0f, false);
+        icon_dot(c, x + 5, y + (r.h - WPW_ICON_DOT) / 2, g->icon, false);
+        float tx = x + 5 + WPW_ICON_DOT + 10, tw = w - (tx - x) - 40;
+        tw = tw > 0 ? tw : 0;
+        text(c, (wpw_rect){tx, y + 4, tw, 20}, g->title, WPW_F_BODY_BOLD, WPW_C_TEXT, 0);
+        text(c, (wpw_rect){tx, y + 24, tw, 18}, g->reason, WPW_F_SMALL, WPW_C_MUTED, 0);
+        wpw_rect br = {x + w - 36, y + 7, 32, 32};
+        icon(c, (wpw_rect){br.x + 8, br.y + 8, 16, 16}, g->added ? "check" : "plus", WPW_C_MUTED);
+        if (s->can_edit) {
+            wpw_hit *h =
+                act(c, br, g->added ? WPW_ACT_TAKE_BACK_SUGGESTION : WPW_ACT_ADD_SUGGESTION);
+            if (h != NULL) {
+                h->arg = g->title;
+                h->arg2 = g->reason;
+            }
+        }
+        y += 46 + 6;
+    }
+    return y;
+}
+
 /* The To-do sidebar beside the day (Desktop.dc.html): its name, how many
    tasks have no day, then the list. */
 static float todo_sidebar(ctx *c, float x, float y, float w)
@@ -1166,7 +1212,14 @@ static float todo_sidebar(ctx *c, float x, float y, float w)
     text(c, (wpw_rect){x, y, w, 20}, copy_text(c, count, strlen(count)), WPW_F_BODY, WPW_C_MUTED,
          0);
     y += 20 + 14;
-    return todo_list(c, x, y, w);
+    y = todo_list(c, x, y, w);
+    /* 4.5: at the foot of the sidebar when there is room (margin-top: auto), else after the list. */
+    float sh = suggestions_height(s);
+    if (sh > 0) {
+        float bottom = c->sidebar_bottom - 20 - sh;
+        return suggested(c, x, y > bottom ? y + 8 : bottom, w);
+    }
+    return y;
 }
 
 static float settings_view(ctx *c, float x, float y, float w)
@@ -2029,7 +2082,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
                       const wpw_measure *m)
 {
     clear(l);
-    ctx c = {l, s, st, m, {0, 0, w, h}, false, 0};
+    ctx c = {l, s, st, m, {0, 0, w, h}, false, 0, 0};
     fill(&c, (wpw_rect){0, 0, w, h}, WPW_C_BG, 0);
     l->pane = (wpw_rect){0, 0, 0, 0};
     l->sidebar = (wpw_rect){0, 0, 0, 0};
@@ -2094,6 +2147,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
         y = y0;
         y = s->view == WP_VIEW_TODO ? todo_list(&c, cx, y, cw) : settings_view(&c, cx, y, cw);
         if (s->view == WP_VIEW_TODO) {
+            y = suggested(&c, cx, y + 8, cw);   /* 4.5: under the list (Todo.dc.html) */
             add_drop(&c, WPW_DROP_TODO, mainr); /* a card moves by hand in its group (3.6) */
         }
     }
@@ -2108,6 +2162,7 @@ void wpw_layout_build(wpw_layout *l, const wp_screen *s, const wpw_ui_state *st,
         line(&c, f.sidebar.x + f.sidebar.w, f.sidebar.y, 0, f.sidebar.h, WPW_C_EDGE);
         clip(&c, f.sidebar);
         float sy0 = f.sidebar.y + 20 - st->side_scroll;
+        c.sidebar_bottom = f.sidebar.y + f.sidebar.h - st->side_scroll;
         float sy = todo_sidebar(&c, f.sidebar.x + 18, sy0, f.sidebar.w - 36);
         /* The whole sidebar takes a card dragged to the To-do list (3.6);
            drawn after the main column, so a drawer's drop lies on top. */

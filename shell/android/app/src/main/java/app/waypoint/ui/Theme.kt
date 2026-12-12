@@ -123,18 +123,41 @@ object Theme {
     val type: Type @Composable get() = LocalType.current
 }
 
+/** The bit of a To-do group's heading in ThemeChoice.todoFolded, as the Windows shell's (wpw_todo_bit). */
+fun todoBit(heading: String): Int = when (heading) {
+    "High" -> 1
+    "Medium" -> 2
+    "Low" -> 4
+    "To-do" -> 8
+    "Done" -> TODO_DONE_BIT
+    else -> 0
+}
+
+const val TODO_DONE_BIT = 16
+
 /**
  * Light or dark, as chosen in Settings and kept in the app's preferences;
  * light until the user picks dark (Davy, 2026-12-09: light by default).
+ * Also the folded To-do groups.
  */
 object ThemeChoice {
     private var prefs: SharedPreferences? = null
     var dark by mutableStateOf(false)
         private set
 
+    /** The folded To-do groups, a bit per heading (todoBit); "Done" starts folded (4.1). */
+    var todoFolded by mutableStateOf(TODO_DONE_BIT)
+        private set
+
     fun init(context: Context) {
         prefs = context.getSharedPreferences("shell", Context.MODE_PRIVATE)
         dark = prefs?.getBoolean("dark", false) ?: false
+        todoFolded = prefs?.getInt("todoFolded", TODO_DONE_BIT) ?: TODO_DONE_BIT
+    }
+
+    fun fold(bit: Int) {
+        todoFolded = todoFolded xor bit
+        prefs?.edit()?.putInt("todoFolded", todoFolded)?.apply()
     }
 
     fun set(dark: Boolean) {
