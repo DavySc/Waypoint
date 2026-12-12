@@ -128,6 +128,67 @@ int main(int argc, char **argv)
         wp_arena_free(fresh);
     }
 
+    /* Inputs cut inside an escape, and the byte order mark tests (RFC 8259: no BOM; \u escapes
+       need four hex digits; a high surrogate needs a following low one). */
+    static const struct {
+        const char *text;
+        size_t len;
+        bool valid;
+    } cases[] = {
+        {"\"ab\\", 4, false},              /* backslash is the last byte */
+        {"\"\\u12", 5, false},             /* \u cut after two digits */
+        {"\"\\u12\"", 6, false},           /* the closing quote is not a hex digit */
+        {"\"\\u0041\"", 8, true},          /* a whole escape */
+        {"\"\\uD800\\uE000\"", 14, false}, /* high surrogate, then a code point above DFFF */
+        {"\"\\uD800\\uDC00\"", 14, true},  /* a surrogate pair */
+        {"\"\\uD800\\u0041\"", 14, false}, /* high surrogate, then a code point below DC00 */
+        {"\xEF\xBB\xBF[]", 5, false},      /* byte order mark */
+        {"\xEF\xBB\x41[]", 5, false},      /* EF BB but not BF */
+        {"\xEF\xBC\x80", 3, false},        /* EF, then not BB */
+        {"\xEF\xBB", 2, false},            /* too short for a mark */
+        {"[\"\xEF\xBB\xBF\"]", 7, true},   /* U+FEFF inside a string is just text */
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        uint8_t *exact = malloc(cases[i].len);
+        if (!exact)
+            vec_die("out of memory");
+        memcpy(exact, cases[i].text, cases[i].len);
+        valid = !cases[i].valid;
+        wp_arena_reset(arena);
+        wp_err pe = wp_json_parse(exact, cases[i].len, arena, &valid, &doc);
+        vec_check(pe == WP_ERR_OK && valid == cases[i].valid, NULL, "1.3 b",
+                  "case %zu: error %d valid %d, want %d", i, (int)pe, valid, cases[i].valid);
+        free(exact);
+    }
+
+    /* CONV-4: the nodes fit in the arena's block but the decoded text does not: the second
+       allocation of the arena fails, and that is out of memory, not "invalid".  Every allocation
+       failing in turn reaches the others. */
+    static const uint8_t str[] = "\"abc\"";
+    bool all_ok = false;
+    for (long k = 0; k < 12 && !all_ok; k++) {
+        wp_arena *fresh = NULL;
+        if (wp_arena_new(&fresh) != WP_ERR_OK)
+            vec_die("out of memory");
+        /* Leave exactly room for one node (rounded to 16) in the first block. */
+        if (!wp_arena_alloc(fresh, 65536 - ((sizeof(wp_json_node) + 15) / 16 * 16)))
+            vec_die("out of memory");
+        wp_buf_fail_after(k);
+        valid = false;
+        wp_err e = wp_json_parse(str, sizeof str - 1, fresh, &valid, &doc);
+        wp_buf_fail_after(-1);
+        if (e == WP_ERR_OK) {
+            all_ok = true;
+            vec_check(valid && doc.node_count == 1 && doc.nodes[0].text.len == 3 &&
+                          memcmp(doc.strings, "abc", 3) == 0,
+                      NULL, "0.6", "string parsed after %ld passing allocations", k);
+        } else {
+            vec_check(e == WP_ERR_NO_MEMORY, NULL, "CONV-4", "allocation %ld: error %d", k, (int)e);
+        }
+        wp_arena_free(fresh);
+    }
+    vec_check(all_ok, NULL, "CONV-4", "the string never parsed");
+
     wp_buf_free(&out);
     wp_arena_free(arena);
     return vec_done("json");

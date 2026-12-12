@@ -39,6 +39,36 @@ int main(int argc, char **argv)
         vec_check(got[0] == '>' && strcmp(got + 1, vec_str(&v, 2)) == 0, &v, rules,
                   "%s(%lld) gave \"%s\", want \"%s\"", kind, n, got + 1, vec_str(&v, 2));
     }
+    /* MEM-4: a value outside the documented range is clamped to the nearest valid one. */
+    struct {
+        const char *what;
+        wp_err (*fn)(wp_buf *, int64_t);
+        int64_t n;
+        const char *want;
+    } clamp[] = {
+        {"minutes", wp_fmt_minutes, -1, "0 min"},
+        {"timer", wp_fmt_timer, -1, "0:00"},
+        {"damaged", wp_fmt_damaged, -3, "0 damaged lines skipped"},
+    };
+    for (size_t i = 0; i < sizeof clamp / sizeof *clamp; i++) {
+        wp_buf_clear(&b);
+        if (clamp[i].fn(&b, clamp[i].n) != WP_ERR_OK || wp_buf_terminate(&b) != WP_ERR_OK)
+            vec_die("out of memory");
+        vec_check(strcmp((const char *)b.data, clamp[i].want) == 0, NULL, "0.4",
+                  "%s(%lld) gave \"%s\", want \"%s\"", clamp[i].what, (long long)clamp[i].n, b.data,
+                  clamp[i].want);
+    }
+    static const struct {
+        int t;
+        const char *want;
+    } tod[] = {{-1, "00:00"}, {-2000, "00:00"}, {1440, "23:59"}, {100000, "23:59"}};
+    for (size_t i = 0; i < sizeof tod / sizeof *tod; i++) {
+        wp_buf_clear(&b);
+        if (wp_fmt_time_of_day(&b, tod[i].t) != WP_ERR_OK || wp_buf_terminate(&b) != WP_ERR_OK)
+            vec_die("out of memory");
+        vec_check(strcmp((const char *)b.data, tod[i].want) == 0, NULL, "10.7",
+                  "time_of_day(%d) gave \"%s\", want \"%s\"", tod[i].t, b.data, tod[i].want);
+    }
     wp_buf_free(&b);
     return vec_done("fmt");
 }
