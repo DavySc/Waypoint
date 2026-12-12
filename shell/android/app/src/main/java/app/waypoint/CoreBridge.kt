@@ -118,6 +118,7 @@ object CoreBridge {
     private fun pull() {
         val bytes = nativeTakeScreen() ?: return
         snapshot = ScreenCodec.decode(bytes)
+        FolderWatch.follow(nativeWatchFolder())
     }
 
     /** Called on the core thread after it put a screen. */
@@ -135,4 +136,7 @@ object CoreBridge {
     ): Long
 
     @JvmStatic private external fun nativeTakeScreen(): ByteArray?
+
+    /** The folder of the last screen taken, to watch (1.8); null when none. */
+    @JvmStatic private external fun nativeWatchFolder(): String?
 }

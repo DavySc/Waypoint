@@ -120,7 +120,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           working-directory: shell/android
-          script: ./tools/smoke.sh ../../smoke/core && ./tools/smoke.sh ../../smoke/stub ../../stub-apk && ./tools/launch.sh ../../release-apk/*.apk
+          script: ./tools/smoke.sh ../../smoke/core && ./tools/folder_spike.sh app/build/outputs/apk ../../smoke/spike && ./tools/smoke.sh ../../smoke/stub ../../stub-apk && ./tools/launch.sh ../../release-apk/*.apk
       - name: The smoke PNGs in the log (artifacts cannot be read from every place that checks them)
         if: always()
         working-directory: .

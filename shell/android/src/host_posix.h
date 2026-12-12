@@ -29,4 +29,10 @@ void wpa_host_free(wpa_host *h);
    thread, shell/windows/src/core_thread.h). */
 int64_t wpa_host_ms_to_next_date(void *ctx);
 
+/* The folder to watch for changes (1.8): the one the core last listed
+   whole, or NULL before the first list.  For the core thread's
+   `watch_folder` (shell/windows/src/core_thread.h); valid until the next
+   call on the host. */
+const char *wpa_host_watch_folder(void *ctx);
+
 #endif
