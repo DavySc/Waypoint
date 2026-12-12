@@ -933,12 +933,11 @@ def test_the_m5_scope_reaches_the_timer_and_the_question():
                             forms.add("running card")
                             if any(t["colour"] == "amber" for t in card["texts"]):
                                 forms.add("running card, amber")
-                        if card["timer"] is None and not card["ticked"]:
-                            forms.add("no control")
+                        assert (card["timer"] is None) == card["ticked"]     # 10.3
                         if any(t["text"].startswith("took ") for t in card["texts"]):
                             forms.add("took")
     assert forms == {"question", "minutes typed", "running card", "running card, amber",
-                     "no control", "took"}, forms
+                     "took"}, forms
     for name in sorted(M5_ADDED_PRESSES):
         assert reach.events["press " + name] > 0, name
     assert reach.events["field_changed minutes_spent"] > 0

@@ -35,7 +35,9 @@ Open points for whoever builds the core:
 import ctypes
 import json
 import os
+import shutil
 import tempfile
+import weakref
 from ctypes import (
     CFUNCTYPE, POINTER, Structure, c_bool, c_char, c_char_p, c_int, c_int64,
     c_size_t, c_uint8, c_uint64, c_void_p)
@@ -1228,7 +1230,9 @@ def cache_file(private):
     FakePrivateStorage object, kept on the object itself (an id() can be
     used again by a later object, and that object would find a cache that
     is not its own).  The deletion of the cache, a fault of the fake,
-    removes the file too.  The files go when the test run ends."""
+    removes the file too.  The file goes with the storage object (a replay
+    or the timer driver makes one for every state it visits: kept until the
+    run ends they filled the disk), the rest when the test run ends."""
     global _CACHES
     path = getattr(private, "core_cache_file", None)
     if path is not None:
@@ -1244,6 +1248,7 @@ def cache_file(private):
         if os.path.exists(path):
             os.remove(path)
     private.delete_cache = delete_cache
+    weakref.finalize(private, shutil.rmtree, os.path.dirname(path), True)
     return path
 
 
