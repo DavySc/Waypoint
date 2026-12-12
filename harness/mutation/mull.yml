@@ -11,5 +11,7 @@ includePaths:
 excludePaths:
   - ".*/third_party/.*"
   - ".*/harness/.*"
-timeout: 60000
+# Per test run, in ms.  The slowest C checks (actions, api_ui, day, items) take over a minute
+# with Mull's instrumentation at -O0: at 60 s their first, unmutated run timed out.
+timeout: 600000
 quiet: true
