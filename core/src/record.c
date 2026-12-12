@@ -49,7 +49,7 @@ static bool bool_of(const wp_json_doc *doc, size_t node)
 }
 
 /* The member `name` of the allowed object `node`, or WP_JSON_NONE. */
-static size_t member(const wp_json_doc *doc, size_t node, const char *name)
+size_t wp_record_member(const wp_json_doc *doc, size_t node, const char *name)
 {
     size_t key = doc->nodes[node].first;
     while (key != WP_JSON_NONE) {
@@ -74,14 +74,14 @@ static void place_set(wp_place *place, const wp_json_doc *doc, size_t node)
         return;
     }
     size_t len;
-    const uint8_t *s = node_text(doc, member(doc, node, "day"), &len);
+    const uint8_t *s = node_text(doc, wp_record_member(doc, node, "day"), &len);
     place->on_day = true;
     const bool parsed = wp_day_parse(s, len, &place->day);
     WP_ASSERT(parsed);
-    place->part = (int)int_of(doc, member(doc, node, "part"));
-    size_t start = member(doc, node, "start");
+    place->part = (int)int_of(doc, wp_record_member(doc, node, "part"));
+    size_t start = wp_record_member(doc, node, "start");
     place->start = doc->nodes[start].kind == WP_JSON_NULL ? -1 : (int)int_of(doc, start);
-    place->at = int_of(doc, member(doc, node, "at"));
+    place->at = int_of(doc, wp_record_member(doc, node, "at"));
 }
 
 void wp_record_task_init(wp_task_rec *task, const char id[18])
@@ -131,9 +131,13 @@ wp_err wp_record_seg_set(wp_seg_rec *seg, bool *present, const wp_json_doc *doc,
     *present = doc->nodes[node].kind != WP_JSON_NULL;
     if (!*present)
         return WP_ERR_OK;
-    seg->start = int_of(doc, member(doc, node, "start"));
-    seg->end = int_of(doc, member(doc, node, "end"));
-    return copy_text(doc, member(doc, node, "task"), arena, &seg->task, &seg->task_len);
+    seg->start = int_of(doc, wp_record_member(doc, node, "start"));
+    seg->end = int_of(doc, wp_record_member(doc, node, "end"));
+    wp_err err =
+        copy_text(doc, wp_record_member(doc, node, "task"), arena, &seg->task, &seg->task_len);
+    if (err == WP_ERR_OK)
+        err = copy_text(doc, wp_record_member(doc, node, "by"), arena, &seg->by, &seg->by_len);
+    return err;
 }
 
 void wp_record_budget_init(int budget[7])

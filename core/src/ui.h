@@ -35,6 +35,38 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok);
    store->arena).  NONE for a task the snapshot lacks.  WP_ERR_CACHE:
    1.9 is applied here; then look at store.exit. */
 wp_err wp_ui_note(wp_core *core, const wp_id *task, wp_usually_note_kind *kind, int *usual);
+/* This install's timer at one clock reading (`now`, wp_hlc_now), from the
+   loaded snapshot, this install's run (read into store->arena) and the
+   snooze (loaded at first need). */
+typedef struct wp_ui_timer {
+    bool running;        /* the run is not null (2.4) */
+    const uint8_t *task; /* its task: any string, in store->arena */
+    size_t task_len;
+    int64_t start;
+    int len;       /* the task's `len`; 0 when it is no task of the snapshot */
+    int64_t now;   /* the clock reading */
+    bool question; /* 6.5, 1.10: "Did you forget this timer?" is shown: the
+                      elapsed minutes have reached the snooze or T, and the
+                      app is not in "Folder unavailable" mode */
+} wp_ui_timer;
+/* On a cache read error 1.9 is applied here and *timer says no timer;
+   then look at store.exit. */
+wp_err wp_ui_timer_now(wp_core *core, wp_ui_timer *timer);
+/* wp_ui_timer_now's `question` alone. */
+wp_err wp_ui_question(wp_core *core, bool *shown);
+/* 6.5 "Still working": while the question is shown, the snooze becomes
+   (run.start, elapsed minutes + T), in memory and in app-private storage.
+   Otherwise nothing. */
+wp_err wp_ui_still_working(wp_core *core);
+/* 6.5 "Stop now": while the question is shown, the timer ends (6.2,
+   x = now) as a user action.  Otherwise nothing (*result says no edit). */
+wp_err wp_ui_stop_now(wp_core *core, wp_act_result *result);
+/* wp_fields_shown for the (plain) field with the question of 6.5 as it is
+   now (asked only for the field of 6.5). */
+wp_err wp_ui_field_shown(wp_core *core, wp_field field, bool *shown);
+/* 6.3: the last step of a read pass, as wp_store.last_step (ctx is the
+   wp_core).  wp_open sets it. */
+void wp_ui_last_step(void *ctx, int64_t now);
 /* 0.7: commit the (plain) field: its action once, with its content, as a
    user action of its own.  Not dirty: nothing.  *stopped true when 1.12
    stopped at step 2 or 3 (the field stays dirty); else the field is

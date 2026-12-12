@@ -10,9 +10,7 @@
 
 static wp_err store_pass(wp_store *store);
 
-/* The value of a key, all of it (the interface never cuts).  *ok false
-   when the storage cannot be read. */
-static wp_err store_get(const wp_private *p, const char *key, wp_buf *out, bool *ok)
+wp_err wp_store_private_get(const wp_private *p, const char *key, wp_buf *out, bool *ok)
 {
     wp_buf_clear(out);
     wp_err e = wp_buf_reserve(out, 64);
@@ -120,12 +118,14 @@ static wp_err store_pass(wp_store *store)
     }
     store->unavailable = false;
     store->in_last_step = true;
+    store->last_step_no_memory = false;
     if (store->last_step != NULL)
         store->last_step(store->last_step_ctx, now);
     store->in_last_step = false;
-    if (store->exit == WP_OK)
-        return store_run_due(store);
-    return WP_ERR_OK;
+    const bool no_memory = store->last_step_no_memory;
+    store->last_step_no_memory = false;
+    e = store->exit == WP_OK ? store_run_due(store) : WP_ERR_OK;
+    return no_memory ? WP_ERR_NO_MEMORY : e;
 }
 
 /* The steps of 1.8 from "create the default folder" on (also 1.10's attempt). */
@@ -151,7 +151,7 @@ static wp_err store_identity(wp_store *store, wp_buf *value)
 {
     const wp_private *p = &store->host.private_storage;
     bool ok = false;
-    wp_err e = store_get(p, WP_KEY_INSTALL_ID, value, &ok);
+    wp_err e = wp_store_private_get(p, WP_KEY_INSTALL_ID, value, &ok);
     if (e != WP_ERR_OK)
         return e;
     if (!ok) {
@@ -172,7 +172,7 @@ static wp_err store_identity(wp_store *store, wp_buf *value)
     }
     wp_logname_own(store->install_id, store->own);
     if (have_id) {
-        e = store_get(p, WP_KEY_FOLDER, value, &ok);
+        e = wp_store_private_get(p, WP_KEY_FOLDER, value, &ok);
         if (e != WP_ERR_OK)
             return e;
         if (!ok) {

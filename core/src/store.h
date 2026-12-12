@@ -29,9 +29,13 @@ typedef struct wp_store {
     bool in_last_step;      /* inside the last step of a read pass (1.8) */
     wp_store_due due;
     bool folder_error; /* "Cannot use this folder" is shown (3.10) */
-    /* The last step of a read pass (1.8, 6.3): NULL until M5 sets it. */
+    /* The last step of a read pass (1.8, 6.3): wp_open sets it (ui.c
+       wp_ui_last_step); NULL in a store without a core.  It sets
+       last_step_no_memory when it ran out of memory: the pass then
+       returns WP_ERR_NO_MEMORY after running what is due. */
     void (*last_step)(void *ctx, int64_t now);
     void *last_step_ctx;
+    bool last_step_no_memory;
     wp_arena *arena; /* scratch: reset before each line and each call */
     wp_arena *keep;  /* the host's text, copied; lives until wp_store_close */
     wp_buf bytes;    /* a log's bytes, reused (MEM-7) */
@@ -46,6 +50,10 @@ typedef struct wp_store_token {
 } wp_store_token;
 wp_store_token wp_store_token_now(const wp_store *store);
 bool wp_store_token_equal(wp_store_token a, wp_store_token b);
+
+/* The value of a key of app-private storage, all of it (the interface
+   never cuts).  *ok false when the storage cannot be read. */
+wp_err wp_store_private_get(const wp_private *p, const char *key, wp_buf *out, bool *ok);
 
 /* Startup (1.8, 1.9, 1.13; 10.1 first three sentences).  `store` is
    zeroed memory, except for test settings the caller may have put in it

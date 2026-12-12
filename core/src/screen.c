@@ -11,6 +11,7 @@
 #include "notes.h"
 #include "offers.h"
 #include "ownrun.h"
+#include "timertext.h"
 #include "undoline.h"
 
 typedef struct sctx {
@@ -20,6 +21,9 @@ typedef struct sctx {
     bool running; /* this install's run (2.4) ... */
     const uint8_t *run_task;
     size_t run_len;
+    int64_t run_start;
+    size_t running_card; /* 10.3: the index of its task while that is visible
+                            and not done, else SIZE_MAX */
 } sctx;
 
 static wp_undo_offer undo_offer(const wp_undoline *u)
@@ -116,12 +120,35 @@ static wp_err card_make(sctx *c, size_t index, wp_card *card)
             return e;
         card->text_count++;
     }
-    if (t->len > 0) {
+    /* Text 2: 10.4 on the running card, 10.5 on a done card with measured
+       time, else the length. */
+    const bool running = index == c->running_card;
+    if (running || t->len > 0 || (t->done && t->measured >= 1)) {
+        bool amber = false;
         wp_buf_clear(&c->scratch);
-        e = plain_text(c, wp_fmt_minutes(&c->scratch, t->len), &card->texts[card->text_count]);
+        if (running)
+            e = wp_timertext_now(&c->scratch, t->len,
+                                 wp_timertext_elapsed(c->in->now, c->run_start), &amber);
+        else if (t->done && t->measured >= 1)
+            e = wp_timertext_took(&c->scratch, t->len, t->measured);
+        else
+            e = wp_fmt_minutes(&c->scratch, t->len);
+        e = plain_text(c, e, &card->texts[card->text_count]);
         if (e != WP_ERR_OK)
             return e;
+        if (amber)
+            card->texts[card->text_count].colour = WP_COLOUR_AMBER;
         card->text_count++;
+    }
+    /* 10.3, 10.4: the timer control, and the large display on the running card. */
+    card->timer = t->done ? WP_TIMER_NONE : (running ? WP_TIMER_STOP : WP_TIMER_START);
+    if (running) {
+        wp_buf_clear(&c->scratch);
+        e = wp_timertext_display(&c->scratch, t->len, c->in->now, c->run_start);
+        if (e == WP_ERR_OK)
+            e = scratch_text(c, &card->timer_display);
+        if (e != WP_ERR_OK)
+            return e;
     }
     e = card_note(c, index, &card->texts[card->text_count], &card->text_count);
     if (e != WP_ERR_OK)
@@ -476,20 +503,46 @@ static wp_err task_view_make(sctx *c, wp_screen *out)
     return WP_ERR_OK;
 }
 
+/* 6.5: the question and its field, or the time it comes in next_change. */
+static wp_err question_make(sctx *c, wp_screen *out)
+{
+    const wp_screen_in *in = c->in;
+    if (!c->running || in->store->unavailable)
+        return WP_ERR_OK;
+    const size_t t = wp_items_task(in->items, c->run_task, c->run_len);
+    const int len = t == SIZE_MAX ? 0 : in->items->tasks[t].len;
+    if (wp_timer_question(c->run_start, len, in->snooze, in->now)) {
+        const wp_field field = {WP_FIELD_MINUTES_SPENT, {{0}}, 0};
+        out->question = WP_LABEL_QUESTION;
+        return input_make(c, field, &out->minutes_spent);
+    }
+    const int64_t limit = wp_timer_limit(c->run_start, len, in->snooze);
+    if (in->clock_in_range && limit <= (INT64_MAX - c->run_start) / 60000) {
+        const int64_t due = c->run_start + limit * 60000;
+        if (due > in->now && due < out->next_change)
+            out->next_change = due;
+    }
+    return WP_ERR_OK;
+}
+
 wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
 {
-    sctx c = {in, arena, {0}, false, NULL, 0};
+    sctx c = {in, arena, {0}, false, NULL, 0, 0, SIZE_MAX};
     wp_buf_init(&c.scratch);
     memset(out, 0, sizeof *out);
     out->view = in->ui->view;
     out->banner = in->store->unavailable ? WP_LABEL_UNAVAILABLE : NULL;
     out->can_edit = !in->store->unavailable;
     out->next_change = INT64_MAX;
-    int64_t run_start = 0;
-    wp_err e = wp_ownrun_get(in->store, arena, &c.running, &c.run_task, &c.run_len, &run_start);
+    wp_err e = wp_ownrun_get(in->store, arena, &c.running, &c.run_task, &c.run_len, &c.run_start);
     if (e != WP_ERR_OK) {
         wp_buf_free(&c.scratch);
         return e;
+    }
+    if (c.running) {
+        const size_t t = wp_items_task(in->items, c.run_task, c.run_len);
+        if (t != SIZE_MAX && in->items->tasks[t].visible && !in->items->tasks[t].done)
+            c.running_card = t;
     }
     if (in->ui->view == WP_VIEW_DAY)
         e = days_make(&c, out);
@@ -514,6 +567,8 @@ wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
         if (expiry < out->next_change)
             out->next_change = expiry;
     }
+    if (e == WP_ERR_OK)
+        e = question_make(&c, out);
     wp_buf_free(&c.scratch);
     return e;
 }

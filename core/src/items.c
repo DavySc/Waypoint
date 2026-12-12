@@ -89,6 +89,7 @@ static void make_empty(wp_items *items)
     items->steps = NULL;
     items->step_count = 0;
     wp_record_budget_init(items->budget);
+    items->own_last_end = 0;
     items->loaded = false;
 }
 
@@ -268,7 +269,7 @@ static void link_steps(wp_items *items, wp_task_rec *task_recs, wp_step_rec *ste
 }
 
 /* Build the records from the sorted entries (requirements 2 to 5). */
-static wp_err build(wp_items *items, entry *const *sorted, size_t count)
+static wp_err build(wp_items *items, const char *install_id, entry *const *sorted, size_t count)
 {
     size_t tasks = 0, steps = 0, segs = 0;
     for (size_t i = 0; i < count; i = group_end(sorted, count, i)) {
@@ -306,6 +307,10 @@ static wp_err build(wp_items *items, entry *const *sorted, size_t count)
     items->steps = step_recs;
     items->step_count = steps;
     link_steps(items, task_recs, step_recs, steps);
+    for (size_t k = 0; k < g; k++) /* E of 6.1 */
+        if (seg_recs[k].by_len == 16 && memcmp(seg_recs[k].by, install_id, 16) == 0 &&
+            seg_recs[k].end > items->own_last_end)
+            items->own_last_end = seg_recs[k].end;
     if (g > 1)
         qsort(seg_recs, g, sizeof *seg_recs, compare_segs);
     wp_err err = measure(items, task_recs, seg_recs, g);
@@ -342,7 +347,7 @@ static wp_err load(wp_items *items, wp_store *store)
         sorted[n++] = e;
     if (n > 1)
         qsort(sorted, n, sizeof *sorted, compare_entries);
-    return build(items, sorted, n);
+    return build(items, store->install_id, sorted, n);
 }
 
 wp_err wp_items_get(wp_items *items, wp_store *store)

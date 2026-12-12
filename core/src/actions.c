@@ -11,6 +11,8 @@
 #include "newvalue.h"
 #include "offers.h"
 #include "ownrun.h"
+#include "timer.h"
+#include "timertext.h"
 #include "title.h"
 #include "values.h"
 
@@ -242,6 +244,108 @@ static wp_err act_set_place(const wp_act *a, const wp_id *task, const wp_place *
     return e;
 }
 
+/* This install's run (2.4) as a rule reads it; `task` is in a->arena. */
+typedef struct act_run {
+    bool running;
+    const uint8_t *task;
+    size_t task_len;
+    int64_t start;
+} act_run;
+
+/* The run now.  *ok false: the action ended (memory, or 1.9 ran on a
+   cache read error).  With no cache (the app has ended) no timer runs:
+   the edit that follows is disabled. */
+static wp_err act_own_run(const wp_act *a, act_run *run, wp_act_result *result, bool *ok)
+{
+    memset(run, 0, sizeof *run);
+    *ok = false;
+    wp_err e = wp_store_ensure_cache(a->store);
+    if (e != WP_ERR_OK)
+        return e;
+    *ok = true;
+    if (a->store->cache == NULL)
+        return WP_ERR_OK;
+    e = wp_ownrun_get(a->store, a->arena, &run->running, &run->task, &run->task_len, &run->start);
+    *ok = e == WP_ERR_OK;
+    if (e != WP_ERR_CACHE)
+        return e;
+    a->store->due = WP_DUE_REBUILD;
+    act_nothing(result);
+    return wp_store_after_action(a->store);
+}
+
+static bool act_run_on(const act_run *run, const wp_id *task)
+{
+    return run->running && run->task_len == 17 && memcmp(run->task, task->text, 17) == 0;
+}
+
+/* The item of this install's run: "r" + install id (2.4). */
+static wp_id act_run_item(const wp_act *a)
+{
+    wp_id id;
+    memset(&id, 0, sizeof id);
+    id.text[0] = 'r';
+    memcpy(id.text + 1, a->store->install_id, 16);
+    return id;
+}
+
+/* 6.2: the writes that end `run` with wanted end `x` at a->now, put at
+   w[*n] on (at most two) with their values appended to `vals`: the
+   segment when e > run.start, then `run = null` when `null_run` (6.1
+   leaves it out).  *end is e. */
+static wp_err act_end_writes(const wp_act *a, const act_run *run, int64_t x, bool null_run,
+                             act_write *w, size_t *n, wp_buf *vals, int64_t *end)
+{
+    wp_err e = WP_ERR_OK;
+    *end = wp_timer_end(run->start, x, a->now);
+    if (*end > run->start) {
+        wp_id seg;
+        act_new_id(a, 'g', &seg);
+        w[*n] = (act_write){seg, 17, "seg", {vals->len, 0}};
+        e = wp_timer_seg_json(vals, run->task, run->task_len, a->store->install_id, run->start,
+                              *end);
+        w[*n].value.len = vals->len - w[*n].value.off;
+        (*n)++;
+    }
+    if (e == WP_ERR_OK && null_run) {
+        w[*n] = (act_write){act_run_item(a), 17, "run", {vals->len, 0}};
+        e = wp_buf_append_str(vals, "null");
+        w[*n].value.len = vals->len - w[*n].value.off;
+        (*n)++;
+    }
+    return e;
+}
+
+/* The timer rule of section 3: when this install's timer is on `task`,
+   the writes that end it (6.2, x = now), as act_end_writes puts them. */
+static wp_err act_timer_rule(const wp_act *a, const act_run *run, const wp_id *task, act_write *w,
+                             size_t *n, wp_buf *vals)
+{
+    int64_t end = 0;
+    if (!act_run_on(run, task))
+        return WP_ERR_OK;
+    return act_end_writes(a, run, a->now, true, w, n, vals, &end);
+}
+
+/* 3.4, 3.5: the write of `field` of `task`, whose value is all of `vals`,
+   and the timer rule, one edit. */
+static wp_err act_one_and_rule(const wp_act *a, const wp_id *task, const char *field, wp_buf *vals,
+                               wp_act_result *result)
+{
+    act_run run;
+    bool ok = false;
+    wp_err e = act_own_run(a, &run, result, &ok);
+    if (!ok)
+        return e;
+    act_write w[3];
+    size_t n = 0;
+    w[n++] = (act_write){*task, 17, field, {0, vals->len}};
+    e = act_timer_rule(a, &run, task, w, &n, vals);
+    if (e == WP_ERR_OK)
+        e = act_edit(a, w, n, vals, (act_mode){true, false}, result);
+    return e;
+}
+
 wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, wp_date day,
                               int part, int prio, wp_act_result *result)
 {
@@ -324,14 +428,27 @@ wp_err wp_actions_delete_tasks(const wp_act *a, const wp_id *tasks, size_t n, wp
         act_nothing(result);
         return WP_ERR_OK;
     }
+    act_run run;
+    bool ok = false;
+    wp_err e = act_own_run(a, &run, result, &ok);
+    if (!ok)
+        return e;
     wp_buf vals;
     wp_buf_init(&vals);
-    act_write *w = wp_arena_alloc(a->arena, n * sizeof *w);
-    wp_err e = w == NULL ? WP_ERR_NO_MEMORY : wp_buf_append_str(&vals, "true");
-    for (size_t i = 0; e == WP_ERR_OK && i < n; i++)
-        w[i] = (act_write){tasks[i], 17, "deleted", {0, vals.len}};
+    act_write *w = wp_arena_alloc(a->arena, (n + 2) * sizeof *w);
+    e = w == NULL ? WP_ERR_NO_MEMORY : wp_buf_append_str(&vals, "true");
+    size_t m = 0;
+    for (size_t i = 0; e == WP_ERR_OK && i < n; i++) {
+        w[m++] = (act_write){tasks[i], 17, "deleted", {0, 4}};
+        /* The timer rule (3.5), once: a second delete of the same task
+           finds the timer ended by this edit. */
+        if (act_run_on(&run, &tasks[i])) {
+            e = act_timer_rule(a, &run, &tasks[i], w, &m, &vals);
+            run.running = false;
+        }
+    }
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, n, &vals, (act_mode){true, false}, result);
+        e = act_edit(a, w, m, &vals, (act_mode){true, false}, result);
     wp_buf_free(&vals);
     return e;
 }
@@ -378,7 +495,13 @@ wp_err wp_actions_keep_length(const wp_act *a, const wp_id *task, int minutes,
 
 wp_err wp_actions_tick(const wp_act *a, const wp_id *task, wp_act_result *result)
 {
-    return act_set_int(a, task, "done", a->now, result);
+    wp_buf vals;
+    wp_buf_init(&vals);
+    wp_err e = wp_json_write_int(&vals, a->now);
+    if (e == WP_ERR_OK)
+        e = act_one_and_rule(a, task, "done", &vals, result);
+    wp_buf_free(&vals);
+    return e;
 }
 
 wp_err wp_actions_untick(const wp_act *a, const wp_id *task, wp_act_result *result)
@@ -388,7 +511,122 @@ wp_err wp_actions_untick(const wp_act *a, const wp_id *task, wp_act_result *resu
 
 wp_err wp_actions_delete_task(const wp_act *a, const wp_id *task, wp_act_result *result)
 {
-    return act_set_raw(a, task, "deleted", "true", result);
+    wp_buf vals;
+    wp_buf_init(&vals);
+    wp_err e = wp_buf_append_str(&vals, "true");
+    if (e == WP_ERR_OK)
+        e = act_one_and_rule(a, task, "deleted", &vals, result);
+    wp_buf_free(&vals);
+    return e;
+}
+
+wp_err wp_actions_start_timer(const wp_act *a, const wp_id *task, wp_act_result *result)
+{
+    bool ok = false;
+    wp_err e = act_read(a, result, &ok);
+    if (!ok)
+        return e;
+    act_run run;
+    e = act_own_run(a, &run, result, &ok);
+    if (!ok)
+        return e;
+    const size_t t = wp_items_task(a->items, (const uint8_t *)task->text, 17);
+    if (t == SIZE_MAX || !a->items->tasks[t].visible || a->items->tasks[t].done ||
+        act_run_on(&run, task)) {
+        act_nothing(result);
+        return WP_ERR_OK;
+    }
+    /* E of 6.1, "including the one written by this edit". */
+    int64_t last = a->items->own_last_end;
+    act_write w[2];
+    size_t n = 0;
+    wp_buf vals;
+    wp_buf_init(&vals);
+    if (run.running) {
+        int64_t end = 0;
+        e = act_end_writes(a, &run, a->now, false, w, &n, &vals, &end);
+        if (n > 0 && end > last)
+            last = end;
+    }
+    if (e == WP_ERR_OK) {
+        w[n] = (act_write){act_run_item(a), 17, "run", {vals.len, 0}};
+        e = wp_timer_run_json(&vals, (const uint8_t *)task->text, 17,
+                              a->now > last ? a->now : last);
+        w[n].value.len = vals.len - w[n].value.off;
+        n++;
+    }
+    if (e == WP_ERR_OK)
+        e = act_edit(a, w, n, &vals, (act_mode){true, false}, result);
+    wp_buf_free(&vals);
+    return e;
+}
+
+/* 6.2: end `run` with wanted end `x`, one edit. */
+static wp_err act_end(const wp_act *a, const act_run *run, int64_t x, act_mode mode,
+                      wp_act_result *result)
+{
+    act_write w[2];
+    size_t n = 0;
+    int64_t end = 0;
+    wp_buf vals;
+    wp_buf_init(&vals);
+    wp_err e = act_end_writes(a, run, x, true, w, &n, &vals, &end);
+    if (e == WP_ERR_OK)
+        e = act_edit(a, w, n, &vals, mode, result);
+    wp_buf_free(&vals);
+    return e;
+}
+
+wp_err wp_actions_stop_timer(const wp_act *a, wp_act_result *result)
+{
+    act_run run;
+    bool ok = false;
+    wp_err e = act_own_run(a, &run, result, &ok);
+    if (!ok)
+        return e;
+    if (!run.running) {
+        act_nothing(result);
+        return WP_ERR_OK;
+    }
+    return act_end(a, &run, a->now, (act_mode){true, false}, result);
+}
+
+wp_err wp_actions_save_minutes(const wp_act *a, int64_t minutes, wp_act_result *result)
+{
+    act_run run;
+    bool ok = false;
+    wp_err e = act_own_run(a, &run, result, &ok);
+    if (!ok)
+        return e;
+    if (!run.running || minutes < 0 || minutes > wp_timertext_elapsed(a->now, run.start)) {
+        act_nothing(result);
+        return WP_ERR_OK;
+    }
+    return act_end(a, &run, run.start + minutes * 60000, (act_mode){true, false}, result);
+}
+
+wp_err wp_actions_after_read_pass(const wp_act *a, wp_act_result *result)
+{
+    act_nothing(result);
+    wp_err e = wp_items_get(a->items, a->store);
+    if (e != WP_ERR_OK)
+        return e;
+    act_run run;
+    memset(&run, 0, sizeof run);
+    e = wp_ownrun_get(a->store, a->arena, &run.running, &run.task, &run.task_len, &run.start);
+    if (e != WP_ERR_OK || !run.running)
+        return e;
+    const size_t t = wp_items_task(a->items, run.task, run.task_len);
+    int64_t x = a->now; /* rule 2 */
+    if (t != SIZE_MAX && a->items->tasks[t].done) {
+        x = a->items->tasks[t].done_at; /* rule 1 */
+    } else if (t != SIZE_MAX && a->items->tasks[t].visible) {
+        bool found = false;
+        e = wp_timer_newer_run(a->store, a->arena, &found, &x); /* rule 3 */
+        if (e != WP_ERR_OK || !found)
+            return e;
+    }
+    return act_end(a, &run, x, (act_mode){false, false}, result);
 }
 
 /* The cards target `to` shows (3.6): the whole To-do list (4.1) or one part of a day (4.2), as

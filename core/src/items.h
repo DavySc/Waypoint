@@ -16,6 +16,9 @@ typedef struct wp_items {
     const wp_step_rec *steps; /* every step item (kind s), by id ascending */
     size_t step_count;
     int budget[7]; /* 2.5, Monday first */
+    /* E of 6.1: the greatest `end` among the segments whose `by` is the
+       store's install id; 0 when there is none. */
+    int64_t own_last_end;
     /* Private to items.c. */
     wp_arena *arena;   /* records and their strings */
     wp_arena *scratch; /* one value's parse; reset per value */

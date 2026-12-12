@@ -8,6 +8,7 @@
 #include "offers.h"
 #include "ownrun.h"
 #include "screen.h"
+#include "timer.h"
 #include "ui.h"
 #include "undoline.h"
 #include "values.h"
@@ -182,14 +183,6 @@ static wp_err ui_offers(wp_core *core, wp_date day, const wp_offers_offer **list
         e = wp_store_after_action(store);
     }
     return e;
-}
-
-/* A control that is not shown in M3: nothing more than the frame. */
-static wp_status ui_later(wp_core *core, bool valid)
-{
-    bool go;
-    wp_status status = ui_start(core, valid, &go);
-    return go ? ui_leave(core, WP_ERR_OK) : status;
 }
 
 /* ---- 10.2 --------------------------------------------------------------- */
@@ -522,7 +515,7 @@ wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before)
     return ui_leave(core, e);
 }
 
-/* ---- Later milestones: not shown in M3 ----------------------------------- */
+/* ---- 5.6 ------------------------------------------------------------------ */
 
 wp_status wp_move_to_next_day(wp_core *core, wp_id task)
 {
@@ -544,29 +537,97 @@ wp_status wp_move_to_next_day(wp_core *core, wp_id task)
     return ui_leave(core, e);
 }
 
+/* ---- 6: the timer ---------------------------------------------------------- */
+
+/* 10.3: the timer control of the card of `task`, a card that is shown:
+   Start (`stop` false) or Stop (`stop` true).  A done task has neither. */
+static wp_err ui_timer_control(wp_core *core, const wp_id *task, bool stop, bool *shown)
+{
+    *shown = false;
+    if (core->store.unavailable || !ui_card_undone(core, task))
+        return WP_ERR_OK;
+    wp_ui_timer timer;
+    wp_err e = wp_ui_timer_now(core, &timer);
+    if (e != WP_ERR_OK || core->store.exit != WP_OK)
+        return e;
+    const bool on = timer.running && timer.task_len == strlen(task->text) &&
+                    memcmp(timer.task, task->text, timer.task_len) == 0;
+    *shown = on == stop;
+    return WP_ERR_OK;
+}
+
 wp_status wp_start_timer(wp_core *core, wp_id task)
 {
-    return ui_later(core, wp_api_values_task_id(&task));
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_task_id(&task), &go);
+    if (!go)
+        return status;
+    bool shown = false;
+    wp_err e = ui_timer_control(core, &task, false, &shown);
+    if (e == WP_ERR_OK && shown) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_start_timer(&act, &task, &result);
+    }
+    return ui_leave(core, e);
 }
 
 wp_status wp_stop_timer(wp_core *core, wp_id task)
 {
-    return ui_later(core, ui_task_or_zero(&task));
+    bool go;
+    wp_status status = ui_start(core, ui_task_or_zero(&task), &go);
+    if (!go)
+        return status;
+    bool shown = false;
+    wp_err e = ui_timer_control(core, &task, true, &shown);
+    if (e == WP_ERR_OK && shown) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_stop_timer(&act, &result);
+    }
+    return ui_leave(core, e);
+}
+
+/* The three controls of the question of 6.5: shown exactly while it is. */
+typedef enum ui_answer { UI_STILL_WORKING, UI_STOP_NOW, UI_SAVE } ui_answer;
+
+static wp_status ui_question_control(wp_core *core, ui_answer answer)
+{
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (answer == UI_STILL_WORKING) {
+        e = wp_ui_still_working(core);
+    } else if (answer == UI_STOP_NOW) {
+        wp_act_result result;
+        e = wp_ui_stop_now(core, &result);
+    } else {
+        bool shown = false;
+        e = wp_ui_question(core, &shown);
+        if (e == WP_ERR_OK && shown) {
+            const wp_field field = {WP_FIELD_MINUTES_SPENT, {{0}}, 0};
+            bool stopped;
+            e = wp_ui_commit(core, field, &stopped);
+        }
+    }
+    return ui_leave(core, e);
 }
 
 wp_status wp_still_working(wp_core *core)
 {
-    return ui_later(core, true);
+    return ui_question_control(core, UI_STILL_WORKING);
 }
 
 wp_status wp_stop_now(wp_core *core)
 {
-    return ui_later(core, true);
+    return ui_question_control(core, UI_STOP_NOW);
 }
 
 wp_status wp_save_minutes_spent(wp_core *core)
 {
-    return ui_later(core, true);
+    return ui_question_control(core, UI_SAVE);
 }
 
 /* 7.5: the line `field` of `task` would show now, in store->arena; for
@@ -818,7 +879,7 @@ wp_status wp_show_other_suggestions(wp_core *core)
 wp_status wp_time_passed(wp_core *core)
 {
     bool go;
-    return wp_ui_begin(core, &go); /* M4 adds 7.4 and 9.1 */
+    return wp_ui_begin(core, &go); /* the refresh: 7.4, 9.1; the question of 6.5 is computed */
 }
 
 /* True when the screen could not be built: exit or an error. */
@@ -837,6 +898,9 @@ const wp_screen *wp_screen_now(wp_core *core)
     wp_err e = wp_ui_items(core, &ok);
     if (e != WP_ERR_OK || !ok)
         return NULL;
+    if (wp_timer_snooze_load(&core->snooze, &store->host.private_storage, store->arena) !=
+        WP_ERR_OK)
+        return NULL;
     const int64_t reading = store->host.clock.now_ms(store->host.clock.ctx);
     const int64_t now = wp_hlc_now(reading);
     const wp_screen_in in = {.store = store,
@@ -848,7 +912,8 @@ const wp_screen *wp_screen_now(wp_core *core)
                              .undo = &core->undo,
                              .today = core->today,
                              .today_start = core->today_start,
-                             .suggest = &core->suggest};
+                             .suggest = &core->suggest,
+                             .snooze = &core->snooze};
     wp_arena_reset(core->shown);
     e = wp_screen_build(&in, core->shown, &core->screen);
     if (e == WP_ERR_CACHE) {

@@ -12,6 +12,7 @@ const char *wp_labels_priority(int prio); /* 10.7: 3 "High", 2 "Medium", 1 "Low"
 #define WP_LABEL_UNAVAILABLE "Folder unavailable"         /* 1.10 */
 #define WP_LABEL_CLOCK_WRONG "A device clock looks wrong" /* 1.14 */
 #define WP_LABEL_FOLDER_ERROR "Cannot use this folder"    /* 3.10 */
+#define WP_LABEL_QUESTION "Did you forget this timer?"    /* 6.5 */
 /* 10.7 text 4: append "k/n", both in plain decimal digits. */
 wp_err wp_labels_steps(wp_buf *out, size_t done, size_t total);
 

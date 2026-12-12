@@ -41,7 +41,12 @@ wp_status wp_open(const wp_host *host, wp_core **core)
     wp_fields_init(&c->fields);
     c->store.faults = wp_open_faults;
     wp_open_faults = (wp_cache_faults){0, 0};
-    wp_err e = wp_store_open(&c->store, host);
+    /* 6.3 is the last step of every read pass, the startup's included. */
+    c->store.last_step = wp_ui_last_step;
+    c->store.last_step_ctx = c;
+    wp_err e = wp_arena_new(&c->pass);
+    if (e == WP_ERR_OK)
+        e = wp_store_open(&c->store, host);
     status = api_status(&c->store, e);
     if (status == WP_OK &&
         (wp_arena_new(&c->act) != WP_ERR_OK || wp_arena_new(&c->shown) != WP_ERR_OK))
@@ -72,6 +77,7 @@ void wp_close(wp_core *core)
     wp_undo_free(&core->undo);
     wp_suggest_state_free(&core->suggest);
     wp_arena_free(core->act);
+    wp_arena_free(core->pass);
     wp_arena_free(core->shown);
     wp_store_close(&core->store);
     wp_arena_free(self);

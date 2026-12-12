@@ -53,10 +53,29 @@ wp_err wp_actions_set_length(const wp_act *a, const wp_id *task, int64_t minutes
 wp_err wp_actions_use_usual(const wp_act *a, const wp_id *task, int minutes, wp_act_result *result);
 wp_err wp_actions_keep_length(const wp_act *a, const wp_id *task, int minutes,
                               wp_act_result *result);
-/* 3.4, 3.5.  The timer rule is M5's: it adds its writes here. */
+/* 3.4, 3.5.  Tick and delete carry the timer rule: when this install's
+   timer is on the task, the same edit ends it (6.2, x = now): after the
+   task's write, the segment when it has a length, then `run = null`. */
 wp_err wp_actions_tick(const wp_act *a, const wp_id *task, wp_act_result *result);
 wp_err wp_actions_untick(const wp_act *a, const wp_id *task, wp_act_result *result);
 wp_err wp_actions_delete_task(const wp_act *a, const wp_id *task, wp_act_result *result);
+/* 6.1: start this install's timer on `task`: only when it is visible and
+   not done and the timer is not on it already.  A timer on another task
+   is ended in the same edit (the segment of 6.2, no `run = null`); the
+   new run starts at max(now, E). */
+wp_err wp_actions_start_timer(const wp_act *a, const wp_id *task, wp_act_result *result);
+/* 6.2, "the user stops it" and "Stop now" (x = now).  No timer: nothing. */
+wp_err wp_actions_stop_timer(const wp_act *a, wp_act_result *result);
+/* 6.5 "Save" with the value `minutes`: only when 0 <= minutes <= the
+   elapsed minutes at a->now; then x = run.start + minutes * 60000.  The
+   caller has tested that the question is shown. */
+wp_err wp_actions_save_minutes(const wp_act *a, int64_t minutes, wp_act_result *result);
+/* 6.3, the last step of a read pass whose "now" is a->now: the three
+   tests in order; the timer ends at the first that holds, in an edit
+   that fills no undo slot.  Reloads the snapshot.  Unlike the user
+   actions, WP_ERR_CACHE is returned when reading the cache failed (the
+   caller applies 1.9 as the pass it is in asks). */
+wp_err wp_actions_after_read_pass(const wp_act *a, wp_act_result *result);
 /* 3.6.  A target: the To-do list (on_day false) or part `part` of `day`. */
 typedef struct wp_actions_target {
     bool on_day;
