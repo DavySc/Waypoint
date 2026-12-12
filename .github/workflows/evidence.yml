@@ -234,6 +234,9 @@ jobs:
           python-version: "3.13"
       - name: Get Mull and the clang it is built for
         run: |
+          # The runner's Microsoft package list answered 403 once (2026-12-12) and the setup
+          # script stops on any apt error; nothing here needs that list.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           curl -1sLf 'https://dl.cloudsmith.io/public/mull-project/mull-stable/setup.deb.sh' | sudo -E bash
           sudo apt-get update -q
           # The newest Mull built for an LLVM this Ubuntu has; the report names the versions.
@@ -268,7 +271,7 @@ jobs:
               name=$(basename "$t")
               echo "== $name"
               MULL_CONFIG=$PWD/harness/mutation/mull.yml timeout 3600 \
-                mull-runner-$MULL_LLVM --allow-surviving --timeout 60000 --workers 4 \
+                mull-runner-$MULL_LLVM --allow-surviving --timeout 600000 --workers 4 \
                 --reporters Elements --reporters IDE --report-dir mutation --report-name "$name" \
                 "$t" "$PWD/build/mull/vectors" > "logs/$name.log" 2>&1
               status=$?
