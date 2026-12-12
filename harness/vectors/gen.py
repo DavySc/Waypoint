@@ -3561,8 +3561,9 @@ class _UiSeq:
         self.before_log = bytes(self.folder.files.get(self.own, b""))
         self.rnd.draws = []
         self.rnd.forced.clear()
-        if force is not None:
-            self.rnd.force(force)
+        # An event that gives no bytes draws the clock's (6.3: a read pass may write a segment,
+        # whose id is drawn); the C tests do the same.
+        self.rnd.force(force if force is not None else (now & (2 ** 64 - 1)).to_bytes(8, "big"))
         self.clock.jump_to(now)
 
     def outputs(self):
@@ -5284,8 +5285,12 @@ def _a4_press_args(rng, q, name):
         return [rng.choice(ids), rng.choice([ui.day, ui.day, _o_shift(app.today(), 1),
                                               _o_shift(app.today(), 2), app.today()]),
                 rng.choice(A_PARTS)]
-    if name in ("open_task", "close_task", "put_on_todo", "tick", "untick", "delete_task"):
+    if name in ("open_task", "close_task", "put_on_todo", "tick", "untick", "delete_task",
+                "start_timer", "stop_timer"):
         pool = app.view_tasks() + ids if app.view_tasks() else ids
+        run = app.own_run()
+        if run is not None and name != "start_timer" and rng.random() < 0.6:
+            return [run["task"]]        # the timer rule of section 3; Stop on the running card
         return [rng.choice(pool)]
     if name == "set_start":
         return [rng.choice(ids), rng.choice(A_STARTS)]
@@ -5298,7 +5303,11 @@ A4_PRESSES = (["open_panel"] * 10 + ["close_panel"] * 2 + ["move_to_next_day"] *
               ["undo"] * 12 + ["show_view"] * 3 + ["show_previous_day", "show_next_day",
                                                    "show_today"] * 2 + ["put_on_day"] * 6 +
               ["put_on_todo"] * 3 + ["open_task"] * 3 + ["close_task"] * 2 + ["tick"] * 2 +
-              ["untick"] * 2 + ["delete_task"] * 2 + ["set_start"] * 2)
+              ["untick"] * 2 + ["delete_task"] * 2 + ["set_start"] * 2 +
+              ["start_timer"] * 9 + ["stop_timer"] * 4 + ["still_working", "stop_now",
+                                                          "save_minutes_spent"])
+A4_QUESTION = ["still_working", "still_working", "stop_now", "save_minutes_spent"]
+A4_MINUTES = [1, 1, 29, 31, 45, 119, 120, 121, 500]
 
 
 def _a4_new(rows, number, rng, now, today, own_run=False, over=0.8, day=None):
@@ -5323,16 +5332,24 @@ def _a4_one(rows, number, rng):
     clock_ms = now0
     for _ in range(rng.randrange(10, 30)):
         kind = rng.choices(["press", "chg", "ent", "pass", "deliver", "time", "screen", "date",
-                            "fault"], [58, 9, 5, 4, 5, 2, 12, 3, 2])[0]
+                            "fault", "minutes"], [58, 9, 5, 4, 5, 2, 12, 3, 2, 7])[0]
         now = clock_ms
         if kind == "date":
             clock_ms += rng.choice([1, 1, 2, -1]) * 86_400_000
             q.time(clock_ms)
+        elif kind == "minutes":
+            # 6.5: the question comes with time alone; now and then the clock goes back.
+            clock_ms += 60000 * rng.choice(A4_MINUTES) * (-1 if rng.random() < 0.06 else 1) + \
+                rng.choice([0, 1, 59999])
+            if rng.random() < 0.5:
+                q.time(clock_ms)
         elif kind == "press":
             name = rng.choice(A4_PRESSES)
             offers = app.day_offers(app.ui.day)
             r = rng.random()
-            if offers and not ui.panel and r < 0.45:
+            if app.question() and r < 0.5:
+                name = rng.choice(A4_QUESTION)
+            elif offers and not ui.panel and r < 0.45:
                 name = "open_panel"
             elif ui.panel and r < 0.6:
                 name = "move_to_next_day"
@@ -5341,13 +5358,15 @@ def _a4_one(rows, number, rng):
             args = _a4_press_args(rng, q, name)
             q.press(name, args, [_a4_tok(a) for a in args], now, rng.randbytes(8))
         elif kind in ("chg", "ent"):
-            if ui.task is None:
+            asked = app.question() and rng.random() < 0.7
+            if ui.task is None and not asked:
                 continue
-            field = ("length", None)
+            field = ("minutes_spent", None) if asked else ("length", None)
             if kind == "ent":
                 q.ent(field, now, rng.randbytes(8))
             else:
-                q.chg(field, rng.choice(["15", "30", "60", "480", "0", "1440", "7"]), None, now,
+                q.chg(field, rng.choice(["15", "30", "60", "480", "0", "1440", "7"] +
+                                        (["", "x", "99999"] if asked else [])), None, now,
                       rng.randbytes(8))
         elif kind == "pass":
             q.pass_(now)
@@ -5359,7 +5378,15 @@ def _a4_one(rows, number, rng):
                                "start": None, "at": 9}),
                      lambda: ("settings", "budget", [rng.choice([0, 480, 1440]) for _ in range(7)]),
                      lambda: (rng.choice(M4_IDS), "done", 9),
-                     lambda: (rng.choice(M4_IDS), "deleted", True)]
+                     lambda: (rng.choice(M4_IDS), "done", clock_ms - 90000),
+                     lambda: (rng.choice(M4_IDS), "deleted", True),
+                     # 6.3 rule 3: another install's timer.
+                     lambda: ("r" + W3_OTHER, "run",
+                              {"task": rng.choice(M4_IDS),
+                               "start": clock_ms - 60000 * rng.choice([0, 1, 50])}),
+                     lambda: ("r" + W3_OTHER, "run",
+                              {"task": rng.choice(M4_IDS),
+                               "start": clock_ms - 60000 * rng.choice([0, 1, 50])})]
             q.deliver(ref_line.write_line(clock_ms + 10 * q.k, 0, W3_OTHER,
                                           [rng.choice(edits)()]))
         elif kind == "time":
@@ -5577,7 +5604,140 @@ def _a4_scripts(rows, number):
     assert q.ui.days == 1
     q.screen(t0 + 13)
     q.end()
+    _a4_timer_scripts(seq, t0, (a1, a2, a3, b1))
     return number
+
+
+def _a4_timer_scripts(seq, t0, tasks):
+    """M5 (docs/PLAN.md D-M5-10): the timer through the API, each step checked on the reference.
+    The lengths are a1 60, a2 60, a3 30, b1 30, so T of 6.5 is 120, 120, 60, 60."""
+    a1, a2, a3, b1 = tasks
+    mi = 60000
+
+    def f(n):
+        return bytes([n]) * 8
+
+    spent = ("minutes_spent", None)
+    # 6.1, 6.2, 10.3, 10.4: start, the display, start again, switch, Stop, "took".
+    q = seq()
+    app = q.app
+    q.press("start_timer", [a1], [a1], t0, f(1))
+    assert app.own_run() == {"task": a1, "start": t0}
+    q.screen(t0)
+    q.screen(t0 + 61000)
+    q.press("start_timer", [a1], [a1], t0 + 2 * mi, f(2))             # running: nothing
+    q.press("start_timer", [a3], [a3], t0 + 5 * mi, f(3))             # the switch, one edit
+    assert app.own_run() == {"task": a3, "start": t0 + 5 * mi}
+    assert app.measured_minutes(a1) == 5
+    q.screen(t0 + 5 * mi)
+    q.press("stop_timer", [a1], [a1], t0 + 6 * mi, f(4))              # not the running card
+    q.press("stop_timer", [a3], [a3], t0 + 12 * mi + 59999, f(5))
+    assert app.own_run() is None and app.measured_minutes(a3) == 7
+    q.screen(t0 + 13 * mi)
+    q.press("stop_timer", [a3], [a3], t0 + 13 * mi, f(6))             # none running
+    q.press("tick", [a1], [a1], t0 + 14 * mi, f(7))                   # 10.5 "took 5 min"
+    q.press("start_timer", [a1], [a1], t0 + 14 * mi, f(8))            # done: no control
+    assert app.own_run() is None
+    q.screen(t0 + 14 * mi)
+    # 6.1: the clock went back; the new timer starts at E.
+    q.press("start_timer", [a2], [a2], t0 + mi, f(9))
+    assert app.own_run() == {"task": a2, "start": t0 + 12 * mi + 59999}
+    q.screen(t0 + mi)
+    q.press("stop_timer", [a2], [a2], t0 + 2 * mi, f(10))             # e = start: no segment
+    assert app.own_run() is None and app.measured_minutes(a2) == 0
+    q.screen(t0 + 2 * mi)
+    q.end()
+    # Section 3: the timer rule of a tick and of a delete, in the same edit.
+    q = seq()
+    app = q.app
+    q.press("start_timer", [b1], [b1], t0, f(1))
+    q.press("tick", [b1], [b1], t0 + 3 * mi, f(2))
+    assert app.own_run() is None and app.measured_minutes(b1) == 3
+    q.screen(t0 + 3 * mi)
+    q.press("start_timer", [a2], [a2], t0 + 4 * mi, f(3))
+    q.press("tick", [a1], [a1], t0 + 5 * mi, f(4))                    # another task: it runs on
+    assert app.own_run() is not None
+    q.press("open_task", [a2], [a2], t0 + 5 * mi, f(5))
+    q.screen(t0 + 5 * mi)                                             # the running card's view
+    q.press("delete_task", [a2], [a2], t0 + 6 * mi, f(5))
+    assert app.own_run() is None and app.measured_minutes(a2) == 2
+    q.screen(t0 + 6 * mi)
+    q.end()
+    # 6.5: the question with time alone, and its three controls.
+    q = seq()
+    app = q.app
+    q.press("still_working", [], [], t0, f(1))                        # no timer: nothing
+    q.press("start_timer", [a3], [a3], t0, f(2))
+    q.screen(t0 + 59 * mi + 59999)
+    assert not app.question() and app.next_change() == t0 + 60 * mi
+    q.press("stop_now", [], [], t0 + 59 * mi + 59999, f(3))           # not shown: nothing
+    q.press("save_minutes_spent", [], [], t0 + 59 * mi + 59999, f(3))
+    assert app.own_run() is not None
+    q.time(t0 + 60 * mi)
+    q.screen(t0 + 60 * mi)
+    assert app.question()
+    q.press("still_working", [], [], t0 + 61 * mi, f(4))              # asks again at 61 + 60
+    assert not app.question() and app.own_run() is not None
+    q.screen(t0 + 120 * mi)
+    assert app.next_change() == t0 + 121 * mi
+    q.screen(t0 + 121 * mi)
+    assert app.question()
+    q.chg(spent, "200", None, t0 + 121 * mi, f(5))                    # more than elapsed
+    q.press("save_minutes_spent", [], [], t0 + 121 * mi, f(5))
+    assert app.own_run() is not None
+    q.screen(t0 + 121 * mi)
+    q.chg(spent, "x", None, t0 + 121 * mi, f(6))
+    q.ent(spent, t0 + 121 * mi, f(6))
+    assert app.own_run() is not None
+    q.chg(spent, "20", None, t0 + 122 * mi, f(7))
+    q.screen(t0 + 122 * mi)
+    q.press("save_minutes_spent", [], [], t0 + 122 * mi, f(8))
+    assert app.own_run() is None and app.measured_minutes(a3) == 20
+    q.screen(t0 + 122 * mi)
+    # "Stop now"; the snooze of the timer before does not count for this one.
+    q.press("start_timer", [a1], [a1], t0 + 130 * mi, f(9))
+    q.screen(t0 + 250 * mi)
+    assert app.question()
+    q.press("stop_now", [], [], t0 + 251 * mi, f(10))
+    assert app.own_run() is None and app.measured_minutes(a1) == 121
+    q.screen(t0 + 251 * mi)
+    # 0.7: Enter in the field does nothing; Save with 0 minutes leaves no segment.
+    q.press("start_timer", [a2], [a2], t0 + 260 * mi, f(11))
+    q.screen(t0 + 400 * mi)
+    q.chg(spent, "0", None, t0 + 400 * mi, f(12))
+    q.ent(spent, t0 + 400 * mi, f(12))
+    assert app.own_run() is not None
+    q.press("save_minutes_spent", [], [], t0 + 400 * mi, f(13))
+    assert app.own_run() is None and app.measured_minutes(a2) == 0
+    q.screen(t0 + 400 * mi)
+    q.end()
+    # 6.3: after a read pass, the three rules in turn.
+    q = seq()
+    app = q.app
+
+    def other(l, write):
+        q.k += 1
+        q.deliver(ref_line.write_line(l, q.k, W3_OTHER, [write]))
+
+    q.press("start_timer", [a1], [a1], t0, f(1))
+    other(t0 + 3 * mi, (a1, "done", t0 + 2 * mi))                     # rule 1: x = done
+    q.pass_(t0 + 5 * mi)
+    assert app.own_run() is None and app.measured_minutes(a1) == 2
+    q.screen(t0 + 5 * mi)
+    q.press("start_timer", [a2], [a2], t0 + 6 * mi, f(2))
+    other(t0 + 8 * mi, ("r" + W3_OTHER, "run", {"task": a3, "start": t0 + 7 * mi}))
+    q.pass_(t0 + 9 * mi)                                              # rule 3: x = its start
+    assert app.own_run() is None and app.measured_minutes(a2) == 1
+    q.screen(t0 + 9 * mi)
+    q.press("start_timer", [a3], [a3], t0 + 10 * mi, f(3))            # newer than the other's
+    other(t0 + 9 * mi, ("r" + W3_OTHER, "run", {"task": a2, "start": t0 + 9 * mi}))
+    q.pass_(t0 + 11 * mi)                                             # an older stamp: runs on
+    assert app.own_run() is not None
+    other(t0 + 12 * mi, (a3, "deleted", True))                        # rule 2: x = now
+    q.pass_(t0 + 14 * mi)
+    assert app.own_run() is None and app.measured_minutes(a3) == 4
+    q.screen(t0 + 14 * mi)
+    q.end()
 
 
 def _a4_note_writes(budget, today):

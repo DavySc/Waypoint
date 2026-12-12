@@ -356,8 +356,16 @@ static void event_begin(seq *q, int64_t now, const uint8_t *force, size_t force_
     q->draws_before = q->dev.calls[WP_FAKE_CALL_BYTES];
     q->dev.now_ms = now;
     clear_forced(&q->dev);
-    if (force)
+    if (force) {
         wp_fake_force(&q->dev, force, force_len);
+    } else {
+        /* An event that gives no bytes draws the clock's (6.3: a read pass may write a segment,
+           whose id is drawn), as the generator does. */
+        uint8_t clock[8];
+        for (int i = 0; i < 8; i++)
+            clock[i] = (uint8_t)((uint64_t)now >> (56 - 8 * i));
+        wp_fake_force(&q->dev, clock, sizeof clock);
+    }
 }
 
 /* After an event: six columns from `at` on, the status and the exit. */
