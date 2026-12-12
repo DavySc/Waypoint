@@ -1904,6 +1904,42 @@ static void test_cache_read_fails_twice(void)
     }
 }
 
+/* 1.9: a stored value that is not JSON text means the cache was altered outside the core: the
+   snapshot's read gives a cache error, the cache is remade from the logs, and the screen shows
+   the logged values (not the defaults of the fields). */
+static void test_non_json_value(void)
+{
+    static seq q;
+    api_start(&q, "day,2026-12-08," T1);
+    const wp_screen *s = wp_screen_now(q.core);
+    wp_buf want, got;
+    wp_buf_init(&want);
+    wp_buf_init(&got);
+    vec_check(s != NULL, NULL, "10.2", "setup: no screen");
+    if (s)
+        screen_json(&want, s);
+    char *msg = NULL;
+    if (sqlite3_exec(wp_cache_db(q.core->store.cache),
+                     "UPDATE entries SET value = X'7b' WHERE field = CAST('title' AS BLOB)", NULL,
+                     NULL, &msg) != SQLITE_OK)
+        vec_die("cannot spoil the values: %s", msg ? msg : "?");
+    q.core->items.loaded = false; /* the token does not show a change made outside the core */
+    s = wp_screen_now(q.core);
+    vec_check(s != NULL, NULL, "1.9", "no screen after a stored value that is not JSON");
+    if (s)
+        screen_json(&got, s);
+    vec_check(want.data && got.data && strcmp((const char *)got.data, (const char *)want.data) == 0,
+              NULL, "1.9", "the screen after the rebuild shows\n  %s\nwant\n  %s",
+              got.data ? (const char *)got.data : "(none)",
+              want.data ? (const char *)want.data : "(none)");
+    vec_check(q.core->store.exit == WP_OK && q.core->store.due == WP_DUE_NONE, NULL, "1.9",
+              "the cache was not remade: exit %d, due %d", (int)q.core->store.exit,
+              (int)q.core->store.due);
+    wp_buf_free(&want);
+    wp_buf_free(&got);
+    seq_end(&q);
+}
+
 /* An empty id is "none" whatever follows its NUL (waypoint.h wp_close_task, wp_field); so is
    an empty stamp of wp_undo. */
 static void test_empty_id(void)
@@ -2904,6 +2940,7 @@ int main(int argc, char **argv)
     test_m4_out_of_memory();
 #endif
     test_cache_read_fails_twice();
+    test_non_json_value();
 #ifdef WP_HAS_M4_CONTROLS
     test_e4_notes();
     test_e4_drops();

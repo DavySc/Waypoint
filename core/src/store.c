@@ -58,9 +58,8 @@ static wp_err store_new_cache(wp_store *store)
         store->exit = WP_EXIT_NO_LOCAL_DATA;
         return WP_ERR_OK;
     }
-    if (e == WP_ERR_OK)
-        store->fresh = true;
-    return e;
+    store->fresh = true; /* wp_cache_create answers only OK, NO_MEMORY and CACHE */
+    return WP_ERR_OK;
 }
 
 /* 1.12 step 2, 1.9: what an action leaves to run once it has ended. */

@@ -411,32 +411,52 @@ static void put_raw(wp_cache *cache, const char *item, const char *field, const 
         vec_die("cannot store a raw value: %s", msg ? msg : "?");
 }
 
-/* Stored values that are not JSON text, and one with no bytes at all, are not allowed (1.6): the
-   task has the defaults of those fields, and the others are read as they are. */
+/* A stored value that is not JSON text, or has no bytes at all, is a cache altered outside the core
+   (1.9): the get is WP_ERR_CACHE, in any kind of item, with an empty snapshot (the caller remakes
+   the cache from the logs).  A stored value that is JSON but not allowed (1.6) is not that: the
+   field has its default. */
 static void test_unreadable_values(void)
 {
+    static const struct {
+        const char *item, *field, *hex;
+    } bad[] = {
+        {"t0000000000000001", "len", "7b"},     {"t0000000000000001", "kept", ""},
+        {"s0000000000000001", "title", "22"},   {"settings", "budget", "5b"},
+        {"g0000000000000001", "seg", "7b7b7d"},
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        wp_cache *cache = make_cache();
+        wp_store store;
+        memset(&store, 0, sizeof store);
+        store.cache = cache;
+        store.cache_serial = 1;
+        apply_writes(cache, 5,
+                     "[\"t0000000000000001\",\"title\",\"A\"],[\"t0000000000000001\",\"prio\",2],"
+                     "[\"s0000000000000001\",\"task\",\"t0000000000000001\"]");
+        put_raw(cache, bad[i].item, bad[i].field, bad[i].hex);
+        wp_items items;
+        wp_items_init(&items);
+        wp_err e = wp_items_get(&items, &store);
+        vec_check(e == WP_ERR_CACHE && items.task_count == 0 && items.step_count == 0 &&
+                      !items.loaded,
+                  NULL, "1.9", "%s %s not JSON text: error %d, %zu tasks", bad[i].item,
+                  bad[i].field, (int)e, items.task_count);
+        wp_items_free(&items);
+        wp_cache_close(cache);
+    }
+    /* JSON, but not allowed for the field (1.6): the default. */
     wp_cache *cache = make_cache();
     wp_store store;
     memset(&store, 0, sizeof store);
     store.cache = cache;
     store.cache_serial = 1;
-    apply_writes(cache, 5,
-                 "[\"t0000000000000001\",\"title\",\"A\"],[\"t0000000000000001\",\"prio\",2],"
-                 "[\"s0000000000000001\",\"task\",\"t0000000000000001\"]");
-    put_raw(cache, "t0000000000000001", "len", "7b");
-    put_raw(cache, "t0000000000000001", "kept", "");
-    put_raw(cache, "s0000000000000001", "title", "22");
-    put_raw(cache, "settings", "budget", "5b");
+    apply_writes(cache, 5, "[\"t0000000000000001\",\"title\",\"A\"]");
+    put_raw(cache, "t0000000000000001", "len", "2222"); /* the string "" */
     wp_items items;
     wp_items_init(&items);
     wp_err e = wp_items_get(&items, &store);
-    vec_check(e == WP_ERR_OK && items.task_count == 1 && items.tasks[0].len == 0 &&
-                  items.tasks[0].kept == 0 && items.tasks[0].prio == 2 &&
-                  items.tasks[0].title_len == 1 && items.tasks[0].visible &&
-                  items.step_count == 1 && items.steps[0].title_len == 0 &&
-                  items.budget[0] == 480 && items.budget[6] == 480,
-              NULL, "1.6", "values that are not JSON text: error %d, %zu tasks", (int)e,
-              items.task_count);
+    vec_check(e == WP_ERR_OK && items.task_count == 1 && items.tasks[0].len == 0, NULL, "1.6",
+              "a value that is not allowed: error %d", (int)e);
     wp_items_free(&items);
     wp_cache_close(cache);
 }

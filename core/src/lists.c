@@ -42,11 +42,10 @@ typedef struct wp_lists_step_key {
     size_t step;
 } wp_lists_step_key;
 
+/* a != b: the callers compare the two first. */
 static int compare_i64(int64_t a, int64_t b)
 {
-    if (a != b)
-        return a < b ? -1 : 1;
-    return 0;
+    return a < b ? -1 : 1;
 }
 
 static int compare_todo(const void *pa, const void *pb)

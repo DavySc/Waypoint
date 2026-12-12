@@ -102,16 +102,15 @@ static wp_step_rec *add_step(world *w, const char *title, int64_t pos, bool done
 /* 4.5, worked out by hand: today T (a weekday W).
    Next steps (kind 1), in order of created descending, then id:
      Garden (70): Weed;  Plan (50): Pack (its first open step by pos, then id: "Aaa" has the same pos
-     and the later id);  Read (50, on T): Chapter;  Rec (40, on T-3): Recstep;  the task with the empty title (0):
-     Blankstep, reason "Next step of ".
+     and the later id);  Read (50, on T): Chapter;  Rec (40, on T-3): Recstep.
    Left out: Far (on T+5), Mow (its step Cut: a visible task "cut" has created 99 > 10), Fin (done),
-   Nostep (no open step), Fresh (no done step), Hidden (not visible), a step of no task.
+   Nostep (no open step), Fresh (no done step), Hidden and the task with the empty title (not visible, 2.6), a step of no task.
    Weekdays (kind 2): Run on T-7, T-14, T-21, T-28 (4 days), Walk on T-7, T-14, T-21 (3 days):
    Run, Walk.  Walk is taken (a task "walk" is on the To-do list).  Of Run, the latest is the
    task on T-7 with the greatest id among the two with the same done: "RUN", 45 minutes.
    Parts (kind 3): Swim in the morning on T-1..T-4 (4 days; latest T-1: 25 minutes) and Run in
    the afternoon (4 days; its key is already in the list).
-   So: Weed, Pack, Chapter, Recstep, Blankstep, Run (Usual on Ws), Swim (Usual in the morning). */
+   So: Weed, Pack, Chapter, Recstep, Run (Usual on Ws), Swim (Usual in the morning). */
 static void build_world(world *w, bool with_list_swim)
 {
     memset(w, 0, sizeof *w);
@@ -172,7 +171,8 @@ static void build_world(world *w, bool with_list_swim)
     add_step(w, "Only open", 1, false);
     p = add_task(w, "Hidden");
     p->visible = false;
-    add_task(w, ""); /* a visible task whose key is empty: its next step has the reason below */
+    p = add_task(w, ""); /* an empty title: not a visible task (2.6), its steps are not offered */
+    p->visible = false;
     add_step(w, "Blank done", 1, true);
     add_step(w, "Blankstep", 2, false);
     /* A step of no task, and one that is not visible: skipped. */
@@ -304,11 +304,12 @@ static void test_list(void)
     const wp_date t = w.today;
     char usual[64];
     snprintf(usual, sizeof usual, "Usual on %ss", wp_day_weekday_name(wp_day_weekday(t)));
-    const want plain[] = {
-        {"Weed", "Next step of Garden", 0, false},  {"Pack", "Next step of Plan", 0, false},
-        {"Chapter", "Next step of Read", 0, false}, {"Recstep", "Next step of Rec", 0, false},
-        {"Blankstep", "Next step of ", 0, false},   {"RUN", usual, 45, false},
-        {"Swim", "Usual in the morning", 25, false}};
+    const want plain[] = {{"Weed", "Next step of Garden", 0, false},
+                          {"Pack", "Next step of Plan", 0, false},
+                          {"Chapter", "Next step of Read", 0, false},
+                          {"Recstep", "Next step of Rec", 0, false},
+                          {"RUN", usual, 45, false},
+                          {"Swim", "Usual in the morning", 25, false}};
     wp_arena *arena = NULL;
     const wp_suggest_item *got = NULL;
     size_t count = 0;
@@ -337,15 +338,17 @@ static void test_list(void)
     snprintf(added[1].task.text, sizeof added[1].task.text, "t%016x", 0x7000); /* no such task */
     added[1].key = key.data;
     added[1].key_len = key.len;
-    const want without[] = {
-        {"Weed", "Next step of Garden", 0, false},  {"Pack", "Next step of Plan", 0, false},
-        {"Chapter", "Next step of Read", 0, false}, {"Recstep", "Next step of Rec", 0, false},
-        {"Blankstep", "Next step of ", 0, false},   {"RUN", usual, 45, false}};
-    const want with[] = {
-        {"Weed", "Next step of Garden", 0, false},  {"Pack", "Next step of Plan", 0, false},
-        {"Chapter", "Next step of Read", 0, false}, {"Recstep", "Next step of Rec", 0, false},
-        {"Blankstep", "Next step of ", 0, false},   {"RUN", usual, 45, false},
-        {"Swim", "Usual in the morning", 25, true}};
+    const want without[] = {{"Weed", "Next step of Garden", 0, false},
+                            {"Pack", "Next step of Plan", 0, false},
+                            {"Chapter", "Next step of Read", 0, false},
+                            {"Recstep", "Next step of Rec", 0, false},
+                            {"RUN", usual, 45, false}};
+    const want with[] = {{"Weed", "Next step of Garden", 0, false},
+                         {"Pack", "Next step of Plan", 0, false},
+                         {"Chapter", "Next step of Read", 0, false},
+                         {"Recstep", "Next step of Rec", 0, false},
+                         {"RUN", usual, 45, false},
+                         {"Swim", "Usual in the morning", 25, true}};
     if (wp_arena_new(&arena) != WP_ERR_OK)
         vec_die("out of memory");
     e = run_list(&w, NULL, 0, arena, &got, &count);

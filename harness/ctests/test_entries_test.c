@@ -2040,11 +2040,15 @@ static void test_spoiled_cache(void)
             break;
         }
         vec_check(s == WP_OK, NULL, "1.9", "%s on a spoiled cache: %d", names[which], (int)s);
-        vec_check(l == -5 && c == -5 && refused && strcmp(json, "stale") == 0 && calls == 0, NULL,
-                  "1.9", "%s answered from a spoiled cache", names[which]);
-        /* Known deviation, reported with the coverage work order (WO-E4): 1.9 says the cache is
-           remade at once, as wp_test_entry and wp_test_apply_line do, but these five leave it
-           for the next call that rebuilds it (the check "entry_is after the call" fails). */
+        /* waypoint_test.h: nothing answered, the outputs are "none" */
+        const bool lc = which == SP_NEWEST || which == SP_NEXT_STAMP;
+        vec_check((!lc || (l == 0 && c == 0)) && (which != SP_NEXT_STAMP || !refused) &&
+                      (which != SP_VALUE || json == NULL) && calls == 0 &&
+                      (which != SP_SHOWN || (damaged == NULL && clock == NULL)),
+                  NULL, "1.9", "%s answered from a spoiled cache", names[which]);
+        /* 1.9: the cache is remade at once, from the logs, as wp_test_entry does */
+        vec_check(entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"), NULL, "1.9",
+                  "%s did not remake the spoiled cache", names[which]);
         wp_close(core);
         end_device(&dev);
     }
@@ -2466,6 +2470,106 @@ static void e4_spoil_cache(e4 *q)
     sqlite3_close(db);
 }
 
+/* R5: wp_test_value of a value as long as the line limit allows (a step's `task` may be any string,
+   1.3): the value is copied three times into the arena (the entry, the parsed string, the answer),
+   each copy a block of its own, and any allocation can fail.  Every failure gives WP_NO_MEMORY, an
+   answer is the stored text, and the next call answers. */
+static void test_value_big(void)
+{
+    enum { BIG = 40000, ROOM = BIG + 512 };
+    char *value = malloc(BIG + 3);
+    char *json = malloc(ROOM);
+    uint8_t *line = malloc(ROOM + 16);
+    if (!value || !json || !line)
+        vec_die("out of memory");
+    value[0] = '"';
+    memset(value + 1, 'x', BIG);
+    value[BIG + 1] = '"';
+    value[BIG + 2] = '\0';
+    int n = snprintf(json, ROOM,
+                     "{\"l\":%" PRId64 ",\"c\":0,\"d\":\"" OTHER "\",\"w\":[[\"s0000000000000001\","
+                     "\"task\",%s]]}",
+                     (int64_t)(T - 9), value);
+    int m = snprintf((char *)line, ROOM + 16, "%08" PRIx32 " %s\n",
+                     crc32_of((const uint8_t *)json, (size_t)n), json);
+    if (n < 0 || n >= ROOM || m < 0 || m >= ROOM + 16)
+        vec_die("line too long");
+    wp_fake dev, dev2;
+    new_device(&dev, "big");
+    wp_fake_deliver(wp_fake_folder_find(&dev, ROOT), OTHER ".log", line, (size_t)m);
+    wp_core *origin = start(&dev);
+    new_device(&dev2, "big-copy");
+    copy_folder(&dev, &dev2);
+    long failed = 0;
+    for (long k = 0; k < 40; k++) {
+        wp_core *copy = NULL;
+        if (wp_test_clone(origin, wp_fake_host(&dev2), &copy) != WP_OK || !copy)
+            vec_die("wp_test_clone failed on a fresh device");
+        const char *got = "stale";
+        wp_buf_fail_after(k);
+        wp_status st = wp_test_value(copy, "s0000000000000001", "task", &got);
+        const bool fired = st == WP_NO_MEMORY;
+        wp_buf_fail_after(-1);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                  "wp_test_value of a long value, allocation %ld failing: status %d", k, (int)st);
+        if (st == WP_OK)
+            vec_check(got && strcmp(got, value) == 0, NULL, "1.6",
+                      "wp_test_value of a long value, allocation %ld failing: another text", k);
+        if (fired) {
+            failed++;
+            got = "stale";
+            vec_check(wp_test_value(copy, "s0000000000000001", "task", &got) == WP_OK && got &&
+                          strcmp(got, value) == 0,
+                      NULL, "1.6", "wp_test_value after the failure of allocation %ld", k);
+        }
+        wp_close(copy);
+    }
+    vec_check(failed > 0, NULL, "0.1", "no allocation failure reached wp_test_value");
+    end_device(&dev2);
+    wp_close(origin);
+    end_device(&dev);
+    free(value);
+    free(json);
+    free(line);
+}
+
+/* R4: the second load of the snapshot of test_ui_start: with the panel open, the refresh of
+   wp_ui_begin meets the cache error in the offers' read of the run (1.9), remakes the cache and
+   carries on; the load that follows (the cache changed) can run out of memory.  Every result is
+   WP_OK or WP_NO_MEMORY and after the next read pass the call answers from the logs. */
+static void test_m4_second_load(void)
+{
+    static e4 q;
+    long failed = 0;
+    for (long k = 0; k < 400; k++) {
+        e4_fixture(&q);
+        vec_check(wp_open_panel(q.core, e4_day(DAY4)) == WP_OK, NULL, "5.3", "setup: the panel");
+        e4_spoil_cache(&q);
+        int64_t f = 5;
+        const char *line = NULL;
+        bool amber = false;
+        wp_buf_fail_after(k);
+        wp_status st = wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber);
+        wp_buf_fail_after(-1);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "1.9",
+                  "wp_test_day, panel open, spoiled cache, allocation %ld failing: status %d", k,
+                  (int)st);
+        if (st == WP_NO_MEMORY) {
+            failed++;
+            /* the cache made empty by the failed rebuild is filled by the next read pass (1.9) */
+            vec_check(wp_folder_changed(q.core) == WP_OK, NULL, "1.9", "setup: the read pass");
+            wp_status again = wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber);
+            vec_check(again == WP_OK && f == -50 && line, NULL, "1.9",
+                      "wp_test_day after the failure of allocation %ld: status %d, %lld", k,
+                      (int)again, (long long)f);
+        }
+        e4_close(&q);
+        if (st == WP_OK && k > 0)
+            break;
+    }
+    vec_check(failed > 0, NULL, "1.9", "no allocation failure reached the second load");
+}
+
 /* 1.9: a cache error met by the day, the offers or Undo on offer: the cache is remade, what was
    asked is not answered, and the next call answers as on a cache that was never spoiled. */
 static void test_m4_spoiled_cache(void)
@@ -2657,6 +2761,8 @@ int main(int argc, char **argv)
     test_cache_reads_out_of_memory();
 #ifdef WP_HAS_M4_ENTRIES
     test_m4_spoiled_cache();
+    test_value_big();
+    test_m4_second_load();
     test_m4_offers_with_a_run();
     test_m4_argument_edges();
 #endif

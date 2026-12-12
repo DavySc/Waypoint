@@ -25,9 +25,7 @@ int wp_usually_round(const int64_t samples[3])
     int64_t u = (m + 2) / 5 * 5;
     if (u < WP_USUALLY_MIN)
         u = WP_USUALLY_MIN;
-    if (u > WP_USUALLY_DAY)
-        u = WP_USUALLY_DAY;
-    return (int)u;
+    return (int)u; /* at most (1440 + 2) / 5 * 5 = 1440 */
 }
 
 wp_usually_note_kind wp_usually_note(int len, int kept, bool has_usual, int usual)

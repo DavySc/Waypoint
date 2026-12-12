@@ -1355,14 +1355,13 @@ static void test_open_utf16(void)
             wp_cache_close(got);
             break;
         }
-        /* cache.h: WP_ERR_NO_MEMORY when memory ran out.  Known gap (reported, not asserted here): when
-           the failing allocation is the conversion of the install id to UTF-8, check_cache takes
-           the NULL for "another install" and open says "not usable" (the cache is then deleted).
-           What is asserted: the outputs agree with the error, and nothing leaks. */
-        vec_check(e == WP_ERR_NO_MEMORY ? !got : (e == WP_ERR_OK && (usable ? got != NULL : !got)),
-                  NULL, "1.9",
-                  "open of a UTF-16 cache with allocation %ld failing: error %d usable %d", k,
-                  (int)e, usable);
+        /* cache.h: WP_ERR_NO_MEMORY only when memory ran out, and then no cache: also when the
+           failing allocation is the conversion of the install id to UTF-8 (the cache is not
+           taken for another install's and deleted).  An allocation that SQLite absorbs leaves
+           the cache usable. */
+        vec_check(e == WP_ERR_NO_MEMORY ? !got : (e == WP_ERR_OK && usable && got != NULL), NULL,
+                  "1.9", "open of a UTF-16 cache with allocation %ld failing: error %d usable %d",
+                  k, (int)e, usable);
         wp_cache_close(got);
     }
     wipe("utf16.db");

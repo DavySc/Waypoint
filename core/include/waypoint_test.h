@@ -59,7 +59,15 @@ void wp_test_cache_faults_left(const wp_core *core, size_t *good, size_t *failin
    (harness/sim/adapter.py) ask an implementation for more than the
    screen shows.  These are those calls; harness/tests/test_compare_core.py
    holds the list of which call each method uses.  Strings are UTF-8 and
-   stay valid until the next call on the core. */
+   stay valid until the next call on the core.
+
+   A read that finds the cache unreadable (1.9) makes the cache again from
+   the logs and returns WP_OK without an answer, as wp_test_entry does:
+   *found is false, *refused is false, *l and *c are 0 and *json, the damaged
+   text and the clock warning are NULL.  wp_test_each_entry may have called
+   `each` for entries before the error.  This holds for wp_test_entry,
+   wp_test_next_stamp, wp_test_newest_lc, wp_test_value, wp_test_each_entry,
+   wp_test_store_shown and wp_test_apply_line. */
 
 /* An independent copy of the core: its cache is copied to the
    `cache_path` of `host` and it uses `host` from then on (the replays

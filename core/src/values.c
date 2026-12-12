@@ -21,8 +21,7 @@ typedef enum value_type {
     VT_HEX16,
     VT_TIME,
     VT_TIME_OR_NULL,
-    VT_MINUTES,     /* 0..1440 */
-    VT_TIME_OF_DAY, /* 0..1439 */
+    VT_MINUTES, /* 0..1440 */
     VT_TIME_OF_DAY_OR_NULL,
     VT_PART, /* 0..3 */
     VT_PRIO, /* 0..3 */
@@ -271,8 +270,6 @@ static bool value_ok(value_type type, const wp_json_doc *doc, size_t node)
         return n->kind == WP_JSON_NULL || number_value(doc, node, (uint64_t)WP_INT_LIMIT, &v);
     case VT_MINUTES:
         return number_value(doc, node, WP_MINUTES_MAX + 1, &v);
-    case VT_TIME_OF_DAY:
-        return number_value(doc, node, WP_MINUTES_MAX, &v);
     case VT_TIME_OF_DAY_OR_NULL:
         return n->kind == WP_JSON_NULL || number_value(doc, node, WP_MINUTES_MAX, &v);
     case VT_PART:

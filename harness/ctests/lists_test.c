@@ -351,7 +351,8 @@ static void run_steps_text(const vec_file *v)
 
 /* ---- Direct checks ---------------------------------------------------------------------------- */
 
-/* Records of a part outside 0..3 are left out of a day (not indexed); the others are listed. */
+/* The defensive contract of lists.c, not a rule of the spec (a stored place has part 0..3, 4.2): a
+   record with a part outside 0..3 is left out of a day (not indexed); the others are listed. */
 static void test_bad_parts(void)
 {
     static wp_task_rec t[4];
@@ -374,7 +375,7 @@ static void test_bad_parts(void)
     wp_err e = wp_lists_day(t, 4, day, arena, out);
     vec_check(e == WP_ERR_OK && out[0].count == 1 && out[0].task[0] == 3 && out[1].count == 0 &&
                   out[2].count == 1 && out[2].task[0] == 2 && out[3].count == 0,
-              NULL, "4.2", "a part outside 0..3 was listed (error %d)", (int)e);
+              NULL, "MEM-4", "a part outside 0..3 was listed (error %d)", (int)e);
     wp_arena_free(arena);
 }
 

@@ -29,6 +29,7 @@
 
 #include "scenario.h"
 #include "sqfail.h"
+#include "sqhook.h"
 
 #include "app_model.h"
 #include "actions.h"
@@ -1025,14 +1026,14 @@ static void run_row(const vec_file *v, long number)
 
     /* Every allocation failing in turn, one row in four (one in two of the rows with operations
        first), and only for a row that makes no fault; and SQLite's allocations in turn, where the
-       slots are (one row in five). */
+       slots are (one row in twenty: with SQLite's lookaside off every row has some 400 allocations). */
     if (strcmp(vec_str(v, 5), "-") != 0 || e != WP_ERR_OK)
         return;
     bool pre = strcmp(vec_str(v, 16), "-") != 0;
     if (number % (pre ? 2 : 4) == 0)
         sweep_row(v, false);
 #ifdef WP_HAS_UNDO_SLOTS
-    if (number % 5 == 0)
+    if (number % 20 == 0)
         sweep_row(v, true);
 #endif
 }
@@ -1503,6 +1504,83 @@ static void test_cache_errors(void)
     }
 }
 
+/* One run of test_lost_stamp: a length set to 45 (a slot), then to 60 with SQLite's allocation
+   number `k1` failing and the `k2`-th statement preparation after it denied (k2 < 0: none). */
+typedef struct lost_run {
+    wp_err e;
+    bool grown, fired, slot, edited, cache_ok, len60;
+} lost_run;
+
+static lost_run lost_once(long k1, long k2)
+{
+    static run r;
+    rich_start(&r);
+    wp_act a = mk_act(&r);
+    wp_id t3 = id_of(T3);
+    wp_act_result first = {false, NOT_SET};
+    vec_check(wp_actions_set_length(&a, &t3, 45, &first) == WP_ERR_OK && first.edited &&
+                  wp_undo_find(&r.undo, &t3, WP_UNDO_LENGTH) != NULL,
+              NULL, "7.1", "setup: a length with a slot");
+    const size_t before = own_len(&r);
+    sqlite3 *db = wp_cache_db(r.a.store.cache);
+    const uint64_t serial = r.a.store.cache_serial;
+    wp_act_result res = {false, NOT_SET};
+    sq_fail_after(k1);
+    if (k2 >= 0)
+        sqh_arm(db, SQH_DENY, k2);
+    lost_run out = {.e = wp_actions_set_length(&a, &t3, 60, &res)};
+    sq_fail_after(-1);
+    out.fired = k2 >= 0 && sqh_fired();
+    if (r.a.store.cache_serial == serial) /* else the cache was made again: db is closed */
+        sqh_unarm(db);
+    out.grown = own_len(&r) > before;
+    out.edited = res.edited && res.outcome == WP_EDITS_WRITTEN;
+    out.slot = wp_undo_find(&r.undo, &t3, WP_UNDO_LENGTH) != NULL;
+    out.cache_ok =
+        r.a.store.exit == WP_OK && r.a.store.cache != NULL && r.a.store.due == WP_DUE_NONE;
+    /* the next read of the cache: what the catch-up of 1.12 step 2 made of the line */
+    wp_items_free(&r.items);
+    wp_items_init(&r.items);
+    size_t t = SIZE_MAX;
+    if (out.cache_ok && wp_items_get(&r.items, &r.a.store) == WP_ERR_OK)
+        t = wp_items_task(&r.items, (const uint8_t *)t3.text, 17);
+    out.len60 = t != SIZE_MAX && r.items.tasks[t].len == 60;
+    run_end(&r);
+    return out;
+}
+
+/* 1.12 step 6 ran out of memory after the line was in the log, and the stamp is then read back
+   from the cache (7.1): when that read fails too the stamp is not known, so no slot may stand for
+   the field and the line stays; the catch-up (1.12 step 2) brings the cache to len 60. */
+static void test_lost_stamp(void)
+{
+    long lost = 0, kept = 0;
+    for (long k1 = 0; k1 < 800; k1++) {
+        lost_run once = lost_once(k1, -1);
+        if (once.e != WP_ERR_NO_MEMORY || !once.grown)
+            continue;
+        vec_check(once.edited && once.slot && once.cache_ok && once.len60, NULL, "1.12",
+                  "allocation %ld failing in step 6: edited %d, slot %d, caught up %d, len 60 %d",
+                  k1, (int)once.edited, (int)once.slot, (int)once.cache_ok, (int)once.len60);
+        kept++;
+        for (long k2 = 0; k2 < 400; k2++) {
+            lost_run run2 = lost_once(k1, k2);
+            if (!run2.fired)
+                break;
+            if (run2.e != WP_ERR_NO_MEMORY || !run2.grown || run2.slot)
+                continue;
+            vec_check(run2.edited && run2.cache_ok && run2.len60, NULL, "1.12",
+                      "failures %ld, %ld: edited %d, caught up %d, len 60 %d", k1, k2,
+                      (int)run2.edited, (int)run2.cache_ok, (int)run2.len60);
+            lost++;
+        }
+        if (lost > 0)
+            break; /* the first allocation that reaches the second failure is enough */
+    }
+    vec_check(kept > 0 && lost > 0, NULL, "7.1",
+              "no run kept the slot (%ld), none lost the stamp (%ld)", kept, lost);
+}
+
 /* After 1.9's rebuild ran out of memory there is no cache (store.c): an Undo or an edit then makes
    it again (wp_store_ensure_cache); when that runs out of memory too the action did nothing and
    says so; with the core given up (exit) it does nothing at all. */
@@ -1557,6 +1635,8 @@ static void test_no_cache(void)
 int main(int argc, char **argv)
 {
     sq_install();
+    sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0,
+                   0); /* small allocations go to the hooked allocator too */
     cache_dir = argc > 2 ? argv[2] : argv[1];
     vec_file v;
     vec_open(&v, vec_path(argc, argv, "actions.tsv"));
@@ -1575,6 +1655,7 @@ int main(int argc, char **argv)
     test_delete_none();
     test_cache_errors();
     test_no_cache();
+    test_lost_stamp();
 #endif
     return vec_done("actions");
 }
