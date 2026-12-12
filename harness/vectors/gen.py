@@ -5809,7 +5809,7 @@ def _a4_note_scripts(rows, number):
 @generator("api_ui4")
 def gen_api_ui4(rows):
     S4_SEEN["flags"] = set()
-    for number in range(150):
+    for number in range(165):
         _a4_one(rows, number, random.Random(4000 + number))
     _a4_note_scripts(rows, _a4_scripts(rows, 1000))
 
