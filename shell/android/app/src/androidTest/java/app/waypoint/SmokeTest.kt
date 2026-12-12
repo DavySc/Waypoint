@@ -96,6 +96,15 @@ class SmokeTest {
         rule.waitForIdle()
         shot("01-day")
 
+        // 10.7: a card with steps unfolds to show them, and folds again.
+        allCards(screen!!).firstOrNull { it.fold == Fold.FOLDED }?.let { folded ->
+            rule.onNodeWithTag("fold:${folded.task}").performScrollTo().performClick()
+            until("the card unfolds") { scr -> allCards(scr).any { it.task == folded.task && it.fold == Fold.UNFOLDED } }
+            shot("12-unfolded")
+            rule.onNodeWithTag("fold:${folded.task}").performScrollTo().performClick()
+            until("the card folds") { scr -> allCards(scr).any { it.task == folded.task && it.fold == Fold.FOLDED } }
+        }
+
         // The first task with steps (a "k/n" text), else the first card.
         val cards = allCards(screen!!)
         val card = cards.firstOrNull { c -> c.texts.any { '/' in it.text } } ?: cards.first()

@@ -443,7 +443,8 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
                 Tick(card, s.canEdit)
             }
             val inset = Modifier.padding(start = 48.dp, top = 4.dp)
-            stepsOf(card)?.let { StepsBar(it.first, it.second, inset) }
+            stepsOf(card)?.let { StepsBar(it.first, it.second, inset, card) }
+            CardSteps(card, s.canEdit, Modifier.padding(start = 42.dp))
             if (s.noteUse != null && s.noteTask == card.task && s.task == null) NoteButtons(s, inset)
             UndoLine(card.lengthUndo, inset, tag = "undo:${card.task}")
         }

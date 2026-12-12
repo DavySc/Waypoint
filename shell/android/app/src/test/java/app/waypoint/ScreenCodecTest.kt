@@ -51,6 +51,14 @@ class ScreenCodecTest {
         assertEquals("Run 🏃 café", run.title)
         assertTrue(run.ticked)
         assertEquals("High", run.priority)
+        assertEquals(Fold.UNFOLDED, run.fold)
+        assertEquals(
+            listOf(
+                CardStep("s00000000000000c1", "Warm up", true, "run"),
+                CardStep("s00000000000000c2", "Intervals", false, "task"),
+            ),
+            run.steps,
+        )
         assertEquals(
             listOf(
                 WpText("09:00", Colour.PLAIN, false),
@@ -101,8 +109,8 @@ class ScreenCodecTest {
         assertEquals(540, t.start)
         assertEquals(
             listOf(
-                Step("s00000000000000c1", Input("Warm up", true), true),
-                Step("s00000000000000c2", Input("Intervals", true), false),
+                Step("s00000000000000c1", Input("Warm up", true), true, "run"),
+                Step("s00000000000000c2", Input("Intervals", true), false, "task"),
             ),
             t.steps,
         )
