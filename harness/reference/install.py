@@ -31,11 +31,14 @@ from harness.reference.merge import fold, greatest_lc, next_stamp
 from harness.reference.timer import Timer
 from harness.reference.usually import Usually
 from harness.reference.views import Ui, Views
+from harness.reference.month import Month
+from harness.reference.add import AddSheet
 
 UNDO_MS = 10000                 # 7.4: an undo slot lives this long past its stamp's l
 
 
-class Install(Screen, Views, Fields, Usually, Suggest, Timer, TaskEdits, Steps, Lists):
+class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, TaskEdits, Steps,
+              Lists):
     def __init__(self, install_id, clock, rng, private=None):
         self.id = install_id
         self.clock = clock

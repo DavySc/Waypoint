@@ -2946,6 +2946,8 @@ def _f_text(field):
         return "step_title:%s:0" % which
     if kind == "budget":
         return "budget:-:%d" % which
+    if kind in ("add_title", "add_length", "add_step"):       # the add sheet (3.12)
+        return "%s:-:0" % kind
     return "minutes_spent:-:0"
 
 
@@ -6146,6 +6148,193 @@ def _sug_one(rows, number, rng):
 def gen_api_ui_sug(rows):
     for number in range(160):
         _sug_one(rows, number, random.Random(11000 + number))
+
+# ---- api_ui_ma (10.9, 3.12): the Month view and the add sheet on the real core -------------
+
+MA_TITLES = ["Walk", "  write  report ", "", "   ", "\u00e9t\u00e9", "Plan the trip", "x",
+             "lone\ud800s", "a" * 205]
+MA_LENGTHS = ["30", "", "45", "0", "1441", "99999", "12a", " 20 ", "1440", "5"]
+MA_STEPS = ["outline", "", "  draft ", "send", "\u00c9T\u00c9"]
+MA_STARTS = [570, 0, 719, 720, 1079, 1080, 1439]
+# First days: around today (W3_NOW is 2027-01-15), a leap February, the two ends of 0.1.
+MA_DAYS = ["2027-01-15", "2027-01-15", "2027-01-01", "2027-01-31", "2028-02-29", "1970-01-01",
+           "1970-01-20", "9999-12-31", "9999-12-05"]
+
+
+class _MaSeq(_SugSeq):
+    """As _SugSeq; a press row ends with "view,day,P,MONTH,A" (MONTH "-" outside the Month
+    view, A the add sheet open or not) and a screen row also holds "month" and "add"."""
+
+    def begin(self, now, force=None):
+        """A Save draws an id for the task and one for each draft step (3.12): the forced
+        bytes are eight for each draw."""
+        super().begin(now)
+        for k in range(0, len(force or b""), 8):
+            self.rnd.force(force[k:k + 8])
+
+    def view_text(self):
+        ui = self.ui
+        return "%s,%s,%d,%s,%d" % (ui.view, ui.day, 1 if ui.panel else 0,
+                                   ui.month[:7] if ui.month else "-", 0 if ui.add is None else 1)
+
+    def press(self, name, args, tokens, now, force):
+        self.begin(now, force)
+        self.app.press(name, *args)
+        self.rows.append(("press", name, ",".join(_a4_tok(a) for a in args) or "-", str(now),
+                          hx(force), *self.outputs(), self.view_text()))
+
+    def screen(self, now):
+        self.begin(now)
+        full = self.app.screen()
+        shown = _project4(full)
+        if shown["todo"] is not None:
+            shown["todo"]["suggested"] = full["todo"]["suggested"]
+        shown["month"], shown["add"] = full["month"], full["add"]
+        MA_SEEN.add(("view", shown["view"]))
+        if full["add"] is not None:
+            MA_SEEN.add(("add", full["add"]["day"] is None, full["add"]["start"] is not None,
+                         bool(full["add"]["steps"]), full["add"]["can_save"]))
+        if full["month"] is not None:
+            MA_SEEN.add(("month", len(full["month"]["days"]),
+                         any(d["day"] is None for d in full["month"]["days"]),
+                         any(d["chips"] for d in full["month"]["days"])))
+        self.rows.append(("screen", str(now), *self.outputs(), _canon(shown)))
+
+
+MA_SEEN = set()
+MA_PRESSES = (["show_view"] * 8 + ["show_previous_month"] * 4 + ["show_next_month"] * 4 +
+              ["show_this_month"] * 2 + ["show_day"] * 5 + ["open_add"] * 10 +
+              ["add_set_icon"] * 3 + ["add_set_priority"] * 3 + ["add_put_on_todo"] * 3 +
+              ["add_put_on_day"] * 4 + ["add_set_start"] * 4 + ["add_clear_start"] * 2 +
+              ["add_delete_step"] * 4 + ["add_save"] * 3 + ["add_cancel"] * 3 +
+              ["open_task"] * 4 + ["close_task"] + ["put_on_todo"] * 2 + ["put_on_day"] * 3 +
+              ["set_day_count"] * 2 + ["show_today"] + ["show_next_day"] + ["open_panel"] +
+              ["tick"] + ["undo"])
+MA_FIELDS = [("add_title", None)] * 8 + [("add_length", None)] * 3 + [("add_step", None)] * 4 \
+    + [("title", None), ("create_task", 0), ("create_task", "todo1")]
+
+
+def _ma_args(rng, q, name):
+    """Arguments of a press, mostly what a control could give now, now and then not."""
+    app, ui = q.app, q.app.ui
+    grid = app.month_shown_days() if ui.view == "month" else []
+    chips = [t for d in (app.month_days() if ui.view == "month" else []) for t in d["tasks"]]
+    shown = app.view_tasks() + chips
+    some_day = rng.choice(grid) if grid and rng.random() < 0.8 else rng.choice(
+        MA_DAYS + [_o_shift(ui.day, rng.choice([-40, -1, 1, 3, 31]))])
+    if name == "show_view":
+        return [rng.choice(["month", "month", "day", "todo", "settings"])]
+    if name == "show_day":
+        return [some_day]
+    if name == "open_add":
+        r = rng.random()
+        if r < 0.3:
+            return [None, 0]
+        if r < 0.55:
+            return [ui.day, 3 if ui.view == "month" else rng.randrange(4)]
+        return [some_day, rng.randrange(4)]
+    if name == "add_set_icon":
+        return [rng.choice(items.ICONS)]
+    if name == "add_set_priority":
+        return [rng.randrange(4)]
+    if name == "add_put_on_day":
+        return [some_day, rng.randrange(4)]
+    if name == "add_set_start":
+        return [rng.choice(MA_STARTS)]
+    if name == "add_delete_step":
+        keys = [k for k, _ in ui.add["steps"]] if ui.add is not None else []
+        return [rng.choice(keys) if keys and rng.random() < 0.8 else rng.choice([1, 2, 7, 101])]
+    if name in ("open_task", "tick", "put_on_todo"):
+        return [rng.choice(shown) if shown and rng.random() < 0.85 else rng.choice(M4_IDS)]
+    if name == "close_task":
+        return [ui.task or rng.choice(M4_IDS)]
+    if name == "put_on_day":
+        return [rng.choice(shown) if shown and rng.random() < 0.85 else rng.choice(M4_IDS),
+                some_day, rng.randrange(4)]
+    if name == "set_day_count":
+        return [rng.choice([1, 3, 14])]
+    if name == "open_panel":
+        return [ui.day]
+    if name == "undo":
+        keys = sorted(app._slots())
+        if not keys:
+            return None
+        task, field = rng.choice(keys)
+        return [task, field, tuple(app._slots()[task, field][2])]
+    return []
+
+
+def _ma_one(rows, number, rng):
+    today = "2027-01-15"                # W3_NOW
+    first = rng.choice(MA_DAYS)
+    writes = _m4_state_writes(rng, first if rng.random() < 0.3 else today, M4_IDS, run_own=False)
+    q = _MaSeq(rows, number, _m4_lines(writes), None, rng.choice(["day", "todo"]), first, None)
+    q.stamps = []
+    app, ui = q.app, q.ui
+    clock_ms = W3_NOW
+    q.screen(clock_ms)
+    for _ in range(rng.randrange(10, 36)):
+        kind = rng.choices(["press", "chg", "ent", "screen", "date", "pass", "fault"],
+                           [55, 18, 8, 20, 3, 2, 3])[0]
+        # Eight bytes for each id a Save could draw (3.12): the task's and its steps'.
+        force = rng.randbytes(8 * (1 + (len(ui.add["steps"]) + 1 if ui.add is not None else 0)))
+        if kind == "date":
+            clock_ms += rng.choice([1, -1, 31]) * 86_400_000
+            q.time(clock_ms)
+        elif kind == "screen":
+            q.screen(clock_ms)
+        elif kind == "pass":
+            q.pass_(clock_ms)
+        elif kind == "fault":
+            q.fault(rng.choice(["unavail", "unavail", "failappend"]))
+        elif ui.add is not None and rng.random() < 0.6:
+            # The add sheet is open: fill it in and save it, as a user mostly does.
+            r = rng.random()
+            if ("add_title", None) not in ui.dirty and r < 0.7:
+                q.chg(("add_title", None), rng.choice(MA_TITLES), None, clock_ms, force)
+            elif r < 0.75:
+                q.chg(("add_step", None), rng.choice(MA_STEPS), None, clock_ms, force)
+                q.ent(("add_step", None), clock_ms, rng.randbytes(8))
+            elif r < 0.85:
+                q.chg(("add_length", None), rng.choice(MA_LENGTHS), None, clock_ms, force)
+            elif r < 0.95:
+                q.press("add_save", [], [], clock_ms, force)
+            else:
+                q.ent(("add_title", None), clock_ms, force)
+        elif kind in ("chg", "ent"):
+            field = rng.choice(MA_FIELDS)
+            if field[0] == "title":
+                field = ("title", ui.task)
+            if kind == "ent":
+                q.ent(field, clock_ms, force)
+            else:
+                text = rng.choice(MA_LENGTHS if field[0] == "add_length" else
+                                  MA_STEPS if field[0] == "add_step" else MA_TITLES)
+                q.chg(field, text, None if rng.random() < 0.8 else "x", clock_ms, force)
+        else:
+            name = rng.choice(MA_PRESSES)
+            args = _ma_args(rng, q, name)
+            if args is None:
+                continue
+            q.press(name, args, [], clock_ms, force)
+        clock_ms += rng.choice([0, 1, 1000])
+    q.screen(clock_ms)
+    q.end()
+
+
+@generator("api_ui_ma")
+def gen_api_ui_ma(rows):
+    for number in range(220):
+        _ma_one(rows, number, random.Random(12000 + number))
+    # Every kind of screen of the Month view and the add sheet was shown (TEST-6).
+    assert {("view", v) for v in ("day", "todo", "settings", "month")} <= MA_SEEN, MA_SEEN
+    assert any(k[0] == "month" and k[2] for k in MA_SEEN)           # a place past an end
+    assert any(k[0] == "month" and k[3] for k in MA_SEEN)           # chips
+    assert {(True, False), (False, True), (False, False)} <= {
+        (k[1], k[2]) for k in MA_SEEN if k[0] == "add"}
+    assert any(k[0] == "add" and k[3] for k in MA_SEEN)             # draft steps
+    assert {True, False} <= {k[4] for k in MA_SEEN if k[0] == "add"}
+
 
 def main(argv):
     if len(argv) < 2:

@@ -22,7 +22,7 @@ from harness.compare import generate, measure, plants, scope
 from harness.compare.adapter import Implementation, Reference, reference
 from harness.compare.compare import (
     Difference, Reach, check, compare, first_difference, record, regression_source)
-from harness.compare.steps import VOCABULARY
+from harness.compare.steps import OUTSIDE_THE_CORPUS, VOCABULARY
 from harness.compare.world import World
 from harness.compare.core_adapter import PRESSES
 from harness.reference import views
@@ -115,9 +115,10 @@ def test_every_step_and_event_runs():
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
     # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
-    # set_step_icon: D-I-4; suggestions: 3.11, 4.5
-    assert len(controls) == 43
-    assert {"press " + name for name in controls} <= set(REACHED.events)
+    # set_step_icon: D-I-4; suggestions: 3.11, 4.5; the Month view and the add sheet: D-MA-5
+    assert len(controls) == 57 and OUTSIDE_THE_CORPUS <= controls
+    assert {"press " + name for name in controls - OUTSIDE_THE_CORPUS} <= set(REACHED.events)
+    assert not {"press " + name for name in OUTSIDE_THE_CORPUS} & set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
                   "put", "unreadable", "fault_at",
@@ -526,7 +527,7 @@ def test_an_implementation_never_gets_an_operation_of_a_later_milestone():
 
 def test_the_scope_reaches_every_event_of_the_milestone():
     pressed = {name[len("press "):] for name in SCOPED.events if name.startswith("press ")}
-    assert pressed == set(PRESSES) - M3.presses
+    assert pressed == set(PRESSES) - M3.presses - OUTSIDE_THE_CORPUS
     # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
     # set_step_icon: D-I-4
     assert len(pressed) == 27

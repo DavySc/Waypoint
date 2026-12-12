@@ -9,7 +9,7 @@ what the rule book fixes and nothing of the layout.
 The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
 "grey", "tappable": bool} and `field` = {"content": str, "enabled": bool}:
 
-    {"view": "day" | "todo" | "settings",
+    {"view": "day" | "todo" | "settings" | "month",
      "banner": "Folder unavailable" | None,                         1.10
      "can_edit": bool,              False: every control that makes an
                                     edit is disabled (1.10)
@@ -34,6 +34,21 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
                         "reason": "Usual on Sundays", "added": bool},
                        ...]   4.5: the page shown, at most three; [] when
                               there is no suggestion (nothing is shown)},
+     "month": None, or in the Month view                            10.9
+        {"month": "2026-12", "title": "December 2026",
+         "days": [{"day": day | None,   None: an empty place
+                   "number": "7" | None, "in_month": bool, "today": bool,
+                   "chips": [{"task": id, "icon": name of 10.6,
+                              "title": str, "ticked": bool}, ...]},
+                  ... whole weeks, Monday first]},
+     "add": None, or the open add sheet                             3.12
+        {"title": field, "icon": name of 10.6, "prio": 0-3,
+         "day": day | None, "date": "7 December 2026" | None,
+         "part": 0-3 | None, "start": time of day | None,
+         "length": field, "steps": [{"key": int, "title": str}, ...],
+         "create_step": field,
+         "can_save": bool},         "Save" would write (enabled, and the
+                                    title cleaned is not empty)
      "settings": None, or in Settings
         {"budgets": [field, ... seven, Monday first],
          "folder": absolute path,
@@ -313,13 +328,15 @@ class Screen:
                 "day": self._day_view(0) if ui.view == "day" else None,
                 "next_days": [self._day_view(i) for i in range(1, len(self.shown_days()))]
                 if ui.view == "day" else None,
-                "todo": self._todo_view() if ui.view in ("day", "todo") else None,
+                "todo": self._todo_view() if ui.view in ("day", "todo", "month") else None,
+                "month": self._month() if ui.view == "month" else None,             # 10.9
                 "settings": self._settings() if ui.view == "settings" else None,
                 "deleted": self._undo_line(self.deleted_line(), "deleted"),
                 "task": self._task_view() if ui.task is not None else None,
                 "panel_day": ui.panel,
                 "panel": self._panel() if ui.panel is not None else None,
                 "note": self._note() if ui.note is not None else None,
+                "add": self._add_sheet() if ui.add is not None else None,           # 3.12
                 "question": {"text": QUESTION,
                              "minutes_spent": self.field(MINUTES_SPENT)}
                             if self.question() else None,

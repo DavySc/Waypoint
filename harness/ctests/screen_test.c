@@ -56,7 +56,8 @@
 #define ID "0123456789abcdef"
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
-                                  "create_task", "create_todo", "create_step", "minutes_spent"};
+                                  "create_task", "create_todo", "create_step", "minutes_spent",
+                                  "add_title",   "add_length",  "add_step"};
 
 static char *dup_text(const char *s)
 {
@@ -248,6 +249,12 @@ static wp_fields_slot *slot_of(wp_fields *f, wp_field field)
         return &f->create_step;
     case WP_FIELD_MINUTES_SPENT:
         return &f->minutes_spent;
+    case WP_FIELD_ADD_TITLE:
+        return &f->add_title;
+    case WP_FIELD_ADD_LENGTH:
+        return &f->add_length;
+    case WP_FIELD_ADD_STEP:
+        return &f->add_step;
     }
     vec_die("bad field kind");
 }
@@ -266,7 +273,7 @@ static wp_field parse_field(const char *text)
     wp_field f;
     memset(&f, 0, sizeof f);
     bool found = false;
-    for (int k = 0; k < 8; k++)
+    for (int k = 0; k < 11; k++)
         if (strcmp(kind, kind_name[k]) == 0) {
             f.kind = (wp_field_kind)k;
             found = true;

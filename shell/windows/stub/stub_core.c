@@ -721,6 +721,9 @@ static char *field_text(wp_core *c, wp_field f)
         return s != NULL ? s->title : NULL;
     }
     case WP_FIELD_MINUTES_SPENT:
+    case WP_FIELD_ADD_TITLE: /* 3.12: the stub has no add sheet yet */
+    case WP_FIELD_ADD_LENGTH:
+    case WP_FIELD_ADD_STEP:
         return NULL;
     }
     return NULL;
@@ -799,6 +802,9 @@ wp_status wp_field_enter(wp_core *c, wp_field f)
         break;
     case WP_FIELD_STEP_TITLE:
     case WP_FIELD_MINUTES_SPENT:
+    case WP_FIELD_ADD_TITLE:
+    case WP_FIELD_ADD_LENGTH:
+    case WP_FIELD_ADD_STEP:
         break;
     }
     return WP_OK;

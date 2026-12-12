@@ -45,13 +45,14 @@ from harness.fakes.interfaces import Died, FolderError
 
 PARTS = 4
 DAYS_MAX = 14                            # WP_DAYS_MAX
-VIEWS = ("day", "todo", "settings")
+VIEWS = ("day", "todo", "settings", "month")
 COLOURS = ("plain", "amber", "grey")
 TIMERS = (None, "start", "stop")
 FOLDS = (None, "folded", "unfolded")             # wp_fold
 UNDO_FIELDS = ("place", "len", "deleted")
 FIELD_KINDS = ("title", "length", "step_title", "budget", "create_task",
-               "create_todo", "create_step", "minutes_spent")
+               "create_todo", "create_step", "minutes_spent",
+               "add_title", "add_length", "add_step")
 OK, EXIT_ALREADY_RUNNING, EXIT_NO_LOCAL_DATA, RESTART, NO_MEMORY, INVALID_ARGUMENT = range(6)
 NOTHING_DUE = 2 ** 63 - 1             # INT64_MAX: wp_screen.next_change
 EXITS = {EXIT_ALREADY_RUNNING: "already running",
@@ -179,6 +180,26 @@ class WpOffer(Structure):
                 ("lines", WpText * 2), ("line_count", c_size_t), ("primary", c_bool)]
 
 
+class WpChip(Structure):
+    _fields_ = [("task", WpId), ("icon", c_char_p), ("title", c_char_p), ("ticked", c_bool)]
+
+
+class WpMonthDay(Structure):
+    _fields_ = [("day", WpDay), ("number", c_char_p), ("in_month", c_bool), ("today", c_bool),
+                ("chips", POINTER(WpChip)), ("chip_count", c_size_t)]
+
+
+class WpAddStep(Structure):
+    _fields_ = [("key", c_int), ("title", c_char_p)]
+
+
+class WpAddSheet(Structure):
+    _fields_ = [("title", WpInput), ("icon", c_char_p), ("prio", c_int), ("on_day", c_bool),
+                ("day", WpDay), ("date", c_char_p), ("part", c_int), ("start", c_int),
+                ("length", WpInput), ("steps", POINTER(WpAddStep)), ("step_count", c_size_t),
+                ("create_step", WpInput), ("can_save", c_bool)]
+
+
 class WpScreen(Structure):
     _fields_ = [
         ("view", c_int), ("banner", c_char_p), ("can_edit", c_bool),
@@ -199,7 +220,10 @@ class WpScreen(Structure):
         ("note_use", c_char_p), ("note_keep", c_char_p), ("note_task", WpId),
         ("note_minutes", c_int), ("note_lines", WpText * 2), ("note_line_count", c_size_t),
         ("question", c_char_p), ("minutes_spent", WpInput),
-        ("next_change", c_int64)]
+        ("next_change", c_int64),
+        ("month", WpDay), ("month_title", c_char_p),
+        ("month_days", POINTER(WpMonthDay)), ("month_day_count", c_size_t),
+        ("add", POINTER(WpAddSheet))]
 
 
 STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
@@ -209,7 +233,9 @@ STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
            "wp_card_step": WpCardStep, "wp_card": WpCard,
            "wp_group": WpGroup, "wp_part": WpPart, "wp_shown_day": WpShownDay,
            "wp_step": WpStep,
-           "wp_offer": WpOffer, "wp_suggestion": WpSuggestion, "wp_screen": WpScreen}
+           "wp_offer": WpOffer, "wp_suggestion": WpSuggestion,
+           "wp_chip": WpChip, "wp_month_day": WpMonthDay, "wp_add_step": WpAddStep,
+           "wp_add_sheet": WpAddSheet, "wp_screen": WpScreen}
 
 
 # ---- text ---------------------------------------------------------------------
@@ -471,13 +497,18 @@ def screen_from_c(c):
     out = {"view": view, "banner": from_c_text(c.banner), "can_edit": bool(c.can_edit),
            "day": None, "next_days": None, "todo": None, "settings": None,
            "deleted": _undo(c.delete_undo), "task": None, "panel_day": None, "panel": None,
-           "note": None, "question": None,
+           "note": None, "question": None, "month": None, "add": None,
            "next_change": None if c.next_change == NOTHING_DUE else c.next_change}
     if view == "day":
         days = [_shown_day(c.days[i]) for i in range(min(c.day_count, DAYS_MAX))]
         # A core that shows no day is compared as it is.
         out["day"], out["next_days"] = (days[0], days[1:]) if days else (None, [])
-    if view in ("day", "todo"):
+    if view == "month":
+        out["month"] = {"month": c.month.text.decode("ascii")[:7],
+                        "title": from_c_text(c.month_title),
+                        "days": [_month_day(c.month_days[i])
+                                 for i in range(c.month_day_count)]}
+    if view in ("day", "todo", "month"):
         out["todo"] = {"moved": _undo(c.move_undo),
                        "groups": [{"heading": from_c_text(c.groups[i].heading),
                                    "cards": _cards(c.groups[i].cards,
@@ -521,7 +552,29 @@ def screen_from_c(c):
     if c.question is not None:
         out["question"] = {"text": from_c_text(c.question),
                            "minutes_spent": _input(c.minutes_spent)}
+    if c.add:
+        a = c.add[0]
+        out["add"] = {"title": _input(a.title), "icon": from_c_text(a.icon), "prio": a.prio,
+                      "day": a.day.text.decode("ascii") if a.on_day else None,
+                      "date": from_c_text(a.date),
+                      "part": a.part if a.on_day else None,
+                      "start": None if a.start < 0 else a.start,
+                      "length": _input(a.length),
+                      "steps": [{"key": a.steps[i].key, "title": from_c_text(a.steps[i].title)}
+                                for i in range(a.step_count)],
+                      "create_step": _input(a.create_step), "can_save": bool(a.can_save)}
     return out
+
+
+def _month_day(d):
+    if not d.day.text:
+        return {"day": None, "number": None, "in_month": bool(d.in_month), "today": False,
+                "chips": []}
+    return {"day": d.day.text.decode("ascii"), "number": from_c_text(d.number),
+            "in_month": bool(d.in_month), "today": bool(d.today),
+            "chips": [{"task": _id(d.chips[k].task), "icon": from_c_text(d.chips[k].icon),
+                       "title": from_c_text(d.chips[k].title),
+                       "ticked": bool(d.chips[k].ticked)} for k in range(d.chip_count)]}
 
 
 def screen_to_c(screen):
@@ -639,6 +692,31 @@ def screen_to_c(screen):
         c.question = text(screen["question"]["text"])
         c.minutes_spent = c_input(screen["question"]["minutes_spent"])
     c.next_change = NOTHING_DUE if screen["next_change"] is None else screen["next_change"]
+    month = screen.get("month")
+    if month:
+        c.month = WpDay((month["month"] + "-01").encode("ascii"))
+        c.month_title = text(month["title"])
+        days = []
+        for d in month["days"]:
+            chips = array(WpChip, [WpChip(c_id(k["task"]), text(k["icon"]), text(k["title"]),
+                                          k["ticked"]) for k in d["chips"]])
+            days.append(WpMonthDay(WpDay((d["day"] or "").encode("ascii")), text(d["number"]),
+                                   d["in_month"], d["today"], chips, len(d["chips"])))
+        c.month_days, c.month_day_count = array(WpMonthDay, days), len(days)
+    add = screen.get("add")
+    if add:
+        made = WpAddSheet()
+        made.title, made.icon, made.prio = c_input(add["title"]), text(add["icon"]), add["prio"]
+        made.on_day = add["day"] is not None
+        made.day = WpDay((add["day"] or "").encode("ascii"))
+        made.date = text(add["date"])
+        made.part = -1 if add["part"] is None else add["part"]
+        made.start = -1 if add["start"] is None else add["start"]
+        made.length, made.create_step = c_input(add["length"]), c_input(add["create_step"])
+        made.steps = array(WpAddStep, [WpAddStep(k["key"], text(k["title"]))
+                                       for k in add["steps"]])
+        made.step_count, made.can_save = len(add["steps"]), add["can_save"]
+        c.add = array(WpAddSheet, [made])
     return c, keep
 
 
@@ -721,6 +799,22 @@ PRESSES = {
     "take_back_suggestion": ("wp_take_back_suggestion", lambda title, reason: (
         title.encode("utf-8", "surrogatepass"), reason.encode("utf-8", "surrogatepass"))),
     "show_other_suggestions": ("wp_show_other_suggestions", None),
+    "show_previous_month": ("wp_show_previous_month", None),
+    "show_next_month": ("wp_show_next_month", None),
+    "show_this_month": ("wp_show_this_month", None),
+    "show_day": ("wp_show_day", lambda day: (WpDay(day.encode("ascii")),)),
+    "open_add": ("wp_open_add", lambda day, part: (
+        None if day is None else ctypes.pointer(WpDay(day.encode("ascii"))), c_int(part))),
+    "add_set_icon": ("wp_add_set_icon", lambda icon: (icon.encode("ascii"),)),
+    "add_set_priority": ("wp_add_set_priority", lambda prio: (c_int(prio),)),
+    "add_put_on_todo": ("wp_add_put_on_todo", None),
+    "add_put_on_day": ("wp_add_put_on_day", lambda day, part: (
+        WpDay(day.encode("ascii")), c_int(part))),
+    "add_set_start": ("wp_add_set_start", lambda start: (c_int(start),)),
+    "add_clear_start": ("wp_add_clear_start", None),
+    "add_delete_step": ("wp_add_delete_step", lambda key: (c_int(key),)),
+    "add_save": ("wp_add_save", None),
+    "add_cancel": ("wp_add_cancel", None),
 }
 
 

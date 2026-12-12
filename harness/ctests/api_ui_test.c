@@ -1,4 +1,4 @@
-// covers: 0.1, 0.7, 2.6, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7
+// covers: 0.1, 0.7, 2.6, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7, 3.12, 10.9
 /* Checks of WO-3.12 (core/src/api_ui.c, and the control tests of api_store.c) on the C fakes of H11:
    every control of waypoint.h, wp_time_passed and wp_screen_now of the real core (wp_open), with
    harness/vectors api_ui.tsv from reference/views.py and reference/storage.py App under the M3
@@ -77,9 +77,14 @@ static long cache_serial;
 static bool m4_file;
 /* The rows of api_ui_sug.tsv (4.5, 3.11): as api_ui4.tsv, the screens with the suggested tasks. */
 static bool sug_file;
+/* The rows of api_ui_ma.tsv (10.9, 3.12): as api_ui_sug.tsv; a screen also holds "month" and
+   "add", and a press row ends with "view,day,P,MONTH,A" (MONTH "-" outside the Month view, A the
+   add sheet open or not). */
+static bool ma_file;
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
-                                  "create_task", "create_todo", "create_step", "minutes_spent"};
+                                  "create_task", "create_todo", "create_step", "minutes_spent",
+                                  "add_title",   "add_length",  "add_step"};
 
 static char *dup_text(const char *s)
 {
@@ -135,7 +140,7 @@ static wp_field parse_field(const char *text)
     wp_field f;
     memset(&f, 0, sizeof f);
     bool found = false;
-    for (int k = 0; k < 8; k++)
+    for (int k = 0; k < 11; k++)
         if (strcmp(kind, kind_name[k]) == 0) {
             f.kind = (wp_field_kind)k;
             found = true;
@@ -166,7 +171,7 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 3 };
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 6 };
     const wp_fields_slot *slots[SLOTS];
     size_t count = 0;
     slots[count++] = &f->existing;
@@ -176,6 +181,9 @@ static char *dump(const wp_fields *f)
         slots[count++] = &f->create_todo[i];
     slots[count++] = &f->create_step;
     slots[count++] = &f->minutes_spent;
+    slots[count++] = &f->add_title;
+    slots[count++] = &f->add_length;
+    slots[count++] = &f->add_step;
     char *rows[SLOTS];
     size_t n = 0, total = 2;
     for (size_t i = 0; i < count; i++) {
@@ -366,7 +374,10 @@ static void event_begin(seq *q, int64_t now, const uint8_t *force, size_t force_
     q->draws_before = q->dev.calls[WP_FAKE_CALL_BYTES];
     q->dev.now_ms = now;
     clear_forced(&q->dev);
-    if (force)
+    if (force && ma_file) /* 3.12: eight bytes for each id a Save draws */
+        for (size_t k = 0; k < force_len; k += 8)
+            wp_fake_force(&q->dev, force + k, force_len - k < 8 ? force_len - k : 8);
+    else if (force)
         wp_fake_force(&q->dev, force, force_len);
 }
 
@@ -424,14 +435,18 @@ static char *c_text(const vec_file *v, int i, bool *none)
 
 static wp_view view_of(const char *s)
 {
-    return strcmp(s, "day") == 0    ? WP_VIEW_DAY
-           : strcmp(s, "todo") == 0 ? WP_VIEW_TODO
-                                    : WP_VIEW_SETTINGS;
+    return strcmp(s, "day") == 0        ? WP_VIEW_DAY
+           : strcmp(s, "todo") == 0     ? WP_VIEW_TODO
+           : strcmp(s, "settings") == 0 ? WP_VIEW_SETTINGS
+                                        : WP_VIEW_MONTH;
 }
 
 static const char *view_name(wp_view v)
 {
-    return v == WP_VIEW_DAY ? "day" : v == WP_VIEW_TODO ? "todo" : "settings";
+    return v == WP_VIEW_DAY        ? "day"
+           : v == WP_VIEW_TODO     ? "todo"
+           : v == WP_VIEW_SETTINGS ? "settings"
+                                   : "month";
 }
 
 static wp_day day_of(const char *s)
@@ -576,6 +591,37 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
         free(r);
     } else if (IS("show_other_suggestions"))
         st = wp_show_other_suggestions(core);
+    else if (IS("show_previous_month")) /* 10.9 */
+        st = wp_show_previous_month(core);
+    else if (IS("show_next_month"))
+        st = wp_show_next_month(core);
+    else if (IS("show_this_month"))
+        st = wp_show_this_month(core);
+    else if (IS("show_day"))
+        st = wp_show_day(core, day_of(a[0]));
+    else if (IS("open_add")) { /* 3.12: "~" is the To-do list */
+        wp_day d = {{0}};
+        if (strcmp(a[0], "~") != 0)
+            d = day_of(a[0]);
+        st = wp_open_add(core, strcmp(a[0], "~") == 0 ? NULL : &d, atoi(a[1]));
+    } else if (IS("add_set_icon"))
+        st = wp_add_set_icon(core, a[0]);
+    else if (IS("add_set_priority"))
+        st = wp_add_set_priority(core, atoi(a[0]));
+    else if (IS("add_put_on_todo"))
+        st = wp_add_put_on_todo(core);
+    else if (IS("add_put_on_day"))
+        st = wp_add_put_on_day(core, day_of(a[0]), atoi(a[1]));
+    else if (IS("add_set_start"))
+        st = wp_add_set_start(core, atoi(a[0]));
+    else if (IS("add_clear_start"))
+        st = wp_add_clear_start(core);
+    else if (IS("add_delete_step"))
+        st = wp_add_delete_step(core, atoi(a[0]));
+    else if (IS("add_save"))
+        st = wp_add_save(core);
+    else if (IS("add_cancel"))
+        st = wp_add_cancel(core);
     else
         vec_die("unknown control %s in a vector", name);
 #undef IS
@@ -588,7 +634,15 @@ static void check_ui_state(const vec_file *v, seq *q, const char *want)
     char day[11], got[96];
     const wp_ui *ui = &q->core->ui;
     wp_day_format(ui->day, day);
-    if (m4_file && ui->note_open) /* 8.5: the open note's task and N */
+    if (ma_file) { /* 10.9, 3.12: the month shown and the add sheet */
+        char month[11] = "-";
+        if (ui->view == WP_VIEW_MONTH) {
+            wp_day_format(ui->month, month);
+            month[7] = '\0';
+        }
+        snprintf(got, sizeof got, "%s,%s,%d,%s,%d", view_name(ui->view), day, (int)ui->panel, month,
+                 (int)ui->add_open);
+    } else if (m4_file && ui->note_open) /* 8.5: the open note's task and N */
         snprintf(got, sizeof got, "%s,%s,%d,%s:%d", view_name(ui->view), day, (int)ui->panel,
                  ui->note_task.text, ui->note_minutes);
     else if (m4_file)
@@ -716,7 +770,9 @@ static void run_seq(vec_file *v, long *events)
                 wp_buf got;
                 wp_buf_init(&got);
 #ifdef WP_HAS_M4_SCREEN
-                if (sug_file)
+                if (ma_file)
+                    screen_json_ma(&got, s);
+                else if (sug_file)
                     screen_json_sug(&got, s);
                 else if (m4_file)
                     screen_json_m4(&got, s);
@@ -962,8 +1018,8 @@ static void test_invalid_arguments(void)
     wp_day day = day_of("2026-12-08");
     const wp_stamp stamp = {1, 2, "0123456789abcdef"};
 
-    for (long v = -2; v <= 4; v++)
-        if (v < 0 || v > 2) {
+    for (long v = -2; v <= 5; v++)
+        if (v < 0 || v > 3) { /* 0..3: Day, To-do, Settings, Month */
             b.n = v;
             BAD(wp_show_view(core, (wp_view)v));
         }
@@ -2195,6 +2251,13 @@ int main(int argc, char **argv)
     m4_file = sug_file = false;
     vec_check(seqs_sug >= 160 && events_sug > 2500, NULL, "4.5",
               "%ld suggestion sequences, %ld events", seqs_sug, events_sug);
+    /* 10.9, 3.12: the Month view and the add sheet, their controls and their inputs. */
+    m4_file = ma_file = true;
+    long events_ma = 0;
+    long seqs_ma = replay(vec_path(argc, argv, "api_ui_ma.tsv"), &events_ma);
+    m4_file = ma_file = false;
+    vec_check(seqs_ma >= 220 && events_ma > 5000, NULL, "10.9",
+              "%ld Month view and add sheet sequences, %ld events", seqs_ma, events_ma);
 #endif
     test_invalid_arguments();
     test_after_exit();

@@ -318,6 +318,79 @@ wp_err wp_actions_add_suggestion(const wp_act *a, const uint8_t *title, size_t t
     return e;
 }
 
+/* One write of `item` whose value is appended to `vals` by the caller after this call. */
+static act_write *act_begin(act_write *w, size_t *n, const wp_id *item, const char *field,
+                            const wp_buf *vals)
+{
+    w[*n] = (act_write){*item, 17, field, {vals->len, 0}};
+    return &w[(*n)++];
+}
+
+static void act_end(act_write *w, const wp_buf *vals)
+{
+    w->value.len = vals->len - w->value.off;
+}
+
+wp_err wp_actions_add_save(const wp_act *a, const wp_addsheet *d, const uint8_t *title,
+                           size_t title_len, int len, wp_act_result *result)
+{
+    WP_ASSERT(title_len > 0 && len >= 0 && len <= 1440);
+    wp_buf vals;
+    wp_buf_init(&vals);
+    act_write *w = wp_arena_alloc(a->arena, (6 + 3 * d->step_count) * sizeof *w);
+    if (w == NULL)
+        return WP_ERR_NO_MEMORY;
+    size_t n = 0;
+    wp_id id;
+    act_new_id(a, 't', &id);
+    act_write *x = act_begin(w, &n, &id, "created", &vals);
+    wp_err e = wp_json_write_int(&vals, a->now);
+    act_end(x, &vals);
+    x = act_begin(w, &n, &id, "title", &vals);
+    if (e == WP_ERR_OK)
+        e = act_put_string(&vals, title, title_len);
+    act_end(x, &vals);
+    x = act_begin(w, &n, &id, "icon", &vals);
+    if (e == WP_ERR_OK)
+        e = act_put_string(&vals, (const uint8_t *)d->icon, strlen(d->icon));
+    act_end(x, &vals);
+    x = act_begin(w, &n, &id, "prio", &vals);
+    if (e == WP_ERR_OK)
+        e = wp_json_write_int(&vals, d->prio);
+    act_end(x, &vals);
+    x = act_begin(w, &n, &id, "len", &vals);
+    if (e == WP_ERR_OK)
+        e = wp_json_write_int(&vals, len);
+    act_end(x, &vals);
+    if (d->on_day) {
+        wp_place place = {true, d->day, d->part, d->start, a->now};
+        x = act_begin(w, &n, &id, "place", &vals);
+        if (e == WP_ERR_OK)
+            e = wp_newvalue_place_json(&vals, &place);
+        act_end(x, &vals);
+    }
+    for (size_t i = 0; i < d->step_count; i++) {
+        wp_id step;
+        act_new_id(a, 's', &step);
+        x = act_begin(w, &n, &step, "task", &vals);
+        if (e == WP_ERR_OK)
+            e = act_put_string(&vals, (const uint8_t *)id.text, 17);
+        act_end(x, &vals);
+        x = act_begin(w, &n, &step, "title", &vals);
+        if (e == WP_ERR_OK)
+            e = act_put_string(&vals, d->steps[i].title.data, d->steps[i].title.len);
+        act_end(x, &vals);
+        x = act_begin(w, &n, &step, "pos", &vals);
+        if (e == WP_ERR_OK)
+            e = wp_json_write_int(&vals, (int64_t)i + 1);
+        act_end(x, &vals);
+    }
+    if (e == WP_ERR_OK)
+        e = act_edit(a, w, n, &vals, (act_mode){false, true}, result);
+    wp_buf_free(&vals);
+    return e;
+}
+
 wp_err wp_actions_delete_tasks(const wp_act *a, const wp_id *tasks, size_t n, wp_act_result *result)
 {
     if (n == 0) {

@@ -32,7 +32,9 @@ target, in that part of that day or on the To-do list;
 a "Use N" control (8.5) only with the same N; the control of a
 suggested task (4.5, 3.11) only for a suggestion with the same key and
 reason that is still shown on the page, added or not as it was; a day total (5.3) only
-of the same day; a control that closes a
+of the same day; a day of the Month view (10.9) only while that day is
+shown in it; the delete control of a step of the add sheet (3.12) only
+for the same step; a control that closes a
 task view or a note only if it would close the same task's view or note); otherwise it is not carried
 out at all. The commit of 0.7
 before such an action is made first, when the action's turn comes, and
@@ -140,7 +142,13 @@ list, 4.1) belong to their
 place on the screen, not to the day shown: each keeps its content while
 another day, number of days or view is shown, and Enter creates the task
 on the day shown in its place at that moment. The create-step input belongs
-to the open task view.
+to the open task view. The three inputs of the add sheet (3.12: its title,
+a text field; its length, a number field; its step input, a text field)
+belong to the open add sheet; they are not inputs that edit an existing
+value, and are empty whenever they are not dirty. Enter in its title
+input is its "Save" control, Enter in its step input adds a step (3.12),
+and Enter in its length input does nothing; "Save" reads its title and
+length inputs whether or not they are dirty.
 
 Committing a field that is not dirty does nothing. Committing a dirty
 field makes its action (3.2, 3.3, 3.8, 3.9, 6.5) once, with its content.
@@ -150,7 +158,8 @@ at step 2 or 3, the field stays dirty with its content.
 A dirty field is **discarded** (its content is dropped and it is not
 committed) when what it belongs to stops being shown: the task view closes, by the app (10.7) or, for the
 create-step input, by the user; its step is no longer a visible step of
-that task; the question of 6.5 stops being shown. All dirty fields are
+that task; the question of 6.5 stops being shown; the add sheet closes,
+for its three inputs. All dirty fields are
 discarded when the app enters "Folder unavailable" mode (1.10) and when
 the app closes. The app going to the background changes nothing.
 
@@ -650,7 +659,51 @@ deletes (3.5) every added task that counts and has the suggestion's
 key, in order of id (so the line "Deleted <title> · Undo" of 7.5 is
 offered).
 
+3.12 **Add a task with the add sheet.** The add sheet (10.2) holds a
+**draft**, in memory only: its title input, an icon (a name of 10.6), a
+priority 0–3, a place (the To-do list, or a day 1970-01-01 to 9999-12-31
+and a part 0–3), a start time (null or a time of day; only on a day, and
+then the part is `partOf(start)`), its length input, and a list of
+**draft steps**, each a cleaned title (3.1) and a key, an integer that is
+1 for the first draft step the sheet gets, 2 for the next and so on, never
+reused while the sheet is open. Opening the add sheet from a control that
+names a day and part gives the draft that day and part, from one that
+names the To-do list the To-do list; it starts with icon `task`, priority
+0, no start time, empty inputs and no draft steps. Its controls make no
+edit, except "Save":
+
+- the icon control offers the icons of 10.6 and sets the icon; the
+  priority control offers 0–3 and sets the priority;
+- the "To-do" control puts the draft on the To-do list (no start time);
+  the day control puts it on a chosen day and part: the start time stays
+  only if it is not null and `partOf(start)` is that part, else it is null;
+- the start-time control, only while the draft is on a day, sets the start
+  time `s` and the part `partOf(s)`; its clear control sets it to null;
+- Enter in the step input: clean its content (3.1); if empty, or the draft
+  has 100 draft steps, do nothing; otherwise add a draft step with that
+  title and the next key at the end of the list, and the step input is
+  empty again (not dirty);
+- the delete control of a draft step takes it out of the list;
+- **"Cancel"** closes the add sheet; nothing is written;
+- **"Save"**: clean the title input's content (3.1); if empty do nothing.
+  Otherwise one edit writes, for a new task with a generated id: `created
+  = now`, `title`, `icon`, `prio`, `len` = the value of the length input
+  (above 1440 becomes 1440; no value: 0), and on a day `place = {day,
+  part, start, at: now}` (1.12 step 1 drops an `icon` of `"task"`, a
+  `prio` of 0 and a `len` of 0); then, for each draft step in the order of
+  the list, for a new step with a generated id, `task`, `title` and `pos`
+  = 1, 2, 3, … in that order. The ids are generated in that order, the
+  task's first. When steps 5 and 6 of 1.12 succeeded the add sheet
+  closes. "Save" is disabled in "Folder unavailable" mode (1.10), as every
+  control that makes an edit; the other controls of the add sheet stay
+  enabled, its inputs do not (1.10).
+
+A task made with the add sheet has no Undo (U3, as 3.2), and comes after
+the tasks of its part or To-do group that were put in order by hand (4.1,
+4.2: `pos` 0).
+
 ## 4. Lists
+
 
 4.1 To-do list: visible tasks with `place = null` and `done = null`, in
 groups under the headings "High", "Medium", "Low", "To-do" (`prio`
@@ -1045,9 +1098,11 @@ shown, in order, under the headings "Anytime", "Morning", "Afternoon",
 "Evening", also when a part has no task. Settings shows the folder as its
 absolute path with a "Change" control. There are controls to go to the
 Day view, the To-do view and Settings, and to close the task view, the
-panel (5.3) and an opened note (8.5). The **views** are the Day view, the
-To-do view and Settings; the task view, the panel and an opened note are
-shown on top of a view. The Day view keeps its first day and its number
+panel (5.3) and an opened note (8.5). The **views** are the Day view,
+the Month view (10.9), the To-do view and Settings; the task view, the
+panel, an opened note and the add sheet (3.12) are shown on top of a view.
+There is a control to go to the Month view; going there shows the month
+that holds the Day view's first day. The Day view keeps its first day and its number
 of days while another view is shown, and shows them again when the user
 comes back. A control that would go to the view or day already shown, or
 set the number of days already set, does nothing, as
@@ -1057,8 +1112,23 @@ open, a tap on the day total of the day whose panel is open, and a tap on the te
 (its N stays). A task has one note; it is open or not, and is the same
 note whether its text is tapped on the card or in the task view.
 
+**Add sheet.** In the Day view, the Month view and the To-do view an
+"Add task" control opens the add sheet (3.12): in the Day view on the
+first day shown, part "Anytime"; in the Month view on today, part
+"Anytime"; in the To-do view on the To-do list. In the Day view each part
+of each day shown also has an "Add task" control that opens the add sheet
+on that day and part, and in the Month view each day shown has one that
+opens it on that day, part "Anytime". Opening the add sheet closes the
+task view, the panel and an opened note; while it is open, an "Add task"
+control does nothing (the draft stays as it is). The add sheet closes by
+"Cancel", by "Save" (3.12), by going to another day or view, by changing
+the number of days shown or the month of the Month view, and by opening a
+task view, the panel or a note. When it closes its draft is forgotten and
+its inputs are discarded (0.7).
+
 Going to another day or another view, or changing the number of days
-shown, closes the task view, the panel and an opened note. Opening a task view
+shown or the month of the Month view, closes the task view, the panel
+and an opened note. Opening a task view
 closes the panel, an opened note and any other open task view, so at
 most one task view is open. Opening the panel of a day closes the task
 view, an opened note and the panel of another day, so at most one panel
@@ -1068,8 +1138,9 @@ unless the note was tapped in that task view. Closing the task view
 closes a note opened in it. Whatever closes the task view, the panel or
 a note in this paragraph closes it as if the user had. Each part of each day shown and
 each priority group of the To-do list have an input for creating a task
-(3.2); one created in a To-do group's input gets no `place`. Under the
-To-do list, in both views, the suggested tasks of 4.5. To-do view: 4.1. Settings:
+(3.2); one created in a To-do group's input gets no `place`. Under the To-do list, in both views, the suggested tasks of 4.5. The
+Month view has the To-do list beside it too, with its inputs and its
+suggested tasks, as the Day view has. To-do view: 4.1. Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
 
 10.3 **Timer control.** The **running card** is the card of the task this
@@ -1150,6 +1221,35 @@ anywhere but on one of its controls (the tick control, the timer control,
 the "Undo" control of 7.5, the fold controls, the tick control of a step)
 or on the text of a tappable note (8.4) opens
 the task's task view.
+
+10.9 **Month view.** The Month view shows one **month**, from January
+1970 to December 9999; its title is `<Month> <YYYY>` with the English
+month name ("December 2026"). It is a grid of whole weeks, Monday to
+Sunday, under the headings "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+"Sun": from the week that holds the month's first day to the week that
+holds its last, four to six weeks. Each place of the grid is one day; a
+place whose day is before 1970-01-01 or after 9999-12-31 is empty and
+shows nothing. Each day shown shows: the day of the month without a
+leading zero ("7"); whether it is in the month shown (the days of the
+weeks before and after it are shown too); whether it is today; and every
+visible task on that day, in the order of the parts (Anytime, Morning,
+Afternoon, Evening) and inside a part in the order of 4.2, each as a
+**chip**: its icon, its title, and ticked when `done` is not null. An
+interface that cannot show all of a day's chips shows the first ones and
+"+N more", N the number not shown. Controls: "previous month" and "next
+month" move the month by one (on January 1970 and December 9999
+"previous" and "next" do nothing); "Today" shows the month that holds
+today (on that month it does nothing); a tap on a day shown, outside its
+chips and its "Add task" control, goes to the Day view with that day as
+its first day (the number of days shown stays); a tap on a chip opens the
+task's task view (10.7). A chip can be dragged onto a day shown, which
+puts the task on that day in its own part (3.6 with no position), or onto
+the To-do list beside the month (3.6, the To-do list with no position); a
+card of that To-do list can be dragged onto a day shown, which puts it on
+that day in part "Anytime". So the chips of a day shown count as cards
+shown (10.7) for opening a task view and for 3.6 with no position, and
+for nothing else. While another view is shown the Month view keeps no
+month (10.2: going there shows the month of the Day view's first day).
 
 ## 11. What was run
 

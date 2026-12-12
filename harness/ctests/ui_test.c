@@ -69,7 +69,8 @@ static const char *cache_dir;
 static long cache_serial;
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
-                                  "create_task", "create_todo", "create_step", "minutes_spent"};
+                                  "create_task", "create_todo", "create_step", "minutes_spent",
+                                  "add_title",   "add_length",  "add_step"};
 
 static char *dup_text(const char *s)
 {
@@ -125,7 +126,7 @@ static wp_field parse_field(const char *text)
     wp_field f;
     memset(&f, 0, sizeof f);
     bool found = false;
-    for (int k = 0; k < 8; k++)
+    for (int k = 0; k < 11; k++)
         if (strcmp(kind, kind_name[k]) == 0) {
             f.kind = (wp_field_kind)k;
             found = true;
@@ -156,7 +157,7 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 3 };
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 6 };
     const wp_fields_slot *slots[SLOTS];
     size_t count = 0;
     slots[count++] = &f->existing;
@@ -166,6 +167,9 @@ static char *dump(const wp_fields *f)
         slots[count++] = &f->create_todo[i];
     slots[count++] = &f->create_step;
     slots[count++] = &f->minutes_spent;
+    slots[count++] = &f->add_title;
+    slots[count++] = &f->add_length;
+    slots[count++] = &f->add_step;
     char *rows[SLOTS];
     size_t n = 0, total = 2;
     for (size_t i = 0; i < count; i++) {
@@ -599,7 +603,7 @@ static void test_invalid_arguments(void)
     wp_field bad[32];
     size_t nb = 0;
     bad[nb++] = mk((wp_field_kind)-1, NULL, 0);
-    bad[nb++] = mk((wp_field_kind)8, NULL, 0);
+    bad[nb++] = mk((wp_field_kind)11, NULL, 0); /* one past WP_FIELD_ADD_STEP */
     bad[nb++] = mk((wp_field_kind)99, NULL, 0);
     bad[nb++] = mk(WP_FIELD_BUDGET, NULL, -1);
     bad[nb++] = mk(WP_FIELD_BUDGET, NULL, 7);
@@ -639,7 +643,7 @@ static void test_invalid_arguments(void)
                   NULL, "0.7", "bad field %zu: statuses %d %d %d", i, (int)a, (int)b, (int)c);
     }
     /* A NULL content, with a good field of every kind. */
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < 11; k++) {
         wp_field f = mk((wp_field_kind)k, k == WP_FIELD_STEP_TITLE ? S1 : NULL, k == 3 ? 2 : 1);
         vec_check(wp_field_changed(core, f, NULL, NULL) == WP_INVALID_ARGUMENT, NULL, "0.7",
                   "a NULL content in a %s field", kind_name[k]);

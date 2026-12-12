@@ -7,7 +7,11 @@
 #include "numfield.h"
 #include "record.h"
 
-enum { ID_LEN = 17, CREATE_TASKS = WP_DAYS_MAX * WP_PART_COUNT };
+enum {
+    ID_LEN = 17,
+    CREATE_TASKS = WP_DAYS_MAX * WP_PART_COUNT,
+    SLOTS = CREATE_TASKS + WP_PRIO_COUNT + 6
+};
 
 /* An empty id (text[0] == '\0', whatever follows): "the task view open
    now" (waypoint.h wp_field). */
@@ -48,10 +52,13 @@ void wp_fields_init(wp_fields *fields)
         slot_init(&fields->create_todo[i]);
     slot_init(&fields->create_step);
     slot_init(&fields->minutes_spent);
+    slot_init(&fields->add_title);
+    slot_init(&fields->add_length);
+    slot_init(&fields->add_step);
 }
 
 /* Every slot, for the loops below. */
-static size_t slots_of(wp_fields *fields, wp_fields_slot *all[CREATE_TASKS + WP_PRIO_COUNT + 3])
+static size_t slots_of(wp_fields *fields, wp_fields_slot *all[SLOTS])
 {
     size_t n = 0;
     all[n++] = &fields->existing;
@@ -61,12 +68,15 @@ static size_t slots_of(wp_fields *fields, wp_fields_slot *all[CREATE_TASKS + WP_
         all[n++] = &fields->create_todo[i];
     all[n++] = &fields->create_step;
     all[n++] = &fields->minutes_spent;
+    all[n++] = &fields->add_title;
+    all[n++] = &fields->add_length;
+    all[n++] = &fields->add_step;
     return n;
 }
 
 void wp_fields_free(wp_fields *fields)
 {
-    wp_fields_slot *all[CREATE_TASKS + WP_PRIO_COUNT + 3];
+    wp_fields_slot *all[SLOTS];
     size_t n = slots_of(fields, all);
     for (size_t i = 0; i < n; i++)
         wp_buf_free(&all[i]->content);
@@ -74,8 +84,8 @@ void wp_fields_free(wp_fields *fields)
 
 wp_err wp_fields_copy(wp_fields *copy, const wp_fields *fields)
 {
-    wp_fields_slot *to[CREATE_TASKS + WP_PRIO_COUNT + 3];
-    wp_fields_slot *from[CREATE_TASKS + WP_PRIO_COUNT + 3];
+    wp_fields_slot *to[SLOTS];
+    wp_fields_slot *from[SLOTS];
     wp_fields_init(copy);
     size_t n = slots_of(copy, to);
     slots_of((wp_fields *)(uintptr_t)fields, from);
@@ -100,7 +110,8 @@ bool wp_fields_existing(wp_field_kind kind)
 
 bool wp_fields_number(wp_field_kind kind)
 {
-    return kind == WP_FIELD_LENGTH || kind == WP_FIELD_BUDGET || kind == WP_FIELD_MINUTES_SPENT;
+    return kind == WP_FIELD_LENGTH || kind == WP_FIELD_BUDGET || kind == WP_FIELD_MINUTES_SPENT ||
+           kind == WP_FIELD_ADD_LENGTH;
 }
 
 static bool of_the_task_view(wp_field_kind kind)
@@ -157,14 +168,17 @@ bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, boo
                field.index < (int)wp_views_days(ui, days) * WP_PART_COUNT;
     }
     case WP_FIELD_CREATE_TODO:
-        return (ui->view == WP_VIEW_DAY || ui->view == WP_VIEW_TODO) && field.index >= 0 &&
-               field.index < WP_PRIO_COUNT;
+        return ui->view != WP_VIEW_SETTINGS && field.index >= 0 && field.index < WP_PRIO_COUNT;
     case WP_FIELD_BUDGET:
         return ui->view == WP_VIEW_SETTINGS && field.index >= 0 && field.index < 7;
     case WP_FIELD_STEP_TITLE:
         return step_shown(&field.item, ui, items);
     case WP_FIELD_MINUTES_SPENT:
         return question;
+    case WP_FIELD_ADD_TITLE:
+    case WP_FIELD_ADD_LENGTH:
+    case WP_FIELD_ADD_STEP:
+        return ui->add_open;
     case WP_FIELD_TITLE:
     case WP_FIELD_LENGTH:
     case WP_FIELD_CREATE_STEP:
@@ -186,6 +200,12 @@ static wp_fields_slot *slot_of(wp_fields *fields, wp_field field)
         return &fields->create_todo[field.index];
     case WP_FIELD_CREATE_STEP:
         return &fields->create_step;
+    case WP_FIELD_ADD_TITLE:
+        return &fields->add_title;
+    case WP_FIELD_ADD_LENGTH:
+        return &fields->add_length;
+    case WP_FIELD_ADD_STEP:
+        return &fields->add_step;
     default:
         return &fields->minutes_spent;
     }
@@ -349,10 +369,17 @@ void wp_fields_discard_task_view(wp_fields *fields)
 
 void wp_fields_discard_all(wp_fields *fields)
 {
-    wp_fields_slot *all[CREATE_TASKS + WP_PRIO_COUNT + 3];
+    wp_fields_slot *all[SLOTS];
     size_t n = slots_of(fields, all);
     for (size_t i = 0; i < n; i++)
         slot_clean(all[i]);
+}
+
+void wp_fields_discard_add(wp_fields *fields)
+{
+    slot_clean(&fields->add_title);
+    slot_clean(&fields->add_length);
+    slot_clean(&fields->add_step);
 }
 
 void wp_fields_discard_gone(wp_fields *fields, const wp_ui *ui, const wp_items *items,
