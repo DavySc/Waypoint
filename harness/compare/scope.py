@@ -444,6 +444,13 @@ KNOWN_MISSES = {
         "reachable, rare (not within the first 1000 sequences of the M3 corpus): an "
         "unfolded card whose last visible step goes and then a new one comes; the whole "
         "comparison and test_card_steps.py find it",
+    # The delete control of a To-do card (10.7, #63) with the steps of PR 57:
+    # the whole comparison finds this one now (sequence 479), so it is a
+    # plant of the scopes too.
+    "test_views.DeleteOnAListedTaskNotShown":
+        "reachable, rare (not within the first 1000 sequences of the M3 corpus): a delete "
+        "pressed for a task of the To-do list while Settings is shown, where the list and "
+        "its delete control are not (10.7); the whole comparison and test_views.py find it",
     "test_views.PanelOfTheFirstDayOnly": _PANEL,
     "test_views.PanelOfAnyDay": _PANEL,
     "test_views.MoveFromTheFirstDay": _PANEL,
