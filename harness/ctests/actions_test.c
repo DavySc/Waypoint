@@ -29,6 +29,7 @@
 
 #include "scenario.h"
 #include "sqfail.h"
+#include "sqhook.h"
 
 #include "app_model.h"
 #include "actions.h"
@@ -1025,14 +1026,14 @@ static void run_row(const vec_file *v, long number)
 
     /* Every allocation failing in turn, one row in four (one in two of the rows with operations
        first), and only for a row that makes no fault; and SQLite's allocations in turn, where the
-       slots are (one row in five). */
+       slots are (one row in twenty: with SQLite's lookaside off every row has some 400 allocations). */
     if (strcmp(vec_str(v, 5), "-") != 0 || e != WP_ERR_OK)
         return;
     bool pre = strcmp(vec_str(v, 16), "-") != 0;
     if (number % (pre ? 2 : 4) == 0)
         sweep_row(v, false);
 #ifdef WP_HAS_UNDO_SLOTS
-    if (number % 5 == 0)
+    if (number % 20 == 0)
         sweep_row(v, true);
 #endif
 }
@@ -1177,9 +1178,465 @@ static void test_unknown_items(void)
     run_end(&r);
 }
 
+#ifdef WP_HAS_UNDO_SLOTS
+/* ---- Direct checks of the failure paths ------------------------------------------------------ */
+
+static const char *T2 = "t0000000000000002";
+static const char *T3 = "t0000000000000003";
+static const char *T4 = "t0000000000000004";
+static const char *T5 = "t0000000000000005";
+static const char *S3 = "s0000000000000003";
+#define NOW_TUE "1796731200000" /* 2026-12-08 12:00 UTC, a Tuesday */
+
+/* A device whose Tuesday 2026-12-08 is over budget (T1, T2 of 30 minutes, budget 40), the To-do
+   list holding T3 and T4 (priority 2, hand positions 1 and 0) and T5 (priority 1), T1 having three
+   steps. Today is that Tuesday. */
+static void rich_start(run *r)
+{
+    memset(r, 0, sizeof *r);
+    snprintf(r->path, sizeof r->path, "%s/actions_test-r%ld.sqlite", cache_dir, cache_serial++);
+    wp_fake_init(&r->dev, r->path, 1);
+    r->dev.now_ms = strtoll(NOW_TUE, NULL, 10);
+    wp_fake_put(&r->dev, WP_KEY_INSTALL_ID, (const uint8_t *)INSTALL, 16);
+    wp_fake_folder *d = wp_fake_mkdir(&r->dev, ROOT);
+    uint8_t buf[8192];
+    size_t len = 0;
+    char w[3072];
+    snprintf(w, sizeof w,
+             "[\"settings\",\"budget\",[480,40,480,480,480,480,480]],"
+             "[\"%s\",\"title\",\"One\"],[\"%s\",\"len\",30],"
+             "[\"%s\",\"place\",{\"day\":\"2026-12-08\",\"part\":1,\"start\":null,\"at\":5}],"
+             "[\"%s\",\"title\",\"Two\"],[\"%s\",\"len\",30],"
+             "[\"%s\",\"place\",{\"day\":\"2026-12-08\",\"part\":1,\"start\":null,\"at\":6}],"
+             "[\"%s\",\"title\",\"Three\"],[\"%s\",\"prio\",2],[\"%s\",\"pos\",1],"
+             "[\"%s\",\"title\",\"Four\"],[\"%s\",\"prio\",2],"
+             "[\"%s\",\"title\",\"Five\"],[\"%s\",\"prio\",1]",
+             T1, T1, T1, T2, T2, T2, T3, T3, T3, T4, T4, T5, T5);
+    len += make_line(buf + len, sizeof buf - len, 10, w);
+    snprintf(w, sizeof w,
+             "[\"%s\",\"task\",\"%s\"],[\"%s\",\"title\",\"a\"],[\"%s\",\"pos\",1],"
+             "[\"%s\",\"task\",\"%s\"],[\"%s\",\"title\",\"b\"],[\"%s\",\"pos\",2],"
+             "[\"%s\",\"task\",\"%s\"],[\"%s\",\"title\",\"c\"],[\"%s\",\"pos\",3]",
+             S1, T1, S1, S1, S2, T1, S2, S2, S3, T1, S3, S3);
+    len += make_line(buf + len, sizeof buf - len, 11, w);
+    wp_fake_deliver(d, OTHER_LOG, buf, len);
+    r->a.device = &r->dev;
+    r->a.store.faults.good = BIG;
+    r->a.good0 = BIG;
+    app_set_faults(&r->a, 0, 0);
+    if (wp_store_open(&r->a.store, wp_fake_host(&r->dev)) != WP_ERR_OK || r->a.store.exit != WP_OK)
+        vec_die("rich start failed");
+    r->a.alive = true;
+    app_rearm(&r->a);
+    if (wp_arena_new(&r->arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_items_init(&r->items);
+    r->open = true;
+    wp_undo_init(&r->undo, local_today(r));
+    if (wp_items_get(&r->items, &r->a.store) != WP_ERR_OK)
+        vec_die("the snapshot of the rich start");
+}
+
+typedef wp_err (*thunk)(const wp_act *a, wp_act_result *res);
+
+static wp_err th_set_length(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T3);
+    return wp_actions_set_length(a, &t, 45, res);
+}
+
+static wp_err th_create_todo(const wp_act *a, wp_act_result *res)
+{
+    return wp_actions_create_task(a, (const uint8_t *)"A new task", 10, (wp_date){2026, 12, 8}, -1,
+                                  3, res);
+}
+
+static wp_err th_create_day(const wp_act *a, wp_act_result *res)
+{
+    return wp_actions_create_task(a, (const uint8_t *)"A new task", 10, (wp_date){2026, 12, 8}, 2,
+                                  0, res);
+}
+
+static wp_err th_suggestion(const wp_act *a, wp_act_result *res)
+{
+    wp_id id;
+    return wp_actions_add_suggestion(a, (const uint8_t *)"Suggested", 9, "task", 25, &id, res);
+}
+
+static wp_err th_delete_tasks(const wp_act *a, wp_act_result *res)
+{
+    wp_id t[3] = {id_of(T3), id_of(T4), id_of(T5)};
+    return wp_actions_delete_tasks(a, t, 3, res);
+}
+
+static wp_err th_put_todo_end(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T1);
+    wp_actions_target to = {false, {0, 0, 0}, 0};
+    return wp_actions_put(a, &t, &to, true, NULL, res);
+}
+
+static wp_err th_put_day_before(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T3), before = id_of(T2);
+    wp_actions_target to = {true, {2026, 12, 8}, 1};
+    return wp_actions_put(a, &t, &to, true, &before, res);
+}
+
+static wp_err th_put_todo_before(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T5), before = id_of(T3);
+    wp_actions_target to = {false, {0, 0, 0}, 0};
+    return wp_actions_put(a, &t, &to, true, &before, res);
+}
+
+static wp_err th_create_step(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T1);
+    return wp_actions_create_step(a, &t, (const uint8_t *)"a step", 6, res);
+}
+
+static wp_err th_move_step(const wp_act *a, wp_act_result *res)
+{
+    wp_id s = id_of(S3), before = id_of(S1);
+    return wp_actions_move_step(a, &s, &before, res);
+}
+
+static wp_err th_move_next(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T1);
+    return wp_actions_move_to_next_day(a, &t, (wp_date){2026, 12, 8}, res);
+}
+
+/* Each action with the arena of the action holding only `room` bytes (the first block of the arena
+   is nearly full), and the failing allocation in turn: every allocation of the actions that comes
+   from the arena, the buffers of their values, and the lists they ask for, runs out of memory
+   alone; the action then did nothing, or its edit stands as the own log holds it (1.12). */
+static void sweep_arena_rooms(void)
+{
+    static const struct {
+        const char *name;
+        thunk call;
+        long rooms;
+    } cases[] = {
+        {"set_length", th_set_length, 400},
+        {"create_task (To-do)", th_create_todo, 600},
+        {"create_task (day)", th_create_day, 600},
+        {"add_suggestion", th_suggestion, 600},
+        {"delete_tasks", th_delete_tasks, 600},
+        {"put at the end of the To-do list", th_put_todo_end, 1500},
+        {"put before a card of a day", th_put_day_before, 1500},
+        {"put before a card of the To-do list", th_put_todo_before, 1500},
+        {"create_step", th_create_step, 800},
+        {"move_step", th_move_step, 800},
+        {"move_to_next_day", th_move_next, 1500},
+    };
+    for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++) {
+        static run r;
+        rich_start(&r);
+        size_t before = own_len(&r);
+        long edits = 0, fails = 0;
+        for (long room = 0; room <= cases[c].rooms; room += 8) {
+            for (long k = 0; k < 14; k++) {
+                wp_arena_free(r.arena); /* a new one: reset keeps its later blocks, with room */
+                if (wp_arena_new(&r.arena) != WP_ERR_OK)
+                    vec_die("out of memory");
+                if (wp_arena_alloc(r.arena, (size_t)(65536 - room)) == NULL)
+                    vec_die("out of memory");
+                uint8_t id8[8] = {1, 2, 3, 4, 5, 6, 7, (uint8_t)k};
+                wp_fake_force(&r.dev, id8, 8);
+                wp_act a = mk_act(&r);
+                wp_act_result res = {false, NOT_SET};
+                wp_buf_fail_after(k);
+                wp_err e = cases[c].call(&a, &res);
+                wp_buf_fail_after(-1);
+                const bool grown = own_len(&r) != before;
+                vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                          "%s, room %ld, allocation %ld failing: error %d", cases[c].name, room, k,
+                          (int)e);
+                if (e == WP_ERR_NO_MEMORY) {
+                    fails++;
+                    vec_check(grown ? res.edited : !res.edited || res.outcome == NOT_SET, NULL,
+                              "1.12",
+                              "%s, room %ld, allocation %ld failing: edited %d, log grown %d",
+                              cases[c].name, room, k, (int)res.edited, (int)grown);
+                }
+                if (grown) { /* the edit stands: the next try is on a fresh device */
+                    edits++;
+                    run_end(&r);
+                    rich_start(&r);
+                    before = own_len(&r);
+                }
+                if (e == WP_ERR_OK)
+                    break;
+            }
+        }
+        vec_check(fails > 20, NULL, "1.12", "%s: only %ld failing runs", cases[c].name, fails);
+        (void)edits;
+        run_end(&r);
+    }
+}
+/* The buffers of the values: a title of every length from 1 to 100 bytes puts the end of the 64 byte
+   buffer at each of the writes of the value (the created time, the title, the priority, the step's
+   task, title and position), and the failing allocation runs over the first dozen. */
+static void sweep_value_buffers(void)
+{
+    for (int which = 0; which < 3; which++) {
+        long fails = 0;
+        for (int l = 1; l <= 100; l++) {
+            char text[128];
+            memset(text, 'x', sizeof text);
+            for (long k = 0; k < 12; k++) {
+                static run r;
+                rich_start(&r);
+                size_t before = own_len(&r);
+                uint8_t id8[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+                wp_fake_force(&r.dev, id8, 8);
+                wp_act a = mk_act(&r);
+                wp_act_result res = {false, NOT_SET};
+                wp_id t = id_of(T1), sg;
+                wp_buf_fail_after(k);
+                wp_err e;
+                if (which == 0)
+                    e = wp_actions_create_task(&a, (const uint8_t *)text, (size_t)l,
+                                               (wp_date){2026, 12, 8}, -1, 3, &res);
+                else if (which == 1)
+                    e = wp_actions_add_suggestion(&a, (const uint8_t *)text, (size_t)l, "task", 25,
+                                                  &sg, &res);
+                else
+                    e = wp_actions_create_step(&a, &t, (const uint8_t *)text, (size_t)l, &res);
+                wp_buf_fail_after(-1);
+                const bool grown = own_len(&r) != before;
+                vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                          "value buffers %d, title of %d, allocation %ld failing: error %d", which,
+                          l, k, (int)e);
+                if (e == WP_ERR_NO_MEMORY) {
+                    fails++;
+                    vec_check(grown ? res.edited : !res.edited || res.outcome == NOT_SET, NULL,
+                              "1.12", "value buffers %d, title of %d, allocation %ld failing",
+                              which, l, k);
+                }
+                run_end(&r);
+                if (e == WP_ERR_OK)
+                    break;
+            }
+        }
+        vec_check(fails > 100, NULL, "1.12", "value buffers %d: only %ld failing runs", which,
+                  fails);
+    }
+}
+
+/* delete_tasks of no task does nothing (3.5). */
+static void test_delete_none(void)
+{
+    static run r;
+    rich_start(&r);
+    wp_act a = mk_act(&r);
+    wp_act_result res = {true, WP_EDITS_WRITTEN};
+    size_t before = own_len(&r);
+    wp_id none = id_of(T1);
+    wp_err e = wp_actions_delete_tasks(&a, &none, 0, &res);
+    vec_check(e == WP_ERR_OK && !res.edited && own_len(&r) == before, NULL, "3.5",
+              "delete_tasks of none: %d, edited %d", (int)e, (int)res.edited);
+    run_end(&r);
+}
+
+static void raw_value(run *r, const char *item, const char *field, const char *value_hex)
+{
+    char hi[64], hf[64], sql[512];
+    size_t n = 0;
+    for (const char *p = item; *p; p++)
+        n += (size_t)snprintf(hi + n, sizeof hi - n, "%02x", (unsigned)(uint8_t)*p);
+    n = 0;
+    for (const char *p = field; *p; p++)
+        n += (size_t)snprintf(hf + n, sizeof hf - n, "%02x", (unsigned)(uint8_t)*p);
+    snprintf(sql, sizeof sql,
+             "INSERT OR REPLACE INTO entries VALUES(X'%s', X'%s', 1, 1, '0123456789abcdef', X'%s')",
+             hi, hf, value_hex);
+    char *msg = NULL;
+    if (sqlite3_exec(wp_cache_db(r->a.store.cache), sql, NULL, NULL, &msg) != SQLITE_OK)
+        vec_die("cannot store a raw value: %s", msg ? msg : "?");
+}
+
+/* 1.9 at the reads an action makes after its snapshot: a stored value that is not JSON text when
+   the old value of a field is read (7.1), and the cache entries gone when the run of this install
+   is read (5.6) or an Undo is checked (7.2): no edit, the cache rebuilt from the logs. */
+static void test_cache_errors(void)
+{
+    static run r;
+    for (int which = 0; which < 3; which++) {
+        rich_start(&r);
+        wp_act a = mk_act(&r);
+        wp_id t3 = id_of(T3);
+        wp_act_result res = {true, WP_EDITS_WRITTEN};
+        wp_err e;
+        size_t before;
+        if (which == 0) {
+            raw_value(&r, T3, "len", "7b");
+            before = own_len(&r);
+            e = wp_actions_set_length(&a, &t3, 45, &res);
+        } else if (which == 1) {
+            char *msg = NULL;
+            before = own_len(&r);
+            if (sqlite3_exec(wp_cache_db(r.a.store.cache), "DROP TABLE entries", NULL, NULL,
+                             &msg) != SQLITE_OK)
+                vec_die("cannot drop the entries: %s", msg ? msg : "?");
+            wp_id t1 = id_of(T1);
+            e = wp_actions_move_to_next_day(&a, &t1, (wp_date){2026, 12, 8}, &res);
+        } else {
+            wp_act_result first = {false, NOT_SET};
+            vec_check(wp_actions_set_length(&a, &t3, 45, &first) == WP_ERR_OK && first.edited, NULL,
+                      "7.1", "setup: a length with a slot");
+            before = own_len(&r);
+            char *msg = NULL;
+            if (sqlite3_exec(wp_cache_db(r.a.store.cache), "DROP TABLE entries", NULL, NULL,
+                             &msg) != SQLITE_OK)
+                vec_die("cannot drop the entries: %s", msg ? msg : "?");
+            e = wp_actions_undo(&a, &t3, WP_UNDO_LENGTH, &res);
+        }
+        vec_check(e == WP_ERR_OK && !res.edited && own_len(&r) == before, NULL, "1.9",
+                  "cache error %d: error %d, edited %d", which, (int)e, (int)res.edited);
+        vec_check(r.a.store.exit == WP_OK && r.a.store.cache != NULL &&
+                      r.a.store.due == WP_DUE_NONE,
+                  NULL, "1.9", "cache error %d: the cache was not rebuilt (exit %d, due %d)", which,
+                  (int)r.a.store.exit, (int)r.a.store.due);
+        run_end(&r);
+    }
+}
+
+/* One run of test_lost_stamp: a length set to 45 (a slot), then to 60 with SQLite's allocation
+   number `k1` failing and the `k2`-th statement preparation after it denied (k2 < 0: none). */
+typedef struct lost_run {
+    wp_err e;
+    bool grown, fired, slot, edited, cache_ok, len60;
+} lost_run;
+
+static lost_run lost_once(long k1, long k2)
+{
+    static run r;
+    rich_start(&r);
+    wp_act a = mk_act(&r);
+    wp_id t3 = id_of(T3);
+    wp_act_result first = {false, NOT_SET};
+    vec_check(wp_actions_set_length(&a, &t3, 45, &first) == WP_ERR_OK && first.edited &&
+                  wp_undo_find(&r.undo, &t3, WP_UNDO_LENGTH) != NULL,
+              NULL, "7.1", "setup: a length with a slot");
+    const size_t before = own_len(&r);
+    sqlite3 *db = wp_cache_db(r.a.store.cache);
+    const uint64_t serial = r.a.store.cache_serial;
+    wp_act_result res = {false, NOT_SET};
+    sq_fail_after(k1);
+    if (k2 >= 0)
+        sqh_arm(db, SQH_DENY, k2);
+    lost_run out = {.e = wp_actions_set_length(&a, &t3, 60, &res)};
+    sq_fail_after(-1);
+    out.fired = k2 >= 0 && sqh_fired();
+    if (r.a.store.cache_serial == serial) /* else the cache was made again: db is closed */
+        sqh_unarm(db);
+    out.grown = own_len(&r) > before;
+    out.edited = res.edited && res.outcome == WP_EDITS_WRITTEN;
+    out.slot = wp_undo_find(&r.undo, &t3, WP_UNDO_LENGTH) != NULL;
+    out.cache_ok =
+        r.a.store.exit == WP_OK && r.a.store.cache != NULL && r.a.store.due == WP_DUE_NONE;
+    /* the next read of the cache: what the catch-up of 1.12 step 2 made of the line */
+    wp_items_free(&r.items);
+    wp_items_init(&r.items);
+    size_t t = SIZE_MAX;
+    if (out.cache_ok && wp_items_get(&r.items, &r.a.store) == WP_ERR_OK)
+        t = wp_items_task(&r.items, (const uint8_t *)t3.text, 17);
+    out.len60 = t != SIZE_MAX && r.items.tasks[t].len == 60;
+    run_end(&r);
+    return out;
+}
+
+/* 1.12 step 6 ran out of memory after the line was in the log, and the stamp is then read back
+   from the cache (7.1): when that read fails too the stamp is not known, so no slot may stand for
+   the field and the line stays; the catch-up (1.12 step 2) brings the cache to len 60. */
+static void test_lost_stamp(void)
+{
+    long lost = 0, kept = 0;
+    for (long k1 = 0; k1 < 800; k1++) {
+        lost_run once = lost_once(k1, -1);
+        if (once.e != WP_ERR_NO_MEMORY || !once.grown)
+            continue;
+        vec_check(once.edited && once.slot && once.cache_ok && once.len60, NULL, "1.12",
+                  "allocation %ld failing in step 6: edited %d, slot %d, caught up %d, len 60 %d",
+                  k1, (int)once.edited, (int)once.slot, (int)once.cache_ok, (int)once.len60);
+        kept++;
+        for (long k2 = 0; k2 < 400; k2++) {
+            lost_run run2 = lost_once(k1, k2);
+            if (!run2.fired)
+                break;
+            if (run2.e != WP_ERR_NO_MEMORY || !run2.grown || run2.slot)
+                continue;
+            vec_check(run2.edited && run2.cache_ok && run2.len60, NULL, "1.12",
+                      "failures %ld, %ld: edited %d, caught up %d, len 60 %d", k1, k2,
+                      (int)run2.edited, (int)run2.cache_ok, (int)run2.len60);
+            lost++;
+        }
+        if (lost > 0)
+            break; /* the first allocation that reaches the second failure is enough */
+    }
+    vec_check(kept > 0 && lost > 0, NULL, "7.1",
+              "no run kept the slot (%ld), none lost the stamp (%ld)", kept, lost);
+}
+
+/* After 1.9's rebuild ran out of memory there is no cache (store.c): an Undo or an edit then makes
+   it again (wp_store_ensure_cache); when that runs out of memory too the action did nothing and
+   says so; with the core given up (exit) it does nothing at all. */
+static void test_no_cache(void)
+{
+    for (int which = 0; which < 4; which++) {
+        long fails = 0;
+        for (long k = 0; k < 400; k++) {
+            static run r;
+            rich_start(&r);
+            wp_act a = mk_act(&r);
+            wp_id t3 = id_of(T3);
+            wp_act_result first = {false, NOT_SET};
+            if (which != 3)
+                vec_check(wp_actions_set_length(&a, &t3, 45, &first) == WP_ERR_OK && first.edited,
+                          NULL, "7.1", "setup: a length with a slot");
+            size_t before = own_len(&r);
+            wp_cache_close(r.a.store.cache);
+            r.a.store.cache = NULL;
+            r.a.store.cache_serial++;
+            if (which >= 2)
+                r.a.store.exit = WP_EXIT_NO_LOCAL_DATA;
+            wp_act_result res = {true, WP_EDITS_WRITTEN};
+            if (k % 2)
+                sq_fail_after(k / 2);
+            else
+                wp_buf_fail_after(k / 2);
+            wp_err e = which % 2 == 0 ? wp_actions_undo(&a, &t3, WP_UNDO_LENGTH, &res)
+                                      : wp_actions_set_length(&a, &t3, 60, &res);
+            wp_buf_fail_after(-1);
+            sq_fail_after(-1);
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                      "no cache %d, failure %ld: error %d", which, k, (int)e);
+            if (which == 2)
+                vec_check(e == WP_ERR_OK && !res.edited && own_len(&r) == before, NULL, "1.9",
+                          "undo after the exit: error %d, edited %d", (int)e, (int)res.edited);
+            else if (which == 3 && e == WP_ERR_OK)
+                vec_check(res.outcome == WP_EDITS_DISABLED && own_len(&r) == before, NULL, "1.9",
+                          "an edit after the exit: outcome %d", (int)res.outcome);
+            else if (e == WP_ERR_NO_MEMORY && own_len(&r) == before)
+                fails++;
+            r.a.store.exit = WP_OK; /* run_end closes the store the way it was opened */
+            run_end(&r);
+        }
+        if (which < 2)
+            vec_check(fails > 0, NULL, "1.12", "no cache %d: no failing run", which);
+    }
+}
+
+#endif
+
 int main(int argc, char **argv)
 {
     sq_install();
+    sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0,
+                   0); /* small allocations go to the hooked allocator too */
     cache_dir = argc > 2 ? argv[2] : argv[1];
     vec_file v;
     vec_open(&v, vec_path(argc, argv, "actions.tsv"));
@@ -1192,5 +1649,13 @@ int main(int argc, char **argv)
     vec_check(rows > 800, NULL, "3.2", "%ld rows", rows);
     test_read_error();
     test_unknown_items();
+#ifdef WP_HAS_UNDO_SLOTS
+    sweep_arena_rooms();
+    sweep_value_buffers();
+    test_delete_none();
+    test_cache_errors();
+    test_no_cache();
+    test_lost_stamp();
+#endif
     return vec_done("actions");
 }

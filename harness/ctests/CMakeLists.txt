@@ -110,5 +110,10 @@ foreach(src ${WP_CTESTS})
     target_link_libraries(${name} PRIVATE waypoint_core wp_fakes)
     add_test(NAME ${module} COMMAND ${name} ${WP_VECTORS})
     set_tests_properties(${module} PROPERTIES FIXTURES_REQUIRED vectors TIMEOUT 600)
+    if(module STREQUAL "actions")
+      # Every allocation of SQLite failing in turn (SQLite's lookaside is off) takes long under the
+      # sanitizers on a shared machine.
+      set_tests_properties(${module} PROPERTIES TIMEOUT 1800)
+    endif()
   endif()
 endforeach()

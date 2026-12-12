@@ -105,6 +105,39 @@ int main(int argc, char **argv)
                   "out of memory at allocation %ld gave error %d", k, (int)e);
         wp_buf_free(&fresh);
     }
+    /* CONV-4: the first growth of the buffer failing at every position of a two-write line
+       (the padding before the line puts the growth at each byte): the error is reported and the
+       buffer is as it was; a line that fits is the line of the reference. */
+    static const uint8_t item2[] = "t89abcdef01234567", field2[] = "done", value2[] = "true";
+    wp_out_write two[2] = {
+        one, {item2, sizeof item2 - 1, field2, sizeof field2 - 1, value2, sizeof value2 - 1}};
+    wp_buf whole;
+    wp_buf_init(&whole);
+    if (wp_line_build(&whole, &st, two, 2) != WP_ERR_OK)
+        vec_die("out of memory");
+    bool failed = false;
+    for (size_t pad = 0; pad < 700; pad++) {
+        wp_buf fresh;
+        wp_buf_init(&fresh);
+        for (size_t i = 0; i < pad; i++)
+            if (wp_buf_append_byte(&fresh, 'x') != WP_ERR_OK)
+                vec_die("out of memory");
+        wp_buf_fail_after(0);
+        wp_err e = wp_line_build(&fresh, &st, two, 2);
+        wp_buf_fail_after(-1);
+        if (e == WP_ERR_OK) {
+            vec_check(fresh.len == pad + whole.len &&
+                          memcmp(fresh.data + pad, whole.data, whole.len) == 0,
+                      NULL, "1.12", "line after %zu bytes differs", pad);
+        } else {
+            failed = true;
+            vec_check(e == WP_ERR_NO_MEMORY && fresh.len == pad, NULL, "CONV-4",
+                      "line after %zu bytes: error %d, length %zu", pad, (int)e, fresh.len);
+        }
+        wp_buf_free(&fresh);
+    }
+    vec_check(failed, NULL, "CONV-4", "no growth ever failed");
+    wp_buf_free(&whole);
     wp_buf_free(&out);
     wp_arena_free(arena);
     return vec_done("line_build");

@@ -106,8 +106,11 @@ static wp_err check_cache(sqlite3 *db, const char *id, bool *ok, uint64_t *gener
                sqlite3_column_type(st, 3) == SQLITE_TEXT &&
                sqlite3_column_type(st, 4) == SQLITE_INTEGER;
         if (good && id) {
+            /* The column is TEXT: NULL is the conversion to UTF-8 running out of memory. */
             const char *got = (const char *)sqlite3_column_text(st, 3);
-            good = got && sqlite3_column_bytes(st, 3) == WP_CACHE_ID_LEN &&
+            if (got == NULL)
+                rc = SQLITE_NOMEM;
+            good = got != NULL && sqlite3_column_bytes(st, 3) == WP_CACHE_ID_LEN &&
                    memcmp(got, id, WP_CACHE_ID_LEN) == 0;
         }
         gen = (uint64_t)sqlite3_column_int64(st, 4);
@@ -218,8 +221,8 @@ wp_err wp_cache_create(const char *path, const char install_id[17], wp_cache_fau
         e = run(db, "BEGIN IMMEDIATE");
     if (e == WP_ERR_OK) {
         e = fill_new(db, install_id);
-        if (e == WP_ERR_OK && sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK)
-            e = WP_ERR_CACHE;
+        if (e == WP_ERR_OK)
+            e = run(db, "COMMIT");
         if (e != WP_ERR_OK)
             sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
     }
@@ -278,12 +281,13 @@ wp_err wp_cache_begin(wp_cache *cache)
 
 wp_err wp_cache_commit(wp_cache *cache)
 {
-    if (sqlite3_exec(cache->db, "COMMIT", NULL, NULL, NULL) == SQLITE_OK) {
+    const int rc = sqlite3_exec(cache->db, "COMMIT", NULL, NULL, NULL);
+    if (rc == SQLITE_OK) {
         cache->commits++;
         return WP_ERR_OK;
     }
     sqlite3_exec(cache->db, "ROLLBACK", NULL, NULL, NULL);
-    return WP_ERR_CACHE;
+    return rc_err(rc);
 }
 
 uint64_t wp_cache_commits(const wp_cache *cache)

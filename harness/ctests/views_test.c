@@ -127,6 +127,20 @@ int main(int argc, char **argv)
         check_state(&v, 7, &ui, op);
         steps++;
     }
+    /* The days shown are WP_DAYS_MAX at most whatever day_count says (views.h wp_views_days: 1 to
+       WP_DAYS_MAX), and stop at 9999-12-31. */
+    wp_views_init(&ui, day_of("2026-12-08"));
+    ui.day_count = WP_DAYS_MAX + 6;
+    wp_date days[WP_DAYS_MAX];
+    size_t shown = wp_views_days(&ui, days);
+    vec_check(shown == WP_DAYS_MAX &&
+                  wp_day_compare(days[WP_DAYS_MAX - 1], day_of("2026-12-21")) == 0,
+              NULL, "10.2", "a day_count above %d showed %zu days", (int)WP_DAYS_MAX, shown);
+    ui.day = day_of("9999-12-29");
+    ui.day_count = 14;
+    shown = wp_views_days(&ui, days);
+    vec_check(shown == 3 && wp_day_compare(days[2], day_of("9999-12-31")) == 0, NULL, "10.2",
+              "14 days from 9999-12-29 showed %zu", shown);
     vec_check(inits > 2000 && steps > 80000, NULL, "10.2", "%ld sequences, %ld transitions", inits,
               steps);
     return vec_done("views");

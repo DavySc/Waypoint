@@ -983,6 +983,15 @@ own output on a real CI run, and a planted weakening that must be caught.
    from the reference) or an entry with its reason. Opus signs off. Then
    turn on the gate in `evidence.yml` (and on PRs that touch `core/src`:
    the C-checks coverage takes about three minutes beside `core`).
+   **Done 2026-12-12:** of the 786 outcomes of the first report, five test
+   authors reached 657 with new checks; the Opus reviewer rejected 7 reasons
+   (checks written) and had 8 reworded; dead code removed and four small
+   core fixes (test entry points rebuild on a cache error, 1.9;
+   `check_cache` and the commits report out of memory; a non-JSON cached
+   value is a cache error). 129 outcomes stay, each with a reviewed reason:
+   lines 99.5%, branches 96.9%, MC/DC 96.6%. The gate is the `coverage`
+   job of `harness.yml` on every run (in `all-green`) and a red item of
+   the report.
 5. **WO-E5 (H19, part 2): the equivalent-mutant list and the mutation
    gate** on the files of the current milestone, then all of `core/src`
    at M7.
@@ -1002,3 +1011,15 @@ own output on a real CI run, and a planted weakening that must be caught.
   adds a line `CHECK-CHANGE: <why>` to its description and re-runs the
   failed jobs (`check-drift`, then `all-green`). The reason ends up in the
   gate report.
+- A PR whose `coverage` job fails: run `harness/coverage/local.sh` (clang
+  18+ and its profile runtime; about 3 minutes). `build/cov/uncovered.tsv`
+  lists each outcome of `core/src` that no check reaches and that has no
+  entry. Write a check for it (from the spec or the reference, asserting
+  the behaviour, not only reaching the code); fault tools: `wp_buf_fail_after`,
+  `harness/ctests/sqfail.h`, `sqhook.h`, the cache faults. Only when no
+  check can reach it, add its line (columns 2-6, then a reason starting
+  `assertion:`, `unreachable:`, `defensive:` or `dead:`) to
+  `harness/coverage/uncovered.tsv` with a `CHECK-CHANGE:` line; the Opus
+  milestone reviewer reviews new entries at the milestone. An entry that
+  matches nothing any more (the code changed) fails too: fix its first
+  five columns or delete it.
