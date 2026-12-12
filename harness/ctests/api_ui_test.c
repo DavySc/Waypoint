@@ -2122,6 +2122,732 @@ static void test_m4_out_of_memory(void)
 }
 #endif
 
+#ifdef WP_HAS_M4_CONTROLS
+
+/* ---- WO-E4: the outcomes of api_ui.c and ui.c that no row reaches ------------------------------- */
+
+#define N1 "t00000000000000e1"
+#define N2 "t00000000000000e2"
+
+/* A line of the own log (the install's own writer d), as another install's make_line writes it. */
+static size_t make_own_line(uint8_t *out, size_t cap, int64_t l, const char *writes)
+{
+    char json[2048];
+    int n = snprintf(json, sizeof json,
+                     "{\"l\":%" PRId64 ",\"c\":1,\"d\":\"" INSTALL "\",\"w\":[%s]}", l, writes);
+    if (n < 0 || (size_t)n >= sizeof json)
+        vec_die("line too long");
+    uint32_t crc = wp_crc32((const uint8_t *)json, (size_t)n);
+    int m = snprintf((char *)out, cap, "%08" PRIx32 " %s\n", crc, json);
+    if (m < 0 || (size_t)m >= cap)
+        vec_die("line too long");
+    return (size_t)m;
+}
+
+/* The own log gets a line behind the app's back (1.12 step 2: the next action finds it behind). */
+static void own_log_behind(seq *q)
+{
+    uint8_t line[1024];
+    size_t n = make_own_line(line, sizeof line, 1700000000000,
+                             "[\"t00000000000000ff\",\"title\",\"Behind\"]");
+    wp_fake_folder *d = wp_fake_folder_find(&q->dev, ROOT);
+    wp_fake_file *f = own_file(q);
+    uint8_t *all = NULL;
+    size_t len = 0;
+    if (f && f->exists)
+        append_bytes(&all, &len, f->data, f->len);
+    append_bytes(&all, &len, line, n);
+    wp_fake_deliver(d, OWN_LOG, all, len);
+    free(all);
+}
+
+/* The other writer's log: three done tasks "Report" with 30, 31 and 29 minutes measured (8.2); N1
+   "Report" of 60 minutes in the morning of today and N2 "Report" of 90 on the To-do list (an amber
+   "usually 30 min" on each); four tasks with a step done and one to do, "Plan 0" to "Plan 3" (four
+   suggestions, "Next 0" to "Next 3", for 4.5).  Today is 2027-01-15; the view, day and task view
+   as given. */
+static void api_start5(seq *q, const char *view_day_task)
+{
+    memset(q, 0, sizeof *q);
+    char path[4096];
+    snprintf(path, sizeof path, "%s/api_ui_test-n%ld.sqlite", cache_dir, cache_serial++);
+    wp_fake_init(&q->dev, path, 1);
+    q->dev.now_ms = 1800000000000;
+    wp_fake_put(&q->dev, WP_KEY_INSTALL_ID, (const uint8_t *)INSTALL, 16);
+    wp_fake_folder *d = wp_fake_mkdir(&q->dev, ROOT);
+    static uint8_t buf[16384];
+    size_t len = 0;
+    char w[2048];
+    static const struct {
+        const char *id, *seg;
+        int64_t start, end;
+    } done[3] = {{"t00000000000000c1", "g00000000000000d1", 1799964000000, 1799965800000},
+                 {"t00000000000000c2", "g00000000000000d2", 1799965860000, 1799967720000},
+                 {"t00000000000000c3", "g00000000000000d3", 1799967780000, 1799969520000}};
+    int64_t l = 1;
+    /* 30 minutes a day: the 60 minutes of N1 on a day are over (5.3). */
+    len += make_line(buf + len, sizeof buf - len, l++,
+                     "[\"settings\",\"budget\",[30,30,30,30,30,30,30]]");
+    for (int i = 0; i < 3; i++) {
+        snprintf(w, sizeof w,
+                 "[\"%s\",\"title\",\"Report\"],[\"%s\",\"done\",%" PRId64 "],[\"%s\",\"seg\","
+                 "{\"task\":\"%s\",\"by\":\"00000000000000bb\",\"start\":%" PRId64
+                 ",\"end\":%" PRId64 "}]",
+                 done[i].id, done[i].id, done[i].end, done[i].seg, done[i].id, done[i].start,
+                 done[i].end);
+        len += make_line(buf + len, sizeof buf - len, l++, w);
+    }
+    snprintf(w, sizeof w,
+             "[\"" N1 "\",\"title\",\"Report\"],[\"" N1 "\",\"len\",60],"
+             "[\"" N1 "\",\"place\",{\"day\":\"" DAY4 "\",\"part\":1,\"start\":null,\"at\":1}],"
+             "[\"" N2 "\",\"title\",\"Report\"],[\"" N2 "\",\"len\",90]");
+    len += make_line(buf + len, sizeof buf - len, l++, w);
+    for (int i = 0; i < 4; i++) {
+        char task[18], first[18], next[18];
+        snprintf(task, sizeof task, "t00000000000000f%d", i);
+        snprintf(first, sizeof first, "s0000000000000f%da", i);
+        snprintf(next, sizeof next, "s0000000000000f%db", i);
+        snprintf(w, sizeof w,
+                 "[\"%s\",\"title\",\"Plan %d\"],"
+                 "[\"%s\",\"task\",\"%s\"],[\"%s\",\"title\",\"First %d\"],[\"%s\",\"pos\",1],"
+                 "[\"%s\",\"done\",true],"
+                 "[\"%s\",\"task\",\"%s\"],[\"%s\",\"title\",\"Next %d\"],[\"%s\",\"pos\",2],"
+                 "[\"%s\",\"done\",false]",
+                 task, i, first, task, first, i, first, first, next, task, next, i, next, next);
+        len += make_line(buf + len, sizeof buf - len, l++, w);
+    }
+    wp_fake_deliver(d, OTHER_LOG, buf, len);
+    seq_start(q);
+    put_ui(q->core, view_day_task);
+}
+
+static void load_items(seq *q)
+{
+    vec_check(wp_screen_now(q->core) != NULL, NULL, "10.2", "no screen to load the snapshot");
+}
+
+/* 8.5, 3.4: the taps and closes of a note of another task do nothing; Keep then Keep again is a
+   write dropped by 1.12 step 1, which closes the note; a tap behind the app's back is not done and
+   leaves the note open. */
+static void test_e4_notes(void)
+{
+    static seq q;
+    api_start5(&q, "day," DAY4 ",-");
+    wp_core *core = q.core;
+    vec_check(wp_open_note(core, id_of(N1), false) == WP_OK && core->ui.note_open &&
+                  core->ui.note_minutes == 30,
+              NULL, "8.5", "the note of the Report card did not open with 30");
+    size_t own = own_len(&q);
+    vec_check(wp_close_note(core, id_of(N2)) == WP_OK && core->ui.note_open, NULL, "10.2",
+              "closing the note of another task closed it");
+    vec_check(wp_close_note(core, id_of(N1)) == WP_OK && !core->ui.note_open &&
+                  wp_open_note(core, id_of(N1), false) == WP_OK && core->ui.note_open,
+              NULL, "10.2", "closing the note of its task did not close it");
+    vec_check(wp_use_usual(core, id_of(N2), 30) == WP_OK && core->ui.note_open &&
+                  own_len(&q) == own,
+              NULL, "8.5", "Use of another task's note did something");
+    vec_check(wp_keep_length(core, id_of(N2)) == WP_OK && core->ui.note_open && own_len(&q) == own,
+              NULL, "8.5", "Keep of another task's note did something");
+    vec_check(wp_keep_length(core, id_of(N1)) == WP_OK && !core->ui.note_open && own_len(&q) > own,
+              NULL, "8.5", "Keep did not write and close the note");
+    own = own_len(&q);
+    vec_check(wp_open_note(core, id_of(N1), false) == WP_OK && core->ui.note_open, NULL, "8.4",
+              "the grey note (kept = U) did not open");
+    vec_check(wp_keep_length(core, id_of(N1)) == WP_OK && !core->ui.note_open && own_len(&q) == own,
+              NULL, "8.5", "Keep again: the write is dropped (1.12 step 1) and the note closes");
+    vec_check(wp_open_note(core, id_of(N1), false) == WP_OK && core->ui.note_open, NULL, "8.4",
+              "the grey note did not open again");
+    own_log_behind(&q);
+    own = own_len(&q);
+    vec_check(wp_use_usual(core, id_of(N1), 30) == WP_OK && own_len(&q) == own &&
+                  core->ui.note_open,
+              NULL, "8.5", "Use behind the app's back: written, or the note closed");
+    seq_end(&q);
+}
+
+/* 0.1: the `before` of a drop is a visible task on the target; a bad argument is refused. */
+static void test_e4_drops(void)
+{
+    static seq q;
+    api_start4(&q, "day," DAY4 ",-");
+    wp_core *core = q.core;
+    /* A, B, C on today in parts 0, 1, 2; D on tomorrow, part 0.  C is deleted, B goes to the list. */
+    const wp_id a = id_of(A4), b = id_of(B4), c = id_of(C4), d = id_of(D4);
+    const wp_id unknown = id_of("t00000000000000ee");
+    vec_check(wp_set_day_count(core, 3) == WP_OK && wp_open_task(core, c) == WP_OK &&
+                  wp_delete_task(core, c) == WP_OK && wp_put_on_todo(core, b) == WP_OK,
+              NULL, "3.5", "setup: delete C, B to the list");
+    size_t own = own_len(&q);
+    /* Not a visible task on the target: unknown, deleted, a task of the list when the target is a
+       day, a task of a day when it is the list, another day, another part: nothing is done. */
+    vec_check(wp_drop_on_day(core, a, (wp_day){TOMORROW4}, 0, &unknown) == WP_OK &&
+                  wp_drop_on_day(core, a, (wp_day){TOMORROW4}, 0, &c) == WP_OK &&
+                  wp_drop_on_day(core, a, (wp_day){TOMORROW4}, 0, &b) == WP_OK &&
+                  wp_drop_on_todo(core, a, &d) == WP_OK &&
+                  wp_drop_on_day(core, a, (wp_day){DAY4}, 0, &d) == WP_OK &&
+                  wp_drop_on_day(core, a, (wp_day){TOMORROW4}, 1, &d) == WP_OK &&
+                  own_len(&q) == own,
+              NULL, "0.1", "a drop before a task that is not on the target wrote something");
+    vec_check(wp_drop_on_day(core, a, (wp_day){TOMORROW4}, 0, &d) == WP_OK && own_len(&q) > own,
+              NULL, "3.6", "a drop before a task of the target (a day) wrote nothing");
+    own = own_len(&q);
+    vec_check(wp_drop_on_todo(core, d, &b) == WP_OK && own_len(&q) > own, NULL, "3.6",
+              "a drop before a task of the target (the list) wrote nothing");
+    /* A bad argument: nothing is done. */
+    own = own_len(&q);
+    const wp_id bad = raw_id("bad");
+    vec_check(wp_drop_on_day(core, a, (wp_day){"2027-13-01"}, 1, NULL) == WP_INVALID_ARGUMENT &&
+                  wp_drop_on_day(core, a, (wp_day){DAY4}, -1, NULL) == WP_INVALID_ARGUMENT &&
+                  wp_drop_on_day(core, a, (wp_day){DAY4}, 4, NULL) == WP_INVALID_ARGUMENT &&
+                  wp_drop_on_day(core, bad, (wp_day){DAY4}, 1, NULL) == WP_INVALID_ARGUMENT &&
+                  wp_drop_on_day(core, a, (wp_day){DAY4}, 1, &bad) == WP_INVALID_ARGUMENT &&
+                  wp_drop_on_todo(core, bad, NULL) == WP_INVALID_ARGUMENT &&
+                  wp_drop_on_todo(core, a, &bad) == WP_INVALID_ARGUMENT && own_len(&q) == own,
+              NULL, "0.1", "a drop with a bad argument");
+    core->store.exit = WP_EXIT_NO_LOCAL_DATA;
+    vec_check(wp_drop_on_day(core, a, (wp_day){DAY4}, 1, NULL) == WP_EXIT_NO_LOCAL_DATA &&
+                  wp_drop_on_todo(core, a, NULL) == WP_EXIT_NO_LOCAL_DATA,
+              NULL, "1.9", "a drop after the app has ended");
+    seq_end(&q);
+}
+
+/* ---- The cache failing under the controls ------------------------------------------------------- */
+
+/* The snapshot is loaded, then the cache's entries are gone: what reads the cache (this install's
+   run, an undo line, the offers) meets WP_ERR_CACHE (1.9) while the snapshot reads well. */
+static void spoil_loaded(seq *q)
+{
+    load_items(q);
+    spoil_cache(q->core);
+}
+
+typedef struct cache_case {
+    const char *name;
+    void (*setup)(seq *);
+    wp_status (*call)(wp_core *);
+} cache_case;
+
+CALL(k_open_panel, wp_open_panel(core, first_day(core)))
+CALL(k_open_note, wp_open_note(core, id_of(N1), false))
+CALL(k_undo_length, undo_slot(core, N1, WP_UNDO_LENGTH))
+CALL(k_undo_place, undo_slot(core, N1, WP_UNDO_PLACE))
+CALL(k_undo_deleted, undo_slot(core, N2, WP_UNDO_DELETED))
+CALL(k_move, wp_move_to_next_day(core, id_of(N1)))
+CALL(k_tick, wp_tick(core, id_of(N1)))
+
+static void k_none(seq *q)
+{
+    (void)q;
+}
+
+static void k_panel(seq *q)
+{
+    vec_check(wp_open_panel(q->core, first_day(q->core)) == WP_OK && q->core->ui.panel, NULL, "5.3",
+              "setup: the panel did not open");
+}
+
+/* N1's length set to 45 in its task view (an undo slot of the length), the view closed again. */
+static void k_len(seq *q)
+{
+    wp_core *core = q->core;
+    wp_field len = {WP_FIELD_LENGTH, {{0}}, 0};
+    vec_check(wp_open_task(core, id_of(N1)) == WP_OK &&
+                  wp_field_changed(core, len, "45", NULL) == WP_OK &&
+                  wp_field_enter(core, len) == WP_OK && wp_close_task(core, id_of(N1)) == WP_OK,
+              NULL, "7.1", "setup: the length of N1");
+}
+
+static void k_place(seq *q)
+{
+    vec_check(wp_set_day_count(q->core, 3) == WP_OK &&
+                  wp_put_on_day(q->core, id_of(N1), (wp_day){TOMORROW4}, 1) == WP_OK,
+              NULL, "7.1", "setup: N1 on tomorrow");
+}
+
+static void k_deleted(seq *q)
+{
+    vec_check(wp_delete_task(q->core, id_of(N2)) == WP_OK, NULL, "7.1", "setup: N2 deleted");
+}
+
+/* 1.9: a cache that cannot be read is remade and the control goes on; when the remaking ends the app
+   (the cache cannot be deleted, 1.9) the status is the exit's and nothing more is done. */
+static void test_e4_cache_read(void)
+{
+    static const cache_case cases[] = {
+        {"wp_open_panel", k_none, k_open_panel},
+        {"wp_open_note", k_none, k_open_note},
+        {"wp_undo (length)", k_len, k_undo_length},
+        {"wp_undo (place)", k_place, k_undo_place},
+        {"wp_undo (deleted)", k_deleted, k_undo_deleted},
+        {"wp_move_to_next_day", k_panel, k_move},
+        {"wp_tick", k_none, k_tick},
+    };
+    static seq q;
+    for (int ends = 0; ends < 2; ends++) {
+        for (size_t i = 0; i < COUNT(cases); i++) {
+            api_start5(&q, "day," DAY4 ",-");
+            cases[i].setup(&q);
+            spoil_loaded(&q);
+            q.dev.fail_delete_cache = ends == 1;
+            wp_status st = cases[i].call(q.core);
+            if (ends == 1)
+                vec_check(st == WP_EXIT_NO_LOCAL_DATA &&
+                              q.core->store.exit == WP_EXIT_NO_LOCAL_DATA,
+                          NULL, "1.9", "%s with the cache unreadable and undeletable: status %d",
+                          cases[i].name, (int)st);
+            else
+                vec_check(st == WP_OK && q.core->store.exit == WP_OK, NULL, "1.9",
+                          "%s with the cache unreadable: status %d", cases[i].name, (int)st);
+            seq_end(&q);
+        }
+    }
+}
+
+/* ---- 4.5, 3.11: the controls of the suggested tasks --------------------------------------------- */
+
+typedef struct sug {
+    char title[64], reason[64];
+    bool added;
+} sug;
+
+/* The suggestions of the page shown, copied; returns how many. */
+static size_t sugs_of(wp_core *core, sug out[3])
+{
+    const wp_screen *s = wp_screen_now(core);
+    if (!s)
+        return 0;
+    for (size_t i = 0; i < s->suggestion_count && i < 3; i++) {
+        snprintf(out[i].title, sizeof out[i].title, "%s", s->suggestions[i].title);
+        snprintf(out[i].reason, sizeof out[i].reason, "%s", s->suggestions[i].reason);
+        out[i].added = s->suggestions[i].added;
+    }
+    return s->suggestion_count;
+}
+
+static size_t count_added(wp_core *core)
+{
+    sug s[3];
+    size_t n = sugs_of(core, s), added = 0;
+    for (size_t i = 0; i < n; i++)
+        added += s[i].added;
+    return added;
+}
+
+/* The number of suggestions in all (4.5), over every page. */
+static size_t sug_total(wp_core *core)
+{
+    wp_arena *arena;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    const wp_suggest_item *list = NULL;
+    size_t count = 0;
+    const wp_items *items = &core->items;
+    if (wp_suggest_list(items->tasks, items->task_count, items->steps, items->step_count,
+                        core->today, core->today_start, core->suggest.added,
+                        core->suggest.added_count, arena, &list, &count) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_arena_free(arena);
+    return count;
+}
+
+static void test_e4_suggestions(void)
+{
+    static seq q;
+    sug s[3];
+    api_start5(&q, "day," DAY4 ",-");
+    wp_core *core = q.core;
+    vec_check(sugs_of(core, s) == 3 && sug_total(core) == 4, NULL, "4.5",
+              "setup: %zu suggestions, want four", sug_total(core));
+    /* A NULL title or reason is refused with nothing done, and an ended app answers its status. */
+    size_t own = own_len(&q);
+    vec_check(wp_add_suggestion(core, NULL, s[0].reason) == WP_INVALID_ARGUMENT &&
+                  wp_add_suggestion(core, s[0].title, NULL) == WP_INVALID_ARGUMENT &&
+                  wp_take_back_suggestion(core, NULL, s[0].reason) == WP_INVALID_ARGUMENT &&
+                  wp_take_back_suggestion(core, s[0].title, NULL) == WP_INVALID_ARGUMENT &&
+                  own_len(&q) == own,
+              NULL, "0.1", "a suggestion control with a NULL title or reason");
+    /* Two suggestions of titles of one length are added, then one is taken back: only the tasks of
+       its own key go. */
+    vec_check(wp_add_suggestion(core, s[0].title, s[0].reason) == WP_OK &&
+                  wp_add_suggestion(core, s[1].title, s[1].reason) == WP_OK &&
+                  count_added(core) == 2 && core->suggest.added_count == 2,
+              NULL, "3.11", "two suggestions added");
+    vec_check(wp_take_back_suggestion(core, s[0].title, s[0].reason) == WP_OK &&
+                  core->suggest.added_count == 2 && count_added(core) == 1,
+              NULL, "3.11", "one of two taken back");
+    /* An add behind the app's back is not made: the suggestion is not an added task. */
+    own_log_behind(&q);
+    own = own_len(&q);
+    vec_check(wp_add_suggestion(core, s[0].title, s[0].reason) == WP_OK && own_len(&q) == own, NULL,
+              "1.12", "an add behind the app's back wrote");
+    /* The page */
+    /* 4.5: the added tasks go; their keys are then taken, so the page is 0 again (3 x 1 is not below
+       the three suggestions left). */
+    vec_check(wp_show_other_suggestions(core) == WP_OK && core->suggest.added_count == 0 &&
+                  core->suggest.page == 0 && sug_total(core) == 3,
+              NULL, "4.5", "the other suggestions: page %zu, %zu added, %zu suggestions",
+              core->suggest.page, core->suggest.added_count, sug_total(core));
+    core->store.exit = WP_EXIT_NO_LOCAL_DATA;
+    vec_check(wp_add_suggestion(core, s[0].title, s[0].reason) == WP_EXIT_NO_LOCAL_DATA &&
+                  wp_take_back_suggestion(core, s[0].title, s[0].reason) == WP_EXIT_NO_LOCAL_DATA &&
+                  wp_show_other_suggestions(core) == WP_EXIT_NO_LOCAL_DATA,
+              NULL, "1.9", "the suggestion controls after the app has ended");
+    seq_end(&q);
+}
+
+typedef enum { SG_ADD, SG_TAKE, SG_OTHER } sg_kind;
+
+static wp_status sg_call(wp_core *core, sg_kind kind, const sug *s)
+{
+    if (kind == SG_ADD)
+        return wp_add_suggestion(core, s->title, s->reason);
+    if (kind == SG_TAKE)
+        return wp_take_back_suggestion(core, s->title, s->reason);
+    return wp_show_other_suggestions(core);
+}
+
+/* Every allocation failing in turn on a control of the suggested tasks: WP_NO_MEMORY or the status
+   of a clean run, and the core stays usable (waypoint.h WP_NO_MEMORY). */
+static void sweep_suggestion(sg_kind kind, const char *name)
+{
+    static seq q;
+    bool failed = false;
+    int clean = 0;
+    for (long k = 0; k < 600 && clean < 5; k++) {
+        sug s[3];
+        api_start5(&q, "day," DAY4 ",-");
+        vec_check(sugs_of(q.core, s) == 3, NULL, "4.5", "%s: setup", name);
+        if (kind == SG_TAKE)
+            vec_check(wp_add_suggestion(q.core, s[0].title, s[0].reason) == WP_OK, NULL, "3.11",
+                      "%s: setup: add", name);
+        wp_buf_fail_after(k);
+        wp_status st = sg_call(q.core, kind, &s[0]);
+        wp_buf_fail_after(-1);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                  "%s: allocation %ld failing: status %d", name, k, (int)st);
+        if (st == WP_NO_MEMORY) {
+            failed = true;
+            clean = 0;
+            vec_check(wp_folder_changed(q.core) == WP_OK && wp_screen_now(q.core) != NULL, NULL,
+                      "0.1", "%s: the core is not usable after allocation %ld failed", name, k);
+        } else {
+            clean++;
+        }
+        seq_end(&q);
+    }
+    vec_check(failed && clean == 5, NULL, "0.1", "%s: no allocation failed, or none went well",
+              name);
+}
+
+/* The arena of the action holds the counts and ids of the added tasks: a great number of them
+   (added in this run, as 3.11 keeps them) needs a new block of the arena, which may fail. */
+static void sweep_take_back_many(size_t extra)
+{
+    static seq q;
+    sug s[3];
+    api_start5(&q, "day," DAY4 ",-");
+    wp_core *core = q.core;
+    vec_check(sugs_of(core, s) == 3 && wp_add_suggestion(core, s[0].title, s[0].reason) == WP_OK,
+              NULL, "3.11", "setup: one added");
+    const wp_id filler = id_of("t00000000000000ee"); /* a task that is not there: it never counts */
+    for (size_t i = 0; i < extra; i++)
+        vec_check(wp_suggest_state_reserve(&core->suggest, (const uint8_t *)"zz", 2) == WP_ERR_OK,
+                  NULL, "4.5", "setup: filler"),
+            wp_suggest_state_commit(&core->suggest, &filler, true);
+    bool failed = false;
+    wp_status st = WP_NO_MEMORY;
+    for (long k = 0; k < 400 && st == WP_NO_MEMORY; k++) {
+        wp_buf_fail_after(k);
+        st = wp_take_back_suggestion(core, s[0].title, s[0].reason);
+        wp_buf_fail_after(-1);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                  "take back with %zu added, allocation %ld failing: status %d", extra, k, (int)st);
+        failed = failed || st == WP_NO_MEMORY;
+    }
+    vec_check(st == WP_OK && failed && core->suggest.added_count == extra + 1, NULL, "3.11",
+              "take back with %zu added: status %d, %zu added", extra, (int)st,
+              core->suggest.added_count);
+    seq_end(&q);
+}
+
+static void test_e4_suggestions_memory(void)
+{
+    sweep_suggestion(SG_ADD, "wp_add_suggestion");
+    sweep_suggestion(SG_TAKE, "wp_take_back_suggestion");
+    sweep_suggestion(SG_OTHER, "wp_show_other_suggestions");
+    sweep_take_back_many(4000);
+    sweep_take_back_many(70000);
+}
+
+/* ---- wp_screen_now and wp_ui_begin with the cache failing ---------------------------------------- */
+
+static int spoil_left;
+
+/* The last step of each of the next `spoil_left` rebuilds spoils the cache it made. */
+static void spoil_n(void *ctx, int64_t now)
+{
+    (void)now;
+    wp_core *core = ctx;
+    if (--spoil_left <= 0)
+        core->store.last_step = NULL;
+    spoil_cache(core);
+}
+
+/* Without a cache (a rebuild ran out of memory): the next call makes it (wp_store_ensure_cache). */
+static void lose_cache(wp_core *core)
+{
+    wp_cache_close(core->store.cache);
+    core->store.cache = NULL;
+    core->store.cache_serial++;
+    core->store.due = WP_DUE_REBUILD;
+}
+
+static void test_e4_screen_cache(void)
+{
+    static seq q;
+    /* The screen's own read of the cache fails: the cache is remade, the screen is built again. */
+    api_start5(&q, "day," DAY4 ",-");
+    spoil_loaded(&q);
+    vec_check(wp_screen_now(q.core) != NULL && q.core->store.exit == WP_OK, NULL, "1.9",
+              "no screen after the cache failed under the build");
+    seq_end(&q);
+    /* ... and cannot be deleted: the app ends. */
+    api_start5(&q, "day," DAY4 ",-");
+    spoil_loaded(&q);
+    q.dev.fail_delete_cache = true;
+    vec_check(wp_screen_now(q.core) == NULL && q.core->store.exit == WP_EXIT_NO_LOCAL_DATA, NULL,
+              "1.9", "a screen after the cache failed under the build and could not be deleted");
+    seq_end(&q);
+    /* ... and the cache made again fails to be read, twice: no screen, a rebuild is due (D-M3-8). */
+    for (int panel = 0; panel < 2; panel++) {
+        api_start5(&q, "day," DAY4 ",-");
+        if (panel)
+            k_panel(&q);
+        spoil_loaded(&q);
+        spoil_left = 2;
+        q.core->store.last_step = spoil_n;
+        q.core->store.last_step_ctx = q.core;
+        vec_check(wp_screen_now(q.core) == NULL && q.core->store.exit == WP_OK, NULL, "1.9",
+                  "a screen though the cache read failed twice (panel %d)", panel);
+        vec_check(wp_screen_now(q.core) != NULL, NULL, "1.9",
+                  "no screen once the cache reads again (panel %d)", panel);
+        seq_end(&q);
+    }
+    /* No cache (D-M3-8): the next call remakes it; or the app ends; or memory runs out. */
+    api_start5(&q, "day," DAY4 ",-");
+    load_items(&q);
+    lose_cache(q.core);
+    q.dev.fail_delete_cache = true;
+    vec_check(wp_screen_now(q.core) == NULL && q.core->store.exit == WP_EXIT_NO_LOCAL_DATA, NULL,
+              "1.9", "a screen without a cache that cannot be remade");
+    seq_end(&q);
+    for (int call = 0; call < 3; call++) {
+        bool failed = false;
+        for (long k = 0; k < 120; k++) {
+            api_start5(&q, "day," DAY4 ",-");
+            load_items(&q);
+            lose_cache(q.core);
+            wp_buf_fail_after(k);
+            const wp_screen *s = NULL;
+            wp_status st = WP_OK;
+            if (call == 0)
+                s = wp_screen_now(q.core);
+            else if (call == 1)
+                st = wp_tick(q.core, id_of(N1));
+            else
+                st = wp_time_passed(q.core);
+            wp_buf_fail_after(-1);
+            const bool bad = call == 0 ? s == NULL : st != WP_OK;
+            vec_check(!bad || q.core->store.cache == NULL || q.core->store.exit == WP_OK, NULL,
+                      "1.9", "call %d, allocation %ld failing: the state", call, k);
+            failed = failed || bad;
+            if (bad)
+                vec_check(wp_screen_now(q.core) != NULL, NULL, "1.9",
+                          "call %d: no screen after allocation %ld failed", call, k);
+            seq_end(&q);
+        }
+        vec_check(failed, NULL, "1.9", "call %d: no allocation failure", call);
+    }
+    /* The panel's offers read the cache in the refresh: the cache is remade there, so the snapshot of
+       the screen is read again, and that may run out of memory. */
+    {
+        bool failed = false;
+        int clean = 0;
+        for (long k = 0; k < 400 && clean < 3; k++) {
+            api_start5(&q, "day," DAY4 ",-");
+            k_panel(&q);
+            spoil_loaded(&q);
+            wp_buf_fail_after(k);
+            const wp_screen *s = wp_screen_now(q.core);
+            wp_buf_fail_after(-1);
+            failed = failed || s == NULL;
+            clean = s == NULL ? 0 : clean + 1;
+            if (s == NULL)
+                vec_check(wp_screen_now(q.core) != NULL, NULL, "1.9",
+                          "no screen after allocation %ld failed (panel)", k);
+            seq_end(&q);
+        }
+        vec_check(failed && clean == 3, NULL, "1.9", "panel: no failure, or none went well");
+    }
+}
+
+/* ---- ui.c: the running card, the note's refresh, the cache failing in the frame ------------------ */
+
+/* The run of this install (6.1, 5.3): started on `task`, delivered as another install's line (the
+   cache holds it whoever wrote it). */
+static void deliver_run(seq *q, const char *task)
+{
+    char w[512];
+    snprintf(w, sizeof w, "[\"r" INSTALL "\",\"run\",{\"task\":\"%s\",\"start\":1799999000000}]",
+             task);
+    uint8_t line[1024];
+    size_t n = make_line(line, sizeof line, 500, w);
+    wp_fake_deliver(wp_fake_folder_find(&q->dev, ROOT), "00000000000000dd.log", line, n);
+    vec_check(wp_folder_changed(q->core) == WP_OK, NULL, "1.8", "setup: the pass of the run");
+}
+
+/* 10.4, 8.5: a note is not given to the running card; the opened note of a card that becomes the
+   running card closes (not while it is a grey note, which stays). */
+static void test_e4_running_note(void)
+{
+    static seq q;
+    api_start5(&q, "day," DAY4 ",-");
+    wp_core *core = q.core;
+    deliver_run(&q, N2);
+    /* The run is of N2: the note of N1 opens; the note of N2 (the running card) does not. */
+    vec_check(wp_open_note(core, id_of(N2), false) == WP_OK && !core->ui.note_open, NULL, "10.4",
+              "the note of the running card opened");
+    vec_check(wp_open_note(core, id_of(N1), false) == WP_OK && core->ui.note_open, NULL, "8.5",
+              "the note of another card did not open beside a running card");
+    seq_end(&q);
+    /* A grey note stays open through a refresh; a note that becomes the running card's closes. */
+    api_start5(&q, "day," DAY4 ",-");
+    core = q.core;
+    vec_check(wp_open_note(core, id_of(N1), false) == WP_OK &&
+                  wp_keep_length(core, id_of(N1)) == WP_OK &&
+                  wp_open_note(core, id_of(N1), false) == WP_OK && core->ui.note_open,
+              NULL, "8.4", "setup: the grey note");
+    vec_check(wp_time_passed(core) == WP_OK && core->ui.note_open, NULL, "8.5",
+              "a grey note closed in a refresh");
+    deliver_run(&q, N1);
+    vec_check(wp_time_passed(core) == WP_OK && !core->ui.note_open, NULL, "8.5",
+              "the note of a card that became the running card stayed open");
+    seq_end(&q);
+}
+
+/* 1.9: the cache that cannot be read under the refresh of an opened note, or under the snapshot's
+   own read; the control then goes on, or the app ends, or memory runs out. */
+static void test_e4_refresh_cache(void)
+{
+    static seq q;
+    for (int what = 0; what < 2; what++) {
+        for (int ends = 0; ends < 2; ends++) {
+            api_start5(&q, "day," DAY4 ",-");
+            if (what == 0) {
+                vec_check(wp_open_note(q.core, id_of(N1), false) == WP_OK && q.core->ui.note_open,
+                          NULL, "8.5", "setup: the note");
+                spoil_loaded(&q);
+            } else {
+                load_items(&q);
+                q.core->items.loaded = false;
+                spoil_cache(q.core);
+            }
+            q.dev.fail_delete_cache = ends == 1;
+            wp_status st = wp_time_passed(q.core);
+            vec_check(ends == 1 ? st == WP_EXIT_NO_LOCAL_DATA : st == WP_OK, NULL, "1.9",
+                      "refresh (%s), the cache %s: status %d", what ? "the snapshot" : "the note",
+                      ends ? "undeletable" : "remade", (int)st);
+            seq_end(&q);
+        }
+        bool failed = false;
+        for (long k = 0; k < 40; k++) {
+            api_start5(&q, "day," DAY4 ",-");
+            if (what == 0) {
+                vec_check(wp_open_note(q.core, id_of(N1), false) == WP_OK, NULL, "8.5",
+                          "setup: the note");
+                spoil_loaded(&q);
+            } else {
+                load_items(&q);
+                q.core->items.loaded = false;
+                spoil_cache(q.core);
+            }
+            wp_buf_fail_after(k);
+            wp_status st = wp_time_passed(q.core);
+            wp_buf_fail_after(-1);
+            vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1", "refresh: status %d",
+                      (int)st);
+            failed = failed || st == WP_NO_MEMORY;
+            vec_check(wp_screen_now(q.core) != NULL, NULL, "1.9", "no screen after allocation %ld",
+                      k);
+            seq_end(&q);
+        }
+        vec_check(failed, NULL, "1.9", "refresh (%d): no allocation failed", what);
+    }
+}
+
+static int dc_calls;
+static int dc_mode; /* 0: the rebuild's cache creation runs out of memory; 1: the deletion fails */
+static bool (*dc_real)(void *);
+
+/* delete_cache of the host, the first call of each rebuild: its cache creation (the next
+   allocation) fails, and in the second rebuild the deletion fails (dc_mode 1) or the creation
+   fails again (dc_mode 0). */
+static bool dc_hook(void *ctx)
+{
+    dc_calls++;
+    if (dc_calls == 2 && dc_mode == 1)
+        return false;
+    wp_buf_fail_after(0);
+    return dc_real(ctx);
+}
+
+/* A control whose edit fails at the cache (step 6 of 1.12) and whose rebuild runs out of memory
+   leaves no cache: the refresh at the end of the control makes it, and that fails too. */
+static void test_e4_no_cache_in_the_frame(void)
+{
+    static seq q;
+    for (dc_mode = 0; dc_mode < 2; dc_mode++) {
+        api_start5(&q, "day," DAY4 ",-");
+        load_items(&q);
+        dc_calls = 0;
+        dc_real = q.core->store.host.private_storage.delete_cache;
+        q.core->store.host.private_storage.delete_cache = dc_hook;
+        wp_test_fail_cache(q.core, 0, 1);
+        wp_status st = wp_tick(q.core, id_of(N1));
+        wp_buf_fail_after(-1);
+        vec_check(dc_calls == 2, NULL, "1.9", "mode %d: %d deletions of the cache", dc_mode,
+                  dc_calls);
+        vec_check(dc_mode == 0 ? st == WP_NO_MEMORY && q.core->store.exit == WP_OK
+                               : st == WP_EXIT_NO_LOCAL_DATA,
+                  NULL, "1.9", "mode %d: status %d", dc_mode, (int)st);
+        q.core->store.host.private_storage.delete_cache = dc_real;
+        wp_test_fail_cache(q.core, 0, 0);
+        vec_check(dc_mode == 1 || (wp_folder_changed(q.core) == WP_OK && wp_screen_now(q.core)),
+                  NULL, "1.9", "mode %d: the core is not usable", dc_mode);
+        seq_end(&q);
+    }
+}
+
+/* 0.7, 1.9: a dirty field's commit before a control whose cache then fails for good: the control
+   does nothing more. */
+static void test_e4_commit_then_exit(void)
+{
+    static seq q;
+    api_start5(&q, "day," DAY4 "," N1);
+    wp_core *core = q.core;
+    vec_check(wp_field_changed(core, (wp_field){WP_FIELD_TITLE, {{0}}, 0}, "New", NULL) == WP_OK,
+              NULL, "0.7", "setup: a dirty title");
+    wp_test_fail_cache(core, 0, 1);
+    q.dev.fail_delete_cache = true;
+    size_t own = own_len(&q);
+    wp_status st = wp_tick(core, id_of(N1));
+    vec_check(st == WP_EXIT_NO_LOCAL_DATA && own_len(&q) > own, NULL, "1.9",
+              "a control after a commit whose cache failed and could not be remade: status %d",
+              (int)st);
+    seq_end(&q);
+}
+#endif
+
 static long replay(const char *path, long *events)
 {
     vec_file v;
@@ -2173,6 +2899,18 @@ int main(int argc, char **argv)
     test_m4_out_of_memory();
 #endif
     test_cache_read_fails_twice();
+#ifdef WP_HAS_M4_CONTROLS
+    test_e4_notes();
+    test_e4_drops();
+    test_e4_cache_read();
+    test_e4_suggestions();
+    test_e4_suggestions_memory();
+    test_e4_screen_cache();
+    test_e4_running_note();
+    test_e4_refresh_cache();
+    test_e4_no_cache_in_the_frame();
+    test_e4_commit_then_exit();
+#endif
     test_empty_id();
     test_screen_out_of_memory();
     test_session();
