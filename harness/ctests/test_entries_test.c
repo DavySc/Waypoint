@@ -1338,8 +1338,8 @@ static void e4_replay(vec_file *v, long *rows)
             vec_check(st != WP_OK || free_min == vec_int(v, 3), v, "5.1",
                       "wp_test_day(%s): free is %lld, want %s", vec_str(v, 1), (long long)free_min,
                       vec_str(v, 3));
-            vec_check(st != WP_OK || (line && strlen(line) == ln && memcmp(line, want, ln) == 0),
-                      v, "5.2", "wp_test_day(%s): the line is %s, want %.*s", vec_str(v, 1),
+            vec_check(st != WP_OK || (line && strlen(line) == ln && memcmp(line, want, ln) == 0), v,
+                      "5.2", "wp_test_day(%s): the line is %s, want %.*s", vec_str(v, 1),
                       line ? line : "(NULL)", (int)ln, (const char *)want);
             vec_check(st != WP_OK || amber == (strcmp(vec_str(v, 5), "1") == 0), v, "5.2",
                       "wp_test_day(%s): amber is %d, want %s", vec_str(v, 1), (int)amber,
@@ -1389,8 +1389,8 @@ static void e4_fixture(e4 *q)
         "[\"" D4 "\",\"place\",{\"day\":\"" TOMORROW4 "\",\"part\":0,\"start\":null,\"at\":5}]]}");
     if (n < 0 || (size_t)n >= sizeof json)
         vec_die("line too long");
-    int m = snprintf((char *)buf, sizeof buf, "%08x %s\n", crc32_of((const uint8_t *)json, (size_t)n),
-                     json);
+    int m = snprintf((char *)buf, sizeof buf, "%08x %s\n",
+                     crc32_of((const uint8_t *)json, (size_t)n), json);
     char hex[2 * 4096 + 2];
     for (int i = 0; i < m; i++)
         snprintf(hex + 2 * i, 3, "%02x", buf[i]);
@@ -1408,8 +1408,8 @@ static void e4_setup(e4 *q)
     vec_check(e4_act(q, "set_length", "[\"" A4 "\",45]", &r) == WP_OK && r &&
                   strcmp(r, "null") == 0,
               NULL, "7.1", "setup: set_length");
-    vec_check(e4_act(q, "put_on_day", "[\"" C4 "\",\"" TOMORROW4 "\",1]", &r) == WP_OK, NULL,
-              "7.1", "setup: put_on_day");
+    vec_check(e4_act(q, "put_on_day", "[\"" C4 "\",\"" TOMORROW4 "\",1]", &r) == WP_OK, NULL, "7.1",
+              "setup: put_on_day");
 }
 
 /* ---- invalid arguments, after an exit status -------------------------------------------------- */
@@ -1477,20 +1477,38 @@ static void test_m4_invalid(void)
     /* wp_test_user_action: the name, the text and the arguments. */
     BAD4(wp_test_user_action(core, NULL, "[]", &r));
     BAD4(wp_test_user_action(core, "tick", NULL, &r));
-    static const char *const bad_names[] = {"",           "nope",     "Tick",         "tick ",
-                                            "edit",       "undo_",    "start_timer",  "stop_timer",
-                                            "still_working", "stop_now", "save_minutes"};
+    static const char *const bad_names[] = {"",
+                                            "nope",
+                                            "Tick",
+                                            "tick ",
+                                            "edit",
+                                            "undo_",
+                                            "start",
+                                            "stop",
+                                            "Still_working",
+                                            "stop_now ",
+                                            "save_minutes_spent"};
     for (size_t i = 0; i < sizeof bad_names / sizeof bad_names[0]; i++)
         BAD4(wp_test_user_action(core, bad_names[i], "[]", &r));
-    static const char *const not_array[] = {"",   "[",    "]",      "null",      "{}",     "\"t\"",
-                                            "1",  "[1,]", "[] x",   "[1 2]",     "[\"" A4 "\"",
-                                            "x",  "[\"" A4 "\"]]", "[,]", "[\"\\ud800\"]"};
+    static const char *const not_array[] = {
+        "",      "[",           "]", "null",          "{}",  "\"t\"",        "1", "[1,]", "[] x",
+        "[1 2]", "[\"" A4 "\"", "x", "[\"" A4 "\"]]", "[,]", "[\"\\ud800\"]"};
     for (size_t i = 0; i < sizeof not_array / sizeof not_array[0]; i++)
         BAD4(wp_test_user_action(core, "tick", not_array[i], &r));
     struct {
         const char *name, *args;
     } bad[] = {
         {"tick", "[]"},
+        {"start_timer", "[]"},
+        {"start_timer", "[null]"},
+        {"start_timer", "[\"s0000000000000001\"]"},
+        {"stop_timer", "[1]"},
+        {"still_working", "[null]"},
+        {"stop_now", "[\"" A4 "\"]"},
+        {"save_minutes", "[]"},
+        {"save_minutes", "[\"5\"]"},
+        {"save_minutes", "[1.5]"},
+        {"save_minutes", "[1,2]"},
         {"tick", "[\"" A4 "\",\"" B4 "\"]"},
         {"tick", "[1]"},
         {"tick", "[null]"},
@@ -1577,8 +1595,8 @@ static void test_m4_invalid(void)
     vec_check(strcmp(r, "stale") == 0, NULL, "0.1", "an invalid call set *result_json");
     /* The core still works, and the state is as it was. */
     bool ok = false;
-    vec_check(wp_test_undo_offered(core, e4_id(A4), WP_UNDO_LENGTH, &ok) == WP_OK && ok, NULL, "7.2",
-              "after the invalid calls the slot is gone");
+    vec_check(wp_test_undo_offered(core, e4_id(A4), WP_UNDO_LENGTH, &ok) == WP_OK && ok, NULL,
+              "7.2", "after the invalid calls the slot is gone");
     e4_close(&q);
 }
 
@@ -1654,9 +1672,8 @@ static wp_status e4_call(e4 *q, const call4 *c, char *out, size_t cap)
     }
     default: {
         bool offered = false;
-        wp_status st = wp_test_undo_offered(q->core, e4_id(A4),
-                                            c->query == 3 ? WP_UNDO_LENGTH : WP_UNDO_PLACE,
-                                            &offered);
+        wp_status st = wp_test_undo_offered(
+            q->core, e4_id(A4), c->query == 3 ? WP_UNDO_LENGTH : WP_UNDO_PLACE, &offered);
         if (st == WP_OK)
             snprintf(out, cap, "%d", (int)offered);
         return st;
@@ -1763,8 +1780,8 @@ static void test_m4_direct(void)
                       WP_OK &&
                   !offered,
               NULL, "7.1", "a created task has no place slot to undo");
-    vec_check(e4_act(&q, "set_title", "[\"t0a0b0c0d0e0f1011\",\"a\\u0000b\"]", &r) == WP_OK, NULL, "3.3",
-              "set_title with a NUL");
+    vec_check(e4_act(&q, "set_title", "[\"t0a0b0c0d0e0f1011\",\"a\\u0000b\"]", &r) == WP_OK, NULL,
+              "3.3", "set_title with a NUL");
     const char *json = NULL;
     vec_check(wp_test_value(core, "t0a0b0c0d0e0f1011", "title", &json) == WP_OK && json &&
                   strcmp(json, "\"a b\"") == 0,
@@ -1789,8 +1806,8 @@ static void test_m4_direct(void)
               NULL, "7.4", "the slot outlived the date change");
     /* 5.3: offers use the local date of the refresh: tomorrow's day is today now, yesterday's none. */
     o.text[0] = '\0';
-    vec_check(wp_test_offers(core, e4_day(DAY4), e4_offer_cb, &o) == WP_OK && o.text[0] == '\0', NULL,
-              "5.3", "a day in the past has offers: %s", o.text);
+    vec_check(wp_test_offers(core, e4_day(DAY4), e4_offer_cb, &o) == WP_OK && o.text[0] == '\0',
+              NULL, "5.3", "a day in the past has offers: %s", o.text);
     e4_close(&q);
 }
 

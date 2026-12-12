@@ -11,13 +11,16 @@
  *   - the parts the later milestones own are not in it: day_line, move_undo, delete_undo, the
  *     panel, the note, the question, and in every card the timer, timer_display and length_undo
  *     (H13b c).  screen_unset says whether those, and everything of a view that is not shown,
- *     are zero as waypoint.h says (the projection must not hide a stray value);
+ *     are zero as waypoint.h says (the projection must not hide a stray value); from M5 on the
+ *     timer parts and the question are set, and screen_unset holds them to what 10.3 and 6.5
+ *     allow together;
  *   - "next_change" is null for INT64_MAX;
  *   - "task" is null when the task view is closed, "start" null for task_start -1.
  *   M4 (WO-4.07, docs/PLAN.md H13c; screen_json_m4 and screen_unset_mode 2): the M4 projection keeps
  *   what M3's left out of M4's: day.line, day.moved, todo.moved, deleted, panel, and in every card
  *   len_undo and len_undo_stamp, and "note":null|{"keep","lines":[text],"minutes","task","use"}
- *   (8.5, 8.6); the timer and question parts stay out and must be zero.
+ *   (8.5, 8.6); from M5 on (D-M5-10) also, in every card, "timer":"start"|"stop"|null and
+ *   "timer_display":S|null, and at the top level "question":null|{"minutes_spent":input,"text"}.
  *   undo line {"stamp":[l,c,"d"],"task","text"}, text {"colour","tappable","text"}, panel offer
  *   {"length","lines":[text],"primary","task","title"}; a card gains "len_undo":S|null and
  *   "len_undo_stamp":[l,c,"d"]|null; day gains "line":text and "moved":undo line|null; todo gains
@@ -168,6 +171,16 @@ static inline void sj_card(wp_buf *b, const wp_card *c)
     }
     sj_put(b, "],\"ticked\":");
     sj_bool(b, c->ticked);
+    if (sj_m4) { /* 10.3, 10.4 (docs/PLAN.md D-M5-10) */
+        static const char *timer[] = {NULL, "start", "stop"};
+        sj_put(b, ",\"timer\":");
+        if ((unsigned)c->timer < 3)
+            sj_string(b, timer[c->timer]);
+        else
+            sj_put(b, "\"?\"");
+        sj_put(b, ",\"timer_display\":");
+        sj_string(b, c->timer_display);
+    }
     sj_put(b, ",\"title\":");
     sj_string(b, c->title);
     sj_put(b, "}");
@@ -305,6 +318,16 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         }
         sj_put(out, ",\"panel_day\":");
         sj_string(out, s->panel_open ? s->panel_day.text : NULL);
+        sj_put(out, ",\"question\":"); /* 6.5 */
+        if (s->question) {
+            sj_put(out, "{\"minutes_spent\":");
+            sj_input(out, &s->minutes_spent);
+            sj_put(out, ",\"text\":");
+            sj_string(out, s->question);
+            sj_put(out, "}");
+        } else {
+            sj_put(out, "null");
+        }
     }
     sj_put(out, ",\"settings\":");
     if (s->view == WP_VIEW_SETTINGS) {
@@ -445,12 +468,16 @@ static inline bool sj_zero_undo(const wp_undo_offer *u)
            u->stamp.l == 0 && u->stamp.c == 0 && sj_zero_bytes(u->stamp.d, sizeof u->stamp.d);
 }
 
-/* mode 0: the cards' timer parts and length undo are zero (M3); 1: the M4 parts are not looked at
+/* mode 0: the cards' length undo is zero (M3); 1: the M4 parts are not looked at
    (the M3 rows on a core that has M4); 2: the M4 parts are shown and the card's undo is looked at
-   only as a whole (text, task, field and stamp set together or all zero). */
+   only as a whole (text, task, field and stamp set together or all zero).  In every mode the
+   timer parts are looked at as a whole (10.3, 10.4): the display exactly on the card with Stop,
+   no control on a ticked card. */
 static inline bool sj_card_later_zero(const wp_card *c, int mode)
 {
-    if (c->timer != WP_TIMER_NONE || c->timer_display != NULL)
+    if ((unsigned)c->timer > (unsigned)WP_TIMER_STOP ||
+        (c->timer_display != NULL) != (c->timer == WP_TIMER_STOP) ||
+        (c->ticked && c->timer != WP_TIMER_NONE))
         return false;
     if (mode == 0)
         return sj_zero_undo(&c->length_undo);
@@ -496,7 +523,7 @@ static inline const char *screen_unset_mode(const wp_screen *s, int mode)
             : (s->note_keep == NULL || s->note_line_count < 1 || s->note_line_count > 2 ||
                (s->note_line_count == 1 && s->note_lines[1].text)))
         return "note";
-    if (s->question != NULL || !sj_zero_input(&s->minutes_spent))
+    if (s->question == NULL ? !sj_zero_input(&s->minutes_spent) : s->minutes_spent.content == NULL)
         return "question";
     if (day && (s->day_count < 1 || s->day_count > WP_DAYS_MAX))
         return "day_count in the Day view (must be 1 to WP_DAYS_MAX)";

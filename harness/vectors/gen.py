@@ -2366,12 +2366,17 @@ def _a_run(action, args, lines, own_pre, now, fault, force, pre=()):
             if op[3]:
                 rng.force(op[3])
             getattr(app, op[1])(*op[2])
+            rng.forced.clear()      # bytes the operation did not draw are not the next one's
         elif op[0] == "deliver":
             name = W3_OTHER + ".log"
             folder.deliver(name, bytes(folder.files.get(name, b"")) + op[1])
+        elif op[0] == "clock":
+            clock.jump_to(op[1])
+            app._slots()        # 7.4 at once, as the core's ui does before anything is shown
         else:
             app.read_pass()
-        assert app.exit is None and not app.unavailable
+        assert app.exit is None and (op[0] == "clock" or not app.unavailable)
+    assert clock.now_ms == now, "the operations that come first must end at the row's NOW"
     behind_line = None
     if fault == "behind":
         behind_line = ref_line.write_line(1, 0, W3_INSTALL, [(W3_TASKS[0], "kept", 77)])
@@ -2421,6 +2426,8 @@ def _a_pre_text(pre):
             out.append("/".join(("act", op[1], ",".join(op[4]) or "-", hx(op[3] or b""))))
         elif op[0] == "deliver":
             out.append("deliver/" + op[1].hex())
+        elif op[0] == "clock":
+            out.append("clock/%d" % op[1])
         else:
             out.append("pass")
     return "|".join(out) or "-"
@@ -2568,6 +2575,115 @@ def gen_actions(rows):
     # The hand order (3.6, 5.6, docs/PLAN.md "Hand order"): states with `pos`, drops at a
     # position and the puts with none.
     _o_rows(rows, random.Random(4063))
+    # The timer (M5, docs/PLAN.md D-M5-10): 6.1, 6.2, the timer rule of 3.4 and 3.5, 6.3 at the
+    # read passes, "Save" of 6.5.
+    _t_rows(rows, random.Random(506))
+
+
+T_MINUTES = [0, 0, 1, 2, 30, 31, 45, 119, 120, 121, 500]
+T_LENS = [0, 0, 1, 15, 60]
+
+
+def _t_scene(rng):
+    """Tasks for the timer rows: most visible and not done, with lengths whose thresholds of
+    6.5 the clock steps of T_MINUTES reach."""
+    writes = []
+    for t in W3_TASKS:
+        writes += [(t, "title", "" if rng.random() < 0.08 else "T" + t[-1]),
+                   (t, "len", rng.choice(T_LENS))]
+        r = rng.random()
+        if r < 0.1:
+            writes.append((t, "done", W3_NOW - 5))
+        elif r < 0.16:
+            writes.append((t, "deleted", True))
+    return writes
+
+
+def _t_op(rng, kind, at):
+    """One operation of a timer row at clock time `at`: (name, args, tokens, force)."""
+    task = rng.choice(W3_TASKS + W3_TASKS + [W3_MISSING_TASK])
+    force = rng.randbytes(8)
+    if kind == "stop_timer":
+        return kind, [], [], force
+    if kind == "save_minutes":
+        m = rng.choice([0, 0, 1, 2, 30, 31, 44, 45, 46, 119, 120, 121, 500, 501, 9999, -1])
+        return kind, [m], [str(m)], force
+    return kind, [task], [task], force      # start_timer, tick, untick, delete
+
+
+def _t_foreign(rng, at, k):
+    """A line of another install that 6.3 looks at: a tick, an un-tick, a delete, an emptied
+    title, or its own run with a stamp before or after this install's."""
+    task = rng.choice(W3_TASKS)
+    l = rng.choice([at - 600000, at - 1, at, at + 1 + k, at + 60000 + k, 3 + k])
+    r = rng.random()
+    if r < 0.3:
+        write = (task, "done", rng.choice([at - 90000, at - 1, at, at + 90000, 5]))
+    elif r < 0.4:
+        write = (task, "done", None)
+    elif r < 0.5:
+        write = (task, "deleted", True)
+    elif r < 0.56:
+        write = (task, "title", "")
+    else:
+        run = rng.choice([{"task": rng.choice(W3_TASKS),
+                           "start": rng.choice([at - 120000, at - 60000, at, at + 60000, 7])},
+                          None])
+        write = ("r" + rng.choice([W3_OTHER, W3_OTHER, "00000000000000cc"]), "run", run)
+    return ref_line.write_line(max(l, 1), k, W3_OTHER, [write])
+
+
+def _t_rows(rows, rng):
+    kinds = ["start_timer"] * 5 + ["stop_timer"] * 3 + ["tick"] * 3 + ["delete"] * 2 + \
+        ["untick", "save_minutes", "save_minutes"]
+    for n in range(420):
+        writes = _t_scene(rng)
+        lines, _ = _w3_lines(writes)
+        own_pre = None
+        r = rng.random()
+        if r < 0.3:
+            # A run from before the start: 6.3 tests it in the startup pass.
+            on = rng.choice(W3_TASKS + [W3_MISSING_TASK, "", "no task", "t" + "é" * 4])
+            own_pre = ref_line.write_line(
+                rng.choice([2, W3_NOW - 7200000]), 0, W3_INSTALL,
+                [("r" + W3_INSTALL, "run",
+                  {"task": on, "start": W3_NOW - 60000 * rng.choice(T_MINUTES)})])
+            if rng.random() < 0.4:
+                own_pre += ref_line.write_line(
+                    W3_NOW - 7100000, 0, W3_INSTALL,
+                    [("g" + "5" * 16, "seg",
+                      {"task": rng.choice(W3_TASKS), "by": W3_INSTALL, "start": W3_NOW - 3600000,
+                       "end": W3_NOW + rng.choice([-60000, 30000, 3600000])})])
+        # The start is at the row's NOW (the last clock time); then the clock is set to the
+        # base and goes on from there.
+        at = W3_NOW
+        pre = [("clock", at)]
+        for k in range(rng.randrange(0, 5)):
+            r = rng.random()
+            if r < 0.4:
+                at += 60000 * rng.choice(T_MINUTES) + rng.choice([0, 0, 1, 59999])
+                if rng.random() < 0.08:
+                    at -= 60000 * rng.choice([1, 31, 200])      # the clock goes back
+                pre.append(("clock", at))
+            elif r < 0.55:
+                pre.append(("deliver", _t_foreign(rng, at, k)))
+                pre.append(("pass",))
+            else:
+                name, args, tokens, force = _t_op(rng, rng.choice(kinds), at)
+                pre.append(("act", name, args, force, tokens))
+        main = _t_op(rng, rng.choice(kinds), at)
+        fault = rng.choice(M4_FAULTS + [None, "unavailable", "refused"])
+        if fault == "refused":
+            pre.append(("deliver", _a_lines_for_refused()[0]))
+            pre.append(("pass",))
+            at = 50
+            pre.append(("clock", at))
+            fault = None
+        elif fault == "unavailable":
+            # From the start (1.10): nothing comes first but the clock.
+            pre = [op for op in pre if op[0] == "clock"]
+        name, args, tokens, force = main
+        _a_row(rows, name, args, tokens, lines, own_pre, at, fault, force, pre)
 
 
 def _o_rows(rows, rng):
@@ -2876,13 +2992,8 @@ def _m4_random(rng, rows, count):
     for _ in range(count):
         today = M4_TODAY
         writes = _m4_scene(rng, today)
-        # The timer rule of tick and delete (M5) is not in the core yet: no tick or delete of the
-        # task of this install's run.
-        run_tasks = [w[2]["task"] for w in writes if w[1] == "run"]
-        free_tasks = [t for t in W3_TASKS if t not in run_tasks]
-
         def pick(kind):
-            return rng.choice(free_tasks if kind in ("tick", "delete") else W3_TASKS)
+            return rng.choice(W3_TASKS)
 
         pre = []
         for _ in range(rng.randrange(0, 4)):
@@ -3156,26 +3267,14 @@ class _NotesOn:
 
 
 class _M3Off(_NotesOn):
-    """H13b (b): the features of later milestones switched off, for any reference install;
-    the notes of 8.4-8.6 are on (_NotesOn)."""
-
-    def took_text(self, task):
-        return None
-
-    def running_card(self):
-        return None
-
-    def timer_control(self, task):
-        return None
-
-    def timer_display(self, task):
-        return None
+    """H13b (b): what the M3 rows keep switched off, for any reference install: the offers of
+    5.3 (no panel opens in them).  The notes of 8.4-8.6 and, from M5 on, the timer are on: the
+    texts of the running card (10.4) and of a done card (10.5) and the question's time in
+    next_change are in the M3 projection, which only drops the timer control, the display and
+    the question."""
 
     def offers(self, day):
         return []
-
-    def question_shown(self):
-        return False
 
 
 class _M3Install(_M3Off, Install):
@@ -4695,35 +4794,9 @@ def gen_undoline(rows):
 # ---- Wave 3 of M4 (WO-4.07, WO-4.08, WO-4.09): the screen, the test entry points, the controls --
 
 class _M4Off(_NotesOn):
-    """H13c: the features of M5 switched off (no timer, no question); offers, the panel, the undo
-    lines and the notes of 8.4-8.6 stay on.  next_change has no timer part (it has 1.14 and
-    7.4)."""
-
-    def took_text(self, task):
-        return None
-
-    def running_card(self):
-        return None
-
-    def timer_control(self, task):
-        return None
-
-    def timer_display(self, task):
-        return None
-
-    def question_shown(self):
-        return False
-
-    def next_change(self):
-        if self.exit is not None or self.now() != self.clock.now():
-            return None
-        due = []
-        if self.ui.view == "settings" and self.clock_warning() is not None:
-            due.append(self.newest_lc()[0] - 600000)
-        expiry = self.undo_expiry()
-        if expiry is not None:
-            due.append(expiry)          # 7.4: the next undo slot to go
-        return min(due) if due else None
+    """H13c, and from M5 on (docs/PLAN.md D-M5-10) with the timer: nothing is switched off;
+    offers, the panel, the undo lines, the notes of 8.4-8.6, the timer and the question are
+    on."""
 
 
 class _UInstKeep(_UInst):
@@ -4756,6 +4829,10 @@ class _M4Install(_M4Off, _UInst):
     def clock_warning(self):
         return CLOCK_WARNING_TEXT if self.newest_lc()[0] - self.now() > 600000 else None
 
+    def _question(self, run, now):
+        # 1.10 as App has it (storage.py): not in "Folder unavailable" mode.
+        return not self.unavailable and super()._question(run, now)
+
 
 class _M4App(_M4Off, App):
     """The reference App under the scope of M4."""
@@ -4765,6 +4842,8 @@ def _s4_card(c):
     out = _s_card(c)
     out["len_undo"] = c["len_undo"]
     out["len_undo_stamp"] = c["len_undo_stamp"]
+    out["timer"] = c["timer"]                   # 10.3 (D-M5-10)
+    out["timer_display"] = c["timer_display"]   # 10.4
     return out
 
 
@@ -4775,7 +4854,8 @@ def _project4(s):
     out = {"view": s["view"], "banner": s["banner"], "can_edit": s["can_edit"],
            "next_change": s["next_change"], "day": None, "todo": None, "settings": None,
            "task": None, "deleted": s["deleted"], "panel": s["panel"],
-           "panel_day": s["panel_day"], "next_days": None, "note": s["note"]}
+           "panel_day": s["panel_day"], "next_days": None, "note": s["note"],
+           "question": s["question"]}
 
     def day(d):
         return {"day": d["day"], "weekday": d["weekday"], "date": d["date"],
@@ -5206,11 +5286,6 @@ def _a4_press_args(rng, q, name):
                 rng.choice(A_PARTS)]
     if name in ("open_task", "close_task", "put_on_todo", "tick", "untick", "delete_task"):
         pool = app.view_tasks() + ids if app.view_tasks() else ids
-        run = app.own_run()
-        if name in ("tick", "delete_task") and run is not None:
-            # 3.4, 3.5: ticking or deleting the task of this install's run ends the timer (6.2):
-            # that rule is M5's.
-            pool = [t for t in pool if t != run["task"]] or [W3_MISSING_TASK]
         return [rng.choice(pool)]
     if name == "set_start":
         return [rng.choice(ids), rng.choice(A_STARTS)]
@@ -5243,7 +5318,7 @@ def _a4_one(rows, number, rng):
     now0 = W3_NOW
     today = _o_shift(items.to_day(datetime.date(2027, 1, 15)), rng.choice([-1, 0, 0, 0, 0, 1]))
     day = rng.choice([today, today, today, _o_shift(today, 1), _o_shift(today, -1)])
-    q = _a4_new(rows, number, rng, now0, today, own_run=(rng.random() < 0.25) and False, day=day)
+    q = _a4_new(rows, number, rng, now0, today, own_run=rng.random() < 0.25, day=day)
     app, ui = q.app, q.ui
     clock_ms = now0
     for _ in range(rng.randrange(10, 30)):

@@ -292,6 +292,9 @@ static void set_damaged(state *s, long long n)
         vec_die("cannot set N");
 }
 
+/* 6.5: the rows are built with no snooze (the reference install of the rows has none). */
+static const wp_snooze no_snooze = {true, false, 0, 0};
+
 /* ---- The checks of a row ----------------------------------------------------------------------- */
 
 static void garbage(wp_screen *out)
@@ -420,6 +423,7 @@ static void row(const vec_file *v, long number)
         vec_die("%s:%ld: wp_items_get failed", v->path, v->number);
     long long reading = vec_int(v, 7);
     in.store = &s.store;
+    in.snooze = &no_snooze;
     in.ui = &s.ui;
     in.fields = &s.fields;
     in.items = &s.items;
@@ -524,6 +528,7 @@ static void direct_state(state *s, wp_screen_in *in, const char *lines_hex, cons
         vec_die("wp_items_get failed");
     memset(in, 0, sizeof *in);
     in->store = &s->store;
+    in->snooze = &no_snooze;
     in->ui = &s->ui;
     in->fields = &s->fields;
     in->items = &s->items;

@@ -36,6 +36,8 @@
 #include "hlc.h"
 #include "json.h"
 #include "json_equal.h"
+#include "ownrun.h"
+#include "timer.h"
 #include "values.h"
 #ifdef WP_HAS_UNDO_SLOTS
 #include "undo.h"
@@ -83,6 +85,7 @@ typedef struct run {
     app a;
     wp_items items;
     wp_arena *arena;
+    wp_arena *pass; /* the last step of a read pass (6.3) */
     char path[4096];
     bool open;
     uint8_t *force;
@@ -91,6 +94,8 @@ typedef struct run {
     wp_undo_slots undo;
 #endif
 } run;
+
+static void pass_step(void *ctx, int64_t now);
 
 static const char *outcome_word(wp_edits_outcome o)
 {
@@ -212,15 +217,18 @@ static void run_start(run *r, const vec_file *v)
     r->a.store.faults.good = BIG;
     r->a.good0 = BIG;
     app_set_faults(&r->a, 0, 0);
+    /* 6.3 is the last step of every read pass, the startup's included (ui.c wp_ui_last_step). */
+    if (wp_arena_new(&r->arena) != WP_ERR_OK || wp_arena_new(&r->pass) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_items_init(&r->items);
+    r->a.store.last_step = pass_step;
+    r->a.store.last_step_ctx = r;
     wp_err e = wp_store_open(&r->a.store, wp_fake_host(&r->dev));
     r->a.alive = true;
     app_rearm(&r->a);
     if (e != WP_ERR_OK || r->a.store.exit != WP_OK)
         vec_die("%s:%ld: wp_store_open gave error %d, exit %d", v->path, v->number, (int)e,
                 (int)r->a.store.exit);
-    if (wp_arena_new(&r->arena) != WP_ERR_OK)
-        vec_die("out of memory");
-    wp_items_init(&r->items);
     r->open = true;
 #ifdef WP_HAS_UNDO_SLOTS
     wp_undo_init(&r->undo, local_today(r));
@@ -263,6 +271,8 @@ static void run_end(run *r)
         return;
     wp_items_free(&r->items);
     wp_arena_free(r->arena);
+    wp_arena_free(r->pass);
+    r->pass = NULL;
 #ifdef WP_HAS_UNDO_SLOTS
     wp_undo_free(&r->undo);
 #endif
@@ -333,6 +343,52 @@ static wp_act mk_act(run *r)
     a.today = local_today(r);
 #endif
     return a;
+}
+
+/* 6.3 as the core runs it (ui.c wp_ui_last_step): the last step of a read pass, in an arena of
+   its own, at the pass's "now". */
+static void pass_step(void *ctx, int64_t now)
+{
+    run *r = ctx;
+    wp_store *store = &r->a.store;
+    wp_act a = mk_act(r);
+    wp_arena_reset(r->pass);
+    a.arena = r->pass;
+    a.now = now;
+    wp_act_result res = {false, WP_EDITS_DROPPED};
+    wp_err e = wp_actions_after_read_pass(&a, &res);
+    if (e == WP_ERR_NO_MEMORY) {
+        store->last_step_no_memory = true;
+    } else if (e == WP_ERR_CACHE) {
+        if (store->rebuilding)
+            store->exit = WP_EXIT_NO_LOCAL_DATA;
+        else
+            store->due = WP_DUE_REBUILD;
+    }
+}
+
+/* 6.5 "Save" as the reference's save_minutes: only while the question is shown (no snooze in
+   these rows; not in "Folder unavailable" mode, 1.10). */
+static wp_err save_minutes(run *r, const wp_act *a, int64_t m, wp_act_result *res)
+{
+    static const wp_snooze none = {true, false, 0, 0};
+    bool running = false;
+    const uint8_t *task = NULL;
+    size_t task_len = 0;
+    int64_t start = 0;
+    wp_err e = wp_items_get(&r->items, &r->a.store);
+    if (e == WP_ERR_OK)
+        e = wp_ownrun_get(&r->a.store, r->arena, &running, &task, &task_len, &start);
+    if (e != WP_ERR_OK)
+        return e;
+    res->edited = false;
+    res->outcome = WP_EDITS_DROPPED;
+    if (!running || r->a.store.unavailable)
+        return WP_ERR_OK;
+    const size_t t = wp_items_task(&r->items, task, task_len);
+    if (!wp_timer_question(start, t == SIZE_MAX ? 0 : r->items.tasks[t].len, &none, a->now))
+        return WP_ERR_OK;
+    return wp_actions_save_minutes(a, m, res);
 }
 
 /* One action of a row, or of one of its first operations: NAME and ARGS as the columns hold them. */
@@ -412,6 +468,12 @@ static wp_err call_action(run *r, const vec_file *v, const char *name, const cha
     } else if (strcmp(name, "change_budget") == 0) {
         NEED(2);
         e = wp_actions_change_budget(&a, atoi(g.part[0]), strtoll(g.part[1], NULL, 10), res);
+    } else if (strcmp(name, "stop_timer") == 0) {
+        NEED(1); /* "-" */
+        e = wp_actions_stop_timer(&a, res);
+    } else if (strcmp(name, "save_minutes") == 0) {
+        NEED(1);
+        e = save_minutes(r, &a, strtoll(g.part[0], NULL, 10), res);
 #ifdef WP_HAS_UNDO_SLOTS
     } else if (strcmp(name, "move") == 0) {
         NEED(2);
@@ -445,6 +507,8 @@ static wp_err call_action(run *r, const vec_file *v, const char *name, const cha
             fn = wp_actions_untick_step;
         else if (strcmp(name, "delete_step") == 0)
             fn = wp_actions_delete_step;
+        else if (strcmp(name, "start_timer") == 0)
+            fn = wp_actions_start_timer;
         else
             vec_die("%s:%ld: unknown action %s", v->path, v->number, name);
         e = fn(&a, &id, res);
@@ -839,6 +903,9 @@ static void run_pre(run *r, const vec_file *v)
             wp_arena_reset(r->arena);
             wp_act_result res = {false, NOT_SET};
             wp_err e = call_action(r, v, name, argtext, &res);
+            /* Bytes the operation did not draw are not the next one's. */
+            while (r->dev.forced_count > 0)
+                free(r->dev.forced[--r->dev.forced_count].data);
             app_rearm(&r->a);
             if (e != WP_ERR_OK || r->a.store.exit != WP_OK)
                 vec_die("%s:%ld: the first operation %s gave error %d", v->path, v->number, name,
@@ -857,6 +924,13 @@ static void run_pre(run *r, const vec_file *v)
             wp_fake_deliver(d, OTHER_LOG, all, have + n);
             free(all);
             free(line);
+        } else if (strncmp(p, "clock/", 6) == 0) {
+            r->dev.now_ms = strtoll(p + 6, NULL, 10);
+#ifdef WP_HAS_UNDO_SLOTS
+            /* 7.4 as the core does it before anything is shown (ui.c). */
+            wp_undo_expire(&r->undo, local_today(r));
+            wp_undo_expire_old(&r->undo, wp_hlc_now(r->dev.now_ms));
+#endif
         } else if (strcmp(p, "pass") == 0) {
             wp_err e = wp_store_folder_changed(&r->a.store);
             if (e == WP_ERR_OK)
