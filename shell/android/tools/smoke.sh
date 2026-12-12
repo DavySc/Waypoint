@@ -10,7 +10,8 @@ APKS=${2:-app/build/outputs/apk}
 mkdir -p "$OUT"
 adb uninstall app.waypoint >/dev/null 2>&1 || true
 adb uninstall app.waypoint.test >/dev/null 2>&1 || true
-adb install -r -t "$APKS/debug/app-debug.apk"
+# -g: grant the notification permission, so its question never covers the app.
+adb install -r -t -g "$APKS/debug/app-debug.apk"
 adb install -r -t "$APKS/androidTest/debug/app-debug-androidTest.apk"
 adb logcat -c || true
 # Not through Gradle: connectedAndroidTest uninstalls the app, and its files with it.

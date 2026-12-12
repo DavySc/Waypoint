@@ -23,7 +23,20 @@ class MainActivity : ComponentActivity() {
     /** Tests set this to draw the dark theme; null follows the system. */
     companion object {
         var darkOverride by mutableStateOf<Boolean?>(null)
+
+        /** From the widget or a reminder: show today, and the task view of the extra "task" if there is one. */
+        const val ACTION_OPEN = "app.waypoint.action.OPEN"
+        /** From the widget's "+": show today with the "+" sheet open. */
+        const val ACTION_ADD = "app.waypoint.action.ADD"
+
+        /** Counts of ACTION_OPEN and ACTION_ADD, for ui/App.kt. */
+        var opened by mutableStateOf(0)
+            private set
+        var addRequested by mutableStateOf(0)
+            private set
     }
+
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         // A cancelled picker is reported as nothing more (waypoint.h, 3.10).
@@ -34,6 +47,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) open(intent)
+        askForNotificationsOnce()
         setContent {
             val dark = darkOverride
             val content = @androidx.compose.runtime.Composable {
@@ -57,6 +72,25 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Updater.ACTION_STATUS) Updater.onStatus(this, intent)
+        open(intent)
+    }
+
+    private fun open(intent: Intent?) {
+        if (intent == null || (intent.action != ACTION_OPEN && intent.action != ACTION_ADD)) return
+        CoreBridge.post(Action(Act.SHOW_VIEW, n = View.DAY))
+        CoreBridge.post(Act.TODAY)
+        opened++
+        if (intent.action == ACTION_ADD) addRequested++
+        intent.getStringExtra(Reminding.EXTRA_TASK)?.let { CoreBridge.post(Act.OPEN_TASK, it) }
+    }
+
+    /** Reminders are on by default (Reminders.kt): Android 13 and later ask once whether the app may notify. */
+    private fun askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || Reminding.canNotify(this)) return
+        val shell = getSharedPreferences("reminders", MODE_PRIVATE)
+        if (shell.getBoolean("askedNotify", false)) return
+        shell.edit().putBoolean("askedNotify", true).apply()
+        runCatching { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
     }
 
     override fun onResume() {

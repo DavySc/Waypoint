@@ -450,39 +450,7 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
     }
 }
 
-/** Settings (10.2): the budgets of 3.9, the folder of 3.10, the lines of 1.9 and 1.14, and the theme. */
-@Composable
-fun SettingsView(s: Screen, onChangeFolder: () -> Unit) {
-    val p = Theme.colours
-    T(Labels.SETTINGS, Theme.type.title, p.text)
-    Label(Labels.BUDGETS)
-    s.budgets.forEachIndexed { i, b ->
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
-            T(Labels.WEEKDAYS[i], Theme.type.body, p.text, Modifier.weight(1f))
-            CoreField(
-                Field(FieldKind.BUDGET, index = i), b, "", Modifier.width(120.dp), number = true,
-                tag = "budget:$i",
-            )
-        }
-    }
-    Label(Labels.FOLDER)
-    T(s.folder ?: "", Theme.type.body, p.text, Modifier.testTag("folder"))
-    Gap(8.dp)
-    Button(Labels.CHANGE, {
-        CoreBridge.post(Act.CHANGE_FOLDER_TAPPED)
-        onChangeFolder()
-    }, enabled = s.canEdit, tag = "change-folder")
-    for (line in listOfNotNull(s.folderError, s.damagedLines, s.clockWarning)) {
-        Gap(8.dp)
-        T(line, Theme.type.small, p.warn)
-    }
-    Label(Labels.THEME)
-    ButtonRow {
-        Labels.THEMES.forEachIndexed { i, name ->
-            Button(name, { ThemeChoice.set(i == 1) }, selected = ThemeChoice.dark == (i == 1), tag = "theme:$i")
-        }
-    }
-}
+/* Settings (10.2) is in SettingsPages.kt. */
 
 /**
  * Focus, as the canvas's "Phone: Focus": the running task's view drawn

@@ -165,6 +165,8 @@ data class Screen(
     val question: String?,
     val minutesSpent: Input,
     val nextChange: Long,
+    /** 10.8: today and tomorrow, in every view (the widget and the reminders). */
+    val glance: Glance = Glance.EMPTY,
 ) {
     /* The phone shows one day (wp_set_day_count is never called, so the
        core shows 1): these read the first. */

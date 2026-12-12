@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Waypoint</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_today_description">Your day: the task running or next, and what is still open</string>
+    <string name="widget_add">Add a task</string>
 </resources>

@@ -17,6 +17,14 @@ class WaypointApp : Application() {
         app.waypoint.ui.ThemeChoice.init(this)
         // App-private storage (1.2) and the default folder `logs` (1.1) are
         // in the app's own files directory.
+        Reminding.init(this)
+        CoreBridge.onScreen = { snap ->
+            val g = snap.screen?.glance
+            if (g != null) {
+                Reminding.onGlance(this, g)
+                app.waypoint.widget.TodayWidget.onGlance(this, g)
+            }
+        }
         CoreBridge.start(filesDir.absolutePath, null)
         Updater.start(this)
         val filter = IntentFilter().apply {

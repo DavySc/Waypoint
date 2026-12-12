@@ -53,6 +53,8 @@ private val PATHS = mapOf(
     "settings" to "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2",
     "list" to "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
     "day" to "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+    "bell" to "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4",
+    "folder" to "M3 6h6l2 2h10v11H3z",
 )
 
 /** The 12 names of spec 10.6, in its order. */
@@ -62,12 +64,7 @@ val ICON_NAMES = listOf(
 )
 
 /** The tint family of an icon name (0..3), as the canvas colours them. */
-fun iconFamily(name: String): Int = when (name) {
-    "code", "mail", "phone", "book" -> 0
-    "run", "health", "home" -> 1
-    "cards", "people", "shop" -> 2
-    else -> 3
-}
+fun iconFamily(name: String): Int = iconFamilyOf(name)
 
 private val cache = HashMap<String, ImageVector>()
 

@@ -118,11 +118,16 @@ object CoreBridge {
 
     fun post(kind: Int, id: String? = null) = post(Action(kind, id = id))
 
+    /** Called on the main thread with each new screen (WaypointApp: the widget and the reminders). */
+    var onScreen: ((Snapshot) -> Unit)? = null
+
     /** Takes the newest screen from the bridge, if one came. */
     private fun pull() {
         val bytes = nativeTakeScreen() ?: return
-        snapshot = ScreenCodec.decode(bytes)
+        val snap = ScreenCodec.decode(bytes)
+        snapshot = snap
         FolderWatch.follow(nativeWatchFolder())
+        onScreen?.invoke(snap)
     }
 
     /** Called on the core thread after it put a screen. */
