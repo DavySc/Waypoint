@@ -709,7 +709,7 @@ static void note_lines(char *lines, size_t cap, bool todo, bool tight)
 {
     static const struct {
         const char *id, *seg;
-        long start, end;
+        int64_t start, end;
     } done[3] = {{"t00000000000000c1", "g00000000000000d1", 1799964000000, 1799965800000},
                  {"t00000000000000c2", "g00000000000000d2", 1799965860000, 1799967720000},
                  {"t00000000000000c3", "g00000000000000d3", 1799967780000, 1799969520000}};
@@ -721,11 +721,12 @@ static void note_lines(char *lines, size_t cap, bool todo, bool tight)
         char w[512];
         snprintf(w, sizeof w, "[\"%s\",\"title\",\"Report\"]", done[i].id);
         add_line(lines, cap, l++, w);
-        snprintf(w, sizeof w, "[\"%s\",\"done\",%ld]", done[i].id, done[i].end);
+        snprintf(w, sizeof w, "[\"%s\",\"done\",%" PRId64 "]", done[i].id, done[i].end);
         add_line(lines, cap, l++, w);
         snprintf(w, sizeof w,
-                 "[\"%s\",\"seg\",{\"task\":\"%s\",\"by\":\"00000000000000bb\",\"start\":%ld,"
-                 "\"end\":%ld}]",
+                 "[\"%s\",\"seg\",{\"task\":\"%s\",\"by\":\"00000000000000bb\",\"start\":%" PRId64
+                 ","
+                 "\"end\":%" PRId64 "}]",
                  done[i].seg, done[i].id, done[i].start, done[i].end);
         add_line(lines, cap, l++, w);
     }
