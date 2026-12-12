@@ -13,9 +13,11 @@
    texts as hex with "-" for none). */
 // covers: 1.6, 2.1, 2.2, 2.5, 2.6
 #include <inttypes.h>
+#include <sqlite3.h>
 
 #include "buf.h"
 #include "cache.h"
+#include "crc32.h"
 #include "entries.h"
 #include "items.h"
 #include "line.h"
@@ -363,6 +365,148 @@ static void run_row(const vec_file *v, long number, wp_arena *arena)
     free(base);
 }
 
+/* ---- Direct checks ---------------------------------------------------------------------------- */
+
+/* A valid line (1.3) of writes: [item, field, JSON value] triples; the text may be long. */
+static void apply_writes(wp_cache *cache, int64_t l, const char *writes)
+{
+    size_t cap = strlen(writes) + 200;
+    char *json = malloc(cap);
+    uint8_t *line = malloc(cap + 20);
+    if (!json || !line)
+        vec_die("out of memory");
+    int n = snprintf(json, cap, "{\"l\":%" PRId64 ",\"c\":0,\"d\":\"00000000000000bb\",\"w\":[%s]}",
+                     l, writes);
+    uint32_t crc = wp_crc32((const uint8_t *)json, (size_t)n);
+    int m = snprintf((char *)line, cap + 20, "%08" PRIx32 " %s\n", crc, json);
+    wp_arena *arena = NULL;
+    wp_edit edit;
+    bool valid = false;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    if (wp_line_parse(line, (size_t)m, arena, &valid, &edit) != WP_ERR_OK || !valid)
+        vec_die("a line of the direct checks is not valid");
+    if (wp_cache_begin(cache) != WP_ERR_OK || wp_entries_apply(cache, &edit) != WP_ERR_OK ||
+        wp_cache_commit(cache) != WP_ERR_OK)
+        vec_die("cannot apply a line of the direct checks");
+    wp_arena_free(arena);
+    free(line);
+    free(json);
+}
+
+static void put_raw(wp_cache *cache, const char *item, const char *field, const char *value_hex)
+{
+    char hi[64], hf[64], sql[512];
+    size_t n = 0;
+    for (const char *p = item; *p; p++)
+        n += (size_t)snprintf(hi + n, sizeof hi - n, "%02x", (unsigned)(uint8_t)*p);
+    n = 0;
+    for (const char *p = field; *p; p++)
+        n += (size_t)snprintf(hf + n, sizeof hf - n, "%02x", (unsigned)(uint8_t)*p);
+    snprintf(sql, sizeof sql,
+             "INSERT INTO entries VALUES(X'%s', X'%s', 1, 1, '0123456789abcdef', X'%s')", hi, hf,
+             value_hex);
+    char *msg = NULL;
+    if (sqlite3_exec(wp_cache_db(cache), sql, NULL, NULL, &msg) != SQLITE_OK)
+        vec_die("cannot store a raw value: %s", msg ? msg : "?");
+}
+
+/* Stored values that are not JSON text, and one with no bytes at all, are not allowed (1.6): the
+   task has the defaults of those fields, and the others are read as they are. */
+static void test_unreadable_values(void)
+{
+    wp_cache *cache = make_cache();
+    wp_store store;
+    memset(&store, 0, sizeof store);
+    store.cache = cache;
+    store.cache_serial = 1;
+    apply_writes(cache, 5,
+                 "[\"t0000000000000001\",\"title\",\"A\"],[\"t0000000000000001\",\"prio\",2],"
+                 "[\"s0000000000000001\",\"task\",\"t0000000000000001\"]");
+    put_raw(cache, "t0000000000000001", "len", "7b");
+    put_raw(cache, "t0000000000000001", "kept", "");
+    put_raw(cache, "s0000000000000001", "title", "22");
+    put_raw(cache, "settings", "budget", "5b");
+    wp_items items;
+    wp_items_init(&items);
+    wp_err e = wp_items_get(&items, &store);
+    vec_check(e == WP_ERR_OK && items.task_count == 1 && items.tasks[0].len == 0 &&
+                  items.tasks[0].kept == 0 && items.tasks[0].prio == 2 &&
+                  items.tasks[0].title_len == 1 && items.tasks[0].visible &&
+                  items.step_count == 1 && items.steps[0].title_len == 0 &&
+                  items.budget[0] == 480 && items.budget[6] == 480,
+              NULL, "1.6", "values that are not JSON text: error %d, %zu tasks", (int)e,
+              items.task_count);
+    wp_items_free(&items);
+    wp_cache_close(cache);
+}
+
+/* The snapshot's arena with less room than the load needs, the room moved by a long title: each
+   allocation of the load (an entry, its three copies, the sorted array, the three record arrays,
+   a title, the measured intervals, a key) in turn is the one that fails, and the get is
+   WP_ERR_NO_MEMORY with an empty, not loaded snapshot, or the same snapshot as without failing. */
+static void sweep_pad(wp_cache *cache, wp_store *store, long pad, const wp_items *want)
+{
+    char *writes = malloc((size_t)pad + 200);
+    if (!writes)
+        vec_die("out of memory");
+    int n = snprintf(writes, (size_t)pad + 200, "[\"s0000000000000009\",\"task\",\"");
+    memset(writes + n, 'p', (size_t)pad);
+    n += (int)pad;
+    snprintf(writes + n, 200, "\"]");
+    apply_writes(cache, 100 + pad, writes);
+    free(writes);
+    for (long k = 0; k < 40; k++) {
+        wp_items items;
+        wp_items_init(&items);
+        wp_buf_fail_after(k);
+        wp_err e = wp_items_get(&items, store);
+        wp_buf_fail_after(-1);
+        if (e == WP_ERR_NO_MEMORY) {
+            vec_check(!items.loaded && items.task_count == 0 && items.step_count == 0, NULL, "1.6",
+                      "pad %ld, allocation %ld failing: the snapshot is not empty", pad, k);
+        } else {
+            vec_check(e == WP_ERR_OK && items.task_count == want->task_count &&
+                          items.step_count == want->step_count + 1 && items.steps[1].task_len == (size_t)pad &&
+                          items.tasks[1].title_len == 1 && items.tasks[2].title_len == 1 &&
+                          items.tasks[1].measured == want->tasks[1].measured &&
+                          items.tasks[1].measured > 0 && items.tasks[2].key_len == want->tasks[2].key_len &&
+                          items.steps[0].visible,
+                      NULL, "1.6", "pad %ld, allocation %ld failing: error %d, wrong snapshot", pad,
+                      k, (int)e);
+        }
+        wp_items_free(&items);
+        if (e == WP_ERR_OK)
+            break;
+    }
+}
+
+static void test_arena_room(void)
+{
+    wp_cache *cache = make_cache();
+    wp_store store;
+    memset(&store, 0, sizeof store);
+    store.cache = cache;
+    store.cache_serial = 1;
+    apply_writes(cache, 5,
+                 "[\"t0000000000000001\",\"title\",\"pad\"],[\"t0000000000000002\",\"title\",\"A\"],"
+                 "[\"t0000000000000003\",\"title\",\"B\"],"
+                 "[\"s0000000000000001\",\"task\",\"t0000000000000002\"],"
+                 "[\"s0000000000000001\",\"title\",\"x\"],"
+                 "[\"g0000000000000001\",\"seg\",{\"task\":\"t0000000000000002\",\"by\":"
+                 "\"0123456789abcdef\",\"start\":60000,\"end\":120000}]");
+    wp_items want;
+    wp_items_init(&want);
+    if (wp_items_get(&want, &store) != WP_ERR_OK || want.task_count != 3)
+        vec_die("the direct snapshot did not load");
+    for (long pad = 30000; pad <= 33200; pad += 4)
+        sweep_pad(cache, &store, pad, &want);
+    for (long pad = 62500; pad <= 65300; pad += 4)
+        sweep_pad(cache, &store, pad, &want);
+    wp_items_free(&want);
+    wp_cache_close(cache);
+}
+
 int main(int argc, char **argv)
 {
     static char path[4096];
@@ -385,6 +529,8 @@ int main(int argc, char **argv)
             vec_die("%s:%ld: unknown row kind %s", v.path, v.number, kind);
         }
     }
+    test_unreadable_values();
+    test_arena_room();
     free(bump_line);
     wp_arena_free(arena);
     remove(db_path);
