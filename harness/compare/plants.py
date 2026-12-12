@@ -1036,6 +1036,10 @@ KNOWN_MISSES = {
         "the corpus): a task view is open, another card has a note to tap, and the event "
         "says that note was tapped in the task view (the \"stray\" step); test_views.py "
         "finds it",
+    "test_views.DeleteOnAListedTaskNotShown":
+        "reachable, rare (not within the first 1000 sequences): a delete pressed for a "
+        "task of the To-do list while Settings is shown, where the list and its delete "
+        "control are not (10.7); test_views.py finds it",
     "test_fields.TodoInputOfAnyName": _NO_SUCH_EVENT
         + " (the corpus names the four inputs of the To-do groups, \"todo0\" to \"todo3\", "
         "only; a core refuses any other index with WP_INVALID_ARGUMENT)",

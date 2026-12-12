@@ -480,6 +480,10 @@ M4_KNOWN_MISSES = dict(
             "step icons changed it): Delete pressed for a card of the view whose task view "
             "is not open (a press that waited while its task view closed); the whole "
             "comparison and test_views.py find it",
+        "test_views.DeleteOnlyInTheTaskView":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
+            "sequence 1972 finds it): the delete of a To-do card with no task view open "
+            "(10.7); the whole comparison and the M3 scope find it, and test_views.py",
     })
 
 
