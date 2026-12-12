@@ -292,6 +292,9 @@ _TIMER = ("differs only in the timer (6.1-6.2, 10.3, 10.4): M4, no timer runs, a
 _TIMER_RULE = ("differs only in the timer rule of 3.4 and 3.5 (ending the own running timer): "
                "D-M3-10 leaves it out of M3, the scope's reference has no timer rule "
                "(`_timer_rule` gives no writes), and no M3 step starts a timer")
+_SUGGESTED = ("differs only in the suggested tasks of 4.5 (which candidates the To-do list "
+              "offers): they came after M4, their controls are not pressed and the "
+              "suggestions are projected away; the whole comparison finds it")
 KNOWN_MISSES = {
     "compare.EnterSavesTheMinutesSpent": _QUESTION,
     "test_fields.EnterInTheMinutesFieldIsNoAction": _QUESTION,
@@ -454,6 +457,9 @@ KNOWN_MISSES = {
     "test_views.NoMovedLineOfTheTodoListBesideTheDay": _UNDO,
     "test_screen.LengthTextOnTheRunningCard": _TIMER,
     "test_screen.TaskViewWithoutTheTimer": _TIMER,
+    # Suggested tasks with repeating tasks (docs/PLAN.md D-R-17): the next step
+    # of an occurrence as a candidate.
+    "test_repeat.NextStepByTheSeriesSteps": _SUGGESTED,
 }
 
 
@@ -468,7 +474,7 @@ _PLAIN = ("differs only in the Python type of a part of the screen (a dict subcl
           "plain data, as screen_from_c gives the core's; the whole comparison finds it")
 M4_KNOWN_MISSES = dict(
     {name: why for name, why in KNOWN_MISSES.items()
-     if why in (_QUESTION, _NOTE, _TIMER, _TIMER_RULE) and name not in _M4_FOUND},
+     if why in (_QUESTION, _NOTE, _TIMER, _TIMER_RULE, _SUGGESTED) and name not in _M4_FOUND},
     **{
         "test_views.OpeningANoteKeepsThePanel": _NOTE,
         "test_screen.TextsAsObjects": _PLAIN,
