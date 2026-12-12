@@ -467,10 +467,12 @@ static void sweep_pad(wp_cache *cache, wp_store *store, long pad, const wp_items
                       "pad %ld, allocation %ld failing: the snapshot is not empty", pad, k);
         } else {
             vec_check(e == WP_ERR_OK && items.task_count == want->task_count &&
-                          items.step_count == want->step_count + 1 && items.steps[1].task_len == (size_t)pad &&
-                          items.tasks[1].title_len == 1 && items.tasks[2].title_len == 1 &&
+                          items.step_count == want->step_count + 1 &&
+                          items.steps[1].task_len == (size_t)pad && items.tasks[1].title_len == 1 &&
+                          items.tasks[2].title_len == 1 &&
                           items.tasks[1].measured == want->tasks[1].measured &&
-                          items.tasks[1].measured > 0 && items.tasks[2].key_len == want->tasks[2].key_len &&
+                          items.tasks[1].measured > 0 &&
+                          items.tasks[2].key_len == want->tasks[2].key_len &&
                           items.steps[0].visible,
                       NULL, "1.6", "pad %ld, allocation %ld failing: error %d, wrong snapshot", pad,
                       k, (int)e);
@@ -488,13 +490,14 @@ static void test_arena_room(void)
     memset(&store, 0, sizeof store);
     store.cache = cache;
     store.cache_serial = 1;
-    apply_writes(cache, 5,
-                 "[\"t0000000000000001\",\"title\",\"pad\"],[\"t0000000000000002\",\"title\",\"A\"],"
-                 "[\"t0000000000000003\",\"title\",\"B\"],"
-                 "[\"s0000000000000001\",\"task\",\"t0000000000000002\"],"
-                 "[\"s0000000000000001\",\"title\",\"x\"],"
-                 "[\"g0000000000000001\",\"seg\",{\"task\":\"t0000000000000002\",\"by\":"
-                 "\"0123456789abcdef\",\"start\":60000,\"end\":120000}]");
+    apply_writes(
+        cache, 5,
+        "[\"t0000000000000001\",\"title\",\"pad\"],[\"t0000000000000002\",\"title\",\"A\"],"
+        "[\"t0000000000000003\",\"title\",\"B\"],"
+        "[\"s0000000000000001\",\"task\",\"t0000000000000002\"],"
+        "[\"s0000000000000001\",\"title\",\"x\"],"
+        "[\"g0000000000000001\",\"seg\",{\"task\":\"t0000000000000002\",\"by\":"
+        "\"0123456789abcdef\",\"start\":60000,\"end\":120000}]");
     wp_items want;
     wp_items_init(&want);
     if (wp_items_get(&want, &store) != WP_ERR_OK || want.task_count != 3)

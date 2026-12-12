@@ -256,8 +256,8 @@ typedef enum which { LEN, MOVED, DELETED } which;
 
 typedef struct ask {
     which which;
-    size_t t;      /* LEN: the index of the task in the snapshot */
-    bool on_day;   /* MOVED */
+    size_t t;    /* LEN: the index of the task in the snapshot */
+    bool on_day; /* MOVED */
     wp_date day;
 } ask;
 
@@ -306,9 +306,8 @@ static void check_ask(const vec_file *v, state *s, const ask *a, const expect *w
                   (int)e);
         if (e == WP_ERR_OK) {
             if (want == NULL)
-                vec_check(!out.shown && out.text == NULL, v, "7.5",
-                          "%s: %s shows %s, want no line", what, which_name(a->which),
-                          out.text ? out.text : "(shown, no text)");
+                vec_check(!out.shown && out.text == NULL, v, "7.5", "%s: %s shows %s, want no line",
+                          what, which_name(a->which), out.text ? out.text : "(shown, no text)");
             else
                 vec_check(line_is(&out, want, field), v, "7.5",
                           "%s: %s shows %s (task %s, shown %d), want %.*s", what,
@@ -423,8 +422,9 @@ static void start_seq(const vec_file *v, state *s)
 static size_t make_line(uint8_t *out, size_t cap, int64_t l, const char *writes)
 {
     char json[2048];
-    int n = snprintf(json, sizeof json,
-                     "{\"l\":%" PRId64 ",\"c\":0,\"d\":\"00000000000000bb\",\"w\":[%s]}", l, writes);
+    int n =
+        snprintf(json, sizeof json,
+                 "{\"l\":%" PRId64 ",\"c\":0,\"d\":\"00000000000000bb\",\"w\":[%s]}", l, writes);
     if (n < 0 || (size_t)n >= sizeof json)
         vec_die("line too long");
     uint32_t crc = wp_crc32((const uint8_t *)json, (size_t)n);
@@ -477,7 +477,8 @@ static void test_cache_error(void)
     if (wp_arena_new(&scratch) != WP_ERR_OK)
         vec_die("out of memory");
     wp_id i1 = make_id(t1), i2 = make_id(t2);
-    wp_stamp s11 = make_stamp(11, 0, "00000000000000bb"), s12 = make_stamp(12, 0, "00000000000000bb"),
+    wp_stamp s11 = make_stamp(11, 0, "00000000000000bb"),
+             s12 = make_stamp(12, 0, "00000000000000bb"),
              s13 = make_stamp(13, 0, "00000000000000bb");
     const char *place = "{\"day\":\"2026-12-10\",\"part\":1,\"start\":null,\"at\":5}";
     vec_check(wp_undo_note(&s.undo, &i1, WP_UNDO_LENGTH, (const uint8_t *)"0", 1,
@@ -566,7 +567,8 @@ static void test_unknown_task(void)
     if (wp_arena_new(&scratch) != WP_ERR_OK)
         vec_die("out of memory");
     wp_id i1 = make_id(t1), i2 = make_id(t2);
-    wp_stamp s12 = make_stamp(12, 0, "00000000000000bb"), s13 = make_stamp(13, 0, "00000000000000bb");
+    wp_stamp s12 = make_stamp(12, 0, "00000000000000bb"),
+             s13 = make_stamp(13, 0, "00000000000000bb");
     const char *place = "{\"day\":\"2026-12-10\",\"part\":1,\"start\":null,\"at\":5}";
     vec_check(wp_undo_note(&s.undo, &i1, WP_UNDO_PLACE, (const uint8_t *)"null", 4,
                            (const uint8_t *)place, strlen(place), &s12, false,
@@ -581,7 +583,8 @@ static void test_unknown_task(void)
         vec_die("out of memory");
     wp_undoline out;
     memset(&out, 0xA5, sizeof out);
-    wp_err e = wp_undoline_moved(&s.undo, s.cache, &s.items, false, (wp_date){0, 0, 0}, arena, &out);
+    wp_err e =
+        wp_undoline_moved(&s.undo, s.cache, &s.items, false, (wp_date){0, 0, 0}, arena, &out);
     vec_check(e == WP_ERR_OK && !out.shown && out.text == NULL, NULL, "7.5",
               "a moved line for a task not in the snapshot: error %d, shown %d", (int)e,
               (int)out.shown);

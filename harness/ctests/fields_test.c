@@ -815,23 +815,24 @@ static void test_indexes(state *s, const vec_file *v)
         set_ui(&s->ui, name[view]);
         s->ui.day_count = 2;
         const bool day = view == 0, todo = view <= 1, settings = view == 2;
-        vec_check(wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, 0), &s->ui, &s->items, false) == day &&
-                      wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n - 1), &s->ui, &s->items,
-                                      false) == day &&
-                      !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, -1), &s->ui, &s->items,
-                                       false) &&
-                      !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n), &s->ui, &s->items, false),
-                  NULL, "10.2", "create_task shown, view %d", view);
-        vec_check(wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 0), &s->ui, &s->items, false) == todo &&
-                      wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 3), &s->ui, &s->items,
-                                      false) == todo &&
-                      !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, -1), &s->ui, &s->items,
-                                       false) &&
-                      !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 4), &s->ui, &s->items, false),
-                  NULL, "4.1", "create_todo shown, view %d", view);
-        vec_check(wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 0), &s->ui, &s->items, false) == settings &&
-                      wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 6), &s->ui, &s->items,
-                                      false) == settings &&
+        vec_check(
+            wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, 0), &s->ui, &s->items, false) == day &&
+                wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n - 1), &s->ui, &s->items, false) ==
+                    day &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, -1), &s->ui, &s->items, false) &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n), &s->ui, &s->items, false),
+            NULL, "10.2", "create_task shown, view %d", view);
+        vec_check(
+            wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 0), &s->ui, &s->items, false) == todo &&
+                wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 3), &s->ui, &s->items, false) ==
+                    todo &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, -1), &s->ui, &s->items, false) &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 4), &s->ui, &s->items, false),
+            NULL, "4.1", "create_todo shown, view %d", view);
+        vec_check(wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 0), &s->ui, &s->items, false) ==
+                          settings &&
+                      wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 6), &s->ui, &s->items, false) ==
+                          settings &&
                       !wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, -1), &s->ui, &s->items, false) &&
                       !wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 7), &s->ui, &s->items, false),
                   NULL, "3.9", "budget shown, view %d", view);
@@ -853,7 +854,8 @@ static void test_indexes(state *s, const vec_file *v)
     vec_check(wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TASK, NULL, 0)) != NULL &&
                   wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, 0)) != NULL &&
                   wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, WP_PRIO_COUNT - 1)) == NULL &&
-                  wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TASK, NULL, WP_DAYS_MAX * WP_PART_COUNT - 1)) == NULL,
+                  wp_fields_dirty(
+                      &f, mk(WP_FIELD_CREATE_TASK, NULL, WP_DAYS_MAX * WP_PART_COUNT - 1)) == NULL,
               NULL, "0.7", "the dirty create fields");
     /* The budget of a weekday that does not exist shows nothing. */
     set_ui(&s->ui, "settings,2026-12-08,-");
@@ -862,8 +864,8 @@ static void test_indexes(state *s, const vec_file *v)
         wp_buf_init(&out);
         wp_err e = wp_fields_content(&out, &f, mk(WP_FIELD_BUDGET, NULL, i == 0 ? -1 : 7), &s->ui,
                                      &s->items);
-        vec_check(e == WP_ERR_OK && out.len == 0, NULL, "3.9", "content of budget %d: %d, %zu bytes",
-                  i == 0 ? -1 : 7, (int)e, out.len);
+        vec_check(e == WP_ERR_OK && out.len == 0, NULL, "3.9",
+                  "content of budget %d: %d, %zu bytes", i == 0 ? -1 : 7, (int)e, out.len);
         wp_buf_free(&out);
     }
     wp_fields_free(&f);

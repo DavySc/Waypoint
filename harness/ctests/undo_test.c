@@ -602,13 +602,14 @@ static void check_place_days(void)
         bool slot;
     } cases[] = {
         {"null", "null", false},
-        {"{\"part\":1}", "{\"part\":2}", false},                      /* neither has a day */
-        {"null", "{\"day\":\"2026-12-09\",\"part\":1}", true},          /* one has none */
-        {"{\"day\":\"2026-12-09\"}", "{\"part\":1}", true},              /* the other has none */
+        {"{\"part\":1}", "{\"part\":2}", false},               /* neither has a day */
+        {"null", "{\"day\":\"2026-12-09\",\"part\":1}", true}, /* one has none */
+        {"{\"day\":\"2026-12-09\"}", "{\"part\":1}", true},    /* the other has none */
         {"{\"day\":\"2026-12-09\"}", "{\"day\":\"2026-12-09\",\"x\":1}", false}, /* same day */
         {"{\"day\":\"2026-12-09\"}", "{\"day\":\"2026-12-10\"}", true}, /* same length, differs */
         {"{\"day\":\"2026-12-09\"}", "{\"day\":\"2026-12-9\"}", true},  /* lengths differ */
-        {"{\"dax\":\"a\",\"day\":\"2026-12-09\"}", "{\"day\":\"2026-12-09\"}", false}, /* "dax" is no day */
+        {"{\"dax\":\"a\",\"day\":\"2026-12-09\"}", "{\"day\":\"2026-12-09\"}",
+         false}, /* "dax" is no day */
         {"{\"dax\":\"2026-12-09\"}", "{\"day\":\"2026-12-09\"}", true},
     };
     wp_arena *arena = NULL;
@@ -622,10 +623,10 @@ static void check_place_days(void)
         wp_err e = wp_undo_note(&u, &task, WP_UNDO_PLACE, (const uint8_t *)cases[i].before,
                                 strlen(cases[i].before), (const uint8_t *)cases[i].after,
                                 strlen(cases[i].after), &stamp, false, arena);
-        vec_check(e == WP_ERR_OK && (wp_undo_find(&u, &task, WP_UNDO_PLACE) != NULL) == cases[i].slot,
-                  NULL, "7.1", "place %s -> %s: error %d, slot %d, want %d", cases[i].before,
-                  cases[i].after, (int)e, wp_undo_find(&u, &task, WP_UNDO_PLACE) != NULL,
-                  cases[i].slot);
+        vec_check(
+            e == WP_ERR_OK && (wp_undo_find(&u, &task, WP_UNDO_PLACE) != NULL) == cases[i].slot,
+            NULL, "7.1", "place %s -> %s: error %d, slot %d, want %d", cases[i].before,
+            cases[i].after, (int)e, wp_undo_find(&u, &task, WP_UNDO_PLACE) != NULL, cases[i].slot);
         wp_undo_free(&u);
     }
     wp_arena_free(arena);

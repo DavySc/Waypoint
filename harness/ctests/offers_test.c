@@ -383,8 +383,8 @@ static void sweep_arena_room(void)
             wp_buf_fail_after(-1);
             if (e == WP_ERR_NO_MEMORY) {
                 failed++;
-                vec_check(list == (const wp_offers_offer *)(uintptr_t)1 && count == 99, NULL,
-                          "5.3", "room %ld, allocation %ld failing changed the outputs", room, k);
+                vec_check(list == (const wp_offers_offer *)(uintptr_t)1 && count == 99, NULL, "5.3",
+                          "room %ld, allocation %ld failing changed the outputs", room, k);
             } else {
                 bool same = e == WP_ERR_OK && count == want_count;
                 for (size_t j = 0; same && j < count; j++)

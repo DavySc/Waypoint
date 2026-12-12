@@ -223,8 +223,8 @@ static void test_unreadable(void)
               "a stored value that is not JSON: value gave %d", (int)e);
     bool same = true;
     e = wp_effective_same(cache, ITEM, 17, FIELD, 5, GOOD, 3, arena, &same);
-    vec_check(e == WP_ERR_CACHE && same, NULL, "1.9", "a stored value that is not JSON: same gave %d",
-              (int)e);
+    vec_check(e == WP_ERR_CACHE && same, NULL, "1.9",
+              "a stored value that is not JSON: same gave %d", (int)e);
     /* A candidate that is not JSON text is not the same as a stored default (no entry for len). */
     static const uint8_t LEN[] = "len";
     static const uint8_t BAD[] = "{";
