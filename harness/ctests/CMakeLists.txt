@@ -92,6 +92,9 @@ foreach(src ${WP_CTESTS})
     set(needs lists labels)
   elseif(module STREQUAL "ui")
     set(needs ui api_fields)
+  elseif(module STREQUAL "sync")
+    # sync_test.c (two devices on one folder) has no module of its own.
+    set(needs api_store api_fields api_ui)
   endif()
   # lists_test.c (WO-3.06) also checks labels.h: it waits for both modules.
   # ui_test.c (WO-3.11) also checks api_fields.c (wp_field_changed, wp_field_enter).

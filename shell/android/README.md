@@ -171,12 +171,16 @@ with `test_codec tests/golden --write`.
 - **Folder** (3.10): the default folder is `files/logs` in the app's own
   storage. "Change" asks for all-files access (Android 11+), then shows
   the system's folder picker and passes the chosen folder as a path; the
-  core opens it with plain file calls. Whether Syncthing-Fork and Waypoint
-  can share such a folder is STACK.md's open point 1 (PLAN's folder spike).
+  core opens it with plain file calls; after access is granted the picker
+  opens by itself. That Waypoint and a sync tool (another user id) share
+  such a folder is checked on the emulator by `tools/folder_spike.sh`
+  (STACK.md open point 1; setup in docs/SYNC.md).
 - **No backup**: the install id (1.2) must not be restored onto another
   device; the cache is rebuilt from the folder.
-- **Reads:** the core thread's 30-second read pass, and one when the app
-  comes back to the front. A `FileObserver` comes with the real core.
+- **Reads:** a read pass whenever a log in the folder changes (`FolderWatch.kt`,
+  a `FileObserver` on the folder the core last listed, `wpa_host_watch_folder`),
+  the core thread's 30-second read pass, and one when the app comes back to
+  the front.
 
 ## Not done yet
 

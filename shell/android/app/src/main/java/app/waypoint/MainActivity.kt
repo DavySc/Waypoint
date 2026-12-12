@@ -51,6 +51,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** "Change" sent the user to grant all-files access; the picker follows on return. */
+    private var askedForAccess = false
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Updater.ACTION_STATUS) Updater.onStatus(this, intent)
@@ -60,6 +63,12 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Files may have come in through sync while the app was away.
         CoreBridge.post(Act.FOLDER_CHANGED)
+        if (askedForAccess) {
+            askedForAccess = false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()) {
+                runCatching { pickFolder.launch(null) }
+            }
+        }
     }
 
     private fun end() {
@@ -75,7 +84,7 @@ class MainActivity : ComponentActivity() {
     private fun changeFolder() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
             val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
-            runCatching { startActivity(intent) }
+            askedForAccess = runCatching { startActivity(intent) }.isSuccess
             return
         }
         runCatching { pickFolder.launch(null) }

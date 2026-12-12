@@ -127,7 +127,7 @@ will warn on first start; signing is a decision for later.
 | M8 | Windows shell (Win32, Direct2D, DirectWrite) | none in the shell (STACK.md) | Builds on MSVC and MinGW; smoke checks under Wine; checked by eye against `design/` on TheAlien | Opus | Sonnet |
 | M9 | Android shell (Kotlin, Compose, JNI) | none in the shell | Builds with the NDK; Compose UI tests and screenshots on the emulator; checked by eye on a device | Opus | Sonnet |
 | side | Design tokens generator | 10.6 | Generated C and Kotlin match a fixture | Opus | Haiku |
-| side | Android folder spike (STACK open point 1) | 1.1 | A note: can Waypoint and Syncthing-Fork share a folder on current Android? | | Sonnet |
+| side | Android folder spike (STACK open point 1) | 1.1 | A note: can Waypoint and Syncthing-Fork share a folder on current Android? Done 2026-12-12: `shell/android/tools/folder_spike.sh` on the CI emulator; docs/SYNC.md | | Sonnet |
 
 The Android spike runs first among the side tasks, because if shared
 folder access does not work, it changes the product, not just the code.
