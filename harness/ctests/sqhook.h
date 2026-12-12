@@ -55,7 +55,7 @@ static int sqh_progress(void *arg)
 }
 
 static int sqh_auth(void *arg, int action, const char *a, const char *b, const char *c,
-                           const char *d)
+                    const char *d)
 {
     (void)arg;
     (void)action;

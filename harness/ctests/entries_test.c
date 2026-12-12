@@ -256,7 +256,7 @@ static void fixed_edit(wp_arena *arena, const char *item, const char *field, con
                      item, field, value);
     if (n < 0 || (size_t)n >= sizeof json)
         vec_die("line too long");
-    char line[600];
+    static char line[600]; /* the edit points into it */
     int m = snprintf(line, sizeof line, "%08x %s\n",
                      (unsigned)wp_crc32((const uint8_t *)json, (size_t)n), json);
     bool valid = false;
@@ -551,7 +551,8 @@ static void test_utf16(wp_arena *arena, const char *dir)
 int main(int argc, char **argv)
 {
     sq_install();
-    sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0, 0); /* small allocations go to the hooked allocator too */
+    sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0,
+                   0); /* small allocations go to the hooked allocator too */
     wp_arena *arena = NULL;
     if (wp_arena_new(&arena) != WP_ERR_OK)
         vec_die("out of memory");
