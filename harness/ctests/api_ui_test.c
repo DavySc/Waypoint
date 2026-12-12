@@ -2940,6 +2940,24 @@ static long replay(const char *path, long *events)
     return seqs;
 }
 
+/* A tap on "Change" with a dirty field while the own log is behind (1.12 step 2): the field's edit
+   is not made and the tap does nothing more; the app goes on (3.10, 0.7). */
+static void test_tapped_behind(void)
+{
+    static seq q;
+    api_start(&q, "settings,2026-12-08,-");
+    wp_field_changed(q.core, (wp_field){WP_FIELD_BUDGET, {{0}}, 3}, "120", NULL);
+    own_log_behind(&q);
+    size_t own = own_len(&q);
+    wp_status st = wp_change_folder_tapped(q.core);
+    vec_check(st == WP_OK && own_len(&q) == own, NULL, "1.12",
+              "a tap on Change with the own log behind: status %d, own log %zu bytes, was %zu",
+              (int)st, own_len(&q), own);
+    const wp_screen *sc = wp_screen_now(q.core);
+    vec_check(sc != NULL, NULL, "10.2", "no screen after the tap with the own log behind");
+    seq_end(&q);
+}
+
 int main(int argc, char **argv)
 {
     cache_dir = argc > 2 ? argv[2] : argv[1];
@@ -2982,6 +3000,7 @@ int main(int argc, char **argv)
     test_e4_screen_cache();
     test_e4_running_note();
     test_e4_refresh_cache();
+    test_tapped_behind();
     test_e4_no_cache_in_the_frame();
     test_e4_commit_then_exit();
 #endif
