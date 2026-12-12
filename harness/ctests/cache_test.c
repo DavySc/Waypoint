@@ -7,6 +7,8 @@
 
 #include "buf.h"
 #include "cache.h"
+#include "sqfail.h"
+#include "sqhook.h"
 #include "vec.h"
 
 #define ID_A "0123456789abcdef"
@@ -872,11 +874,494 @@ static void test_peek(void)
     wipe("peek.db");
 }
 
+/* ---- SQLite failing in turn --------------------------------------------------- */
+
+typedef wp_err (*cache_op)(wp_cache *c, sweep_kind kind, long k, bool *fired, bool *good);
+
+/* Run `op` with the k-th failure made, for k = 0, 1, ... until none is made any more. */
+static void sweep_op(wp_cache *c, const char *what, const char *section, cache_op op)
+{
+    for (int kind = 0; kind < SW_COUNT; kind++) {
+        long made = 0;
+        for (long k = 0; k < SWEEP_MAX; k++) {
+            bool fired = false, good = false;
+            wp_err e = op(c, (sweep_kind)kind, k, &fired, &good);
+            wp_cache_rollback(c);
+            if (!fired) {
+                vec_check(e == WP_ERR_OK && good, NULL, section, "%s with no %s failing: error %d",
+                          what, sweep_label(kind), (int)e);
+                break;
+            }
+            made++;
+            vec_check((e == WP_ERR_OK && good && kind == SW_ALLOC) ||
+                          error_fits(e, (sweep_kind)kind),
+                      NULL, section, "%s with %s %ld failing: error %d", what, sweep_label(kind), k,
+                      (int)e);
+            vec_check(k + 1 < SWEEP_MAX, NULL, section, "%s: the sweep did not end", what);
+        }
+        vec_check(made > 0 || kind == SW_ALLOC, NULL, section, "%s: no %s could fail", what,
+                  sweep_label(kind));
+    }
+}
+
+static wp_err op_position(wp_cache *c, sweep_kind kind, long k, bool *fired, bool *good)
+{
+    bool found = false;
+    uint64_t pos = 0;
+    uint32_t head = 0;
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = wp_cache_position(c, "aaaaaaaaaaaaaaaa.log", &found, &pos, &head);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = found && pos == 10 && head == 11;
+    return e;
+}
+
+static wp_err op_position_none(wp_cache *c, sweep_kind kind, long k, bool *fired, bool *good)
+{
+    bool found = true;
+    uint64_t pos = 0;
+    uint32_t head = 0;
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = wp_cache_position(c, "zzzzzzzzzzzzzzzz.log", &found, &pos, &head);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = !found;
+    return e;
+}
+
+static wp_err op_set_position(wp_cache *c, sweep_kind kind, long k, bool *fired, bool *good)
+{
+    wp_err e = wp_cache_begin(c);
+    if (e != WP_ERR_OK)
+        vec_die("begin failed");
+    arm(wp_cache_db(c), kind, k);
+    e = wp_cache_set_position(c, "bbbbbbbbbbbbbbbb.log", 5, 6);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = true;
+    return e;
+}
+
+static wp_err op_set_damaged(wp_cache *c, sweep_kind kind, long k, bool *fired, bool *good)
+{
+    wp_err e = wp_cache_begin(c);
+    if (e != WP_ERR_OK)
+        vec_die("begin failed");
+    arm(wp_cache_db(c), kind, k);
+    e = wp_cache_set_damaged(c, 4);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = true;
+    return e;
+}
+
+static wp_err op_damaged(wp_cache *c, sweep_kind kind, long k, bool *fired, bool *good)
+{
+    int64_t n = -1;
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = wp_cache_damaged(c, &n);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = n == 0;
+    return e;
+}
+
+static wp_err op_is_empty(wp_cache *c, sweep_kind kind, long k, bool *fired, bool *good)
+{
+    bool empty = true;
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = wp_cache_is_empty(c, &empty);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = !empty;
+    return e;
+}
+
+static wp_err op_begin(wp_cache *c, sweep_kind kind, long k, bool *fired, bool *good)
+{
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = wp_cache_begin(c);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = true;
+    return e;
+}
+
+/* forget_positions changes the cache only when it succeeds: put a position back first. */
+static wp_err op_forget(wp_cache *c, sweep_kind kind, long k, bool *fired, bool *good)
+{
+    if (!set_one(c, "aaaaaaaaaaaaaaaa.log", 10, 11))
+        vec_die("cannot set a position");
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = wp_cache_forget_positions(c);
+    *fired = disarm(wp_cache_db(c), kind);
+    bool empty = false;
+    *good = true;
+    if (wp_cache_is_empty(c, &empty) != WP_ERR_OK)
+        vec_die("is_empty failed");
+    /* all or nothing: a failed forget left the position, a good one forgot it */
+    vec_check(kind != SW_DENY || (e == WP_ERR_OK ? empty : !empty), NULL, "1.7",
+              "forget_positions with %s %ld failing gave error %d, empty %d", sweep_label(kind), k,
+              (int)e, empty);
+    return e;
+}
+
+static wp_err op_commit(wp_cache *c, sweep_kind kind, long k, bool *fired, bool *good)
+{
+    wp_err e = wp_cache_begin(c);
+    if (e != WP_ERR_OK)
+        vec_die("begin failed");
+    arm(wp_cache_db(c), kind, k);
+    e = wp_cache_commit(c);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = true;
+    return e;
+}
+
+/* An open cache with the log aaaaaaaaaaaaaaaa.log at (10, 11) and N 0. */
+static void test_sqlite_errors_open_cache(void)
+{
+    const char *p = path_of("sqerr.db");
+    wipe("sqerr.db");
+    wp_cache *c = must_create(p, ID_A, &(wp_cache_faults){0, 0});
+    vec_check(set_one(c, "aaaaaaaaaaaaaaaa.log", 10, 11), NULL, "1.7", "set");
+    sweep_op(c, "position", "1.7", op_position);
+    sweep_op(c, "position of an unknown log", "1.7", op_position_none);
+    sweep_op(c, "set_position", "1.7", op_set_position);
+    sweep_op(c, "set_damaged", "1.9", op_set_damaged);
+    sweep_op(c, "damaged", "1.9", op_damaged);
+    sweep_op(c, "is_empty", "1.9", op_is_empty);
+    sweep_op(c, "begin", "S5", op_begin);
+    sweep_op(c, "commit", "S5", op_commit);
+    sweep_op(c, "forget_positions", "1.7", op_forget);
+    vec_check(position_is(c, "aaaaaaaaaaaaaaaa.log", true, 10, 11) || is_empty(c), NULL, "1.7",
+              "the cache is not usable after the sweeps");
+
+    /* a cache whose meta has lost N: reading or counting it is an error, not a number */
+    wp_cache_close(c);
+    c = must_create(MEMORY, ID_A, &(wp_cache_faults){0, 0});
+    run(wp_cache_db(c), "DELETE FROM meta WHERE key = 'damaged'");
+    int64_t n = 99;
+    vec_check(wp_cache_damaged(c, &n) == WP_ERR_CACHE && n == 99, NULL, "1.9",
+              "damaged without its row");
+    vec_check(wp_cache_begin(c) == WP_ERR_OK && wp_cache_set_damaged(c, 3) == WP_ERR_OK &&
+                  wp_cache_commit(c) == WP_ERR_OK,
+              NULL, "1.9", "set N without its row");
+    vec_check(wp_cache_damaged(c, &n) == WP_ERR_CACHE, NULL, "1.9", "N was made from nothing");
+    wp_cache_close(c);
+    wipe("sqerr.db");
+}
+
+/* A commit that SQLite turns into a rollback (a commit hook vetoes it). */
+static void test_commit_veto(void)
+{
+    wp_cache_faults none = {0, 0};
+    wp_cache *c = must_create(MEMORY, ID_A, &none);
+    sqlite3 *db = wp_cache_db(c);
+    uint64_t before = wp_cache_commits(c);
+    vec_check(wp_cache_begin(c) == WP_ERR_OK, NULL, "S5", "begin");
+    vec_check(wp_cache_set_position(c, "aaaaaaaaaaaaaaaa.log", 1, 1) == WP_ERR_OK, NULL, "S5",
+              "set");
+    sqh_arm(db, SQH_VETO, 0);
+    vec_check(wp_cache_commit(c) == WP_ERR_CACHE && sqh_fired(), NULL, "S5",
+              "a vetoed commit did not fail");
+    sqh_unarm(db);
+    vec_check(position_is(c, "aaaaaaaaaaaaaaaa.log", false, 0, 0) && wp_cache_commits(c) == before,
+              NULL, "S5", "a vetoed commit changed the cache or was counted");
+
+    /* forget_positions: the same */
+    vec_check(set_one(c, "aaaaaaaaaaaaaaaa.log", 1, 1), NULL, "1.7", "set");
+    sqh_arm(db, SQH_VETO, 0);
+    vec_check(wp_cache_forget_positions(c) == WP_ERR_CACHE && sqh_fired(), NULL, "1.7",
+              "a vetoed forget did not fail");
+    sqh_unarm(db);
+    vec_check(position_is(c, "aaaaaaaaaaaaaaaa.log", true, 1, 1) && !is_empty(c), NULL, "1.7",
+              "a vetoed forget changed the cache");
+    wp_cache_close(c);
+
+    /* create: the commit of the new cache fails, nothing is left */
+    const char *p = path_of("veto.db");
+    wipe("veto.db");
+    wp_cache *sentinel = (wp_cache *)&none, *got = sentinel;
+    sqh_arm_new(SQH_VETO, 0);
+    wp_err e = wp_cache_create(p, ID_A, &none, &got);
+    bool fired = sqh_fired();
+    sqh_disarm();
+    vec_check(fired && e == WP_ERR_CACHE && got == sentinel, NULL, "1.9",
+              "create with a failing commit gave error %d", (int)e);
+    wipe("veto.db");
+    vec_check(!exists(p), NULL, "1.9", "the file could not be deleted after a failed create");
+}
+
+/* wp_cache_create with SQLite failing in turn, also where it makes the generation. */
+static void test_create_errors(void)
+{
+    const char *p = path_of("createerr.db");
+    wp_cache_faults none = {0, 0};
+    for (int kind = 0; kind < SW_COUNT; kind++) {
+        for (long k = 0; k < SWEEP_MAX; k++) {
+            wipe("createerr.db");
+            wp_cache *sentinel = (wp_cache *)&none, *got = sentinel;
+            arm(NULL, (sweep_kind)kind, k);
+            wp_err e = wp_cache_create(p, ID_A, &none, &got);
+            if (kind != SW_ALLOC && e == WP_ERR_OK)
+                sqh_unarm(wp_cache_db(got));
+            bool fired = disarm(NULL, (sweep_kind)kind);
+            if (!fired) {
+                vec_check(e == WP_ERR_OK && got != sentinel && got, NULL, "1.9",
+                          "create with no %s failing: error %d", sweep_label(kind), (int)e);
+                wp_cache_close(got);
+                break;
+            }
+            vec_check((e == WP_ERR_OK && got != sentinel) ||
+                          (e != WP_ERR_OK && got == sentinel &&
+                           (e == WP_ERR_CACHE || (kind == SW_ALLOC && e == WP_ERR_NO_MEMORY))),
+                      NULL, "1.9", "create with %s %ld failing: error %d", sweep_label(kind), k,
+                      (int)e);
+            if (e == WP_ERR_OK) {
+                vec_check(is_empty(got) && damaged_of(got) == 0, NULL, "1.9",
+                          "a create that went on is not a new cache");
+                wp_cache_close(got);
+            }
+            vec_check(k + 1 < SWEEP_MAX, NULL, "1.9", "the sweep did not end");
+        }
+    }
+    wipe("createerr.db");
+
+    /* the generation: a randomblob that is not 8 bytes, or fails, makes no cache */
+    static const sqh_mode broken[] = {SQH_BLOB7, SQH_BLOBERR};
+    for (size_t i = 0; i < 2; i++) {
+        wp_cache *sentinel = (wp_cache *)&none, *got = sentinel;
+        sqh_arm_new(broken[i], 0);
+        wp_err e = wp_cache_create(p, ID_A, &none, &got);
+        bool fired = sqh_fired();
+        sqh_disarm();
+        vec_check(fired && e == WP_ERR_CACHE && got == sentinel, NULL, "1.9",
+                  "create with a broken generation (%zu) gave error %d", i, (int)e);
+        wipe("createerr.db");
+        vec_check(!exists(p), NULL, "1.9", "the file stayed after a failed create");
+    }
+}
+
+/* wp_cache_open on a usable file with SQLite failing in turn. */
+static void test_open_errors(void)
+{
+    const char *p = path_of("openerr.db");
+    wipe("openerr.db");
+    wp_cache_close(must_create(p, ID_A, &(wp_cache_faults){0, 0}));
+    wp_cache_faults none = {0, 0};
+    for (int kind = 0; kind < SW_COUNT; kind++) {
+        for (long k = 0; k < SWEEP_MAX; k++) {
+            wp_cache *got = NULL;
+            bool usable = false;
+            arm(NULL, (sweep_kind)kind, k);
+            wp_err e = wp_cache_open(p, ID_A, &none, &usable, &got);
+            if (kind != SW_ALLOC && got)
+                sqh_unarm(wp_cache_db(got));
+            bool fired = disarm(NULL, (sweep_kind)kind);
+            if (!fired) {
+                vec_check(e == WP_ERR_OK && usable && got, NULL, "1.9",
+                          "open with no %s failing: error %d", sweep_label(kind), (int)e);
+                wp_cache_close(got);
+                break;
+            }
+            if (kind == SW_ALLOC)
+                vec_check((e == WP_ERR_OK && usable && got) || (e == WP_ERR_NO_MEMORY && !got),
+                          NULL, "1.9", "open with allocation %ld failing: error %d usable %d", k,
+                          (int)e, usable);
+            else /* 1.9: a file SQLite cannot read is not usable */
+                vec_check((e == WP_ERR_OK && !usable && !got), NULL, "1.9",
+                          "open with %s %ld failing: error %d usable %d", sweep_label(kind), k,
+                          (int)e, usable);
+            wp_cache_close(got);
+            vec_check(k + 1 < SWEEP_MAX, NULL, "1.9", "the sweep did not end");
+        }
+    }
+    wipe("openerr.db");
+}
+
+/* A cache whose meta has the right keys with values of another type or length is not usable. */
+static void test_open_meta_types(void)
+{
+    const char *p = path_of("types.db");
+    static const struct {
+        const char *sql, *label;
+        bool peek_usable; /* peek has no install id to compare */
+    } cases[] = {
+        {"UPDATE meta SET value = '1' WHERE key = 'schema'", "schema as text", false},
+        {"UPDATE meta SET value = 1.0 WHERE key = 'schema'", "schema as a real", false},
+        {"UPDATE meta SET value = 7 WHERE key = 'install'", "install as an integer", false},
+        {"UPDATE meta SET value = x'30313233343536373839616263646566' WHERE key = 'install'",
+         "install as a blob", false},
+        {"UPDATE meta SET value = '0123456789abcde' WHERE key = 'install'", "install of 15 bytes",
+         true},
+        {"UPDATE meta SET value = '0123456789abcdef0' WHERE key = 'install'", "install of 17 bytes",
+         true},
+        {"UPDATE meta SET value = '5' WHERE key = 'generation'", "generation as text", false},
+        {"UPDATE meta SET value = NULL WHERE key = 'generation'", "generation as NULL", false},
+        {"UPDATE meta SET value = 2.5 WHERE key = 'generation'", "generation as a real", false},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        wipe("types.db");
+        wp_cache *c = must_create(p, ID_A, &(wp_cache_faults){0, 0});
+        run(wp_cache_db(c), cases[i].sql);
+        wp_cache_close(c);
+        vec_check(unusable(p, ID_A), NULL, "1.9", "cache with %s is usable", cases[i].label);
+        bool ex = true;
+        uint64_t gen = 0;
+        vec_check(wp_cache_peek(p, &ex, &gen, NULL, NULL) == WP_ERR_OK &&
+                      ex == cases[i].peek_usable,
+                  NULL, "1.9", "peek of a cache with %s", cases[i].label);
+    }
+    /* the same cache with the original values is usable (the pairs differ in one value only) */
+    wipe("types.db");
+    wp_cache *c = must_create(p, ID_A, &(wp_cache_faults){0, 0});
+    wp_cache_close(c);
+    wp_cache_close(must_open(p, ID_A, &(wp_cache_faults){0, 0}));
+    wipe("types.db");
+}
+
+/* wp_cache_copy that cannot make the copy, and wp_cache_peek with SQLite failing in turn. */
+static void test_copy_peek_errors(void)
+{
+    wp_cache_faults none = {0, 0};
+    const char *p = path_of("cp_src.db");
+    const char *q = path_of("cp_dst.db");
+    wipe("cp_src.db");
+    wipe("cp_dst.db");
+    wp_cache *c = must_create(p, ID_A, &none);
+    vec_check(set_one(c, "aaaaaaaaaaaaaaaa.log", 10, 11), NULL, "1.7", "set");
+
+    for (int kind = 0; kind < SW_COUNT; kind++) {
+        for (long k = 0; k < SWEEP_MAX; k++) {
+            wipe("cp_dst.db");
+            wp_cache *sentinel = (wp_cache *)&none, *got = sentinel;
+            arm(NULL, (sweep_kind)kind, k);
+            wp_err e = wp_cache_copy(c, q, &none, &got);
+            if (kind != SW_ALLOC && e == WP_ERR_OK)
+                sqh_unarm(wp_cache_db(got));
+            bool fired = disarm(NULL, (sweep_kind)kind);
+            if (!fired) {
+                vec_check(e == WP_ERR_OK && got != sentinel, NULL, "1.9",
+                          "copy with no %s failing: error %d", sweep_label(kind), (int)e);
+                wp_cache_close(got);
+                break;
+            }
+            if (e == WP_ERR_OK) {
+                vec_check(kind == SW_ALLOC && got != sentinel &&
+                              position_is(got, "aaaaaaaaaaaaaaaa.log", true, 10, 11),
+                          NULL, "1.9", "copy with %s %ld failing is not a copy", sweep_label(kind),
+                          k);
+                wp_cache_close(got);
+            } else {
+                vec_check(got == sentinel &&
+                              (e == WP_ERR_CACHE || (kind == SW_ALLOC && e == WP_ERR_NO_MEMORY)),
+                          NULL, "1.9", "copy with %s %ld failing: error %d", sweep_label(kind), k,
+                          (int)e);
+            }
+            vec_check(k + 1 < SWEEP_MAX, NULL, "1.9", "the sweep did not end");
+        }
+    }
+
+    /* a destination that is in the middle of a transaction cannot be copied into */
+    wipe("cp_dst.db");
+    wp_cache *sentinel = (wp_cache *)&none, *got = sentinel;
+    sqh_arm_new(SQH_BUSY_DEST, 0);
+    wp_err e = wp_cache_copy(c, q, &none, &got);
+    sqh_disarm();
+    vec_check(e == WP_ERR_CACHE && got == sentinel, NULL, "1.9",
+              "copy into a busy destination gave error %d", (int)e);
+
+    /* a destination in WAL mode with another page size cannot take the copy */
+    wipe("cp_dst.db");
+    sqlite3 *db = NULL;
+    if (sqlite3_open(q, &db) != SQLITE_OK)
+        vec_die("cannot make a destination");
+    run(db, "PRAGMA page_size = 512; PRAGMA journal_mode = WAL; CREATE TABLE t(a)");
+    sqlite3_close(db);
+    sentinel = (wp_cache *)&none;
+    got = sentinel;
+    e = wp_cache_copy(c, q, &none, &got);
+    vec_check(e == WP_ERR_CACHE && got == sentinel, NULL, "1.9",
+              "copy into a destination of another page size gave error %d", (int)e);
+    wp_cache_close(c);
+
+    /* peek, the same sweeps; the generation may be left out */
+    wipe("cp_src.db");
+    c = must_create(p, ID_A, &none);
+    vec_check(set_one(c, "aaaaaaaaaaaaaaaa.log", 10, 11), NULL, "1.7", "set");
+    bool ex = false;
+    e = wp_cache_peek(p, &ex, NULL, NULL, NULL);
+    vec_check(e == WP_ERR_OK && ex, NULL, "1.9", "peek without a generation: %d", (int)e);
+    for (int kind = 0; kind < SW_COUNT; kind++) {
+        for (long k = 0; k < SWEEP_MAX; k++) {
+            seen s = {0};
+            uint64_t gen = 0;
+            ex = true;
+            arm(NULL, (sweep_kind)kind, k);
+            e = wp_cache_peek(p, &ex, &gen, each, &s);
+            bool fired = disarm(NULL, (sweep_kind)kind);
+            if (!fired) {
+                vec_check(
+                    e == WP_ERR_OK && ex && s.count == 1 && has(&s, "aaaaaaaaaaaaaaaa.log", 10, 11),
+                    NULL, "1.9", "peek with no %s failing: error %d", sweep_label(kind), (int)e);
+                break;
+            }
+            if (kind == SW_ALLOC)
+                vec_check((e == WP_ERR_OK && ex && s.count == 1) || e == WP_ERR_NO_MEMORY, NULL,
+                          "1.9", "peek with allocation %ld failing: error %d", k, (int)e);
+            else /* SQLite cannot read it: no usable cache file, or the logs cannot be listed */
+                vec_check((e == WP_ERR_OK && !ex) || e == WP_ERR_CACHE, NULL, "1.9",
+                          "peek with %s %ld failing: error %d", sweep_label(kind), k, (int)e);
+            vec_check(k + 1 < SWEEP_MAX, NULL, "1.9", "the sweep did not end");
+        }
+    }
+    wp_cache_close(c);
+    wipe("cp_src.db");
+    wipe("cp_dst.db");
+}
+
+/* A cache file in UTF-16: SQLite converts the install id to UTF-8 on the way out, which allocates. */
+static void test_open_utf16(void)
+{
+    const char *p = path_of("utf16.db");
+    wipe("utf16.db");
+    sqlite3 *db = NULL;
+    if (sqlite3_open(p, &db) != SQLITE_OK)
+        vec_die("cannot make a database");
+    run(db, "PRAGMA encoding = 'UTF-16le'");
+    run(db, "CREATE TABLE meta(key TEXT PRIMARY KEY, value) WITHOUT ROWID;"
+            "CREATE TABLE entries(item BLOB NOT NULL, field BLOB NOT NULL, l INTEGER NOT NULL, "
+            "c INTEGER NOT NULL, d TEXT NOT NULL, value BLOB NOT NULL, "
+            "PRIMARY KEY(item, field)) WITHOUT ROWID;"
+            "CREATE TABLE logs(name BLOB PRIMARY KEY, pos INTEGER NOT NULL, head INTEGER NOT NULL) "
+            "WITHOUT ROWID;"
+            "INSERT INTO meta VALUES('schema', 1), ('damaged', 0), ('install', '" ID_A "'), "
+            "('generation', 5)");
+    sqlite3_close(db);
+    wp_cache_faults none = {0, 0};
+    wp_cache_close(must_open(p, ID_A, &none)); /* a UTF-16 cache is still this schema */
+    for (long k = 0; k < SWEEP_MAX; k++) {
+        wp_cache *got = NULL;
+        bool usable = false;
+        sq_fail_after(k);
+        wp_err e = wp_cache_open(p, ID_A, &none, &usable, &got);
+        bool fired = sq_countdown < 0;
+        sq_fail_after(-1);
+        if (!fired) {
+            vec_check(e == WP_ERR_OK && usable && got, NULL, "1.9", "open of a UTF-16 cache: %d",
+                      (int)e);
+            wp_cache_close(got);
+            break;
+        }
+        vec_check((e == WP_ERR_OK && usable && got) || (e == WP_ERR_NO_MEMORY && !got), NULL, "1.9",
+                  "open of a UTF-16 cache with allocation %ld failing: error %d usable %d", k,
+                  (int)e, usable);
+        wp_cache_close(got);
+    }
+    wipe("utf16.db");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2)
         vec_die("usage: %s DIRECTORY", argv[0]);
     dir = argv[1];
+    sq_install();
     test_open_unusable();
     test_create_and_schema();
     test_positions();
@@ -884,6 +1369,13 @@ int main(int argc, char **argv)
     test_faults();
     test_copy();
     test_peek();
+    test_sqlite_errors_open_cache();
+    test_commit_veto();
+    test_create_errors();
+    test_open_errors();
+    test_open_meta_types();
+    test_open_utf16();
+    test_copy_peek_errors();
 #ifdef WP_HAS_CHANGE_TOKEN
     test_commits();
 #endif
