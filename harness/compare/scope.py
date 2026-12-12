@@ -506,7 +506,47 @@ M4_KNOWN_MISSES = dict(
     })
 
 
-M5_KNOWN_MISSES = {}
+# Under the M5 scope the timer, its rule, the question and "took" are
+# compared: every miss of M4 for those reasons is found (measure.py --scope
+# m5), and so are compare.TheRunningTaskIsOffered and
+# test_views.DeleteOnlyInTheTaskView.  What stays is the note (M6) and
+# plants the M5 corpus reaches only after its first 1000 sequences.
+_M5_NOTE = ("differs only in a note (8.4-8.6, 10.2) or in what it offers (Use, Keep, the "
+            "usual length): M6; the scope's reference has no note, the note is projected "
+            "away and its controls are not pressed")
+_M5_NOTE_PLANTS = (
+    "compare.ANoteTappedOnACardKeepsTheTaskView", "compare.GoingToAnotherDayKeepsTheNote",
+    "compare.NoteShownOnTheRunningCard",
+    "test_screen.KeepShowsTheUsualLength", "test_screen.NoteInPlainColour",
+    "test_screen.NoteNotTappable", "test_screen.NoteOnTheRunningCard",
+    "test_screen.NoteWithItsLeadingDot", "test_screen.NoteWithoutItsTask",
+    "test_screen.StepTextBeforeTheNote", "test_screen.UseShowsTheLengthOfTheTask",
+    "test_values.KeptWithAFraction",
+    "test_views.ANoteInTheTaskViewClosesIt", "test_views.ANoteOnACardKeepsTheTaskView",
+    "test_views.ANoteOnTheCardOfTheOpenTaskKeepsItsTaskView",
+    "test_views.ANoteStaysWhenTheAppClosesItsTaskView", "test_views.AnotherDayKeepsTheNote",
+    "test_views.AnotherViewKeepsTheNote", "test_views.CloseNoteKeepsIt",
+    "test_views.CloseOfAnyNote", "test_views.ClosingANoteClosesTheTaskView",
+    "test_views.ClosingTheTaskViewKeepsItsNote", "test_views.NoteTapOfAnyNote",
+    "test_views.OnlyTheNoteOfTheTaskViewClosesWithTheView",
+    "test_views.OpeningANoteKeepsThePanel", "test_views.OpeningATaskViewKeepsTheNote",
+    "test_views.OpeningThePanelKeepsTheNote", "test_views.TheOpenCardClosesTheNote",
+    "test_views.TheOpenNoteClosesWhenTappedAgain",
+    "test_views.TheOpenNoteClosesWhenTappedOnTheCard", "test_views.UseOfAnyN")
+M5_KNOWN_MISSES = dict(
+    {name: _M5_NOTE for name in _M5_NOTE_PLANTS},
+    **{
+        "test_screen.TextsAsObjects": _PLAIN,
+        "test_fields.NothingClosesBetweenTheCommitAndTheAction":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
+            "sequence 1573 finds it): a dirty field that stays open between its commit "
+            "and the action (0.7); the whole comparison and the M4 scope find it, and "
+            "test_fields.py",
+        "test_hand_order.PosOrdersTasksWithAStart":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
+            "sequence 2648 finds it): two tasks with a start time in one part whose `pos` "
+            "and start order differ; the whole comparison and test_hand_order.py find it",
+    })
 
 
 def misses(scope):

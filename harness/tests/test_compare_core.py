@@ -600,9 +600,9 @@ def test_the_m5_scope_calls_only_what_the_header_declares():
 
 def test_the_m5_comparison_runs_and_finds_a_bug():
     # What test_m5_on_the_core runs, on the reference with the note off
-    # (it passes) and on a plant of 6.2 (it fails).
+    # (it passes) and on a plant of the timer rule of 3.4 (it fails).
     compare_m3(reference(scope.M5.app(App)), corpus_size=6, budget=5, a_scope=scope.M5)
-    plant = scope.M5.app(dict(plants.everything())["test_timer.StopKeepsRun"])
+    plant = scope.M5.app(dict(plants.everything())["compare.TickLeavesTheTimerRunning"])
     with pytest.raises(AssertionError):
         compare_m3(reference(plant), corpus_size=60, budget=5, a_scope=scope.M5)
 
