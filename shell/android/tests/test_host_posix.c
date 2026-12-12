@@ -106,7 +106,9 @@ int main(void)
     const wp_folder *f = &host.folder;
     char folder[512];
     snprintf(folder, sizeof folder, "%s/a/b/logs", dir);
+    CHECK(wpa_host_watch_folder(h) == NULL);
     CHECK(!f->list(f->ctx, folder, each, NULL));
+    CHECK(wpa_host_watch_folder(h) == NULL); /* a failed list names no folder to watch */
     CHECK(f->create(f->ctx, folder));
     CHECK(f->create(f->ctx, folder));
     CHECK(f->can_write(f->ctx, folder));
@@ -130,6 +132,8 @@ int main(void)
     name_count = 0;
     CHECK(f->list(f->ctx, folder, each, NULL));
     CHECK(name_count == 1 && strcmp(names[0], "x.log") == 0);
+    /* 1.8: the folder listed whole is the one to watch. */
+    CHECK(wpa_host_watch_folder(h) != NULL && strcmp(wpa_host_watch_folder(h), folder) == 0);
     CHECK(!f->can_write(f->ctx, "/proc"));
 
     wpa_host_free(h);

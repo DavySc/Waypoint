@@ -16,6 +16,7 @@
  * it is (waypoint.h, wp_field_changed; CONV-11).
  */
 #include <jni.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +44,9 @@ static struct {
     wpw_bridge *bridge;
     wpw_core_thread core_thread;
     bool started;
+    /* The folder of the last screen taken (1.8: the app watches it); "" when
+       none.  UI thread only. */
+    char watch_folder[PATH_MAX];
 } g;
 
 /* The action codes of CoreBridge.kt (`Act`), in its order.  Kotlin sends
@@ -197,6 +201,7 @@ JNIEXPORT jboolean JNICALL Java_app_waypoint_CoreBridge_nativeStart(JNIEnv *env,
     if (ok) {
         g.core_thread.bridge = g.bridge;
         g.core_thread.ms_to_next_date = wpa_host_ms_to_next_date;
+        g.core_thread.watch_folder = wpa_host_watch_folder;
         g.core_thread.ctx = g.host;
         ok = wpw_core_thread_start(&g.core_thread);
     }
@@ -254,6 +259,10 @@ JNIEXPORT jbyteArray JNICALL Java_app_waypoint_CoreBridge_nativeTakeScreen(JNIEn
     if (s == NULL) {
         return NULL;
     }
+    const char *watch = s->watch_folder != NULL ? s->watch_folder : "";
+    if (strlen(watch) < sizeof g.watch_folder) {
+        memcpy(g.watch_folder, watch, strlen(watch) + 1);
+    }
     size_t len = 0;
     uint8_t *bytes = wpa_encode_snapshot(s, &len);
     wpw_snapshot_free(s);
@@ -267,4 +276,14 @@ JNIEXPORT jbyteArray JNICALL Java_app_waypoint_CoreBridge_nativeTakeScreen(JNIEn
     }
     free(bytes);
     return out;
+}
+
+/* The folder to watch (1.8), from the last screen taken; NULL when none. */
+JNIEXPORT jstring JNICALL Java_app_waypoint_CoreBridge_nativeWatchFolder(JNIEnv *env, jclass cls)
+{
+    (void)cls;
+    if (!on_ui_thread("watch") || g.watch_folder[0] == '\0') {
+        return NULL;
+    }
+    return (*env)->NewStringUTF(env, g.watch_folder);
 }
