@@ -66,6 +66,9 @@ const val DAYS_MAX = 3
 /** wp_field: which field an input or Enter is for. */
 data class Field(val kind: Int, val item: String = "", val index: Int = 0)
 
+/** A suggested task (4.5): its control is a check when [added], else a "+". */
+data class Suggestion(val title: String, val icon: String, val reason: String, val added: Boolean)
+
 data class WpText(val text: String, val colour: Int, val tappable: Boolean)
 
 data class Input(val content: String, val enabled: Boolean)
@@ -136,6 +139,8 @@ data class Screen(
     val groups: List<Group>,
     /** 7.5, the top of the To-do list. */
     val moveUndo: UndoOffer,
+    /** 4.5: the page of suggested tasks shown under the To-do list; empty hides it. */
+    val suggestions: List<Suggestion>,
     // Settings
     val budgets: List<Input>,
     val folder: String?,

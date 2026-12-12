@@ -77,6 +77,8 @@ object Labels {
     const val ADD_TASK = "Add a task"
     /** A To-do group's input (SPEC 4.1): over its cards, and in an empty group by priority 0..3. */
     const val ADD_TODO = "Add to-do"
+    const val SUGGESTED_HEADING = "Suggested tasks" // WP_SUGGESTED_HEADING (4.5)
+    const val SUGGESTED_LINE = "From your own history" // WP_SUGGESTED_LINE
     val ADD_TODO_EMPTY = listOf("Add it to your list", "No rush", "Not urgent", "Add to-do")
     const val ADD_STEP = "Add a step"
     const val BUDGETS = "Minutes per day"

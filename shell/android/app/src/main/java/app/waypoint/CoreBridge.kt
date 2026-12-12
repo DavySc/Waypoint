@@ -52,6 +52,10 @@ object Act {
     const val DROP_ON_TODO = 39
     /** id, day, n = part, id2 = before, flag = has before (3.6, a drag). */
     const val DROP_ON_DAY = 40
+    /** text = title, text2 = reason (3.11, 4.5). */
+    const val ADD_SUGGESTION = 41
+    const val TAKE_BACK_SUGGESTION = 42
+    const val SHOW_OTHER_SUGGESTIONS = 43
 }
 
 /**

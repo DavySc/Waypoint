@@ -89,6 +89,7 @@ object ScreenCodec {
             if (days.size > DAYS_MAX) throw FormatException("${days.size} days")
             val groups = list { Group(str(), list { card() }, i32(), input()) }
             val moveUndo = undo()
+            val suggestions = list { Suggestion(str(), str(), str(), bool()) }
             val budgets = List(7) { input() }
             val folder = strOrNull()
             val damaged = strOrNull()
@@ -119,7 +120,7 @@ object ScreenCodec {
             val nextChange = i64()
             if (b.remaining() != 0) throw FormatException("${b.remaining()} bytes left over")
             return Screen(
-                view, banner, canEdit, days, groups, moveUndo, budgets, folder, damaged,
+                view, banner, canEdit, days, groups, moveUndo, suggestions, budgets, folder, damaged,
                 clockWarning, folderError, deleteUndo, task, panelOpen, panelDay, offers, noteUse, noteKeep, noteTask, noteMinutes, noteLines, question,
                 minutesSpent, nextChange,
             )

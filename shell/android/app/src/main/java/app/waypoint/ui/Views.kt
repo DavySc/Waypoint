@@ -322,6 +322,55 @@ fun TodoView(s: Screen) {
         }
         Gap(10.dp)
     }
+    Suggested(s)
+}
+
+/**
+ * The suggested tasks under the To-do list (3.11, 4.5; Todo.dc.html): a
+ * heading with its line and the refresh, then a row per suggestion with
+ * "+" (add to To-do) or, once added, a check (take it back).
+ */
+@Composable
+private fun Suggested(s: Screen) {
+    if (s.suggestions.isEmpty()) return
+    val p = Theme.colours
+    val shape = RoundedCornerShape(Size.cardRadius)
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("suggested")) {
+        Column(Modifier.weight(1f)) {
+            T(Labels.SUGGESTED_HEADING, Theme.type.bodyBold, p.text)
+            T(Labels.SUGGESTED_LINE, Theme.type.small, p.muted)
+        }
+        // Refresh works also while the folder is unavailable (4.5).
+        IconButton("refresh", { CoreBridge.post(Act.SHOW_OTHER_SUGGESTIONS) }, tag = "suggested:other")
+    }
+    Gap(6.dp)
+    s.suggestions.forEachIndexed { i, g ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(p.card)
+                .border(1.dp, p.edge, shape)
+                .padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+        ) {
+            IconDot(g.icon)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                T(g.title, Theme.type.bodyBold, p.text, maxLines = 2)
+                T(g.reason, Theme.type.small, p.muted)
+            }
+            IconButton(
+                if (g.added) "check" else "plus",
+                {
+                    val kind = if (g.added) Act.TAKE_BACK_SUGGESTION else Act.ADD_SUGGESTION
+                    CoreBridge.post(Action(kind, text = g.title, text2 = g.reason))
+                },
+                enabled = s.canEdit, tag = "suggestion:$i", tint = p.muted,
+            )
+        }
+        Gap(6.dp)
+    }
 }
 
 /**

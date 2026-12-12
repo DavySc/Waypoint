@@ -76,6 +76,13 @@ class ScreenCodecTest {
         assertEquals(Input("x", false), s.groups[0].create)
         assertEquals(Stamp(-5, 0, "fedcba9876543210"), s.moveUndo.stamp)
         assertEquals(UndoField.PLACE, s.moveUndo.field)
+        assertEquals(
+            listOf(
+                Suggestion("Run the frame tests", "code", "Next step of Frames", false),
+                Suggestion("Long run", "run", "Usual on Sundays", true),
+            ),
+            s.suggestions,
+        )
 
         assertEquals(7, s.budgets.size)
         assertEquals("480", s.budgets[0].content)
