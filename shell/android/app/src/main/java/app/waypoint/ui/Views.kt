@@ -401,7 +401,6 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
             Modifier
                 .fillMaxWidth()
                 .dropCard(drag, zone, card.task, order)
-                .dragCard(drag, card, from, s.canEdit && !done, buzz)
                 .pointerInput(card.task, s.canEdit) {
                     if (!s.canEdit) return@pointerInput
                     detectHorizontalDragGestures(
@@ -411,10 +410,14 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
                         },
                         onDragCancel = { swipe = 0f },
                     ) { change, dx ->
+                        if (drag.active) return@detectHorizontalDragGestures
                         change.consume()
                         swipe = (swipe + dx).coerceIn(-rowWidth, 0f)
                     }
                 }
+                // Inside the swipe: a lifted card's moves are consumed here
+                // first, so the swipe cannot take a drag that drifts sideways.
+                .dragCard(drag, card, from, s.canEdit && !done, buzz)
                 // After the inputs: the finger's moves are read where the card was.
                 .offset { IntOffset(swipe.roundToInt(), 0) }
                 .alpha(if (lifted) 0.35f else 1f)

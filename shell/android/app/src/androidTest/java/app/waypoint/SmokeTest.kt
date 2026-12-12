@@ -183,6 +183,35 @@ class SmokeTest {
         rule.onNodeWithTag("undo:delete").performClick()
         until("Undo brings it back") { scr -> scr.groups.any { g -> g.cards.any { it.task == cafe.task } } }
 
+        // Hand order in a To-do group (3.6, wp_drop_on_todo): a second task,
+        // lifted and dragged over the café card with a sideways drift as a
+        // thumb makes, goes before it (the swipe must not take the drag).
+        type("create:todo:0", "Smoke second")
+        until("the second task is on the list") { scr ->
+            scr.groups.any { g -> g.cards.any { it.title == "Smoke second" } }
+        }
+        val second = screen!!.groups.flatMap { it.cards }.first { it.title == "Smoke second" }
+        rule.onNodeWithTag("card:${second.task}").performScrollTo()
+        rule.onNodeWithTag("card:${cafe.task}").performScrollTo()
+        val lift = rule.onNodeWithTag("card:${second.task}").fetchSemanticsNode().boundsInRoot
+        val over = rule.onNodeWithTag("card:${cafe.task}").fetchSemanticsNode().boundsInRoot
+        assertTrue("both To-do cards are in sight", lift.height > 0f && over.height > 0f)
+        rule.onNodeWithTag("card:${second.task}").performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 200)
+            moveBy(Offset(-40f, ((over.top + 4f) - lift.center.y) / 2), delayMillis = 100)
+            moveBy(Offset(-30f, ((over.top + 4f) - lift.center.y) / 2), delayMillis = 100)
+            moveBy(Offset(0f, -2f), delayMillis = 100)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("drag:card").assertExists()
+        rule.onNodeWithTag("card:${second.task}").performTouchInput { up() }
+        until("the second task is just before the caf\u00e9 task") { scr ->
+            val ids = scr.groups.flatMap { g -> g.cards.map { it.task } }
+            val i = ids.indexOf(second.task)
+            i >= 0 && ids.getOrNull(i + 1) == cafe.task
+        }
+
         // 4.5: a suggested task's "+" adds it to To-do (the stub always has some;
         // the real core only once there is history).
         screen?.suggestions?.firstOrNull()?.let { first ->
