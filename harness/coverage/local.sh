@@ -5,7 +5,9 @@
 # example libclang-rt-18-dev), runs the C checks and, without --c-only, the golden, comparison and
 # simulator checks on the instrumented core (the replays add nothing they miss, and take hours).
 # FILE_TEXT limits the list to files whose path contains it (for example api_ui.c).
-# The list is in build/cov/uncovered.tsv: line, then uncovered.tsv's columns.
+# The list is in build/cov/uncovered.tsv: line, then uncovered.tsv's columns.  CHECKS=regex runs only
+# the C checks whose ctest names match (ctest -R), for a quick look while writing checks: the list
+# then also holds what the other checks reach.
 set -eu
 cd "$(dirname "$0")/../.."
 py=1
@@ -16,7 +18,7 @@ profdata=$(command -v llvm-profdata-18 || command -v llvm-profdata)
 cmake -S . -B build/cov -DCMAKE_C_COMPILER="$cc" -DWAYPOINT_COVERAGE=ON -DWAYPOINT_SHARED=ON >/dev/null
 cmake --build build/cov -j "$(nproc)" >/dev/null
 rm -rf build/cov/prof && mkdir -p build/cov/prof
-LLVM_PROFILE_FILE=$PWD/build/cov/prof/%p-%m.profraw ctest --test-dir build/cov -j "$(nproc)" | tail -3
+LLVM_PROFILE_FILE=$PWD/build/cov/prof/%p-%m.profraw ctest --test-dir build/cov -j "$(nproc)" ${CHECKS:+-R "$CHECKS"} | tail -3
 if [ $py = 1 ]; then
     ids=$(sed -e 's/#.*//' harness/build_checks/core_pytests.txt | xargs -n1 | grep -v -E 'test_(replay|timer)' | xargs)
     [ -z "$ids" ] || LLVM_PROFILE_FILE=$PWD/build/cov/prof/%p-%m.profraw \
