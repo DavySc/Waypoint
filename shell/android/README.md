@@ -32,6 +32,21 @@ the update. Before the app goes to anyone but Davy, a release key kept as
 a secret replaces it; Android then needs one uninstall, which deletes the
 app's own folder (move the log folder out first, 3.10).
 
+## Updates
+
+Davy chose an in-app check (2026-12-12), like the Windows app's. A test
+build (version name "0.1 (android-...)") asks GitHub's release list a
+minute after start and then once a day (Updater.kt, no settings toggle).
+When a newer `android-*` release has both its APK and its `.sha256`, it
+downloads the APK into the app's no-backup folder and checks its size,
+the `.sha256` file and GitHub's digest (Updates.kt, unit tested). Then a
+toast says "A new version of Waypoint is ready" with Later and Install.
+Install writes the APK into a PackageInstaller session; Android asks to
+confirm (the first time also to allow installs from Waypoint) and itself
+refuses an APK without this app's key. Local and pull request builds
+(tag "dev") never check. The real download is not run in CI (GitHub's API
+limits); the first proof is a phone on a release picking up the next one.
+
 ## Which core
 
 The app runs on the real core (`core/`, the default since the end of M3,
