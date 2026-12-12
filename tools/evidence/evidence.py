@@ -210,6 +210,28 @@ def cmd_coverage(args) -> int:
     return 0
 
 
+def cmd_uncovered(args) -> int:
+    """The outcomes of core/src that no check reaches, in harness/coverage/uncovered.tsv's
+    columns plus the line (first), from one llvm-cov export; with --unlisted only those without an
+    entry, with --file only those of files whose path contains one of the given texts."""
+    export = read_json(args.export)
+    cov = coverage_layer(export)
+    items = uncovered_items(export, cov["_spans"])
+    match_uncovered(items, read_tsv(os.path.join(REPO, "harness", "coverage", "uncovered.tsv")))
+    for it in items:
+        if args.file and not any(f in it["file"] for f in args.file):
+            continue
+        if args.unlisted and it["reason"] is not None:
+            continue
+        print("\t".join([str(it["line"]), it["file"], it["function"], it["kind"], it["what"], it["text"],
+                         it["reason"] or ""]))
+    t = cov["totals"]
+    print(f"# lines {pct(*t['lines'])}%, branches {pct(*t['branches'])}%, MC/DC {pct(*t['mcdc'])}%; "
+          f"{len(items)} not reached, {sum(it['reason'] is None for it in items)} without an entry",
+          file=sys.stderr)
+    return 0
+
+
 # ---------------------------------------------------------------------------------------------
 # build: the report
 
@@ -823,6 +845,11 @@ def main(argv: list[str]) -> int:
     p.add_argument("--out", required=True)
     p.add_argument("binaries", nargs="+")
     p.set_defaults(fn=cmd_coverage)
+    p = sub.add_parser("uncovered")
+    p.add_argument("export")
+    p.add_argument("--unlisted", action="store_true")
+    p.add_argument("--file", action="append")
+    p.set_defaults(fn=cmd_uncovered)
     p = sub.add_parser("build")
     p.add_argument("raw")
     p.add_argument("out")
