@@ -20,7 +20,7 @@ import java.security.MessageDigest
 
 /**
  * The in-app update check (README.md "Updates"), as the Windows app's:
- * a minute after start and then once a day, it asks GitHub for a newer
+ * right at start (in the background) and then once a day, it asks GitHub for a newer
  * Android test build, downloads its APK and checks it (size, the .sha256
  * file, GitHub's digest).  Then a toast offers "Install", which hands the
  * APK to Android's installer; Android itself checks that the APK carries
@@ -29,7 +29,6 @@ import java.security.MessageDigest
 object Updater {
     const val ACTION_STATUS = "app.waypoint.UPDATE_STATUS"
     private const val TAG = "waypoint"
-    private const val FIRST_MS = 60_000L
     private const val EVERY_MS = 24 * 60 * 60 * 1000L
 
     /** The release downloaded and checked, ready to install; null until then. */
@@ -49,7 +48,6 @@ object Updater {
         val dir = File(app.noBackupFilesDir, "update")
         val main = Handler(Looper.getMainLooper())
         Thread({
-            Thread.sleep(FIRST_MS)
             while (true) {
                 runCatching { check(dir, current, main) }
                     .onFailure { Log.w(TAG, "update check: $it") }

@@ -36,7 +36,7 @@ app's own folder (move the log folder out first, 3.10).
 
 Davy chose an in-app check (2026-12-12), like the Windows app's. A test
 build (version name "0.1 (android-...)") asks GitHub's release list a
-minute after start and then once a day (Updater.kt, no settings toggle).
+right at start (on its own thread) and then once a day (Updater.kt, no settings toggle).
 When a newer `android-*` release has both its APK and its `.sha256`, it
 downloads the APK into the app's no-backup folder and checks its size,
 the `.sha256` file and GitHub's digest (Updates.kt, unit tested). Then a
