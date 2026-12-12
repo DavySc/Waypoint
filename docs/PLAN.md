@@ -1174,6 +1174,32 @@ SPEC 4.5 (suggested tasks, PR 61) came with the merge of
 Its 3.11 (add a suggested task) keeps the number, so Set the repeat is
 3.12.  The key of a task that repeats is taken: D-R-17.
 
+After that merge and D-R-17 every scope was measured again, every plant
+from sequence 0 (CHECK-CHANGE).  Whole comparison: five plants go on
+`plants.KNOWN_MISSES`: `test_repeat.RepeatingTaskSuggested`,
+`StoppedSeriesKeepsItsKey` and `SeriesForgottenByTheNextSteps` (D-R-17:
+they need a history of a series; `test_repeat.py` and the vectors of
+`api_ui_sug` find them), and `test_views.DeleteOnAListedTaskNotShown` and
+`test_views.DeleteOnlyInTheTaskView` (#63; found at 479 and 46 on main,
+not within 1000 with the corpus of repeating tasks: no step of the corpus
+presses the delete of a To-do card on purpose, `steps.py` still opens the
+task view first, so main finds them by the odd presses only;
+`test_views.py` finds them).  They leave the lists of the scopes with
+that.  M3: hints unchanged; `test_repeat.NextStepByTheSeriesSteps`
+(D-R-17; the whole comparison finds it at sequence 406) differs only in
+the suggested tasks, which both scopes project away, and goes on the M3
+and M4 lists with the reason `_SUGGESTED`.  M4: `test_views.DeleteOnTheCard`
+is found at sequence 184 (97 before); nothing else moved.  Against
+`claude/stepicons-1796909405` the lists are now: whole 35 (35 there; gains
+`TickOnAFoldedCard`, `PosThenId`, the three of D-R-17 and the two of #63,
+loses the seven above), M3 150 (147; gains `SaveWithoutTheCommitBefore`,
+the two `LenLine` plants, `LenUndoOnFirstOnly`, `NextStepByTheSeriesSteps`;
+loses `PosThenId`, `DeleteOnAListedTaskNotShown`), M4 67 (67; gains
+`InputTestedBeforeCleaning`, `NothingClosesBetweenTheCommitAndTheAction`,
+`SaveWithoutTheCommitBefore`, `NextStepByTheSeriesSteps`; loses
+`DeleteOnAListedTaskNotShown`, `DeleteOnlyInTheTaskView`, `DeleteOnTheCard`,
+`MoveFromTheFirstDay`).
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a
