@@ -833,6 +833,74 @@ checks (offers, ownrun, undo vectors and ctests) come first.
 None. Sections 5, 7 and 9 and the reference answer every case the
 work orders needed; the decisions above are about the code only.
 
+## M5 decomposition
+
+Architect's plan for M5 (timer: SPEC section 6, 10.3, 10.4, and the
+"took N" of 10.5), 2026-12-12, Fable. Davy cannot start a timer on
+Android until the core has it, so the milestone is cut for speed: the
+architect builds it in one thread, in the order below, with no work
+orders (the leaves `measured.c` WO-5.01 and `timertext.c` WO-5.02 exist;
+`ownrun.c` reads the run since M4; `items.c` measures since the notes).
+Template: "M4 decomposition" above.
+
+### Shape
+
+| Layer | Module | What |
+|---|---|---|
+| API | `api_ui.c`, `api_fields.c`; `test_entries.c` | `wp_start_timer`, `wp_stop_timer`, `wp_still_working`, `wp_stop_now`, `wp_save_minutes_spent` become real; the field of 6.5; `wp_test_after_read_pass`, `wp_test_own_run`, `wp_test_measured_minutes`, the timer names of `wp_test_user_action` |
+| Frame | `ui.c` | The question of 6.5 in the refresh (its field goes when it does); the last step of a read pass (6.3) |
+| Screen | `screen.c` | Timer control and display of a card, text 2 of the running card (10.4) and of a done card (10.5), the question and its field, its time in `next_change` |
+| Rules | `actions.c` | 6.1 start, 6.2 end with a wanted `x`, the timer rule of 3.4 and 3.5 in the edit of tick and delete, 6.3, 6.5 "Still working", "Stop now", "Save" |
+| Model | `timer.c` (new) | Pure: `e` of 6.2, `T` and the question of 6.5, the snooze and its stored form, the newer run of 6.3 rule 3 |
+| Leaves | `measured.c`, `timertext.c`, `ownrun.c` (built); `items.c` gains E of 6.1 | |
+
+`wp_core` gains `snooze` and `pass` (the arena of the last step).
+
+### Decisions
+
+| # | Decision |
+|---|---|
+| D-M5-1 | **Every timer edit goes through the one edit helper** of `actions.c` (D-M3-4): the segment write of 6.2 and the `run` write are writes of the same edit as the tick, delete or start they belong to, in the order of the reference (`timer.py _end_writes`: the task's write, the segment, `run`). User actions fill undo slots as any action (`_act`: a delete with the timer rule fills the `deleted` slot); the edit of 6.3 fills none (the reference's `edit`). |
+| D-M5-2 | **E of 6.1** (the greatest `end` of this install's segments) is kept by the snapshot (`wp_items.own_last_end`, computed with the measured minutes at load), so a start costs no scan. `wp_seg_rec` gains `by`. |
+| D-M5-3 | **6.3 is `store->last_step`**, set by `wp_open` before the store opens, so the startup pass and the pass that ends "Folder unavailable" mode evaluate it (1.8, 1.10). It runs with the pass's "now", in an arena of its own (`core->pass`: the action that caused the pass may still hold `core->act`), reloads the snapshot, and makes its edit with `in_last_step` set, so what the edit leaves due runs when the pass has ended (1.9, 1.12). A cache read error there is 1.9 for "an edit made in the last step": exit in the rebuilding pass, else a rebuild due. Out of memory there: the timer is not ended in this pass; the pass reports `WP_ERR_NO_MEMORY` (`store->last_step_no_memory`) and the next pass tests again. |
+| D-M5-4 | **Rule 3 of 6.3** scans the cache's `run` entries (`wp_entries_each`) only when a timer runs and rules 1 and 2 did not hold: one scan per read pass while a timer runs. M7 measures it with the rest (PERF-2). |
+| D-M5-5 | **The snooze** is kept in `wp_core` and in app-private storage (`WP_KEY_SNOOZE`, the reference's form `[start, minutes]`). It is read from storage once, at first need; "Still working" stores it and then keeps it in memory. A value that cannot be read or is not that form is no snooze. A `put` that fails keeps the memory copy: the question is snoozed until the app closes (no rule covers a storage that cannot be written; nothing is shown). `wp_test_clone` copies it. |
+| D-M5-6 | **The question is computed, never kept**: this install's run, the task's `len`, the snooze and one clock reading; not in "Folder unavailable" mode (1.10). The refresh discards the field of 6.5 when it is not shown (0.7). "Save" is the commit of that field (reference `views.py _save`): not dirty or empty, nothing; a value above the elapsed minutes makes no edit and empties the field; an edit stopped at step 2 or 3 of 1.12 keeps it dirty. |
+| D-M5-7 | **`waypoint.h` is unchanged.** `wp_card.timer`, `timer_display`, `wp_screen.question`, `minutes_spent`, `next_change` and the five controls were declared in M3 and are now filled. `waypoint_test.h` (not frozen) loses "until M5" in its comments only. |
+| D-M5-8 | **A run on a string that is no visible task** (2.4) has no card and no control: only 6.3 rule 2 ends it, at the next read pass, or a start on another task. The question can show for it (the reference's `_question`), with `len` 0. |
+| D-M5-9 | **Layer 3 under an M5 scope** (H13d): M4 plus the presses `start_timer`, `stop_timer`, `still_working`, `stop_now`, `save_minutes_spent`, the field `minutes_spent`, their steps, and the projection keeps `question`, `timer`, `timer_display`; the reference keeps everything but the opened note (8.5, 8.6) and the suggestions, whose comparison is M6's. |
+| D-M5-10 | **Vectors.** The M4 references of `gen.py` (`_M4Off`) get the timer on and the M4 projection gains `timer`, `timer_display` and `question` (`screen_json.h` writes them), so `screen.tsv`, `api_ui4.tsv`, `ui4.tsv` and `entries4.tsv` check the timer wherever their states hold a run; `api_ui4` gains timer scripts (start, switch, stop, tick and delete with the rule, the question and its three controls, 6.3 by delivered lines), and `timer.tsv` checks `timer.c`. |
+| D-M5-11 | **Layer 2 on the core**: `TimerDriver` over `CoreReplayInstall` (H12c: `log`, `after_read_pass`, `own_run`, `question_shown`, `measured_minutes`, `save_minutes`), every config of `test_timer_driver.py CONFIGS` in CI (`test_timer_driver_on_the_core`), `SLOW` nightly. The full simulator kinds on the core (timer and "usually" ops) stay with M6/M7. |
+
+### Order of work (each step a commit)
+
+1. This section.
+2. `timer.c` with `timer.tsv` and `timer_test.c`; `items.c` E.
+3. `actions.c` rules, `ui.c` last step and question, `api_ui.c` controls, `screen.c`, `test_entries.c`; vectors of D-M5-10.
+4. H12c and the timer driver on the core.
+5. H13d: the M5 scope, its self-tests, hints (`measure.py`), `KNOWN_MISSES` judged by `WAYPOINT_SLOW=1 test_compare.py`; `test_m5_on_the_core`.
+6. The gate: both compilers, sanitizers, `core_pytests.txt`, the shells' builds.
+
+### Ambiguities named
+
+- **`stop_timer` names the task** of the running card (0.1); an empty id
+  is a Stop pressed while none was shown (the header says so): only the
+  commit of 0.7.
+- **Start on the running card's task** does nothing (6.1); the control
+  test already fails, since that card shows Stop.
+- **A done task with this install's run still on it** (the tick came
+  from another device and no pass has run, or the edit of 6.3 was
+  stopped): no running card, no control (10.3); the card follows 10.5.
+- **"Take it back" (3.11)** deletes with the timer rule per task
+  (reference `suggest.py`): the end writes follow the delete of the
+  task the run is on.
+
+### Questions for Davy (behaviour)
+
+None that block. One to confirm: when app-private storage cannot be
+written, "Still working" snoozes the question only until the app closes
+(D-M5-5).
+
 ## M3 review follow-ups for M4
 
 Opus milestone review, 2026-12-09 (must-fix items done before the freeze).
