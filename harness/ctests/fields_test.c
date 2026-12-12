@@ -800,6 +800,77 @@ static void test_input_direct(state *s, const vec_file *v)
     wp_fields_free(&f);
 }
 
+/* The index of a create or budget field outside its range is not on the screen, is not dirty and
+   shows nothing (3.2, 3.9, 10.2): the bounds of each kind, in each view. */
+static void test_indexes(state *s, const vec_file *v)
+{
+    state_load(s, "-", v);
+    wp_date days[WP_DAYS_MAX];
+    set_ui(&s->ui, "day,2026-12-08,-");
+    s->ui.day_count = 2;
+    const int n = (int)wp_views_days(&s->ui, days) * WP_PART_COUNT;
+    vec_check(n == 2 * WP_PART_COUNT, NULL, "10.2", "%d create places for two days", n);
+    for (int view = 0; view < 3; view++) {
+        const char *name[3] = {"day,2026-12-08,-", "todo,2026-12-08,-", "settings,2026-12-08,-"};
+        set_ui(&s->ui, name[view]);
+        s->ui.day_count = 2;
+        const bool day = view == 0, todo = view <= 1, settings = view == 2;
+        vec_check(
+            wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, 0), &s->ui, &s->items, false) == day &&
+                wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n - 1), &s->ui, &s->items, false) ==
+                    day &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, -1), &s->ui, &s->items, false) &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n), &s->ui, &s->items, false),
+            NULL, "10.2", "create_task shown, view %d", view);
+        vec_check(
+            wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 0), &s->ui, &s->items, false) == todo &&
+                wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 3), &s->ui, &s->items, false) ==
+                    todo &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, -1), &s->ui, &s->items, false) &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 4), &s->ui, &s->items, false),
+            NULL, "4.1", "create_todo shown, view %d", view);
+        vec_check(wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 0), &s->ui, &s->items, false) ==
+                          settings &&
+                      wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 6), &s->ui, &s->items, false) ==
+                          settings &&
+                      !wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, -1), &s->ui, &s->items, false) &&
+                      !wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 7), &s->ui, &s->items, false),
+                  NULL, "3.9", "budget shown, view %d", view);
+    }
+
+    /* Dirty queries with an index outside the range: never dirty, whatever else is dirty. */
+    wp_fields f;
+    wp_fields_init(&f);
+    make_dirty(&f, mk(WP_FIELD_CREATE_TASK, NULL, 0), "a");
+    make_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, 0), "b");
+    make_dirty(&f, mk(WP_FIELD_TITLE, NULL, 0), "c");
+    const int bad[3] = {-1, WP_DAYS_MAX * WP_PART_COUNT, 99};
+    for (size_t i = 0; i < 3; i++) {
+        vec_check(wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TASK, NULL, bad[i])) == NULL &&
+                      wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, bad[i])) == NULL &&
+                      wp_fields_dirty(&f, mk(WP_FIELD_TITLE, NULL, bad[i])) == NULL,
+                  NULL, "0.7", "an index %d is dirty", bad[i]);
+    }
+    vec_check(wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TASK, NULL, 0)) != NULL &&
+                  wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, 0)) != NULL &&
+                  wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, WP_PRIO_COUNT - 1)) == NULL &&
+                  wp_fields_dirty(
+                      &f, mk(WP_FIELD_CREATE_TASK, NULL, WP_DAYS_MAX * WP_PART_COUNT - 1)) == NULL,
+              NULL, "0.7", "the dirty create fields");
+    /* The budget of a weekday that does not exist shows nothing. */
+    set_ui(&s->ui, "settings,2026-12-08,-");
+    for (int i = 0; i < 2; i++) {
+        wp_buf out;
+        wp_buf_init(&out);
+        wp_err e = wp_fields_content(&out, &f, mk(WP_FIELD_BUDGET, NULL, i == 0 ? -1 : 7), &s->ui,
+                                     &s->items);
+        vec_check(e == WP_ERR_OK && out.len == 0, NULL, "3.9",
+                  "content of budget %d: %d, %zu bytes", i == 0 ? -1 : 7, (int)e, out.len);
+        wp_buf_free(&out);
+    }
+    wp_fields_free(&f);
+}
+
 int main(int argc, char **argv)
 {
     static char path[4096];
@@ -821,6 +892,7 @@ int main(int argc, char **argv)
     none.path = "(direct)";
     test_question(&s, &none);
     test_input_direct(&s, &none);
+    test_indexes(&s, &none);
     state_free(&s);
     wp_arena_free(arena);
     remove(db_path);

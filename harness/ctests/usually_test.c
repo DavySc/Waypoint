@@ -69,5 +69,16 @@ int main(int argc, char **argv)
             vec_die("%s:%ld: unknown vector kind %s", v.path, v.number, kind);
         }
     }
+    /* The median of three samples whichever one it is (8.3): a first sample between the other two
+       with the third lower than it (and the reverse), so the middle one is neither a nor b. */
+    {
+        const int64_t up[3] = {100, 130, 60};
+        const int64_t down[3] = {130, 60, 100};
+        const int64_t low[3] = {60, 130, 100};
+        const int64_t mid[3] = {100, 60, 130};
+        vec_check(wp_usually_round(up) == 100 && wp_usually_round(down) == 100 &&
+                      wp_usually_round(low) == 100 && wp_usually_round(mid) == 100,
+                  NULL, "8.3", "the median of three samples is wrong");
+    }
     return vec_done("usually");
 }

@@ -349,6 +349,82 @@ static void run_steps_text(const vec_file *v)
     free(want);
 }
 
+/* ---- Direct checks ---------------------------------------------------------------------------- */
+
+/* Records of a part outside 0..3 are left out of a day (not indexed); the others are listed. */
+static void test_bad_parts(void)
+{
+    static wp_task_rec t[4];
+    const char *ids[4] = {"t0000000000000001", "t0000000000000002", "t0000000000000003",
+                          "t0000000000000004"};
+    const int parts[4] = {-1, 4, 2, 0};
+    wp_date day = {2026, 12, 9};
+    for (int i = 0; i < 4; i++) {
+        wp_record_task_init(&t[i], ids[i]);
+        t[i].visible = true;
+        t[i].place.on_day = true;
+        t[i].place.day = day;
+        t[i].place.part = parts[i];
+        t[i].place.start = -1;
+    }
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_lists_part out[4];
+    wp_err e = wp_lists_day(t, 4, day, arena, out);
+    vec_check(e == WP_ERR_OK && out[0].count == 1 && out[0].task[0] == 3 && out[1].count == 0 &&
+                  out[2].count == 1 && out[2].task[0] == 2 && out[3].count == 0,
+              NULL, "4.2", "a part outside 0..3 was listed (error %d)", (int)e);
+    wp_arena_free(arena);
+}
+
+/* An arena that cannot give its first block, or its second (the records fill the first): each
+   list is WP_ERR_NO_MEMORY with the out-parameters as they were (CONV-4). */
+static void test_out_of_memory(void)
+{
+    enum { N = 3000 };
+    static wp_task_rec t[N];
+    static wp_step_rec st[N];
+    for (size_t i = 0; i < N; i++) {
+        wp_record_task_init(&t[i], "t0000000000000001");
+        wp_record_step_init(&st[i], "s0000000000000001");
+    }
+    wp_date day = {2026, 12, 9};
+    for (long fail = 0; fail < 2; fail++) {
+        wp_arena *arena = NULL;
+        if (wp_arena_new(&arena) != WP_ERR_OK)
+            vec_die("out of memory");
+        wp_lists_group g[WP_LISTS_TODO_GROUPS];
+        wp_lists_part p[4];
+        const size_t *order = (const size_t *)(uintptr_t)1;
+        size_t count = 99;
+        memset(g, GARBAGE, sizeof g);
+        memset(p, GARBAGE, sizeof p);
+        wp_buf_fail_after(fail);
+        wp_err e1 = wp_lists_todo(t, N, 0, arena, g);
+        wp_buf_fail_after(-1);
+        vec_check(e1 == WP_ERR_NO_MEMORY && g[0].count == 0xA5A5A5A5A5A5A5A5u, NULL, "4.1",
+                  "todo with allocation %ld failing: %d", fail, (int)e1);
+        wp_arena_free(arena);
+        if (wp_arena_new(&arena) != WP_ERR_OK)
+            vec_die("out of memory");
+        wp_buf_fail_after(fail);
+        wp_err e2 = wp_lists_day(t, N, day, arena, p);
+        wp_buf_fail_after(-1);
+        vec_check(e2 == WP_ERR_NO_MEMORY && p[0].count == 0xA5A5A5A5A5A5A5A5u, NULL, "4.2",
+                  "day with allocation %ld failing: %d", fail, (int)e2);
+        wp_arena_free(arena);
+        if (wp_arena_new(&arena) != WP_ERR_OK)
+            vec_die("out of memory");
+        wp_buf_fail_after(fail);
+        wp_err e3 = wp_lists_steps(st, N, 0, arena, &order, &count);
+        wp_buf_fail_after(-1);
+        vec_check(e3 == WP_ERR_NO_MEMORY && order == (const size_t *)(uintptr_t)1 && count == 99,
+                  NULL, "4.3", "steps with allocation %ld failing: %d", fail, (int)e3);
+        wp_arena_free(arena);
+    }
+}
+
 int main(int argc, char **argv)
 {
     wp_arena *arena = NULL;
@@ -387,6 +463,8 @@ int main(int argc, char **argv)
         }
     }
     wp_arena_free(arena);
+    test_bad_parts();
+    test_out_of_memory();
     vec_check(todo > 400 && day > 1200 && step > 400, NULL, "4.1", "%ld, %ld, %ld rows", todo, day,
               step);
     return vec_done("lists");

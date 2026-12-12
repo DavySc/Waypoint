@@ -1423,6 +1423,7 @@ CALL(c_undo, wp_undo(core, ID1, WP_UNDO_PLACE, ((wp_stamp){1, 2, "0123456789abcd
 CALL(c_use, wp_use_usual(core, ID1, 7))
 CALL(c_keep, wp_keep_length(core, ID1))
 CALL(c_time, wp_time_passed(core))
+CALL(c_enter_length, wp_field_enter(core, (wp_field){WP_FIELD_LENGTH, {{0}}, 0}))
 
 typedef enum { TYPE_NONE, TYPE_TITLE, TYPE_BUDGET } typed_in;
 
@@ -1557,6 +1558,10 @@ static void test_out_of_memory(void)
         {"wp_show_next_day", day, c_next, TYPE_NONE, false},
         {"wp_show_today", day_t1, c_today, TYPE_NONE, false},
         {"wp_show_today with a dirty title", day_t1, c_today, TYPE_TITLE, false},
+        {"wp_field_enter in another field than the dirty title", day_t1, c_enter_length, TYPE_TITLE,
+         false},
+        {"wp_field_enter in another field, the cache failing", day_t1, c_enter_length, TYPE_TITLE,
+         true},
         {"wp_open_task", day, c_open_task, TYPE_NONE, false},
         {"wp_open_task with a dirty title", day_t1, c_open_task, TYPE_TITLE, false},
         {"wp_close_task", day_t1, c_close_task, TYPE_NONE, false},

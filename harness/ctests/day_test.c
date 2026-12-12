@@ -122,6 +122,16 @@ int main(int argc, char **argv)
     }
     vec_check(d.year == 9999 && d.month == 12 && d.day == 31, NULL, "0.1", "walk ended early");
     vec_check(days == 2932897, NULL, "2", "%ld days in the range, want 2932897", days);
+    /* Malformed day texts (spec 2: YYYY-MM-DD, digits and two dashes only). */
+    {
+        static const char *const BAD[] = {"2024-01x01", "2024-ab-01", "2024-01-ab", "2024x01-01",
+                                          "abcd-01-01"};
+        for (size_t i = 0; i < sizeof BAD / sizeof BAD[0]; i++) {
+            wp_date junk = {0, 0, 0};
+            vec_check(!wp_day_parse((const uint8_t *)BAD[i], 10, &junk), NULL, "2",
+                      "%s parsed as a day", BAD[i]);
+        }
+    }
     wp_buf_free(&buf);
     return vec_done("day");
 }
