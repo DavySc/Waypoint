@@ -117,7 +117,7 @@ def test_every_step_and_event_runs():
     # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
     # set_step_icon: D-I-4; suggestions: 3.11, 4.5; tick_step_of, untick_step_of,
     # set_repeat: D-R-12
-    assert len(controls) == 43
+    assert len(controls) == 46
     assert {"press " + name for name in controls} <= set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
