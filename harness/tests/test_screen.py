@@ -67,7 +67,7 @@ def test_card(new=Install):
     assert card(a, t) == {"task": t, "icon": "task", "title": "Write the report",
                           "ticked": False, "priority": None, "texts": [],
                           "timer": "start", "timer_display": None, "len_undo": None,
-                          "len_undo_stamp": None}
+                          "len_undo_stamp": None, "fold": None, "steps": []}
     # Only a visible task has a card.
     assert a.shown_card(tid(9)) is None
     raw(a, tid(9), "len", 5)
@@ -223,12 +223,16 @@ def test_task_view(new=Install):
     later(a, a.tick_step, s1)
     shown = a.screen()["task"]
     # Everything the card shows, and its fields, start time and steps.
-    assert shown == {"card": card(a, t),
+    # The task view's card has no fold control and no steps (10.7).
+    assert shown == {"card": dict(card(a, t), fold=None),
                      "title": field("Report"), "length": field("60"),
                      "start": None, "has_start_control": True,
-                     "steps": [{"step": s2, "title": field("step 2"), "ticked": False},
-                               {"step": s1, "title": field("step 1"), "ticked": True},
-                               {"step": s3, "title": field("step 3"), "ticked": False}],
+                     "steps": [{"step": s2, "title": field("step 2"), "ticked": False,
+                                "icon": "task"},
+                               {"step": s1, "title": field("step 1"), "ticked": True,
+                                "icon": "task"},
+                               {"step": s3, "title": field("step 3"), "ticked": False,
+                                "icon": "task"}],
                      "create_step": field("")}
     assert shown["card"]["texts"] == [text("1 h"), text("guess", GREY), text("1/3")]
     assert shown["card"]["len_undo"] == "Changed from no length · Undo"
@@ -253,16 +257,16 @@ def test_task_view(new=Install):
     later(a, a.press, "show_view", "day")
     later(a, a.press, "open_task", other)
     shown = a.screen()["task"]
-    assert shown["card"] == card(a, other) and shown["card"]["timer_display"] is None
+    assert shown["card"] == dict(card(a, other), fold=None) and shown["card"]["timer_display"] is None
     assert shown["steps"] == [{"step": sid(9), "title": field("of the other task"),
-                               "ticked": False}]
+                               "ticked": False, "icon": "task"}]
     # A task view opens over the To-do view as well.
     later(a, a.press, "show_view", "todo")
     assert a.screen()["task"] is None
     later(a, a.press, "open_task", t)
     shown = a.screen()
     assert shown["view"] == "todo" and shown["task"] is not None
-    assert shown["task"]["card"] == shown["todo"]["groups"][3]["cards"][0]
+    assert shown["task"]["card"] == dict(shown["todo"]["groups"][3]["cards"][0], fold=None)
     assert shown["task"]["card"]["task"] == t
 
 
@@ -325,19 +329,19 @@ def test_the_whole_screen(new=Install):
                   text("1/2")],
         "timer": "start", "timer_display": None,
         "len_undo": "Changed from no length · Undo",
-        "len_undo_stamp": list(a.entry(report, "len"))}
+        "len_undo_stamp": list(a.entry(report, "len")), "fold": "folded", "steps": []}
     call_card = {
         "task": call, "icon": "task", "title": "Call the bank", "ticked": False,
         "priority": None, "texts": [text("Now · 29 min over", AMBER)],
         "timer": "stop", "timer_display": "%d:%02d" % (gone_ms // M, gone_ms % M // 1000),
         "len_undo": "Changed from no length · Undo",
-        "len_undo_stamp": list(a.entry(call, "len"))}
+        "len_undo_stamp": list(a.entry(call, "len")), "fold": None, "steps": []}
     big_card = {
         "task": big, "icon": "task", "title": "Clear the attic", "ticked": False,
         "priority": None, "texts": [text("6 h 40"), text("guess", GREY)],
         "timer": "start", "timer_display": None,
         "len_undo": "Changed from no length · Undo",
-        "len_undo_stamp": list(a.entry(big, "len"))}
+        "len_undo_stamp": list(a.entry(big, "len")), "fold": None, "steps": []}
     expected = {
         "view": "day", "banner": None, "can_edit": True,
         "day": {
@@ -391,10 +395,12 @@ def test_the_whole_screen(new=Install):
     later(a, a.press, "open_task", report)
     later(a, a.press, "open_note", report, True)
     a.field_changed(TITLE, "Write the report")
-    task_view = {"card": report_card, "title": field("Write the report"),
+    task_view = {"card": dict(report_card, fold=None), "title": field("Write the report"),
                  "length": field("90"), "start": None, "has_start_control": True,
-                 "steps": [{"step": sid(1), "title": field("outline"), "ticked": True},
-                           {"step": sid(2), "title": field("draft"), "ticked": False}],
+                 "steps": [{"step": sid(1), "title": field("outline"), "ticked": True,
+                            "icon": "task"},
+                           {"step": sid(2), "title": field("draft"), "ticked": False,
+                            "icon": "task"}],
                  "create_step": field("")}
     # 8.6: Monday is 2 h 20 over; "Use 20 min" takes 1 h 10 off.
     note = {"task": report, "use": "Use 20 min", "keep": "Keep 1 h 30", "minutes": 20,
@@ -419,6 +425,7 @@ def test_the_whole_screen(new=Install):
     for card in (report_card, call_card, big_card):
         card["len_undo"] = card["len_undo_stamp"] = None
     expected["day"]["moved"] = expected["deleted"] = None
+    task_view["card"] = dict(report_card, fold=None)
     assert a.screen() == dict(expected, task=task_view, note=note, question=question)
     later(a, a.press, "show_view", "todo")
     todo = {"moved": None,
@@ -429,7 +436,8 @@ def test_the_whole_screen(new=Install):
             + [{"heading": "Done", "create": None, "cards": [
                 {"task": tid(n), "icon": "task", "title": "write report", "ticked": True,
                  "priority": None, "texts": [text("took 20 min")], "timer": None,
-                 "timer_display": None, "len_undo": None, "len_undo_stamp": None}
+                 "timer_display": None, "len_undo": None, "len_undo_stamp": None,
+                 "fold": None, "steps": []}
                 for n in (102, 101, 100)]}],
             # 4.5: the report on today has one of its two steps done.
             "suggested": [{"title": "draft", "icon": "code",
@@ -517,8 +525,8 @@ def test_on_the_app(test):
 def cards_with(change):
     """A plant that changes every card shown."""
     class Planted(Install):
-        def shown_card(self, task):
-            shown = super().shown_card(task)
+        def shown_card(self, task, in_view=True):
+            shown = super().shown_card(task, in_view)
             if shown is not None:
                 change(self, shown)
             return shown
@@ -751,7 +759,8 @@ class StepsOfEveryTask(_TaskView):
         other = [t for part in self.day_parts(self.ui.day) for t in part if t != self.ui.task]
         for t in other:
             shown["steps"] += [{"step": s, "title": self.field(step_title(s)),
-                                "ticked": self.value(s, "done")} for s in self.steps(t)]
+                                "ticked": self.value(s, "done"), "icon": self.value(s, "icon")}
+                               for s in self.steps(t)]
 
 
 class StartControlForATaskOnTheTodoList(_TaskView):

@@ -49,6 +49,13 @@ class Steps:
             return
         self._act(self.now(), [(step, "title", title)])
 
+    def set_step_icon(self, step, icon):
+        """3.8: edit the icon.  The control offers only the icons of 10.6,
+        as 3.3 says for a task's (edits.py set_icon)."""
+        if not isinstance(icon, str) or icon not in items.ICONS:
+            raise ValueError("not an icon name of 10.6: %r" % (icon,))
+        self._act(self.now(), [(step, "icon", icon)])
+
     def tick_step(self, step):
         self._act(self.now(), [(step, "done", True)])
 

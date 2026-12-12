@@ -198,7 +198,8 @@ M3 = Scope(
     rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 7)]
     + ["3.%d" % i for i in range(1, 10)] + ["4.%d" % i for i in range(1, 5)],
     plant_files=("test_fields", "test_views", "test_screen", "test_lists", "test_steps",
-                 "test_tasks", "test_values", "test_hand_order"),
+                 "test_tasks", "test_values", "test_hand_order", "test_card_steps",
+                 "test_step_icons"),
     card_notes=True,
 )
 
@@ -430,10 +431,27 @@ KNOWN_MISSES = {
     # among three, Move from it, and the moved lines of each day.
     # The hand order (docs/PLAN.md D-O-5, D-O-7): the moved lines of a drop.
     "test_hand_order.UndoOfPlaceAlsoResetsPos": _UNDO,
+    "test_hand_order.PosThenId":
+        "reachable, rare (not within the first 1000 sequences of the M3 corpus): two tasks "
+        "of one list with the same `pos` (written elsewhere, or kept through 3.3 or 3.7) "
+        "whose old key and id order differ; the M4 scope, the whole comparison and "
+        "test_hand_order.py find it",
     "test_fields.NothingClosesBetweenTheCommitAndTheAction":
         "reachable, rare (not within the first 4000 sequences of the M3 corpus since the "
         "hand order changed it): a commit before Delete that a refresh would have "
         "followed by closing the task view; the whole comparison finds it",
+    # Steps on cards (docs/PLAN.md D-S-5) changed the corpus.
+    "test_card_steps.FoldForgottenWithoutSteps":
+        "reachable, rare (not within the first 1000 sequences of the M3 corpus): an "
+        "unfolded card whose last visible step goes and then a new one comes; the whole "
+        "comparison and test_card_steps.py find it",
+    # The delete control of a To-do card (10.7, #63) with the steps of PR 57:
+    # the whole comparison finds this one now (sequence 479), so it is a
+    # plant of the scopes too.
+    "test_views.DeleteOnAListedTaskNotShown":
+        "reachable, rare (not within the first 1000 sequences of the M3 corpus): a delete "
+        "pressed for a task of the To-do list while Settings is shown, where the list and "
+        "its delete control are not (10.7); the whole comparison and test_views.py find it",
     "test_views.PanelOfTheFirstDayOnly": _PANEL,
     "test_views.PanelOfAnyDay": _PANEL,
     "test_views.MoveFromTheFirstDay": _PANEL,
@@ -459,19 +477,27 @@ M4_KNOWN_MISSES = dict(
     **{
         "test_views.OpeningANoteKeepsThePanel": _NOTE,
         "test_screen.TextsAsObjects": _PLAIN,
-        "compare.TheRunningTaskIsOffered":
+        # Step icons (docs/PLAN.md D-I-5) changed the corpus: two plants the M4
+        # corpus found it no longer finds within 1000 sequences.
+        "test_views.MoveFromTheFirstDay":
             "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
-            "the hand order changed it; sequence 1438 finds it): a run of this install "
-            "written elsewhere for a task the panel would offer; the whole comparison "
-            "finds it",
+            "step icons changed it): Move to next day from the panel of a day shown other "
+            "than the first; the whole comparison and test_views.py find it",
+        "test_views.DeleteOnTheCard":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
+            "step icons changed it): Delete pressed for a card of the view whose task view "
+            "is not open (a press that waited while its task view closed); the whole "
+            "comparison and test_views.py find it",
         "test_views.DeleteOnlyInTheTaskView":
             "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
             "sequence 1972 finds it): the delete of a To-do card with no task view open "
             "(10.7); the whole comparison and the M3 scope find it, and test_views.py",
-        "test_hand_order.PosOrdersTasksWithAStart":
-            "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
-            "sequence 1046 finds it): two tasks with a start time in one part whose `pos` "
-            "and start order differ; the whole comparison and test_hand_order.py find it",
+        # As under M3: found by the whole comparison since the steps of PR 57
+        # (sequence 479), so a plant of the scope, which its corpus does not find.
+        "test_views.DeleteOnAListedTaskNotShown":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus): a delete "
+            "pressed for a task of the To-do list while Settings is shown, where the list and "
+            "its delete control are not (10.7); the whole comparison and test_views.py find it",
     })
 
 

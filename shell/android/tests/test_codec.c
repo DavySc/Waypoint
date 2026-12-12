@@ -108,8 +108,8 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
     s->create_step = in("", true);
     s->task_has_start_control = true;
     s->task_start = 540;
-    steps[0] = (wp_step){id("s00000000000000c1"), in("Warm up", true), true};
-    steps[1] = (wp_step){id("s00000000000000c2"), in("Intervals", true), false};
+    steps[0] = (wp_step){id("s00000000000000c1"), in("Warm up", true), true, "run"};
+    steps[1] = (wp_step){id("s00000000000000c2"), in("Intervals", true), false, "task"};
     s->steps = steps;
     s->step_count = 2;
 

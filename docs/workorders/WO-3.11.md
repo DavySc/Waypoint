@@ -107,7 +107,9 @@ none starts while another is in progress. A user action that had to wait
 for a read pass or another action is carried out only if the control it
 used is still shown and enabled when its turn comes and still stands for
 the same action on the same item (a tick control that has become an
-un-tick control does not; an "Undo" control only with the same slot
+un-tick control does not, nor does a fold control (10.7) that has become
+an unfold control; a step's tick control only while that step is still
+shown with it, in the task view or on an unfolded card; an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
 a drop of a task at a position (3.6) only if the task it was dropped
@@ -206,7 +208,7 @@ install id and no folder path in app-private storage uses the default
 folder too and stores its path. A start that finds no install id is a
 first run, whatever else is stored. Every start of the app,
 the first and the one after a folder change included, opens the Day view
-on today, showing one day.
+on today, showing one day, with every card folded (10.7).
 
 ## Requirements
 1. Order in every entry point that is a user action: (1) store.exit set: return it; (2) argument checks: WP_INVALID_ARGUMENT, nothing done (not even a refresh); (3) wp_ui_begin; (4) the entry point's own test that it is input (wp_field_changed only); (5) wp_ui_action; (6) the control test; (7) the rule; (8) wp_ui_refresh; (9) wp_ui_status.

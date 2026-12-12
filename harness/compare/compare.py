@@ -120,8 +120,8 @@ class Reach:
                                + result[0]] += 1
                 return result
 
-            def _act(self, now, writes, creating=False):
-                outcome = super()._act(now, writes, creating)
+            def _act(self, now, writes, creating=False, **more):
+                outcome = super()._act(now, writes, creating, **more)
                 reach.outcomes["user action: " + outcome] += 1
                 return outcome
         return Counting

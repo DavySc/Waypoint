@@ -75,6 +75,18 @@ static void card(cursor *c, wp_card *k)
     }
     k->timer_display = text(c, k->timer_display);
     offer(c, &k->length_undo);
+    /* 10.7: the steps of an unfolded card. */
+    const wp_card_step *steps = k->steps;
+    wp_card_step *sdst = array(c, steps, k->step_count, sizeof *steps);
+    for (size_t i = 0; i < k->step_count; i++) {
+        const char *title = text(c, steps[i].title);
+        const char *icon = text(c, steps[i].icon);
+        if (sdst != NULL) {
+            sdst[i].title = title;
+            sdst[i].icon = icon;
+        }
+    }
+    k->steps = sdst;
 }
 
 /* Copies `count` cards and what they point to; returns the copy. */
@@ -156,6 +168,7 @@ static void walk(cursor *c, wp_screen *s)
     for (size_t i = 0; i < s->step_count; i++) {
         wp_step st = steps[i];
         winput(c, &st.title);
+        st.icon = text(c, st.icon);
         if (sdst != NULL) {
             sdst[i] = st;
         }

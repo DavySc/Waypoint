@@ -74,10 +74,10 @@ static bool ui_on_todo_list(const wp_core *core, const wp_task_rec *t)
     return !t->place.on_day && (!t->done || t->done_at >= core->today_start);
 }
 
-/* The view shows the card of `task` (the reference views.py view_tasks). */
-static bool ui_in_view(const wp_core *core, const wp_id *task)
+/* The task has a card in the view: the days shown and the To-do list, not
+   the task view (the reference views.py view_tasks). */
+static bool ui_rec_in_view(const wp_core *core, const wp_task_rec *t)
 {
-    const wp_task_rec *t = ui_task(core, task);
     if (t == NULL || !t->visible)
         return false;
     switch (core->ui.view) {
@@ -89,6 +89,12 @@ static bool ui_in_view(const wp_core *core, const wp_id *task)
     default:
         return false;
     }
+}
+
+/* The view shows the card of `task`. */
+static bool ui_in_view(const wp_core *core, const wp_id *task)
+{
+    return ui_rec_in_view(core, ui_task(core, task));
 }
 
 /* 'Card shown' (the reference views.py card_shown). */
@@ -135,15 +141,30 @@ static bool ui_step_shown(const wp_core *core, const wp_id *step)
     return ui_open_step(core, step) != NULL;
 }
 
-static bool ui_step_undone(const wp_core *core, const wp_id *step)
+/* The step is shown with its tick control: in the open task view, or on
+   an unfolded card in the view (10.7; the reference views.py step_shown). */
+static const wp_step_rec *ui_tickable_step(const wp_core *core, const wp_id *step)
 {
     const wp_step_rec *rec = ui_open_step(core, step);
+    if (rec != NULL)
+        return rec;
+    size_t s = wp_items_step(&core->items, (const uint8_t *)step->text, strlen(step->text));
+    if (s == SIZE_MAX || !core->items.steps[s].visible)
+        return NULL;
+    rec = &core->items.steps[s];
+    const wp_task_rec *t = &core->items.tasks[rec->task_index];
+    return ui_rec_in_view(core, t) && wp_folds_unfolded(&core->folds, &t->id) ? rec : NULL;
+}
+
+static bool ui_step_undone(const wp_core *core, const wp_id *step)
+{
+    const wp_step_rec *rec = ui_tickable_step(core, step);
     return rec != NULL && !rec->done;
 }
 
 static bool ui_step_done(const wp_core *core, const wp_id *step)
 {
-    const wp_step_rec *rec = ui_open_step(core, step);
+    const wp_step_rec *rec = ui_tickable_step(core, step);
     return rec != NULL && rec->done;
 }
 
@@ -336,6 +357,33 @@ wp_status wp_close_note(wp_core *core, wp_id task)
     return ui_leave(core, WP_ERR_OK);
 }
 
+/* 10.7: the fold controls.  0.1: only while the card is in the view with
+   that control (a task with a visible step); no edit, so also in "Folder
+   unavailable" mode (1.10). */
+static wp_status ui_fold(wp_core *core, const wp_id *task, bool unfold)
+{
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_task_id(task), &go);
+    if (!go)
+        return status;
+    const wp_task_rec *t = ui_task(core, task);
+    wp_err e = WP_ERR_OK;
+    if (ui_rec_in_view(core, t) && t->steps_visible > 0 &&
+        wp_folds_unfolded(&core->folds, task) != unfold)
+        e = wp_folds_set(&core->folds, task, unfold);
+    return ui_leave(core, e);
+}
+
+wp_status wp_fold_steps(wp_core *core, wp_id task)
+{
+    return ui_fold(core, &task, false);
+}
+
+wp_status wp_unfold_steps(wp_core *core, wp_id task)
+{
+    return ui_fold(core, &task, true);
+}
+
 /* ---- 3 ------------------------------------------------------------------ */
 
 wp_status wp_set_icon(wp_core *core, wp_id task, const char *icon)
@@ -502,6 +550,23 @@ wp_status wp_untick_step(wp_core *core, wp_id step)
 wp_status wp_delete_step(wp_core *core, wp_id step)
 {
     return ui_run(core, &step, wp_api_values_step_id(&step), ui_step_shown, wp_actions_delete_step);
+}
+
+/* 3.8 (D-I-2, D-I-3): the icon control of a step of the open task view. */
+wp_status wp_set_step_icon(wp_core *core, wp_id step, const char *icon)
+{
+    int index = icon ? wp_values_icon_index((const uint8_t *)icon, strlen(icon)) : -1;
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_step_id(&step) && index >= 0, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && ui_step_shown(core, &step)) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_set_step_icon(&act, &step, index, &result);
+    }
+    return ui_leave(core, e);
 }
 
 wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before)
@@ -841,6 +906,7 @@ const wp_screen *wp_screen_now(wp_core *core)
     const int64_t now = wp_hlc_now(reading);
     const wp_screen_in in = {.store = store,
                              .ui = &core->ui,
+                             .folds = &core->folds,
                              .fields = &core->fields,
                              .items = &core->items,
                              .now = now,
