@@ -217,7 +217,7 @@ def cmd_uncovered(args) -> int:
     export = read_json(args.export)
     cov = coverage_layer(export)
     items = uncovered_items(export, cov["_spans"])
-    match_uncovered(items, read_tsv(os.path.join(REPO, "harness", "coverage", "uncovered.tsv")))
+    m = match_uncovered(items, read_tsv(os.path.join(REPO, "harness", "coverage", "uncovered.tsv")))
     for it in items:
         if args.file and not any(f in it["file"] for f in args.file):
             continue
@@ -227,8 +227,14 @@ def cmd_uncovered(args) -> int:
                          it["reason"] or ""]))
     t = cov["totals"]
     print(f"# lines {pct(*t['lines'])}%, branches {pct(*t['branches'])}%, MC/DC {pct(*t['mcdc'])}%; "
-          f"{len(items)} not reached, {sum(it['reason'] is None for it in items)} without an entry",
-          file=sys.stderr)
+          f"{len(items)} not reached, {m['unlisted']} without an entry, {len(m['stale_entries'])} entries "
+          f"that match nothing", file=sys.stderr)
+    for row in m["stale_entries"]:
+        print("# matches nothing (delete it, or fix its first five columns): " + "\t".join(row), file=sys.stderr)
+    if args.gate and (m["unlisted"] or m["stale_entries"]):
+        print("# coverage gate (H19): every outcome of core/src that no check reaches needs a check or a reviewed "
+              "entry in harness/coverage/uncovered.tsv; see docs/PLAN.md 'How to read and use it'", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -608,6 +614,14 @@ def build(raw: str) -> dict:
         red += [f"CI job {j['name']}: {j['conclusion']}" for j in gh_jobs
                 if j["conclusion"] not in ("success", "skipped")]
     red += [f"fuzz {f['target']}: crash" for f in fuzz if f["crashes"]]
+    if "all" in layers:
+        # H19 (Davy, 2026-12-09): 100% branch and MC/DC of core/src with reviewed exceptions.
+        if uncovered["unlisted"]:
+            red.append(f"coverage: {uncovered['unlisted']} outcomes of core/src reached by no check and not on "
+                       f"harness/coverage/uncovered.tsv")
+        if uncovered["stale_entries"]:
+            red.append(f"coverage: {len(uncovered['stale_entries'])} entries of harness/coverage/uncovered.tsv "
+                       f"match nothing")
     rules = rules_section(by_module)
     red += [f"rule {r['id']}: {r['verdict']}" for r in rules if r["verdict"] == "failed"]
     if drift and drift.get("failures"):
@@ -848,6 +862,7 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("uncovered")
     p.add_argument("export")
     p.add_argument("--unlisted", action="store_true")
+    p.add_argument("--gate", action="store_true", help="exit 1 if an outcome has no entry or an entry matches nothing")
     p.add_argument("--file", action="append")
     p.set_defaults(fn=cmd_uncovered)
     p = sub.add_parser("build")

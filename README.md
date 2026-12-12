@@ -106,7 +106,7 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
   ```bash
   cmake -S . -B build/fuzz -DCMAKE_C_COMPILER=clang -DWAYPOINT_SANITIZE=ON -DWAYPOINT_FUZZ=ON
   cmake --build build/fuzz && build/fuzz/harness/fuzz/fuzz_line -max_total_time=60 harness/fuzz/corpus/line
-  cmake -S . -B build/cov -DCMAKE_C_COMPILER=clang -DWAYPOINT_COVERAGE=ON   # needs clang 18+
+  harness/coverage/local.sh   # coverage of core/src (clang 18+); build/cov/uncovered.tsv lists what the gate misses
   python3 tools/evidence/check_drift.py --base origin/main
   ```
 
