@@ -201,8 +201,17 @@ class SmokeTest {
             scr.groups.any { g -> g.cards.any { it.title == "Smoke second" } }
         }
         val second = screen!!.groups.flatMap { it.cards }.first { it.title == "Smoke second" }
-        rule.onNodeWithTag("card:${second.task}").performScrollTo()
+        // The keyboard down first: with it up the list ends above it, and a
+        // finger held over it would scroll the list by itself (App.kt).
+        rule.runOnUiThread {
+            val a = rule.activity
+            a.currentFocus?.clearFocus()
+            a.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(a.window.decorView.windowToken, 0)
+        }
+        rule.waitForIdle()
         rule.onNodeWithTag("card:${cafe.task}").performScrollTo()
+        rule.onNodeWithTag("card:${second.task}").performScrollTo()
         val lift = rule.onNodeWithTag("card:${second.task}").fetchSemanticsNode().boundsInRoot
         val over = rule.onNodeWithTag("card:${cafe.task}").fetchSemanticsNode().boundsInRoot
         assertTrue("both To-do cards are in sight", lift.height > 0f && over.height > 0f)
