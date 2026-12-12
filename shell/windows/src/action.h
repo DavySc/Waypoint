@@ -60,6 +60,9 @@ typedef enum wpw_action_kind {
     WPW_ACT_ADD_SUGGESTION,         /* text = title, text2 = reason (3.11, 4.5) */
     WPW_ACT_TAKE_BACK_SUGGESTION,   /* text = title, text2 = reason (3.11) */
     WPW_ACT_SHOW_OTHER_SUGGESTIONS, /* 4.5 */
+    WPW_ACT_FOLD_STEPS,             /* id: the card's fold control (10.7) */
+    WPW_ACT_UNFOLD_STEPS,           /* id */
+    WPW_ACT_SET_STEP_ICON,          /* id = step, text = icon name */
     /* Host events, not user actions. */
     WPW_ACT_FOLDER_CHANGED, /* a file in the folder changed (1.8) */
     WPW_ACT_TIME_PASSED,    /* the date, zone or clock changed */

@@ -587,17 +587,25 @@ static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open
     float th = height(c, WPW_F_BODY_BOLD, k->title, tw);
     unsigned done = 0, all = 0;
     bool steps = step_text(k, &done, &all);
+    /* With a fold control (10.7) the bar and "k/n" go on the strip at the
+       card's foot, beside the control (Davy's reference, 2026-12-10). */
+    bool folds = steps && k->fold != WP_FOLD_NONE;
     size_t n = k->text_count - (steps ? 1 : 0);
     bool sub = k->priority != NULL || n > 0;
-    float body = th + (sub ? 18 : 0) + (steps ? 22 : 0);
+    float body = th + (sub ? 18 : 0) + (steps && !folds ? 22 : 0);
     float h = 8 + body + 8;
     if (h < 50) {
         h = 50;
     }
-    if (open) {
-        fill(c, (wpw_rect){x, y, w, h}, WPW_C_RAISED, 0);
+    float rows = 0;
+    if (k->fold == WP_FOLD_UNFOLDED) {
+        rows = (float)k->step_count * WPW_CARD_STEP_H;
     }
-    act_id(c, (wpw_rect){x, y, w, h}, WPW_ACT_OPEN_TASK, k->task);
+    float whole = h + rows + (folds ? WPW_FOLD_H : 0);
+    if (open) {
+        fill(c, (wpw_rect){x, y, w, whole}, WPW_C_RAISED, 0);
+    }
+    act_id(c, (wpw_rect){x, y, w, whole}, WPW_ACT_OPEN_TASK, k->task);
     icon_dot(c, x + 10, y + (h - WPW_ICON_DOT) / 2, k->icon, k->ticked);
     float tx = x + 10 + WPW_ICON_DOT + 10;
     float ty = y + (h - body) / 2;
@@ -606,12 +614,37 @@ static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open
     if (sub) {
         texts_line(c, tx, ty + th, tw, k, false, n);
     }
-    if (steps) {
+    if (steps && !folds) {
         step_bar(c, tx, ty + th + (sub ? 18 : 0) + 4, k, done, all);
     }
     if (ticks) {
         tick(c, x + w - 40, y + (h - 36) / 2, k->ticked, k->task, false);
     }
+    /* The steps of an unfolded card: icon, title, tick (3.8). */
+    float sy = y + h;
+    for (size_t i = 0; i < k->step_count && k->fold == WP_FOLD_UNFOLDED; i++) {
+        const wp_card_step *st = &k->steps[i];
+        int f = wpw_icon_family(st->icon);
+        icon(c,
+             (wpw_rect){x + 10 + (WPW_ICON_DOT - 16) / 2.0f, sy + (WPW_CARD_STEP_H - 16) / 2, 16,
+                        16},
+             st->icon != NULL ? st->icon : "task", (wpw_colour)(WPW_C_T1F + 2 * (f - 1)));
+        text(c, (wpw_rect){tx, sy, x + w - 44 - tx, WPW_CARD_STEP_H}, st->title, WPW_F_BODY_BOLD,
+             st->ticked ? WPW_C_MUTED : WPW_C_TEXT, st->ticked ? WPW_TEXT_STRIKE : 0);
+        tick(c, x + w - 40, sy + (WPW_CARD_STEP_H - 36) / 2, st->ticked, st->step, true);
+        sy += WPW_CARD_STEP_H;
+    }
+    if (folds) {
+        wpw_rect strip = {x, sy, w, WPW_FOLD_H};
+        line(c, x + 10, sy, w - 20, 0, WPW_C_EDGE);
+        step_bar(c, x + 14, sy + (WPW_FOLD_H - 16) / 2, k, done, all);
+        bool unfolded = k->fold == WP_FOLD_UNFOLDED;
+        icon(c, (wpw_rect){x + w - 31, sy + (WPW_FOLD_H - 18) / 2, 18, 18},
+             unfolded ? "up" : "down", WPW_C_TEXT);
+        act_id(c, strip, unfolded ? WPW_ACT_FOLD_STEPS : WPW_ACT_UNFOLD_STEPS, k->task);
+        sy += WPW_FOLD_H;
+    }
+    h = sy - y;
     if (k->length_undo.text != NULL) {
         h += undo_line(c, tx, y + h - 6, tw, &k->length_undo, WPW_C_MUTED);
     }
@@ -1636,9 +1669,29 @@ static float task_pane(ctx *c, float x, float y, float w)
             wpw_rect row = {sx, y, sw, 44};
             stroke(c, row, WPW_C_EDGE, 14, 1.0f, false);
             tick(c, sx - 2, y + 4, sp->ticked, sp->step, true);
+            /* The step's icon (3.8): opens the icon menu for it. */
+            {
+                wpw_rect ir = {sx + 34, y + 8, 28, 28};
+                int fam = wpw_icon_family(sp->icon);
+                bool open_here = menu == WPW_MENU_STEP_ICON && same_id(st->menu_step, sp->step);
+                fill(c, ir, (wpw_colour)(WPW_C_T1B + 2 * (fam - 1)), 14);
+                if (open_here) {
+                    stroke(c, ir, WPW_C_ACCENT, 14, 1.5f, false);
+                    opener = ir;
+                }
+                icon(c, (wpw_rect){ir.x + 6, ir.y + 6, 16, 16},
+                     sp->icon != NULL ? sp->icon : "task", (wpw_colour)(WPW_C_T1F + 2 * (fam - 1)));
+                if (edit) {
+                    wpw_hit *mh = hit(c, WPW_HIT_MENU, ir);
+                    if (mh != NULL) {
+                        mh->delta = WPW_MENU_STEP_ICON;
+                        mh->action.id = sp->step;
+                    }
+                }
+            }
             float gw = grips ? 26.0f : 0.0f;
             wp_field f = {WP_FIELD_STEP_TITLE, sp->step, 0};
-            bare_field(c, (wpw_rect){sx + 30, y + 2, sw - 30 - 40 - gw, 40}, f, sp->title, NULL,
+            bare_field(c, (wpw_rect){sx + 64, y + 2, sw - 64 - 40 - gw, 40}, f, sp->title, NULL,
                        WPW_F_BODY_BOLD, false, WPW_C_CARD);
             if (grips) {
                 wpw_rect g = {sx + sw - 40 - gw, y, gw, 44};
@@ -1688,21 +1741,29 @@ static float task_pane(ctx *c, float x, float y, float w)
     /* The open menu, last, so that it lies on top. */
     float bottom = y;
     if (edit && opener.w > 0) {
-        if (menu == WPW_MENU_ICON) {
+        if (menu == WPW_MENU_ICON || menu == WPW_MENU_STEP_ICON) {
+            /* The task's icon (3.3) or a step's (3.8): the icons of 10.6. */
+            bool of_step = menu == WPW_MENU_STEP_ICON;
+            const char *now = k->icon;
+            for (size_t i = 0; of_step && i < s->step_count; i++) {
+                if (same_id(s->steps[i].step, st->menu_step)) {
+                    now = s->steps[i].icon;
+                }
+            }
             float cell = 44;
             wpw_rect box = menu_box(c, opener, x, x + w, 6 * cell + 16, 2 * cell + 16);
             for (int i = 0; i < 12; i++) {
                 wpw_rect r = {box.x + 8 + (float)(i % 6) * cell + 3,
                               box.y + 8 + (float)(i / 6) * cell + 3, 38, 38};
-                bool on = k->icon != NULL && strcmp(k->icon, ICONS[i]) == 0;
+                bool on = now != NULL && strcmp(now, ICONS[i]) == 0;
                 fill(c, r, on ? WPW_C_RAISED : WPW_C_CARD, 19);
                 stroke(c, r, on ? WPW_C_ACCENT : WPW_C_EDGE, 19, on ? 1.5f : 1.0f, false);
                 icon(c, (wpw_rect){r.x + 10, r.y + 10, 18, 18}, ICONS[i],
                      on ? WPW_C_ACCENT : WPW_C_TEXT);
-                wpw_hit *h = act(c, r, WPW_ACT_SET_ICON);
+                wpw_hit *h = act(c, r, of_step ? WPW_ACT_SET_STEP_ICON : WPW_ACT_SET_ICON);
                 if (h != NULL) {
                     h->in_menu = true;
-                    h->action.id = k->task;
+                    h->action.id = of_step ? st->menu_step : k->task;
                     h->arg = ICONS[i];
                 }
             }

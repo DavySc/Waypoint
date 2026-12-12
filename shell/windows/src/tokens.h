@@ -102,6 +102,10 @@ enum {
     WPW_PART_HEAD_H = 30,
     WPW_FIELD_H = 40,
     WPW_GAP = 12,
+    /* Davy's reference (2026-12-10), not on the canvas: a step row of an
+       unfolded card, and the strip with the bar and the fold control. */
+    WPW_CARD_STEP_H = 40,
+    WPW_FOLD_H = 30,
 };
 
 #endif

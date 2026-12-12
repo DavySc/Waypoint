@@ -228,6 +228,12 @@ updates. Each release also carries `Waypoint.exe` and `Waypoint.exe.sha256`.
   there creates the task and then drops it before the card below
   (`create_before` in `core_thread.c`: 3.2 then 3.6 in its own part,
   which writes only `pos`, so no undo is offered).
+- **Steps on cards and step icons** (10.7, 3.8; core PR 57). A card with a
+  fold control has a strip at its foot: the bar, "k/n" and a chevron, the
+  whole strip being the control. Unfolded, each step is a row above the
+  strip: its icon (tinted as a task's), its title, its tick. In the task
+  view each step's icon sits beside its tick and opens the icon menu for
+  that step (`WPW_MENU_STEP_ICON`, `menu_step`).
 
 ## Not done yet
 
