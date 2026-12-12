@@ -137,6 +137,19 @@ static void walk(cursor *c, wp_screen *s)
     s->groups = gdst;
     offer(c, &s->move_undo);
 
+    const wp_suggestion *sugs = s->suggestions;
+    wp_suggestion *gsdst = array(c, sugs, s->suggestion_count, sizeof *sugs);
+    for (size_t i = 0; i < s->suggestion_count; i++) {
+        wp_suggestion sg = sugs[i];
+        sg.title = text(c, sg.title);
+        sg.icon = text(c, sg.icon);
+        sg.reason = text(c, sg.reason);
+        if (gsdst != NULL) {
+            gsdst[i] = sg;
+        }
+    }
+    s->suggestions = gsdst;
+
     for (size_t d = 0; d < 7; d++) {
         winput(c, &s->budgets[d]);
     }

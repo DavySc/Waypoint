@@ -29,7 +29,11 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
         {"moved": undo line | None,
          "groups": [{"heading": "High", "cards": [card, ...],
                      "create": field}, ... "Low", "To-do" always,
-                    then "Done" if it has a task, with "create": None]},
+                    then "Done" if it has a task, with "create": None],
+         "suggested": [{"title": str, "icon": name of 10.6,
+                        "reason": "Usual on Sundays", "added": bool},
+                       ...]   4.5: the page shown, at most three; [] when
+                              there is no suggestion (nothing is shown)},
      "settings": None, or in Settings
         {"budgets": [field, ... seven, Monday first],
          "folder": absolute path,
@@ -200,7 +204,10 @@ class Screen:
                             "create": self.field(create_task("todo%d" % prio))
                             if prio is not None else None}
                            for (heading, group), prio
-                           in zip(self.todo_list(), (3, 2, 1, 0, None))]}
+                           in zip(self.todo_list(), (3, 2, 1, 0, None))],
+                "suggested": [{"title": s["title"], "icon": s["icon"],
+                               "reason": s["reason"], "added": s["added"]}
+                              for s in self.shown_suggestions()]}
 
     def _settings(self):
         return {"budgets": [self.field(budget(i)) for i in range(7)],

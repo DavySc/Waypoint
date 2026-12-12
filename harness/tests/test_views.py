@@ -73,7 +73,7 @@ def test_start(new=Install):
     empty = {"content": "", "enabled": True}
     assert shown["todo"] == {"moved": None, "groups": [
         {"heading": h, "cards": [], "create": empty}
-        for h in ("High", "Medium", "Low", "To-do")]}
+        for h in ("High", "Medium", "Low", "To-do")], "suggested": []}
     assert (shown["day"]["day"], shown["day"]["weekday"], shown["day"]["date"]) == \
         (MONDAY, "Monday", "7 December 2026")
     assert on_top(a) == (None, False, None)

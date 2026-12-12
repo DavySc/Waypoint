@@ -5987,6 +5987,166 @@ def gen_entries4(rows):
         _e4_one(rows, number, random.Random(9000 + number))
 
 
+# ---- api_ui_sug (4.5, 3.11): the suggested tasks on the real core ---------------------------
+
+SUG_IDS = ["t%016x" % n for n in range(0x100, 0x130)]
+SUG_STEPS = ["s%016x" % n for n in range(0x200, 0x220)]
+SUG_TITLES = ["Long run", "long  RUN", "Plan tomorrow", "Anki reviews", "Stretch", "\u00e9t\u00e9",
+              "e\u0301te\u0301", "Call mum", "Run the frame tests", "x"]
+SUG_STEP_TITLES = ["outline", "draft", "Run the frame tests", "Long run", "send", "\u00c9T\u00c9"]
+
+
+class _SugSeq(_Api4Seq):
+    """As _Api4Seq; a screen row holds the M4 projection and the suggested tasks (4.5).  The
+    title and reason of a press of add_suggestion or take_back_suggestion are hex (UTF-8)."""
+
+    def press(self, name, args, tokens, now, force):
+        self.begin(now, force)
+        self.app.press(name, *args)
+        if name in ("add_suggestion", "take_back_suggestion"):
+            text = ",".join(hx(a.encode("utf-8")) for a in args)
+        else:
+            text = ",".join(_a4_tok(a) for a in args) or "-"
+        self.rows.append(("press", name, text, str(now), hx(force), *self.outputs(),
+                          self.view_text()))
+
+    def screen(self, now):
+        self.begin(now)
+        full = self.app.screen()
+        shown = _project4(full)
+        _s4_note(shown)
+        if shown["todo"] is not None:
+            shown["todo"]["suggested"] = full["todo"]["suggested"]
+        self.rows.append(("screen", str(now), *self.outputs(), _canon(shown)))
+
+
+def _sug_writes(rng, today):
+    """A history around `today` (4.5): tasks done on recent days, some on the same weekdays or
+    parts, tasks with steps half done, tasks on the To-do list or ahead that take a key."""
+    writes = [("settings", "budget", [1440] * 7)]
+    ids = list(SUG_IDS)
+    rng.shuffle(ids)
+    steps = list(SUG_STEPS)
+    weekday_titles = rng.sample(SUG_TITLES, 3)
+    others = [t for t in SUG_TITLES if t not in weekday_titles]
+    for t in ids:
+        history = rng.random() < 0.55
+        mine = weekday_titles if history == (rng.random() < 0.85) else others
+        title = "" if rng.random() < 0.03 else rng.choice(mine)
+        writes.append((t, "title", title))
+        writes.append((t, "created", rng.randrange(1, 5000)))
+        if rng.random() < 0.5:
+            writes.append((t, "icon", rng.choice(items.ICONS)))
+        if rng.random() < 0.5:
+            writes.append((t, "len", rng.choice(M4_LENS)))
+        r = rng.random()
+        if history:             # history: a recent day, often a Friday or a Saturday
+            back = rng.choice([7, 14, 21, 28] * 3 + [6, 13, 20, 27] * 2 + [1, 2, 3, 29, 35, 0])
+            part = rng.choice([0, 1, 2, 3, 3, 3])
+            writes.append((t, "place", {"day": _o_shift(today, -back), "part": part,
+                                        "start": None, "at": 1}))
+            if rng.random() < 0.85:
+                writes.append((t, "done", rng.randrange(1, 2 ** 40)))
+        elif r < 0.45:          # the To-do list, ticked or not
+            if rng.random() < 0.3:
+                writes.append((t, "done", rng.choice([W3_NOW - 1000, W3_NOW - 200_000_000])))
+        else:                   # today or ahead
+            writes.append((t, "place", {"day": _o_shift(today, rng.choice([0, 0, 1, 3])),
+                                        "part": rng.randrange(0, 4), "start": None, "at": 1}))
+        if rng.random() < 0.05:
+            writes.append((t, "deleted", True))
+        if steps and rng.random() < 0.3:
+            for k in range(rng.randrange(1, 4)):
+                if not steps:
+                    break
+                st = steps.pop()
+                writes += [(st, "task", t), (st, "title", rng.choice(SUG_STEP_TITLES)),
+                           (st, "pos", rng.randrange(0, 4))]
+                if rng.random() < 0.5:
+                    writes.append((st, "done", True))
+    return writes
+
+
+def _sug_args(rng, q, name):
+    app = q.app
+    shown = app.shown_suggestions() if app.ui.view in ("day", "todo") else []
+    want = name == "take_back_suggestion"
+    pool = [s for s in shown if s["added"] == want]
+    if pool and rng.random() < 0.8:
+        s = rng.choice(pool)
+        title, reason = s["title"], s["reason"]
+        r = rng.random()
+        if r < 0.15:
+            title = title.upper()                       # the same key (8.1)
+        elif r < 0.2:
+            reason = reason + "x"                       # another reason: not shown
+        return [title, reason]
+    if shown and rng.random() < 0.5:
+        s = rng.choice(shown)
+        return [s["title"], s["reason"]]                # added or not as the other control
+    return [rng.choice(SUG_TITLES), rng.choice(["Usual on Fridays", "Usual in the evening",
+                                                "Next step of x"])]
+
+
+SUG_PRESSES = (["add_suggestion"] * 14 + ["take_back_suggestion"] * 8 +
+               ["show_other_suggestions"] * 6 + ["show_view"] * 2 + ["tick_step"] * 2 +
+               ["untick_step"] * 2 + ["tick"] * 2 + ["untick"] * 2 + ["delete_task"] +
+               ["put_on_todo"] * 2 + ["undo"] * 3 + ["open_task"] * 2)
+
+
+def _sug_one(rows, number, rng):
+    today = "2027-01-15"                # W3_NOW, a Friday
+    lines = _m4_lines(_sug_writes(rng, today))
+    q = _SugSeq(rows, number, lines, None, rng.choice(["todo", "day", "day", "todo", "settings"]),
+                today, None)
+    q.stamps = []
+    app, ui = q.app, q.ui
+    clock_ms = W3_NOW
+    q.screen(clock_ms)
+    for _ in range(rng.randrange(8, 24)):
+        kind = rng.choices(["press", "screen", "date", "pass", "fault"], [60, 25, 4, 4, 3])[0]
+        if kind == "date":
+            clock_ms += rng.choice([1, 1, -1, 7]) * 86_400_000
+            q.time(clock_ms)
+        elif kind == "screen":
+            q.screen(clock_ms)
+        elif kind == "pass":
+            q.pass_(clock_ms)
+        elif kind == "fault":
+            q.fault(rng.choice(["unavail", "failappend"]), rng.choice([0, 0, 1]))
+        else:
+            name = rng.choice(SUG_PRESSES)
+            if name in ("add_suggestion", "take_back_suggestion"):
+                args = _sug_args(rng, q, name)
+            elif name == "show_view":
+                args = [rng.choice(["todo", "day", "settings"])]
+            elif name in ("tick_step", "untick_step"):
+                mine = app.steps(ui.task) if ui.task is not None else []
+                args = [rng.choice(mine or SUG_STEPS)]
+            elif name == "undo":
+                keys = sorted(app._slots())
+                if not keys:
+                    continue
+                task, field = rng.choice(keys)
+                args = [task, field, tuple(app._slots()[task, field][2])]
+            elif name == "open_task":
+                tasks = app.view_tasks()
+                args = [rng.choice(tasks or SUG_IDS)]
+            elif name == "show_other_suggestions":
+                args = []
+            else:
+                args = [rng.choice(app.view_tasks() or SUG_IDS)]
+            q.press(name, args, [], clock_ms, rng.randbytes(8))
+            clock_ms += rng.choice([0, 1, 1000])
+    q.screen(clock_ms)
+    q.end()
+
+
+@generator("api_ui_sug")
+def gen_api_ui_sug(rows):
+    for number in range(160):
+        _sug_one(rows, number, random.Random(11000 + number))
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)

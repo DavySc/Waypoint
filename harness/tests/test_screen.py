@@ -438,7 +438,10 @@ def test_the_whole_screen(new=Install):
                  "priority": None, "texts": [text("took 20 min")], "timer": None,
                  "timer_display": None, "len_undo": None, "len_undo_stamp": None,
                  "fold": None, "steps": []}
-                for n in (102, 101, 100)]}]}
+                for n in (102, 101, 100)]}],
+            # 4.5: the report on today has one of its two steps done.
+            "suggested": [{"title": "draft", "icon": "code",
+                           "reason": "Next step of Write the report", "added": False}]}
     assert a.screen() == dict(expected, day=None, next_days=None, view="todo", todo=todo,
                               question=question)
     later(a, a.press, "show_view", "settings")

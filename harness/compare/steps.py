@@ -109,7 +109,7 @@ VOCABULARY = {
     "redo": (2, ("d", 8, "u")),
     "reorder": (3, ("d", 8, 4, 4)),
     # navigation (10.2, 10.7)
-    # covers: 4.1, 4.2, 5.2, 5.3, 8.5, 10.2, 10.7
+    # covers: 3.11, 4.1, 4.2, 4.5, 5.2, 5.3, 8.5, 10.2, 10.7
     "view": (5, ("d", 3)),
     "next": (3, ("d",)),
     "prev": (2, ("d",)),
@@ -475,6 +475,21 @@ class Resolver:
         else:
             yield ("press", d, "show_view", VIEWS[n])
 
+    def _suggest(self, d, shown):
+        """The first suggestion not added is added; with all added, the
+        first is taken back.  With none shown, in turn: the others are
+        asked for, or a suggestion that is not shown is added or taken
+        back, which 0.1 says does nothing."""
+        for name, added in (("add_suggestion", False), ("take_back_suggestion", True)):
+            for s in shown:
+                if s["added"] == added:
+                    return ("press", d, name, s["title"], s["reason"])
+        turn = sum(len(g["cards"]) for g in self.screens[d]["todo"]["groups"]) % 3
+        if turn == 0:
+            return ("press", d, "show_other_suggestions")
+        name = ("add_suggestion", "take_back_suggestion")[turn - 1]
+        return ("press", d, name, "Write report", "Usual on Mondays")
+
     def _next(self, d):
         yield ("press", d, "show_next_day")
 
@@ -518,7 +533,14 @@ class Resolver:
             yield ("press", d, "open_note", card["task"], False)
 
     def _close_note(self, d):
-        yield self.close_press(d, "close_note")
+        screen = self.screens[d]
+        if not screen.get("note") and not screen.get("task") and screen.get("todo"):
+            # No note to close: a control of the suggested tasks (3.11,
+            # 4.5) instead, as they have no step of their own (a new kind
+            # would change every sequence of the corpus).
+            yield self._suggest(d, screen["todo"]["suggested"])
+        else:
+            yield self.close_press(d, "close_note")
 
     def close_press(self, d, name):
         """The close control of the task view or the note the screen

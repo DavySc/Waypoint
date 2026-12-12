@@ -24,6 +24,7 @@ from harness.reference.edits import TaskEdits
 from harness.reference.fields import Fields
 from harness.reference.lists import Lists
 from harness.reference.screen import Screen
+from harness.reference.suggest import Suggest
 from harness.reference.steps import Steps
 from harness.reference.line import LIMIT, Invalid, equal, parse_line, write_line
 from harness.reference.merge import fold, greatest_lc, next_stamp
@@ -34,7 +35,7 @@ from harness.reference.views import Ui, Views
 UNDO_MS = 10000                 # 7.4: an undo slot lives this long past its stamp's l
 
 
-class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
+class Install(Screen, Views, Fields, Usually, Suggest, Timer, TaskEdits, Steps, Lists):
     def __init__(self, install_id, clock, rng, private=None):
         self.id = install_id
         self.clock = clock
@@ -176,8 +177,9 @@ class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
         ls = [slot[2][0] for slot in slots.values() if slot[2] is not None]
         return min(ls) + UNDO_MS if ls else None
 
-    def _act(self, now, writes, creating=False):
-        """A user action's edit, filling undo slots as 7.1 says."""
+    def _act(self, now, writes, creating=False, fill_slots=True):
+        """A user action's edit, filling undo slots as 7.1 says (the edit
+        of 3.11 that adds a suggested task fills and empties none)."""
         slots = self._slots()
         before = {(i, f): self.value(i, f) for i, f, _ in writes}
         outcome, stamp, kept = self.edit(now, writes)
@@ -185,6 +187,8 @@ class Install(Screen, Views, Fields, Usually, Timer, TaskEdits, Steps, Lists):
         if outcome != "written":
             # Nothing was written: no slot is filled or emptied (1.12
             # steps 5 and 6, section 3 intro).
+            return outcome
+        if not fill_slots:
             return outcome
         for item, field, value in kept:
             if items.kind_of(item) != "t" or field not in ("place", "len", "deleted"):

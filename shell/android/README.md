@@ -167,6 +167,5 @@ with `test_codec tests/golden --write`.
 
 What the boards show and the core does not give yet (queued with the
 core's work, 2026-12-11): Focus's "Now until 15:00", the planned and usual
-line, Pause, "+10" and "Next:"; the note's "Last three times" and "would
-be over" lines; the To-do list's suggested tasks. Design tokens generated from
+line, Pause, "+10" and "Next:"; the To-do list's suggested tasks. Design tokens generated from
 one file (STACK.md); a release key; a check by eye on a real phone.

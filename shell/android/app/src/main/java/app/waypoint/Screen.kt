@@ -154,6 +154,8 @@ data class Screen(
     val noteKeep: String?,
     val noteTask: String,
     val noteMinutes: Int,
+    /** 8.6: "Last three times: ...", then "<weekday> would ..."; drawn above Use/Keep. */
+    val noteLines: List<WpText>,
     /** 6.5, or null. */
     val question: String?,
     val minutesSpent: Input,

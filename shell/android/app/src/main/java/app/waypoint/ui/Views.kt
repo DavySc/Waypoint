@@ -357,11 +357,7 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
                     if (!s.canEdit) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragEnd = {
-                            if (swipe < -rowWidth / 3) {
-                                // The core deletes only the open task (10.2): open it, then delete.
-                                CoreBridge.post(Act.OPEN_TASK, card.task)
-                                CoreBridge.post(Act.DELETE_TASK, card.task)
-                            }
+                            if (swipe < -rowWidth / 3) CoreBridge.post(Act.DELETE_TASK, card.task)
                             swipe = 0f
                         },
                         onDragCancel = { swipe = 0f },
