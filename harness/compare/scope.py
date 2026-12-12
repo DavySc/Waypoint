@@ -492,6 +492,12 @@ M4_KNOWN_MISSES = dict(
             "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
             "sequence 1972 finds it): the delete of a To-do card with no task view open "
             "(10.7); the whole comparison and the M3 scope find it, and test_views.py",
+        # As under M3: found by the whole comparison since the steps of PR 57
+        # (sequence 479), so a plant of the scope, which its corpus does not find.
+        "test_views.DeleteOnAListedTaskNotShown":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus): a delete "
+            "pressed for a task of the To-do list while Settings is shown, where the list and "
+            "its delete control are not (10.7); the whole comparison and test_views.py find it",
     })
 
 
