@@ -1051,4 +1051,29 @@ KNOWN_MISSES = {
         "steps on cards and the step icons): an open note with a line of a day that the "
         "usual length would fill exactly (0 min free); test_usually.py and the vectors "
         "of api_ui4 (budget 170) find it",
+    # Suggested tasks (4.5, #61) with repeating tasks (docs/PLAN.md D-R-17).
+    "test_repeat.RepeatingTaskSuggested":
+        "reachable, rare (not within the first 1000 sequences): a series that still "
+        "repeats whose key is that of a candidate of 4.5 (occurrences ticked on three "
+        "recent days of one weekday, or a next step with its title); test_repeat.py and "
+        "the vectors of api_ui_sug (sequences 160 to 280) find it",
+    "test_repeat.StoppedSeriesKeepsItsKey":
+        "reachable, rare (not within the first 1000 sequences): a series stopped before "
+        "today whose key is that of a candidate of 4.5; test_repeat.py and the vectors of "
+        "api_ui_sug (sequences 160 to 280) find it",
+    "test_repeat.SeriesForgottenByTheNextSteps":
+        "reachable, rare (not within the first 1000 sequences): a stopped series with no "
+        "visible occurrence in the cache, and an older task whose next step has its "
+        "key; test_repeat.py and the vectors of api_ui_sug (sequence 280) find it",
+    # The delete control of a To-do card (10.7, #63): found at sequences 479
+    # and below 1000 on main; not with the corpus of repeating tasks.
+    "test_views.DeleteOnAListedTaskNotShown":
+        "reachable, rare (not within the first 1000 sequences since repeating tasks "
+        "changed the corpus): a delete pressed for a task of the To-do list while "
+        "Settings is shown, where the list and its delete control are not (10.7); "
+        "test_views.py finds it",
+    "test_views.DeleteOnlyInTheTaskView":
+        "reachable, rare (not within the first 1000 sequences since repeating tasks "
+        "changed the corpus): the delete of a To-do card with no task view open (10.7); "
+        "test_views.py finds it",
 }

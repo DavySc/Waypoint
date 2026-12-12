@@ -293,6 +293,7 @@
 "test_repeat.LenUndoOnFirstOnly": 6,
 "test_repeat.MonthSkipsShortMonths": 156,
 "test_repeat.NeverForgetsTheRule": 222,
+"test_repeat.NextStepByTheSeriesSteps": 406,
 "test_repeat.NoOccWrite": 26,
 "test_repeat.OccurrenceIdOfTheDayOnly": 42,
 "test_repeat.OnTheTodoList": 81,
