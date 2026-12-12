@@ -63,6 +63,9 @@ wp_status wp_open(const wp_host *host, wp_core **core)
     wp_undo_init(&c->undo, c->today);
     wp_suggest_state_init(&c->suggest, c->today); /* 4.5 */
     wp_views_init(&c->ui, c->today);              /* 10.1 */
+    /* 6.5: the snooze is read here, so that showing the screen calls no host.  Out of memory
+       leaves it for the first need (wp_ui_timer_now, wp_screen_now). */
+    (void)wp_timer_snooze_load(&c->snooze, &c->store.host.private_storage, c->store.arena);
     *core = c;
     return WP_OK;
 }

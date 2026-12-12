@@ -26,7 +26,7 @@ struct wp_core {
     wp_screen screen;         /* the last screen; points into `shown` */
     wp_undo_slots undo;       /* 7.1 slots (undo.c); memory only */
     wp_suggest_state suggest; /* 4.5: the page and the added tasks; memory only */
-    wp_snooze snooze;         /* 6.5: read from app-private storage at first need */
+    wp_snooze snooze;         /* 6.5: read from app-private storage by wp_open */
     wp_date today;            /* the local date read by the last wp_ui_refresh (0.1) */
     int64_t today_start;      /* the start of today read with it (0.1, wp_hlc_now) */
 };
