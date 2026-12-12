@@ -92,7 +92,9 @@ def test_a_stale_hint_costs_only_time():
 # ---- what the corpus reaches --------------------------------------------------
 
 REACHED = Reach()
-for _n in range(120):
+# 300: the corpus of steps on cards (PLAN D-S) with the suggestions of 4.5
+# first takes a suggestion back in sequence 279.
+for _n in range(300):
     record(generate.sequence(_n), reach=REACHED)
 
 OUTCOMES = {"written", "dropped", "behind", "refused", "failed", "rebuilt",
