@@ -14,7 +14,11 @@ on:
   # Its own nightly full run: GitHub delays or drops scheduled runs under load, and on
   # 2026-12-10 the harness workflow's nightly run did not come at all.
   schedule:
+    # Nightly: the light report.  Saturday: the full one (replays, Mull).  GitHub starts scheduled
+    # runs here up to ~16 h late, and this account runs only a few jobs at once: on 2026-12-12 a
+    # full run that started in the afternoon held every slot for hours and queued all PRs' CI.
     - cron: "40 3 * * *"
+    - cron: "40 2 * * 6"
   workflow_dispatch:
     inputs:
       full:
@@ -35,7 +39,7 @@ concurrency:
 env:
   SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
   # Full: by hand, or the nightly schedule below.
-  FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.full) || github.event_name == 'schedule' }}
+  FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.full) || github.event.schedule == '40 2 * * 6' }}
   LLVM: "18"
 
 jobs:
@@ -95,7 +99,7 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         part: [golden, compare, sim, replay-0/6, replay-1/6, replay-2/6, replay-3/6, replay-4/6, replay-5/6]
     steps:
@@ -217,12 +221,13 @@ jobs:
     # H18b: Mull on core/src, run against every C check; a mutant counts as killed when any check
     # kills it.  Full runs only (hours).  Measured, not gated, until the equivalent-mutant list of
     # harness/mutation/equivalent.tsv is reviewed (H19).
-    if: (github.event_name == 'workflow_dispatch' && inputs.full) || github.event_name == 'schedule'
+    # One shard at a time, so PRs' CI always has runners (see `schedule`).
+    if: (github.event_name == 'workflow_dispatch' && inputs.full) || github.event.schedule == '40 2 * * 6'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         shard: [0, 1, 2, 3]
     steps:

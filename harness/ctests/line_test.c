@@ -5,6 +5,7 @@
 #include <inttypes.h>
 
 #include "buf.h"
+#include "crc32.h"
 #include "json.h"
 #include "line.h"
 #include "vec.h"
@@ -118,6 +119,58 @@ int main(int argc, char **argv)
         vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "CONV-4",
                   "out of memory at allocation %ld gave error %d", k, (int)e);
         wp_arena_free(fresh);
+    }
+    /* 1.3 e: l and c are integers below 2^53 (0.6): a number with a fraction or exponent is not
+       one, and "0" is (the only number that starts with 0 and has no fraction).  The lines are
+       made here with their true CRC. */
+    static const struct {
+        const char *json;
+        bool valid;
+    } numbers[] = {
+        {"{\"l\":0,\"c\":0,\"d\":\"0123456789abcdef\",\"w\":[[\"a\",\"b\",1]]}", true},
+        {"{\"l\":10,\"c\":0,\"d\":\"0123456789abcdef\",\"w\":[[\"a\",\"b\",1]]}", true},
+        {"{\"l\":0.5,\"c\":0,\"d\":\"0123456789abcdef\",\"w\":[[\"a\",\"b\",1]]}", false},
+        {"{\"l\":1,\"c\":0.0,\"d\":\"0123456789abcdef\",\"w\":[[\"a\",\"b\",1]]}", false},
+        {"{\"l\":1.0,\"c\":0,\"d\":\"0123456789abcdef\",\"w\":[[\"a\",\"b\",1]]}", false},
+        {"{\"l\":1e0,\"c\":0,\"d\":\"0123456789abcdef\",\"w\":[[\"a\",\"b\",1]]}", false},
+        {"{\"l\":-0,\"c\":0,\"d\":\"0123456789abcdef\",\"w\":[[\"a\",\"b\",1]]}", false},
+    };
+    for (size_t i = 0; i < sizeof numbers / sizeof *numbers; i++) {
+        size_t jlen = strlen(numbers[i].json);
+        size_t total = 9 + jlen + 1;
+        uint8_t *ln = malloc(total);
+        if (!ln)
+            vec_die("out of memory");
+        snprintf((char *)ln, 10, "%08x ",
+                 (unsigned)wp_crc32((const uint8_t *)numbers[i].json, jlen));
+        memcpy(ln + 9, numbers[i].json, jlen);
+        ln[total - 1] = '\n';
+        bool valid = !numbers[i].valid;
+        wp_edit edit;
+        wp_arena_reset(arena);
+        wp_err e = wp_line_parse(ln, total, arena, &valid, &edit);
+        vec_check(e == WP_ERR_OK && valid == numbers[i].valid, NULL, "1.3",
+                  "number case %zu: error %d valid %d, want %d", i, (int)e, valid,
+                  numbers[i].valid);
+        free(ln);
+    }
+
+    /* CONV-4: the arena running out of room after the JSON is parsed (the two arrays of the
+       edit): every combination of a failing allocation and leftover room in the first block. */
+    for (long k = 0; k < 24; k++) {
+        for (size_t left = 0; left <= 1024; left += 16) {
+            wp_arena *fresh = NULL;
+            if (wp_arena_new(&fresh) != WP_ERR_OK || !wp_arena_alloc(fresh, 65536 - left))
+                vec_die("out of memory");
+            bool valid = false;
+            wp_edit edit;
+            wp_buf_fail_after(k);
+            wp_err e = wp_line_parse(ok, sizeof ok - 1, fresh, &valid, &edit);
+            wp_buf_fail_after(-1);
+            vec_check(e == WP_ERR_OK ? valid : e == WP_ERR_NO_MEMORY, NULL, "CONV-4",
+                      "allocation %ld, %zu bytes left: error %d valid %d", k, left, (int)e, valid);
+            wp_arena_free(fresh);
+        }
     }
     wp_buf_free(&got);
     wp_arena_free(arena);

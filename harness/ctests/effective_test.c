@@ -6,6 +6,8 @@
    values equal by 0.6 that differ in their bytes.  The cache lives in
    memory. */
 // covers: 1.6, 1.12
+#include <sqlite3.h>
+
 #include "buf.h"
 #include "cache.h"
 #include "effective.h"
@@ -194,6 +196,56 @@ static void sweep_same(const row *r, bool want)
     wp_arena_free(arena);
 }
 
+/* A cache that cannot be read (1.9): a stored value that is not JSON text, and a cache with no
+   entries table, give WP_ERR_CACHE from both functions with the outputs untouched; a candidate
+   that is not JSON text is never the same. */
+static void test_unreadable(void)
+{
+    static const uint8_t ITEM[] = "t0000000000000001";
+    static const uint8_t FIELD[] = "title";
+    static const uint8_t GOOD[] = "\"A\"";
+    wp_cache *cache = NULL;
+    if (wp_cache_create(MEMORY, ID, NULL, &cache) != WP_ERR_OK || !cache)
+        vec_die("cannot make the cache");
+    char *msg = NULL;
+    if (sqlite3_exec(wp_cache_db(cache),
+                     "INSERT INTO entries VALUES(X'7430303030303030303030303030303031', "
+                     "X'7469746c65', 1, 1, '0123456789abcdef', X'7b')",
+                     NULL, NULL, &msg) != SQLITE_OK)
+        vec_die("cannot store a bad value: %s", msg ? msg : "?");
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    const uint8_t *json = SENTINEL;
+    size_t json_len = 12345;
+    wp_err e = wp_effective_value(cache, ITEM, 17, FIELD, 5, arena, &json, &json_len);
+    vec_check(e == WP_ERR_CACHE && json == SENTINEL && json_len == 12345, NULL, "1.9",
+              "a stored value that is not JSON: value gave %d", (int)e);
+    bool same = true;
+    e = wp_effective_same(cache, ITEM, 17, FIELD, 5, GOOD, 3, arena, &same);
+    vec_check(e == WP_ERR_CACHE && same, NULL, "1.9",
+              "a stored value that is not JSON: same gave %d", (int)e);
+    /* A candidate that is not JSON text is not the same as a stored default (no entry for len). */
+    static const uint8_t LEN[] = "len";
+    static const uint8_t BAD[] = "{";
+    same = true;
+    e = wp_effective_same(cache, ITEM, 17, LEN, 3, BAD, 1, arena, &same);
+    vec_check(e == WP_ERR_OK && !same, NULL, "1.12", "a candidate that is not JSON: %d, same %d",
+              (int)e, (int)same);
+    if (sqlite3_exec(wp_cache_db(cache), "DROP TABLE entries", NULL, NULL, &msg) != SQLITE_OK)
+        vec_die("cannot drop the entries: %s", msg ? msg : "?");
+    json = SENTINEL;
+    json_len = 12345;
+    e = wp_effective_value(cache, ITEM, 17, FIELD, 5, arena, &json, &json_len);
+    vec_check(e == WP_ERR_CACHE && json == SENTINEL && json_len == 12345, NULL, "1.9",
+              "no entries table: value gave %d", (int)e);
+    same = true;
+    e = wp_effective_same(cache, ITEM, 17, FIELD, 5, GOOD, 3, arena, &same);
+    vec_check(e == WP_ERR_CACHE && same, NULL, "1.9", "no entries table: same gave %d", (int)e);
+    wp_arena_free(arena);
+    wp_cache_close(cache);
+}
+
 int main(int argc, char **argv)
 {
     vec_file v;
@@ -223,6 +275,7 @@ int main(int argc, char **argv)
         free(r.line);
         free(r.arg);
     }
+    test_unreadable();
     vec_check(values > 0 && sames > 0, NULL, "1.6", "vectors of both kinds");
     return vec_done("effective");
 }

@@ -593,6 +593,70 @@ static void check_ageing(void)
     wp_arena_free(arena);
 }
 
+/* 7.1 for PLACE: the slot is emptied when both values are null or both are places on the same day
+   (a value without a `day` member counts as null), and set when the days differ, or one is null. */
+static void check_place_days(void)
+{
+    static const struct {
+        const char *before, *after;
+        bool slot;
+    } cases[] = {
+        {"null", "null", false},
+        {"{\"part\":1}", "{\"part\":2}", false},               /* neither has a day */
+        {"null", "{\"day\":\"2026-12-09\",\"part\":1}", true}, /* one has none */
+        {"{\"day\":\"2026-12-09\"}", "{\"part\":1}", true},    /* the other has none */
+        {"{\"day\":\"2026-12-09\"}", "{\"day\":\"2026-12-09\",\"x\":1}", false}, /* same day */
+        {"{\"day\":\"2026-12-09\"}", "{\"day\":\"2026-12-10\"}", true}, /* same length, differs */
+        {"{\"day\":\"2026-12-09\"}", "{\"day\":\"2026-12-9\"}", true},  /* lengths differ */
+        {"{\"dax\":\"a\",\"day\":\"2026-12-09\"}", "{\"day\":\"2026-12-09\"}",
+         false}, /* "dax" is no day */
+        {"{\"dax\":\"2026-12-09\"}", "{\"day\":\"2026-12-09\"}", true},
+    };
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_id task = make_id("t0000000000000001");
+    wp_stamp stamp = {1000, 0, "0123456789abcdef"};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        wp_undo_slots u;
+        wp_undo_init(&u, (wp_date){2026, 12, 9});
+        wp_err e = wp_undo_note(&u, &task, WP_UNDO_PLACE, (const uint8_t *)cases[i].before,
+                                strlen(cases[i].before), (const uint8_t *)cases[i].after,
+                                strlen(cases[i].after), &stamp, false, arena);
+        vec_check(
+            e == WP_ERR_OK && (wp_undo_find(&u, &task, WP_UNDO_PLACE) != NULL) == cases[i].slot,
+            NULL, "7.1", "place %s -> %s: error %d, slot %d, want %d", cases[i].before,
+            cases[i].after, (int)e, wp_undo_find(&u, &task, WP_UNDO_PLACE) != NULL, cases[i].slot);
+        wp_undo_free(&u);
+    }
+    wp_arena_free(arena);
+}
+
+/* 7.2: a slot whose field the cache has no entry for is not offered. */
+static void check_offered_without_entry(void)
+{
+    wp_cache *cache = NULL;
+    if (wp_cache_create(MEMORY, ID, NULL, &cache) != WP_ERR_OK || !cache)
+        vec_die("cannot make the cache");
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_undo_slots u;
+    wp_undo_init(&u, (wp_date){2026, 12, 9});
+    wp_id task = make_id("t0000000000000001");
+    wp_stamp stamp = {1000, 0, "0123456789abcdef"};
+    if (wp_undo_note(&u, &task, WP_UNDO_LENGTH, (const uint8_t *)"0", 1, (const uint8_t *)"30", 2,
+                     &stamp, false, arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    bool offered = true;
+    wp_err e = wp_undo_offered(&u, cache, &task, WP_UNDO_LENGTH, arena, &offered);
+    vec_check(e == WP_ERR_OK && !offered, NULL, "7.2", "offered without an entry: %d, %d", (int)e,
+              (int)offered);
+    wp_undo_free(&u);
+    wp_arena_free(arena);
+    wp_cache_close(cache);
+}
+
 static void check_basics(void)
 {
     vec_check(strcmp(wp_undo_field_name(WP_UNDO_PLACE), "place") == 0 &&
@@ -614,6 +678,8 @@ static void check_basics(void)
     wp_undo_free(&u);
     wp_undo_free(NULL);
     check_ageing();
+    check_place_days();
+    check_offered_without_entry();
 }
 
 int main(int argc, char **argv)

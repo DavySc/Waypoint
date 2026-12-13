@@ -348,6 +348,75 @@ static void run_int(const vec_file *v)
     free(text);
 }
 
+/* A field name the kind does not have changes nothing, also when it has the length of one it has
+   and differs in one byte (record.h). */
+static void run_near_names(void)
+{
+    static const char *const task_names[] = {"titlx", "createx", "iconx", "priox", "placx",
+                                             "poz",   "lex",     "donx",  "keps",  "deletex"};
+    static const char *const step_names[] = {"tasx", "titlx", "poz", "donx", "deletex"};
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_json_doc doc;
+    bool valid = false;
+    static const uint8_t one[] = "1";
+    if (wp_json_parse(one, 1, arena, &valid, &doc) != WP_ERR_OK || !valid)
+        vec_die("not JSON");
+    for (size_t i = 0; i < sizeof task_names / sizeof *task_names; i++) {
+        wp_task_rec was, now;
+        memset(&was, GARBAGE, sizeof was);
+        memset(&now, GARBAGE, sizeof now);
+        wp_record_task_init(&was, TASK_ID);
+        wp_record_task_init(&now, TASK_ID);
+        const char *f = task_names[i];
+        vec_check(wp_record_task_set(&now, (const uint8_t *)f, strlen(f), &doc, 0, arena) ==
+                          WP_ERR_OK &&
+                      memcmp(&was, &now, sizeof was) == 0,
+                  NULL, "2.1", "task field %s changed the record", f);
+    }
+    for (size_t i = 0; i < sizeof step_names / sizeof *step_names; i++) {
+        wp_step_rec was, now;
+        memset(&was, GARBAGE, sizeof was);
+        memset(&now, GARBAGE, sizeof now);
+        wp_record_step_init(&was, STEP_ID);
+        wp_record_step_init(&now, STEP_ID);
+        const char *f = step_names[i];
+        vec_check(wp_record_step_set(&now, (const uint8_t *)f, strlen(f), &doc, 0, arena) ==
+                          WP_ERR_OK &&
+                      memcmp(&was, &now, sizeof was) == 0,
+                  NULL, "2.2", "step field %s changed the record", f);
+    }
+    wp_arena_free(arena);
+}
+
+/* 2.3: a segment value is null (no segment) or {start, end, task}. */
+static void run_seg(void)
+{
+    static const uint8_t seg_json[] = "{\"task\":\"t0123456789abcdef\",\"end\":90,\"start\":30}";
+    static const uint8_t null_json[] = "null";
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_json_doc doc;
+    bool valid = false;
+    wp_seg_rec seg = {(const uint8_t *)"keep", 4, 7, 8};
+    bool present = true;
+    if (wp_json_parse(null_json, sizeof null_json - 1, arena, &valid, &doc) != WP_ERR_OK || !valid)
+        vec_die("not JSON");
+    vec_check(wp_record_seg_set(&seg, &present, &doc, 0, arena) == WP_ERR_OK && !present &&
+                  seg.task_len == 4 && seg.start == 7 && seg.end == 8,
+              NULL, "2.3", "a null segment is present or changed the record");
+    if (wp_json_parse(seg_json, sizeof seg_json - 1, arena, &valid, &doc) != WP_ERR_OK || !valid)
+        vec_die("not JSON");
+    vec_check(wp_record_seg_set(&seg, &present, &doc, 0, arena) == WP_ERR_OK && present &&
+                  seg.start == 30 && seg.end == 90 && seg.task_len == 17 &&
+                  memcmp(seg.task, "t0123456789abcdef", 17) == 0,
+              NULL, "2.3", "segment: present %d start %lld end %lld", present, (long long)seg.start,
+              (long long)seg.end);
+    wp_arena_free(arena);
+}
+
 int main(int argc, char **argv)
 {
     vec_file v;
@@ -366,6 +435,8 @@ int main(int argc, char **argv)
         } else
             vec_die("%s:%ld: unknown row kind %s", v.path, v.number, what);
     }
+    run_near_names();
+    run_seg();
     vec_check(WP_ICON_COUNT == 12, NULL, "10.6", "WP_ICON_COUNT is %d", WP_ICON_COUNT);
     vec_check(wp_values_icon_name(0) != NULL && strcmp(wp_values_icon_name(0), "task") == 0 &&
                   strcmp(wp_values_icon_name(WP_ICON_COUNT - 1), "people") == 0,
