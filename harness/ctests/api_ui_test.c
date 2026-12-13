@@ -1,4 +1,4 @@
-// covers: 0.1, 0.7, 2.6, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7
+// covers: 0.1, 0.7, 2.6, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7, 10.8, 10.9
 /* Checks of WO-3.12 (core/src/api_ui.c, and the control tests of api_store.c) on the C fakes of H11:
    every control of waypoint.h, wp_time_passed and wp_screen_now of the real core (wp_open), with
    harness/vectors api_ui.tsv from reference/views.py and reference/storage.py App under the M3

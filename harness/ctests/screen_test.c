@@ -1,4 +1,4 @@
-// covers: 1.14, 4.1, 4.2, 4.4, 10.2, 10.6, 10.7
+// covers: 1.14, 4.1, 4.2, 4.4, 10.2, 10.6, 10.7, 10.8, 10.9
 /* Checks of WO-3.10 (core/src/screen.h) against harness/vectors screen.tsv: wp_screen_build on a
    state the reference's Install.screen() (reference/screen.py) shows, serialised with
    screen_json.h and compared as text with the reference's screen() under the M3 projection of

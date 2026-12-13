@@ -150,9 +150,11 @@ def test_every_view_and_what_is_open_on_it_is_reached():
     assert "day + panel" in states
     assert "exit: Cannot open local data" in states
     # The panel is of the day view, and a note or a task view closes it
-    # (5.4, 10.2); the settings view has no cards.
+    # (5.4, 10.2); the settings view has no cards, so no note opens there,
+    # but the glance does open a task view over it (10.8).
+    assert "settings + task" in states
     assert not any("panel" in s and ("todo" in s or "task" in s or "note" in s)
-                   or "settings" in s and ("task" in s or "note" in s) for s in states)
+                   or "settings" in s and "note" in s for s in states), sorted(states)
 
 
 def test_every_part_of_the_screen_held_something():
@@ -375,7 +377,7 @@ SCOPED = Reach()
 for _n in range(400):
     record(generate.sequence(_n, M3), reach=SCOPED, scope=M3)
 
-LATER_KEYS = ("deleted", "panel", "note", "question")
+LATER_KEYS = ("deleted", "panel", "note", "question", "glance")
 LATER_CARD_KEYS = ("timer", "timer_display", "len_undo", "len_undo_stamp")
 
 
@@ -391,8 +393,10 @@ def test_a_step_left_out_makes_only_operations_of_later_milestones():
     # Each step of the left-out kinds, with every argument at 0, on an
     # app that has a task shown and open, makes operations the scope does
     # not allow; every other kind of the vocabulary makes one that it does
-    # allow somewhere in the corpus.
-    for kind in sorted(M3.left_out):
+    # allow somewhere in the corpus.  The glance steps are left out for
+    # another reason (scope.GLANCE_STEPS): they press controls of the
+    # glance, which the scope projects away.
+    for kind in sorted(M3.left_out - set(scope.GLANCE_STEPS)):
         spec = VOCABULARY[kind][1]
         step = (kind,) + tuple("x" if a in ("t", "u") else 0 for a in spec)
         steps = [("create", 0, 0, "x"), ("open_task", 0, 0), step]
@@ -425,6 +429,7 @@ def test_the_projection_drops_what_later_milestones_own_and_cuts_texts():
     assert screen == full                           # the projection is a copy
     assert not set(LATER_KEYS) & set(shown)
     assert "line" not in shown["day"] and "moved" not in shown["day"]
+    assert "next" not in shown["day"] and screen["day"]["next"]["text"] == "Next: x"
     card = shown["day"]["parts"][0]["cards"][0]
     assert not set(LATER_CARD_KEYS) & set(card) and card["title"] == "x"
     assert "line" in screen["day"] and "timer" in screen["day"]["parts"][0]["cards"][0]
@@ -570,9 +575,10 @@ def test_the_scope_reaches_every_view_and_what_is_open_on_it():
     for view in ("day", "todo"):
         assert view + " + task" in states and view + " + task + banner" in states, view
     assert "exit: Cannot open local data" in states
-    # What later milestones own is never open, and a settings view has no task.
+    # What later milestones own is never open.  (A settings view can have a
+    # task view: a press of open_task that waited finds the card on the
+    # glance, 10.8, whose own steps the scope leaves out.)
     assert not any(w in s for s in states for w in ("panel", "note", "question"))
-    assert not any("settings + task" in s for s in states)
 
 
 def test_the_scope_reaches_every_part_of_the_screen_it_compares():
@@ -647,7 +653,7 @@ M4_PLANTS = [(n, cls) for n, cls in EVERY
              if M4.has_plant(n, cls) and n not in plants.KNOWN_MISSES]
 M4_MISSES = scope.M4_KNOWN_MISSES
 M4_REACHED = 400                        # sequences of the M4 corpus the reach tests look at
-M4_LATER_KEYS = ("note", "question")
+M4_LATER_KEYS = ("note", "question", "glance")
 M4_LATER_CARD_KEYS = ("timer", "timer_display")
 
 
@@ -869,8 +875,10 @@ def test_the_m5_scope_adds_the_timer_and_the_question_to_m4():
     assert M5.presses == M4.presses - M5_ADDED_PRESSES
     assert {"use_usual", "keep_length", "open_note", "add_suggestion"} <= M5.presses
     assert M5.fields == frozenset()
-    assert M5.left_out == M4.left_out - {"minutes", "start", "stop", "still", "stop_now", "save"}
-    assert M5.rules == M4.rules | {"6.1", "6.2", "6.3", "6.4", "6.5", "10.3", "10.4", "10.5"}
+    assert M5.left_out == M4.left_out - {"minutes", "start", "stop", "still", "stop_now", "save",
+                                         "glance_tick", "start_next"}
+    assert M5.rules == M4.rules | {"6.1", "6.2", "6.3", "6.4", "6.5", "10.3", "10.4", "10.5",
+                                   "10.8", "10.9"}
     assert M5.allows(("press", 0, "start_timer", "t" + "0" * 16))
     assert M5.allows(("press", 0, "stop_now"))
     assert M5.allows(("field_changed", 0, ("minutes_spent", None), "5"))
@@ -886,6 +894,23 @@ def test_the_m5_projection_keeps_the_timer_and_the_question():
     assert {"deleted", "panel"} <= set(shown)
     card = shown["day"]["parts"][0]["cards"][0]
     assert {"timer", "timer_display", "len_undo", "len_undo_stamp"} <= set(card)
+    # 10.8, 10.9: the glance and the next line are compared, the note of a
+    # glance card is not (M6), as on every other card.
+    assert shown["glance"]["next"] == card["task"] and shown["day"]["next"] is not None
+    assert shown["glance"]["days"][0]["cards"][0]["card"] == card
+    guess = {"text": "guess", "colour": "grey", "tappable": False}
+    glance = dict(screen["glance"], running=dict(card, texts=[guess]))
+    assert M5.project(dict(screen, glance=glance))["glance"]["running"]["texts"] == []
+
+
+def test_the_glance_steps_press_the_controls_of_the_glance():
+    # covers: 10.8, 10.9
+    steps = [("create", 0, 0, "x"), ("view", 0, 2), ("glance_tick", 0, 0, 3),
+             ("close_task", 0), ("glance_tick", 0, 0, 0), ("glance_tick", 0, 0, 0),
+             ("start_next", 0), ("view", 0, 1), ("glance_tick", 0, 0, 2)]
+    made = [op[2] for _, op, _ in record(steps) if op is not None and op[0] == "press"]
+    assert made == ["show_view", "open_task", "close_task", "tick", "untick", "start_timer",
+                    "show_view", "stop_timer"], made
 
 
 def test_the_m5_reference_has_the_timer_and_no_note():

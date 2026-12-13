@@ -139,6 +139,14 @@ def _cards(screen):
         yield from group["cards"]
     if screen.get("task") and screen["task"]["card"] is not None:
         yield screen["task"]["card"]
+    glance = screen.get("glance")
+    if isinstance(glance, dict):
+        for day in glance.get("days") or []:
+            for each in (day.get("cards") if isinstance(day, dict) else None) or []:
+                if isinstance(each, dict):
+                    yield each.get("card")
+        if glance.get("running") is not None:
+            yield glance["running"]
 
 
 @functools.lru_cache(maxsize=None)
@@ -181,6 +189,12 @@ def _m3_app(new_app):
     return WithoutLaterFeatures
 
 
+# The steps of the glance and the next task (docs/PLAN.md D-E-10): their
+# presses are of M3 (tick) and M5 (Start, Stop), but they press controls of
+# the glance, which the M3 and M4 scopes project away; left out of those two
+# vocabularies, so that their corpora (and hints) stay what they were.
+GLANCE_STEPS = ("glance_tick", "start_next")
+
 M3 = Scope(
     "m3",
     presses=("move_to_next_day", "start_timer", "stop_timer", "still_working", "stop_now",
@@ -189,17 +203,19 @@ M3 = Scope(
              "take_back_suggestion", "show_other_suggestions"),
     fields=("minutes_spent",),
     steps=("minutes", "open_panel", "close_panel", "open_note", "close_note", "move",
-           "start", "stop", "still", "stop_now", "save", "undo", "use", "keep"),
+           "start", "stop", "still", "stop_now", "save", "undo", "use", "keep")
+    + GLANCE_STEPS,
     app_off=_m3_app,
     drop=(("day", "line"), ("day", "moved"), ("todo", "moved"), ("todo", "suggested"),
-          ("deleted",), ("panel",), ("panel_day",), ("note",), ("question",)),
+          ("deleted",), ("panel",), ("panel_day",), ("note",), ("question",),
+          ("glance",), ("day", "next")),
     card_drop=("timer", "timer_display", "len_undo", "len_undo_stamp"),
     # 0.7, 2.1-2.6, 3.1-3.9, 4.1-4.4, 10.2: the rules of M3 (docs/PLAN.md, gate after wave 5)
     rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 7)]
     + ["3.%d" % i for i in range(1, 10)] + ["4.%d" % i for i in range(1, 5)],
     plant_files=("test_fields", "test_views", "test_screen", "test_lists", "test_steps",
                  "test_tasks", "test_values", "test_hand_order", "test_card_steps",
-                 "test_step_icons"),
+                 "test_step_icons", "test_usual_length"),
     card_notes=True,
 )
 
@@ -261,7 +277,7 @@ M4 = Scope(
     fields=("minutes_spent",),
     steps=tuple(k for k in M3.left_out if k not in _M4_STEPS),
     app_off=_m4_app,
-    drop=(("note",), ("question",), ("todo", "suggested")),
+    drop=(("note",), ("question",), ("todo", "suggested"), ("glance",), ("day", "next")),
     card_drop=("timer", "timer_display"),
     # The rules of M3, and 5.1-5.6, 7.1-7.5, 9.1 (docs/PLAN.md "M4 decomposition")
     rules=sorted(M3.rules) + ["5.%d" % i for i in range(1, 7)]
@@ -285,7 +301,7 @@ def _m5_app(new_app):
 
 # The operations M5 adds to M4: the timer (6.1, 6.2) and the question (6.5).
 _M5_PRESSES = ("start_timer", "stop_timer", "still_working", "stop_now", "save_minutes_spent")
-_M5_STEPS = ("minutes", "start", "stop", "still", "stop_now", "save")
+_M5_STEPS = ("minutes", "start", "stop", "still", "stop_now", "save") + GLANCE_STEPS
 
 M5 = Scope(
     "m5",
@@ -295,9 +311,11 @@ M5 = Scope(
     app_off=_m5_app,
     drop=(("note",), ("todo", "suggested")),
     card_drop=(),
-    # The rules of M4, and 6.1-6.5, 10.3-10.5 (docs/PLAN.md "M5 decomposition")
-    rules=sorted(M4.rules) + ["6.%d" % i for i in range(1, 6)] + ["10.3", "10.4", "10.5"],
-    plant_files=tuple(M4.plant_files) + ("test_timer_on_folder",),
+    # The rules of M4, and 6.1-6.5, 10.3-10.5 (docs/PLAN.md "M5 decomposition"), and
+    # the glance and the next task, 10.8 and 10.9 (docs/PLAN.md D-E-10)
+    rules=sorted(M4.rules) + ["6.%d" % i for i in range(1, 6)]
+    + ["10.3", "10.4", "10.5", "10.8", "10.9"],
+    plant_files=tuple(M4.plant_files) + ("test_timer_on_folder", "test_glance_next"),
     card_notes=True,
 )
 
@@ -322,6 +340,10 @@ _TIMER = ("differs only in the timer (6.1-6.2, 10.3, 10.4): M4, no timer runs, a
 _TIMER_RULE = ("differs only in the timer rule of 3.4 and 3.5 (ending the own running timer): "
                "D-M3-10 leaves it out of M3, the scope's reference has no timer rule "
                "(`_timer_rule` gives no writes), and no M3 step starts a timer")
+_GLANCE_TICK = ("reachable, rare (not within the first 1000 sequences of the scope's corpus "
+                "since the glance, docs/PLAN.md D-E-4): a step's tick taken on a folded card "
+                "of a day after the next, where the glance does not show the step either; "
+                "the whole comparison and test_card_steps.py find it")
 KNOWN_MISSES = {
     "compare.EnterSavesTheMinutesSpent": _QUESTION,
     "test_fields.EnterInTheMinutesFieldIsNoAction": _QUESTION,
@@ -490,6 +512,16 @@ KNOWN_MISSES = {
     "test_views.NoMovedLineOfTheTodoListBesideTheDay": _UNDO,
     "test_screen.LengthTextOnTheRunningCard": _TIMER,
     "test_screen.TaskViewWithoutTheTimer": _TIMER,
+    # The glance, the next task and the usual length (docs/PLAN.md D-E-11):
+    # two plants the whole comparison finds again count under the scopes, the
+    # note of a task with no length is M6, and a step's tick on a folded card
+    # is now taken from the glance for a task of today or the next day.
+    "test_fields.SaveWithoutTheCommitBefore": _QUESTION,
+    "test_views.ANoteOfAnyTaskInTheTaskView": _NOTE,
+    "test_usual_length.NoNoteWithoutALength": _NOTE,
+    "test_usual_length.GuessWithoutALength": _NOTE,
+    "test_usual_length.KeepZeroMinutes": _NOTE,
+    "test_card_steps.TickOnAFoldedCard": _GLANCE_TICK,
 }
 
 
@@ -529,6 +561,7 @@ M4_KNOWN_MISSES = dict(
             "reachable, rare (not within the first 1000 sequences of the M4 corpus): a delete "
             "pressed for a task of the To-do list while Settings is shown, where the list and "
             "its delete control are not (10.7); the whole comparison and test_views.py find it",
+        "test_card_steps.TickOnAFoldedCard": _GLANCE_TICK,
     })
 
 
@@ -558,7 +591,9 @@ _M5_NOTE_PLANTS = (
     "test_views.OpeningANoteKeepsThePanel", "test_views.OpeningATaskViewKeepsTheNote",
     "test_views.OpeningThePanelKeepsTheNote", "test_views.TheOpenCardClosesTheNote",
     "test_views.TheOpenNoteClosesWhenTappedAgain",
-    "test_views.TheOpenNoteClosesWhenTappedOnTheCard", "test_views.UseOfAnyN")
+    "test_views.TheOpenNoteClosesWhenTappedOnTheCard", "test_views.UseOfAnyN",
+    "test_views.ANoteOfAnyTaskInTheTaskView", "test_usual_length.NoNoteWithoutALength",
+    "test_usual_length.GuessWithoutALength", "test_usual_length.KeepZeroMinutes")
 M5_KNOWN_MISSES = dict(
     {name: _M5_NOTE for name in _M5_NOTE_PLANTS},
     **{
@@ -568,10 +603,30 @@ M5_KNOWN_MISSES = dict(
             "sequence 1573 finds it): a dirty field that stays open between its commit "
             "and the action (0.7); the whole comparison and the M4 scope find it, and "
             "test_fields.py",
-        "test_hand_order.PosOrdersTasksWithAStart":
-            "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
-            "sequence 2648 finds it): two tasks with a start time in one part whose `pos` "
-            "and start order differ; the whole comparison and test_hand_order.py find it",
+        # test_hand_order.PosOrdersTasksWithAStart was here; the whole comparison
+        # misses it too (plants.KNOWN_MISSES), so it is no plant of the scope.
+        # The glance steps (docs/PLAN.md D-E-11) changed the M5 corpus.
+        "test_card_steps.TickOnAFoldedCard": _GLANCE_TICK,
+        "test_fields.SaveWithoutTheCommitBefore":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus): Save "
+            "of the question of 6.5 while a field of the task view is dirty; the whole "
+            "comparison (sequence 717) and test_fields.py find it",
+        "test_hand_order.PosThenId":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
+            "the glance steps changed it): two tasks of one list with the same `pos` whose "
+            "old key and id order differ; the whole comparison and the M4 scope find it",
+        "test_views.DeleteOnTheCard":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
+            "the glance steps changed it): Delete pressed for a card of the view whose "
+            "task view is not open; the whole comparison and test_views.py find it",
+        "test_views.DeleteOnlyInTheTaskView":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
+            "the glance steps changed it): the delete of a To-do card with no task view "
+            "open (10.7); the whole comparison and the M3 scope find it",
+        "test_views.DeleteOnAListedTaskNotShown":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus): a delete "
+            "pressed for a task of the To-do list while Settings is shown, where the list and "
+            "its delete control are not (10.7); the whole comparison and test_views.py find it",
     })
 
 

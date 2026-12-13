@@ -613,7 +613,7 @@ def test_m5_on_the_core():
     # covers: 0.7, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9
     # covers: 4.1, 4.2, 4.3, 4.4, 10.2
     # covers: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 7.1, 7.2, 7.3, 7.4, 7.5, 9.1
-    # covers: 6.1, 6.2, 6.3, 6.4, 6.5, 10.3, 10.4, 10.5
+    # covers: 6.1, 6.2, 6.3, 6.4, 6.5, 10.3, 10.4, 10.5, 10.8, 10.9
     # Layer 3 under the M5 scope (scope.py, H13d) on the core: everything
     # but the note of 8.4-8.6 and the suggestions.
     compare_m3(ca.core(LIBRARY), a_scope=scope.M5)

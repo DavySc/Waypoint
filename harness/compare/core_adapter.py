@@ -173,7 +173,18 @@ class WpStep(Structure):
 class WpShownDay(Structure):
     _fields_ = [("day", WpDay), ("weekday", c_char_p), ("date", c_char_p),
                 ("day_line", WpText), ("parts", WpPart * PARTS),
-                ("move_undo", WpUndoOffer)]
+                ("move_undo", WpUndoOffer),
+                ("has_next", c_bool), ("next", WpId), ("next_text", c_char_p)]
+
+
+class WpGlanceCard(Structure):
+    _fields_ = [("card", WpCard), ("part", c_int), ("start", c_int), ("len", c_int)]
+
+
+class WpGlanceDay(Structure):
+    _fields_ = [("day", WpDay), ("weekday", c_char_p), ("date", c_char_p),
+                ("day_line", WpText), ("cards", POINTER(WpGlanceCard)),
+                ("card_count", c_size_t)]
 
 
 class WpOffer(Structure):
@@ -201,7 +212,10 @@ class WpScreen(Structure):
         ("note_use", c_char_p), ("note_keep", c_char_p), ("note_task", WpId),
         ("note_minutes", c_int), ("note_lines", WpText * 2), ("note_line_count", c_size_t),
         ("question", c_char_p), ("minutes_spent", WpInput),
-        ("next_change", c_int64)]
+        ("next_change", c_int64),
+        ("glance", WpGlanceDay * 2), ("glance_count", c_size_t),
+        ("running", POINTER(WpCard)), ("run_start", c_int64),
+        ("has_next", c_bool), ("next", WpId)]
 
 
 STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
@@ -211,7 +225,8 @@ STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
            "wp_card_step": WpCardStep, "wp_card": WpCard,
            "wp_group": WpGroup, "wp_part": WpPart, "wp_shown_day": WpShownDay,
            "wp_step": WpStep,
-           "wp_offer": WpOffer, "wp_suggestion": WpSuggestion, "wp_screen": WpScreen}
+           "wp_offer": WpOffer, "wp_suggestion": WpSuggestion,
+           "wp_glance_card": WpGlanceCard, "wp_glance_day": WpGlanceDay, "wp_screen": WpScreen}
 
 
 # ---- text ---------------------------------------------------------------------
@@ -462,9 +477,24 @@ def _shown_day(day):
     return {"day": day.day.text.decode("ascii"),
             "weekday": from_c_text(day.weekday), "date": from_c_text(day.date),
             "line": _text(day.day_line), "moved": _undo(day.move_undo),
+            "next": {"task": _id(day.next), "text": from_c_text(day.next_text)}
+            if day.has_next else None,
             "parts": [{"heading": from_c_text(part.heading),
                        "cards": _cards(part.cards, part.card_count),
                        "create": _input(part.create)} for part in day.parts]}
+
+
+def _glance(c):
+    """10.8: the glance of a `wp_screen`."""
+    days = [{"day": g.day.text.decode("ascii"), "weekday": from_c_text(g.weekday),
+             "date": from_c_text(g.date), "line": _text(g.day_line),
+             "cards": [{"card": _card(g.cards[i].card), "part": g.cards[i].part,
+                        "start": None if g.cards[i].start < 0 else g.cards[i].start,
+                        "len": g.cards[i].len} for i in range(g.card_count)]}
+            for g in (c.glance[k] for k in range(min(c.glance_count, 2)))]
+    return {"days": days, "running": _card(c.running[0]) if c.running else None,
+            "run_start": c.run_start if c.running else None,
+            "next": _id(c.next) if c.has_next else None}
 
 
 def screen_from_c(c):
@@ -474,7 +504,8 @@ def screen_from_c(c):
            "day": None, "next_days": None, "todo": None, "settings": None,
            "deleted": _undo(c.delete_undo), "task": None, "panel_day": None, "panel": None,
            "note": None, "question": None,
-           "next_change": None if c.next_change == NOTHING_DUE else c.next_change}
+           "next_change": None if c.next_change == NOTHING_DUE else c.next_change,
+           "glance": _glance(c)}
     if view == "day":
         days = [_shown_day(c.days[i]) for i in range(min(c.day_count, DAYS_MAX))]
         # A core that shows no day is compared as it is.
@@ -586,6 +617,9 @@ def screen_to_c(screen):
             out.weekday, out.date = text(each["weekday"]), text(each["date"])
             out.day_line = c_text(each["line"])
             out.move_undo = c_undo(each["moved"], 0)
+            if each.get("next"):
+                out.has_next, out.next = True, c_id(each["next"]["task"])
+                out.next_text = text(each["next"]["text"])
             for i, part in enumerate(each["parts"]):
                 cards = array(WpCard, [c_card(card) for card in part["cards"]])
                 out.parts[i] = WpPart(text(part["heading"]), cards, len(part["cards"]),
@@ -641,6 +675,24 @@ def screen_to_c(screen):
         c.question = text(screen["question"]["text"])
         c.minutes_spent = c_input(screen["question"]["minutes_spent"])
     c.next_change = NOTHING_DUE if screen["next_change"] is None else screen["next_change"]
+    glance = screen.get("glance")
+    if glance:
+        for k, each in enumerate(glance["days"]):
+            out = c.glance[k]
+            out.day = WpDay(each["day"].encode("ascii"))
+            out.weekday, out.date = text(each["weekday"]), text(each["date"])
+            out.day_line = c_text(each["line"])
+            out.cards = array(WpGlanceCard, [
+                WpGlanceCard(c_card(g["card"]), g["part"],
+                             -1 if g["start"] is None else g["start"], g["len"])
+                for g in each["cards"]])
+            out.card_count = len(each["cards"])
+        c.glance_count = len(glance["days"])
+        if glance["running"] is not None:
+            c.running = array(WpCard, [c_card(glance["running"])])
+            c.run_start = glance["run_start"]
+        if glance["next"] is not None:
+            c.has_next, c.next = True, c_id(glance["next"])
     return c, keep
 
 
