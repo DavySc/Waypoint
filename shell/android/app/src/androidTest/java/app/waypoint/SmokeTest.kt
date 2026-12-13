@@ -158,8 +158,10 @@ class SmokeTest {
         // Anytime, it goes before "Smoke run" (3.6, wp_drop_on_day).
         val plan = allCards(screen!!).first { it.title == "Smoke plan" }
         val run = allCards(screen!!).first { it.title == "Smoke run" }
-        rule.onNodeWithTag("part:0").performScrollTo()
+        // The card first, then Anytime's heading: the drop spot must be on screen
+        // (a card taller with its steps may not fit below it otherwise).
         rule.onNodeWithTag("card:${plan.task}").performScrollTo()
+        rule.onNodeWithTag("part:0").performScrollTo()
         val from = rule.onNodeWithTag("card:${plan.task}").fetchSemanticsNode().boundsInRoot
         val to = rule.onNodeWithTag("card:${run.task}").fetchSemanticsNode().boundsInRoot
         assertTrue("both cards are in sight", to.height > 0f && from.height > 0f)
