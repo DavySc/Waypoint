@@ -11,7 +11,9 @@ static int folderchange_compare(const void *a, const void *b)
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
-/* True when `name` is one of the NUL-separated names in `added`. */
+/* True when `name` is one of the NUL-separated names in `added`: the copies
+   written so far, under their own name or a .from- one (3.10 step 2: a
+   .from- name is one the new folder does not have, copies included). */
 static bool folderchange_added(const wp_buf *added, const char *name)
 {
     const size_t len = strlen(name) + 1;
@@ -101,7 +103,7 @@ static wp_err folderchange_copy(wp_store *store, const char *path, int64_t now,
         if (!wp_files_append(f, path, to, store->bytes.data, store->bytes.len) ||
             (store->bytes.len == 0 && !f->flush(f->ctx, path, to))) {
             *failed = true;
-        } else if (different) {
+        } else {
             e = wp_buf_append(&added, out.data, out.len + 1);
         }
     }
