@@ -28,6 +28,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.offset
@@ -161,7 +165,11 @@ private fun WeekStrip(s: Screen) {
                     onDragEnd = {
                         if (swiped < -80f) stepDays(7) else if (swiped > 80f) stepDays(-7)
                     },
-                ) { _, dx -> swiped += dx }
+                ) { change, dx ->
+                    // Consumed: the Day view's own swipe (one day) must not also act.
+                    change.consume()
+                    swiped += dx
+                }
             },
     ) {
         val drag = LocalDrag.current
@@ -401,7 +409,6 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
             Modifier
                 .fillMaxWidth()
                 .dropCard(drag, zone, card.task, order)
-                .dragCard(drag, card, from, s.canEdit && !done, buzz)
                 .pointerInput(card.task, s.canEdit) {
                     if (!s.canEdit) return@pointerInput
                     detectHorizontalDragGestures(
@@ -411,10 +418,14 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
                         },
                         onDragCancel = { swipe = 0f },
                     ) { change, dx ->
+                        if (drag.active) return@detectHorizontalDragGestures
                         change.consume()
                         swipe = (swipe + dx).coerceIn(-rowWidth, 0f)
                     }
                 }
+                // Inside the swipe: a lifted card's moves are consumed here
+                // first, so the swipe cannot take a drag that drifts sideways.
+                .dragCard(drag, card, from, s.canEdit && !done, buzz)
                 // After the inputs: the finger's moves are read where the card was.
                 .offset { IntOffset(swipe.roundToInt(), 0) }
                 .alpha(if (lifted) 0.35f else 1f)
@@ -443,7 +454,8 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
                 Tick(card, s.canEdit)
             }
             val inset = Modifier.padding(start = 48.dp, top = 4.dp)
-            stepsOf(card)?.let { StepsBar(it.first, it.second, inset) }
+            stepsOf(card)?.let { StepsBar(it.first, it.second, inset, card) }
+            CardSteps(card, s.canEdit, Modifier.padding(start = 42.dp))
             if (s.noteUse != null && s.noteTask == card.task && s.task == null) NoteButtons(s, inset)
             UndoLine(card.lengthUndo, inset, tag = "undo:${card.task}")
         }
@@ -565,6 +577,8 @@ fun FocusView(s: Screen, t: TaskView?) {
 fun ViewBar(selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier) {
     val p = Theme.colours
     val names = listOf(Labels.TODO, Labels.TODAY, Labels.FOCUS)
+    // Davy (2026-12-12): icons, not names, as Tiimo's bar; the names stay for screen readers.
+    val icons = listOf("list", "day", "focus")
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -591,11 +605,15 @@ fun ViewBar(selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier)
                     .clip(RoundedCornerShape(Size.pillRadius))
                     .background(if (on) p.card else p.well)
                     .border(2.dp, if (hot) p.accent else Color.Transparent, RoundedCornerShape(Size.pillRadius))
-                    .clickable { onPick(i) }
+                    .clickable(role = Role.Tab) { onPick(i) }
+                    .semantics {
+                        contentDescription = name
+                        this.selected = i == selected
+                    }
                     .testTag("tab:$i")
-                    .padding(vertical = 11.dp),
+                    .padding(vertical = 10.dp),
             ) {
-                T(name, if (on) Theme.type.bodyBold else Theme.type.body, if (on) p.text else p.muted)
+                Icon(icons[i], if (on) p.text else p.muted, size = 24.dp)
             }
         }
     }

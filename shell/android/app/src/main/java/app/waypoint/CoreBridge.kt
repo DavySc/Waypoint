@@ -56,6 +56,11 @@ object Act {
     const val ADD_SUGGESTION = 41
     const val TAKE_BACK_SUGGESTION = 42
     const val SHOW_OTHER_SUGGESTIONS = 43
+    /** id: the card's fold controls (10.7). */
+    const val FOLD_STEPS = 44
+    const val UNFOLD_STEPS = 45
+    /** id = step, text = icon (3.8). */
+    const val SET_STEP_ICON = 46
 }
 
 /**
