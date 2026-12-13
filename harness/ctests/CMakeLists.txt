@@ -111,12 +111,24 @@ foreach(src ${WP_CTESTS})
     add_executable(${name} ${src})
     # wp_fakes: the C fakes and, with scenario.h, the storage scenarios (H11).
     target_link_libraries(${name} PRIVATE waypoint_core wp_fakes)
-    add_test(NAME ${module} COMMAND ${name} ${WP_VECTORS})
-    set_tests_properties(${module} PROPERTIES FIXTURES_REQUIRED vectors TIMEOUT 600)
     if(module STREQUAL "actions")
       # Every allocation of SQLite failing in turn (SQLite's lookaside is off) takes long under the
-      # sanitizers on a shared machine.
-      set_tests_properties(${module} PROPERTIES TIMEOUT 1800)
+      # sanitizers on a shared machine: 12 minutes in one process, the long pole of every C job.
+      # So its rows run in four parts (vec.h, vec_parts) that `ctest -j` runs side by side.  Part 0
+      # keeps the name `actions` and also runs the direct cases; parts 1 to 3 are actions-1of4,
+      # actions-2of4, actions-3of4 (tools/wo-check and tools/evidence count them as the module's).
+      foreach(part RANGE 0 3)
+        if(part EQUAL 0)
+          set(test ${module})
+        else()
+          set(test ${module}-${part}of4)
+        endif()
+        add_test(NAME ${test} COMMAND ${name} ${WP_VECTORS} --part=${part}/4)
+        set_tests_properties(${test} PROPERTIES FIXTURES_REQUIRED vectors TIMEOUT 1800)
+      endforeach()
+    else()
+      add_test(NAME ${module} COMMAND ${name} ${WP_VECTORS})
+      set_tests_properties(${module} PROPERTIES FIXTURES_REQUIRED vectors TIMEOUT 600)
     endif()
   endif()
 endforeach()

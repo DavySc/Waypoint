@@ -174,7 +174,10 @@ def land():
             comment(n, f"Landed on main in {sha[:7]} with {tags}: the train lane passed on that "
                        f"exact commit ({url}).")
         changed = sh("git", "diff", "--name-only", base, sha).stdout.split()
-        dispatch("harness.yml", {"light": "true"})
+        # The gate report of this commit (evidence.yml), from the train's run.  Not the PR lane of
+        # harness.yml again: the train just ran both lanes on exactly this commit, and under this
+        # account's runner limits a second run of 11 jobs held the next PRs' CI back (2026-12-13).
+        dispatch("evidence.yml", {"full": "false", "sha": sha})
         for wf, paths in SHELL_PATHS.items():
             if any(f.startswith(paths) for f in changed):
                 dispatch(wf)

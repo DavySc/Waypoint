@@ -25,6 +25,10 @@ on:
         description: "Python layers, long fuzz runs and Mull too (a milestone gate or pre-release)"
         type: boolean
         default: true
+      sha:
+        description: "The commit (default: main's head).  train.yml passes the commit it landed."
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -34,11 +38,11 @@ permissions:
 # One run per commit and kind: a light run after a merge must not cancel the full run of the
 # same commit (2026-12-11: the nightly run was cancelled that way after 2 hours).
 concurrency:
-  group: evidence-${{ github.event_name }}-${{ github.event.workflow_run.head_sha || github.sha }}
+  group: evidence-${{ github.event_name }}-${{ inputs.sha || github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: true
 
 env:
-  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  SHA: ${{ inputs.sha || github.event.workflow_run.head_sha || github.sha }}
   # Full: by hand, or the nightly schedule below.
   FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.full) || github.event.schedule == '40 2 * * 6' }}
   LLVM: "18"
@@ -102,7 +106,9 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        part: [golden, compare, sim, replay-0/6, replay-1/6, replay-2/6, replay-3/6, replay-4/6, replay-5/6]
+        # The replay parts only in a full run (as FULL above): a light run (after every landing)
+        # does not start six runners that would only say "not this time".
+        part: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.full) || github.event.schedule == '40 2 * * 6') && '["golden","compare","sim","replay-0/6","replay-1/6","replay-2/6","replay-3/6","replay-4/6","replay-5/6"]' || '["golden","compare","sim"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -395,6 +401,15 @@ jobs:
           github-token: ${{ github.token }}
           pattern: results-*
           path: train-art
+      - uses: actions/download-artifact@v4
+        # The drift list of the train's run, for a commit that has no harness run of its own (since
+        # 2026-12-14 a landed train dispatches this workflow directly instead of the PR lane again).
+        if: env.TRAIN_RUN != '' && env.HARNESS_RUN == ''
+        with:
+          run-id: ${{ env.TRAIN_RUN }}
+          github-token: ${{ github.token }}
+          pattern: drift
+          path: train-drift
       - name: Gather the raw outputs
         run: |
           mkdir -p raw/results raw/coverage raw/fuzz raw/mutation
@@ -403,7 +418,8 @@ jobs:
             if [ -d "$d" ]; then cp -r "$d/." raw/results/; fi
           done
           shopt -s nullglob
-          if [ -f harness-art/drift/drift.json ]; then cp harness-art/drift/drift.json raw/; fi
+          if [ -f harness-art/drift/drift.json ]; then cp harness-art/drift/drift.json raw/
+          elif [ -f train-drift/drift/drift.json ]; then cp train-drift/drift/drift.json raw/; fi
           for f in art/fuzz-*/fuzz/*.log; do cp "$f" raw/fuzz/; done
           for f in art/mutation-*/mutation/*.json; do cp "$f" raw/mutation/; done
           if [ -f art/perf/bench.json ]; then mkdir -p raw/perf; cp art/perf/bench.json art/perf/folder.json raw/perf/; fi

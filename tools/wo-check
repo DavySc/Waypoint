@@ -175,7 +175,8 @@ def main(argv):
         if owner in modules:
             covered.update(n for n in needs.split() if n != owner)
     modules = [m for m in modules if m not in covered]
-    tests = "^(vectors|" + "|".join(re.escape(m) for m in modules + extra_ct) + ")$"
+    # A check split in parts (harness/ctests/CMakeLists.txt) runs as NAME, NAME-1of4, ...
+    tests = "^(vectors|(" + "|".join(re.escape(m) for m in modules + extra_ct) + ")(-[0-9]+of[0-9]+)?)$"
     for cc in args.cc.split(","):
         build = os.path.join(REPO, "build", "wo-" + cc)
         steps = [
