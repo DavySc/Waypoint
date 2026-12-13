@@ -24,6 +24,23 @@ int main(int argc, char **argv)
         free(in);
         free(want);
     }
+    /* Every allocation of a key failing in turn: the error is reported and nothing leaks (ASan). */
+    static const uint8_t title[] = "  Caf\xC3\xA9   B\xC3\x84R  x ";
+    bool reached_ok = false;
+    for (long k = 0; k < 40 && !reached_ok; k++) {
+        wp_buf_clear(&b);
+        wp_buf_fail_after(k);
+        wp_err e = wp_key(&b, title, sizeof title - 1);
+        wp_buf_fail_after(-1);
+        if (e == WP_ERR_OK) {
+            reached_ok = true;
+            vec_check(b.len == 14 && memcmp(b.data, " caf\xC3\xA9 b\xC3\xA4r x ", 14) == 0, NULL,
+                      "8.1", "key after %ld passing allocations differs", k);
+        } else {
+            vec_check(e == WP_ERR_NO_MEMORY, NULL, "8.1", "error %d at allocation %ld", (int)e, k);
+        }
+    }
+    vec_check(reached_ok, NULL, "8.1", "key never succeeded");
     wp_buf_free(&b);
     return vec_done("key");
 }

@@ -673,6 +673,44 @@ static void test_out_of_memory_calls(void)
     }
 }
 
+#ifdef WP_HAS_API_UI
+/* 0.7: an action first commits the dirty field.  In Settings the budget of a weekday is one, so a
+   change of folder commits it first; when memory runs out there, nothing of the change is done
+   (the folder in use stays) and the same call run again does it. */
+static void test_out_of_memory_dirty_field(void)
+{
+    bool reached_end = false;
+    for (long k = 0; k < MAX_K && !reached_end; k++) {
+        wp_fake dev;
+        wp_core *core = start(&dev, true);
+        wp_fake_mkdir(&dev, NEW);
+        wp_status s = wp_field_changed(core, (wp_field){WP_FIELD_BUDGET, {{0}}, 0}, "300", NULL);
+        vec_check(s == WP_OK, NULL, "0.7", "setup: the budget field was not typed: %d", (int)s);
+        wp_buf_fail_after(k);
+        s = wp_change_folder(core, NEW);
+        wp_buf_fail_after(-1);
+        vec_check(s == WP_NO_MEMORY || s == WP_RESTART, NULL, "3.10",
+                  "wp_change_folder with a dirty field and allocation %ld failing gave status %d",
+                  k, (int)s);
+        if (s == WP_RESTART) {
+            reached_end = true;
+            vec_check(private_is(&dev, WP_KEY_FOLDER, NEW), NULL, "3.10",
+                      "k=%ld: the change did not store the new folder", k);
+        } else {
+            vec_check(private_is(&dev, WP_KEY_FOLDER, ROOT), NULL, "3.10",
+                      "k=%ld: out of memory in the commit of the field, but the folder changed", k);
+            wp_status t = wp_change_folder(core, NEW);
+            vec_check(t == WP_RESTART && private_is(&dev, WP_KEY_FOLDER, NEW), NULL, "3.10",
+                      "k=%ld: the change run again gave status %d", k, (int)t);
+        }
+        wp_close(core);
+        end_device(&dev);
+    }
+    vec_check(reached_end, NULL, "3.10", "the change with a dirty field still failed for %d",
+              MAX_K);
+}
+#endif
+
 /* ---- main ---------------------------------------------------------------------------- */
 
 int main(int argc, char **argv)
@@ -693,5 +731,8 @@ int main(int argc, char **argv)
     test_out_of_memory_open();
     test_open_retry_after_no_memory();
     test_out_of_memory_calls();
+#ifdef WP_HAS_API_UI
+    test_out_of_memory_dirty_field();
+#endif
     return vec_done("api_store");
 }

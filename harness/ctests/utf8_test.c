@@ -42,5 +42,10 @@ int main(int argc, char **argv)
         free(b);
     }
     vec_check(wp_utf8_valid(NULL, 0), NULL, "1.3 b", "no bytes is valid UTF-8");
+    uint32_t none = 0xFFFFFFFFu;
+    vec_check(wp_utf8_decode(NULL, 0, &none) == 0 && none == 0xFFFFFFFFu, NULL, "1.3 b",
+              "no bytes decode to a character");
+    vec_check(wp_utf8_decode_wtf8(NULL, 0, &none) == 0 && none == 0xFFFFFFFFu, NULL, "0.3",
+              "no bytes decode to a WTF-8 character");
     return vec_done("utf8");
 }

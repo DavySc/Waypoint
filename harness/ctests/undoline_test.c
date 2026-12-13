@@ -256,8 +256,8 @@ typedef enum which { LEN, MOVED, DELETED } which;
 
 typedef struct ask {
     which which;
-    size_t t;      /* LEN: the index of the task in the snapshot */
-    bool on_day;   /* MOVED */
+    size_t t;    /* LEN: the index of the task in the snapshot */
+    bool on_day; /* MOVED */
     wp_date day;
 } ask;
 
@@ -306,9 +306,8 @@ static void check_ask(const vec_file *v, state *s, const ask *a, const expect *w
                   (int)e);
         if (e == WP_ERR_OK) {
             if (want == NULL)
-                vec_check(!out.shown && out.text == NULL, v, "7.5",
-                          "%s: %s shows %s, want no line", what, which_name(a->which),
-                          out.text ? out.text : "(shown, no text)");
+                vec_check(!out.shown && out.text == NULL, v, "7.5", "%s: %s shows %s, want no line",
+                          what, which_name(a->which), out.text ? out.text : "(shown, no text)");
             else
                 vec_check(line_is(&out, want, field), v, "7.5",
                           "%s: %s shows %s (task %s, shown %d), want %.*s", what,
@@ -423,8 +422,9 @@ static void start_seq(const vec_file *v, state *s)
 static size_t make_line(uint8_t *out, size_t cap, int64_t l, const char *writes)
 {
     char json[2048];
-    int n = snprintf(json, sizeof json,
-                     "{\"l\":%" PRId64 ",\"c\":0,\"d\":\"00000000000000bb\",\"w\":[%s]}", l, writes);
+    int n =
+        snprintf(json, sizeof json,
+                 "{\"l\":%" PRId64 ",\"c\":0,\"d\":\"00000000000000bb\",\"w\":[%s]}", l, writes);
     if (n < 0 || (size_t)n >= sizeof json)
         vec_die("line too long");
     uint32_t crc = wp_crc32((const uint8_t *)json, (size_t)n);
@@ -477,7 +477,8 @@ static void test_cache_error(void)
     if (wp_arena_new(&scratch) != WP_ERR_OK)
         vec_die("out of memory");
     wp_id i1 = make_id(t1), i2 = make_id(t2);
-    wp_stamp s11 = make_stamp(11, 0, "00000000000000bb"), s12 = make_stamp(12, 0, "00000000000000bb"),
+    wp_stamp s11 = make_stamp(11, 0, "00000000000000bb"),
+             s12 = make_stamp(12, 0, "00000000000000bb"),
              s13 = make_stamp(13, 0, "00000000000000bb");
     const char *place = "{\"day\":\"2026-12-10\",\"part\":1,\"start\":null,\"at\":5}";
     vec_check(wp_undo_note(&s.undo, &i1, WP_UNDO_LENGTH, (const uint8_t *)"0", 1,
@@ -539,6 +540,85 @@ static void test_cache_error(void)
     wp_undo_free(&s.undo);
 }
 
+/* A slot for a task the snapshot has no record of (its entries came after the snapshot was
+   taken): a moved line passes over it (the reference: only visible tasks), a deleted line is
+   "Deleted  · Undo" (the title is "", 2.1).  Then the deleted line with an arena that has only so
+   much room, and the failing allocation swept: NO_MEMORY with *out untouched, or the line. */
+static void test_unknown_task(void)
+{
+    state s;
+    memset(&s, 0, sizeof s);
+    if (wp_cache_create(MEMORY, ID, NULL, &s.cache) != WP_ERR_OK || !s.cache)
+        vec_die("cannot make the cache");
+    s.store.cache = s.cache;
+    wp_undo_init(&s.undo, (wp_date){2026, 12, 9});
+    wp_items_init(&s.items);
+    vec_check(wp_items_get(&s.items, &s.store) == WP_ERR_OK && s.items.task_count == 0, NULL, "2.6",
+              "setup: an empty snapshot");
+    uint8_t line[1024];
+    const char *t1 = "t0000000000000001", *t2 = "t0000000000000002";
+    char w[512];
+    snprintf(w, sizeof w,
+             "[\"%s\",\"place\",{\"day\":\"2026-12-10\",\"part\":1,\"start\":null,\"at\":5}]", t1);
+    apply_raw(s.cache, line, make_line(line, sizeof line, 12, w));
+    snprintf(w, sizeof w, "[\"%s\",\"deleted\",true]", t2);
+    apply_raw(s.cache, line, make_line(line, sizeof line, 13, w));
+    wp_arena *scratch = NULL;
+    if (wp_arena_new(&scratch) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_id i1 = make_id(t1), i2 = make_id(t2);
+    wp_stamp s12 = make_stamp(12, 0, "00000000000000bb"),
+             s13 = make_stamp(13, 0, "00000000000000bb");
+    const char *place = "{\"day\":\"2026-12-10\",\"part\":1,\"start\":null,\"at\":5}";
+    vec_check(wp_undo_note(&s.undo, &i1, WP_UNDO_PLACE, (const uint8_t *)"null", 4,
+                           (const uint8_t *)place, strlen(place), &s12, false,
+                           scratch) == WP_ERR_OK &&
+                  wp_undo_note(&s.undo, &i2, WP_UNDO_DELETED, (const uint8_t *)"false", 5,
+                               (const uint8_t *)"true", 4, &s13, false, scratch) == WP_ERR_OK,
+              NULL, "7.1", "setup: the slots");
+    wp_arena_free(scratch);
+
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_undoline out;
+    memset(&out, 0xA5, sizeof out);
+    wp_err e =
+        wp_undoline_moved(&s.undo, s.cache, &s.items, false, (wp_date){0, 0, 0}, arena, &out);
+    vec_check(e == WP_ERR_OK && !out.shown && out.text == NULL, NULL, "7.5",
+              "a moved line for a task not in the snapshot: error %d, shown %d", (int)e,
+              (int)out.shown);
+    wp_arena_free(arena);
+
+    static const char WANT[] = "Deleted  \xc2\xb7 Undo";
+    for (long room = 0; room <= 4000; room += 8) {
+        for (long k = 0; k < 12; k++) {
+            if (wp_arena_new(&arena) != WP_ERR_OK)
+                vec_die("out of memory");
+            if (wp_arena_alloc(arena, (size_t)(65536 - room)) == NULL)
+                vec_die("out of memory");
+            wp_undoline sentinel, got;
+            memset(&sentinel, 0xA5, sizeof sentinel);
+            got = sentinel;
+            wp_buf_fail_after(k);
+            e = wp_undoline_deleted(&s.undo, s.cache, &s.items, arena, &got);
+            wp_buf_fail_after(-1);
+            if (e == WP_ERR_NO_MEMORY)
+                vec_check(memcmp(&got, &sentinel, sizeof got) == 0, NULL, "CONV-4",
+                          "room %ld, allocation %ld failing changed *out", room, k);
+            else
+                vec_check(e == WP_ERR_OK && got.shown && got.text != NULL &&
+                              strcmp(got.text, WANT) == 0 && strcmp(got.task.text, t2) == 0,
+                          NULL, "7.5", "room %ld, allocation %ld failing: error %d, text %s", room,
+                          k, (int)e, got.text ? got.text : "(none)");
+            wp_arena_free(arena);
+        }
+    }
+    wp_items_free(&s.items);
+    wp_cache_close(s.cache);
+    wp_undo_free(&s.undo);
+}
+
 int main(int argc, char **argv)
 {
     vec_file v;
@@ -563,6 +643,7 @@ int main(int argc, char **argv)
     }
     end_seq(&s);
     test_cache_error();
+    test_unknown_task();
     vec_check(seqs > 100 && steps > 2000, NULL, "7.5", "%ld sequences, %ld steps", seqs, steps);
     return vec_done("undoline");
 }

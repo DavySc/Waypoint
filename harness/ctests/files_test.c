@@ -59,6 +59,7 @@ typedef struct tap {
     size_t list_stop; /* the list call delivers this many names, then fails */
     size_t list_delivered;
     long list_calls;
+    int got_lies; /* a read that worked reports 1: one byte more than asked, 2: no bytes */
 } tap;
 
 static bool take(tap *t, char letter)
@@ -146,7 +147,12 @@ static bool t_read(void *ctx, const char *folder, const char *name, uint64_t off
     t->nreads++;
     if (take(t, 'R'))
         return false;
-    return t->inner.read(t->inner.ctx, folder, name, offset, out, len, got);
+    bool ok = t->inner.read(t->inner.ctx, folder, name, offset, out, len, got);
+    if (ok && t->got_lies == 1)
+        *got = len + 1;
+    else if (ok && t->got_lies == 2)
+        *got = 0;
+    return ok;
 }
 
 static bool t_append(void *ctx, const char *folder, const char *name, const uint8_t *data,
@@ -580,6 +586,35 @@ static void check_read_changes(void)
     wp_buf_free(&out);
 }
 
+/* A host that reports more bytes than it was asked for breaks its contract (waypoint.h: "up to
+   `len`"): the read fails, with nothing kept.  A host that reports none for a file that has a size
+   (it shrank) leaves a repair with nothing to repair. */
+static void check_read_lies(void)
+{
+    static const size_t sizes[] = {0, 1, 5000, PIECE + 1};
+    for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        reset();
+        uint8_t *data = pattern(sizes[i]);
+        put("f.log", data, sizes[i]);
+        free(data);
+        g_tap.got_lies = 1;
+        wp_buf out;
+        junk_buf(&out);
+        bool ok = true;
+        wp_err e = wp_files_read_all(&g_tap.folder, DIR, "f.log", &out, &ok);
+        vec_check(e == WP_ERR_OK && !ok && out.len == 0, NULL, "1.7",
+                  "a read of %zu bytes that reported too many: error %d, ok %d, %zu bytes",
+                  sizes[i], (int)e, (int)ok, out.len);
+        wp_buf_free(&out);
+    }
+    /* repair: the file has a size but the read gives no byte */
+    reset();
+    put_str("r.log", "abc");
+    g_tap.got_lies = 2;
+    vec_check(wp_files_repair(&g_tap.folder, DIR, "r.log") && file_is("r.log", "abc"), NULL, "1.8",
+              "repair of a file that read as empty");
+}
+
 /* MEM-4: a size no buffer can hold is out of memory, not a cast. */
 static void check_read_huge(void)
 {
@@ -909,6 +944,7 @@ int main(void)
     check_read_empty_and_reserve();
     check_read_changes();
     check_read_huge();
+    check_read_lies();
     check_append();
     check_append_failures();
     check_repair_cases();
