@@ -102,6 +102,99 @@ static inline void sj_input(wp_buf *b, const wp_input *in)
 static int sj_m4;
 /* 4.5: the To-do list also holds "suggested" (screen_json_sug). */
 static int sj_sug;
+/* 10.9, 3.12: the top level also holds "month" and "add" (screen_json_ma). */
+static int sj_ma;
+
+/* 10.9: "month":null|{"days":[{"chips":[{"icon","part","task","ticked","title"}],"day":S|null,
+   "in_month","number":S|null,"today"}],"month":"YYYY-MM","title"} */
+static inline void sj_month(wp_buf *b, const wp_screen *s)
+{
+    if (s->view != WP_VIEW_MONTH) {
+        sj_put(b, "null");
+        return;
+    }
+    sj_put(b, "{\"days\":[");
+    for (size_t i = 0; i < s->month_day_count; i++) {
+        const wp_month_day *d = &s->month_days[i];
+        sj_put(b, i ? ",{\"chips\":[" : "{\"chips\":[");
+        for (size_t k = 0; k < d->chip_count; k++) {
+            const wp_chip *c = &d->chips[k];
+            sj_put(b, k ? ",{\"icon\":" : "{\"icon\":");
+            sj_string(b, c->icon);
+            sj_put(b, ",\"part\":");
+            sj_int(b, c->part);
+            sj_put(b, ",\"task\":");
+            sj_string(b, c->task.text);
+            sj_put(b, ",\"ticked\":");
+            sj_bool(b, c->ticked);
+            sj_put(b, ",\"title\":");
+            sj_string(b, c->title);
+            sj_put(b, "}");
+        }
+        sj_put(b, "],\"day\":");
+        sj_string(b, d->day.text[0] ? d->day.text : NULL);
+        sj_put(b, ",\"in_month\":");
+        sj_bool(b, d->in_month);
+        sj_put(b, ",\"number\":");
+        sj_string(b, d->number);
+        sj_put(b, ",\"today\":");
+        sj_bool(b, d->today);
+        sj_put(b, "}");
+    }
+    char month[11];
+    memcpy(month, s->month.text, sizeof month);
+    month[7] = '\0';
+    sj_put(b, "],\"month\":");
+    sj_string(b, month);
+    sj_put(b, ",\"title\":");
+    sj_string(b, s->month_title);
+    sj_put(b, "}");
+}
+
+/* 3.12: "add":null|{"can_save","create_step","date","day","icon","length","part","prio",
+   "start","steps":[{"key","title"}],"title"} */
+static inline void sj_add(wp_buf *b, const wp_add_sheet *a)
+{
+    if (!a) {
+        sj_put(b, "null");
+        return;
+    }
+    sj_put(b, "{\"can_save\":");
+    sj_bool(b, a->can_save);
+    sj_put(b, ",\"create_step\":");
+    sj_input(b, &a->create_step);
+    sj_put(b, ",\"date\":");
+    sj_string(b, a->date);
+    sj_put(b, ",\"day\":");
+    sj_string(b, a->on_day ? a->day.text : NULL);
+    sj_put(b, ",\"icon\":");
+    sj_string(b, a->icon);
+    sj_put(b, ",\"length\":");
+    sj_input(b, &a->length);
+    sj_put(b, ",\"part\":");
+    if (a->on_day)
+        sj_int(b, a->part);
+    else
+        sj_put(b, "null");
+    sj_put(b, ",\"prio\":");
+    sj_int(b, a->prio);
+    sj_put(b, ",\"start\":");
+    if (a->start < 0)
+        sj_put(b, "null");
+    else
+        sj_int(b, a->start);
+    sj_put(b, ",\"steps\":[");
+    for (size_t i = 0; i < a->step_count; i++) {
+        sj_put(b, i ? ",{\"key\":" : "{\"key\":");
+        sj_int(b, a->steps[i].key);
+        sj_put(b, ",\"title\":");
+        sj_string(b, a->steps[i].title);
+        sj_put(b, "}");
+    }
+    sj_put(b, "],\"title\":");
+    sj_input(b, &a->title);
+    sj_put(b, "}");
+}
 
 static inline void sj_stamp(wp_buf *b, const wp_stamp *s)
 {
@@ -230,7 +323,7 @@ static inline void sj_day(wp_buf *out, const wp_shown_day *d)
         sj_text(out, &d->day_line);
         sj_put(out, ",\"moved\":");
         sj_undo_line(out, &d->move_undo);
-        sj_put(out, ",\"next\":"); /* 10.9 */
+        sj_put(out, ",\"next\":"); /* 10.10 */
         if (d->has_next) {
             sj_put(out, "{\"task\":");
             sj_string(out, d->next.text);
@@ -258,7 +351,7 @@ static inline void sj_day(wp_buf *out, const wp_shown_day *d)
     sj_put(out, "}");
 }
 
-/* 10.8, 10.9: the glance (M4 projection). */
+/* 10.8, 10.10: the glance (M4 projection). */
 static inline void sj_glance(wp_buf *out, const wp_screen *s)
 {
     sj_put(out, "{\"days\":[");
@@ -332,8 +425,14 @@ static inline void sj_note(wp_buf *b, const wp_screen *s)
 
 static inline void screen_json(wp_buf *out, const wp_screen *s)
 {
-    static const char *view[] = {"day", "todo", "settings"};
-    sj_put(out, "{\"banner\":");
+    static const char *view[] = {"day", "todo", "settings", "month"};
+    if (sj_ma) {
+        sj_put(out, "{\"add\":");
+        sj_add(out, s->add);
+        sj_put(out, ",\"banner\":");
+    } else {
+        sj_put(out, "{\"banner\":");
+    }
     sj_string(out, s->banner);
     sj_put(out, ",\"can_edit\":");
     sj_bool(out, s->can_edit);
@@ -347,6 +446,10 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         sj_undo_line(out, &s->delete_undo);
         sj_put(out, ",\"glance\":");
         sj_glance(out, s);
+    }
+    if (sj_ma) {
+        sj_put(out, ",\"month\":");
+        sj_month(out, s);
     }
     sj_put(out, ",\"next_change\":");
     if (s->next_change == INT64_MAX)
@@ -464,7 +567,8 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         sj_put(out, "null");
     }
     sj_put(out, ",\"todo\":");
-    if (s->view == WP_VIEW_TODO || s->view == WP_VIEW_DAY) { /* 10.2: beside the days */
+    if (s->view == WP_VIEW_TODO || s->view == WP_VIEW_DAY ||
+        s->view == WP_VIEW_MONTH) { /* 10.2: beside the days and the month */
         sj_put(out, "{\"groups\":[");
         for (size_t g = 0; g < s->group_count; g++) {
             if (g)
@@ -506,7 +610,7 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         sj_put(out, "null");
     }
     sj_put(out, ",\"view\":");
-    sj_string(out, (unsigned)s->view < 3 ? view[s->view] : "?");
+    sj_string(out, (unsigned)s->view < 4 ? view[s->view] : "?");
     sj_put(out, "}");
     if (wp_buf_terminate(out) != WP_ERR_OK)
         vec_die("out of memory in screen_json");
@@ -526,6 +630,14 @@ static inline void screen_json_sug(wp_buf *out, const wp_screen *s)
     sj_sug = 1;
     screen_json_m4(out, s);
     sj_sug = 0;
+}
+
+/* The projection of api_ui_ma.tsv (10.9, 3.12): screen_json_sug with "month" and "add". */
+static inline void screen_json_ma(wp_buf *out, const wp_screen *s)
+{
+    sj_ma = 1;
+    screen_json_sug(out, s);
+    sj_ma = 0;
 }
 
 /* ---- What the projection leaves out must still be zero ----------------------------------- */
@@ -575,9 +687,16 @@ static inline bool sj_card_later_zero(const wp_card *c, int mode)
 static inline const char *screen_unset_mode(const wp_screen *s, int mode)
 {
     bool day = s->view == WP_VIEW_DAY, todo = s->view == WP_VIEW_TODO,
-         settings = s->view == WP_VIEW_SETTINGS;
-    if (!day && !todo && !settings)
+         settings = s->view == WP_VIEW_SETTINGS, month = s->view == WP_VIEW_MONTH;
+    if (!day && !todo && !settings && !month)
         return "view out of range";
+    if (month ? (s->month_title == NULL || s->month_day_count < 28 || s->month_day_count > 42 ||
+                 s->month_day_count % 7 != 0)
+              : (!sj_zero_bytes(s->month.text, sizeof s->month.text) || s->month_title ||
+                 s->month_days || s->month_day_count))
+        return "the Month view members (10.9)";
+    if (settings && s->add)
+        return "the add sheet in Settings (10.2)";
     if (mode == 0 && (!sj_zero_undo(&s->move_undo) || !sj_zero_undo(&s->delete_undo)))
         return "move_undo or delete_undo";
     if (mode == 2) {
@@ -637,7 +756,7 @@ static inline const char *screen_unset_mode(const wp_screen *s, int mode)
     }
     if (!day && s->day_count != 0)
         return "day_count outside the Day view";
-    /* 10.9: the next line, on today only, all set or all zero. */
+    /* 10.10: the next line, on today only, all set or all zero. */
     for (size_t k = 0; k < WP_DAYS_MAX; k++) {
         const wp_shown_day *d = &s->days[k];
         if (d->has_next ? (!day || k >= s->day_count || d->next_text == NULL || !s->has_next ||
@@ -667,7 +786,7 @@ static inline const char *screen_unset_mode(const wp_screen *s, int mode)
         return "the glance's running card";
     if (!s->has_next && !sj_zero_bytes(s->next.text, sizeof s->next.text))
         return "the next task without one";
-    if (todo || day) {
+    if (todo || day || month) {
         for (size_t g = 0; g < s->group_count; g++)
             for (size_t i = 0; i < s->groups[g].card_count; i++)
                 if (!sj_card_later_zero(&s->groups[g].cards[i], mode))

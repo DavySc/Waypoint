@@ -20,6 +20,8 @@ typedef struct wp_ui {
     bool note_open;    /* a note (8.5) is open ... */
     wp_id note_task;   /* ... of this task; all zero when none */
     int note_minutes;  /* ... with this N of "Use N" (8.5); 0 when none */
+    wp_date month;     /* WP_VIEW_MONTH: the first day of the month shown (10.9); else all zero */
+    bool add_open;     /* the add sheet is open (3.12); its draft is core->add (addsheet.c) */
 } wp_ui;
 
 /* 10.1: the Day view on `today`, one day, nothing open. */
@@ -38,12 +40,34 @@ size_t wp_views_glance_days(wp_date today, wp_date out[2]);
 bool wp_views_on_glance(wp_date today, wp_date day);
 
 /* Each function below is one change of 10.2.  It returns true when it
-   closed a task view: the caller then discards that view's fields (0.7). */
+   closed a task view: the caller then discards that view's fields (0.7).
+   One that closes the add sheet sets add_open false: the caller then
+   forgets its draft (wp_addsheet_sync). */
 
-/* Go to `view` with the Day view's day `day`.  When view and day are the
-   ones shown, nothing.  Otherwise the task view, the panel and an opened
-   note close, then view and day are set. */
+/* Go to `view` with the Day view's day `day`; the Month view shows the
+   month of `day` (10.2), the other views no month.  When view, day and
+   month are the ones shown, nothing.  Otherwise the task view, the
+   panel, an opened note and the add sheet close, then view, day and
+   month are set. */
 bool wp_views_go(wp_ui *ui, wp_view view, wp_date day);
+/* The Month view on `month` (its first day): nothing when it is the
+   month shown in the Month view; otherwise as wp_views_go. */
+bool wp_views_go_month(wp_ui *ui, wp_date month);
+/* 10.9: the first day of the month of `d`; the month before and after
+   (false on January 1970 / December 9999). */
+wp_date wp_views_month_of(wp_date d);
+bool wp_views_month_before(wp_date month, wp_date *out);
+bool wp_views_month_after(wp_date month, wp_date *out);
+/* 10.9: the places of the grid of `month`, Monday first: out[i] is the
+   date of place i (an impossible date such as 1969-12-29 or 10000-01-01
+   for an empty place: compare with wp_views_in_range); returns the number
+   of places, 28 to 42. */
+size_t wp_views_month_grid(wp_date month, wp_date out[42]);
+bool wp_views_in_range(wp_date d); /* 1970-01-01 <= d <= 9999-12-31 */
+/* 3.12: open the add sheet: nothing when open; otherwise the task view,
+   the panel and an opened note close and add_open is set. */
+bool wp_views_open_add(wp_ui *ui);
+void wp_views_close_add(wp_ui *ui);
 /* wp_views_go(WP_VIEW_DAY, the day before / after ui->day); on
    1970-01-01 / 9999-12-31 the same day, so nothing happens. */
 bool wp_views_previous_day(wp_ui *ui);

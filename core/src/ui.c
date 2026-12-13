@@ -10,6 +10,7 @@
 #include "ownrun.h"
 #include "timer.h"
 #include "timertext.h"
+#include "title.h"
 
 wp_status wp_ui_status(const wp_core *core, wp_err e)
 {
@@ -311,7 +312,64 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok)
         }
     }
     wp_fields_discard_gone(&core->fields, ui, &core->items, question);
+    wp_ui_add_sync(core);
     return WP_ERR_OK;
+}
+
+void wp_ui_add_sync(wp_core *core)
+{
+    if (!core->ui.add_open)
+        wp_fields_discard_add(&core->fields);
+}
+
+/* The number in a number field's slot, or -1 when it has no value (0.7). */
+static int ui_number(const wp_fields_slot *slot)
+{
+    char digits[5] = {0};
+    int value = -1;
+    if (slot == NULL)
+        return -1;
+    WP_ASSERT(slot->content.len <= 4);
+    if (slot->content.len > 0)
+        memcpy(digits, slot->content.data, slot->content.len);
+    return wp_numfield_value(digits, &value) ? value : -1;
+}
+
+/* What "Save" does, with the action's result in *r. */
+static wp_err ui_add_save(wp_core *core, wp_act_result *r)
+{
+    const wp_field title_field = {WP_FIELD_ADD_TITLE, {{0}}, 0};
+    const wp_field length_field = {WP_FIELD_ADD_LENGTH, {{0}}, 0};
+    const wp_fields_slot *slot = wp_fields_dirty(&core->fields, title_field);
+    *r = (wp_act_result){0};
+    if (slot == NULL)
+        return WP_ERR_OK; /* an input that is not dirty is empty (0.7) */
+    wp_buf clean;
+    wp_buf_init(&clean);
+    wp_err e = wp_title_clean(&clean, slot->content.data, slot->content.len);
+    if (e == WP_ERR_OK && clean.len > 0) {
+        int len = ui_number(wp_fields_dirty(&core->fields, length_field));
+        const wp_act act = wp_ui_act(core);
+        e = wp_actions_add_save(&act, &core->add, clean.data, clean.len,
+                                len < 0      ? 0
+                                : len > 1440 ? 1440
+                                             : len,
+                                r);
+        if (r->edited && r->outcome == WP_EDITS_WRITTEN) {
+            wp_views_close_add(&core->ui);
+            wp_fields_discard_add(&core->fields);
+        }
+    }
+    wp_buf_free(&clean);
+    return e;
+}
+
+wp_err wp_ui_add_save(wp_core *core, bool *stopped)
+{
+    wp_act_result r;
+    wp_err e = ui_add_save(core, &r);
+    *stopped = r.edited && (r.outcome == WP_EDITS_BEHIND || r.outcome == WP_EDITS_REFUSED);
+    return e;
 }
 
 wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
@@ -325,6 +383,7 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
     const wp_ui *ui = &core->ui;
     int value = 0;
     if (wp_fields_number(field.kind)) {
+        WP_ASSERT(field.kind != WP_FIELD_ADD_LENGTH);
         char digits[5] = {0};
         WP_ASSERT(len <= 4);
         if (len > 0)
@@ -371,6 +430,21 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
     case WP_FIELD_MINUTES_SPENT: /* 6.5 "Save"; the caller tested the question */
         e = wp_actions_save_minutes(&act, value, &r);
         break;
+    case WP_FIELD_ADD_TITLE: /* Enter in it is "Save" (3.12) */
+        e = ui_add_save(core, &r);
+        break;
+    case WP_FIELD_ADD_STEP: {
+        /* 3.12: a draft step, no edit; the input is then empty again. */
+        wp_buf clean;
+        wp_buf_init(&clean);
+        e = wp_title_clean(&clean, text, len);
+        if (e == WP_ERR_OK && clean.len > 0)
+            e = wp_addsheet_add_step(&core->add, clean.data, clean.len);
+        wp_buf_free(&clean);
+        break;
+    }
+    case WP_FIELD_ADD_LENGTH:
+        WP_ASSERT(false);
     }
     *stopped = r.edited && (r.outcome == WP_EDITS_BEHIND || r.outcome == WP_EDITS_REFUSED);
     if (!*stopped && (e == WP_ERR_OK || r.edited))
@@ -400,7 +474,7 @@ wp_err wp_ui_action(wp_core *core, const wp_field *field, bool *go_on)
 
 bool wp_ui_field_valid(const wp_field *field)
 {
-    if ((unsigned)field->kind > (unsigned)WP_FIELD_MINUTES_SPENT)
+    if ((unsigned)field->kind > (unsigned)WP_FIELD_ADD_STEP)
         return false;
     switch (field->kind) {
     case WP_FIELD_BUDGET:

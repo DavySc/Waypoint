@@ -88,7 +88,10 @@ SAMPLE_ARGS = {
     "open_panel": ("2026-12-08",), "set_day_count": (3,), "fold_steps": (TASK,),
     "unfold_steps": (TASK,), "set_step_icon": (STEP, "book"),
     "add_suggestion": ("Long run", "Usual on Sundays"),
-    "take_back_suggestion": ("Long run", "Usual on Sundays")}
+    "take_back_suggestion": ("Long run", "Usual on Sundays"),
+    "show_day": ("2026-12-08",), "open_add": ("2026-12-08", 2), "add_set_icon": ("book",),
+    "add_set_priority": (3,), "add_put_on_day": ("2026-12-09", 1), "add_set_start": (570,),
+    "add_delete_step": (1,)}
 
 
 def test_every_event_has_a_function_in_the_header():
@@ -99,7 +102,7 @@ def test_every_event_has_a_function_in_the_header():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 43 and controls == set(ca.PRESSES)
+    assert len(controls) == 57 and controls == set(ca.PRESSES)
     assert views.EDITING <= controls
     app = Device(App).start()
     for name, (function, convert) in ca.PRESSES.items():
@@ -613,7 +616,7 @@ def test_m5_on_the_core():
     # covers: 0.7, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9
     # covers: 4.1, 4.2, 4.3, 4.4, 10.2
     # covers: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 7.1, 7.2, 7.3, 7.4, 7.5, 9.1
-    # covers: 6.1, 6.2, 6.3, 6.4, 6.5, 10.3, 10.4, 10.5, 10.8, 10.9
+    # covers: 6.1, 6.2, 6.3, 6.4, 6.5, 10.3, 10.4, 10.5, 10.8, 10.10
     # Layer 3 under the M5 scope (scope.py, H13d) on the core: everything
     # but the note of 8.4-8.6 and the suggestions.
     compare_m3(ca.core(LIBRARY), a_scope=scope.M5)

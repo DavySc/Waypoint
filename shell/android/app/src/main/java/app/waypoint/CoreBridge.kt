@@ -63,6 +63,28 @@ object Act {
     const val SET_STEP_ICON = 46
     /** text = the file to write the export text to (12.1, Exporter). */
     const val EXPORT = 47
+    /** The Month view (10.9). */
+    const val PREVIOUS_MONTH = 48
+    const val NEXT_MONTH = 49
+    const val THIS_MONTH = 50
+    /** day: a day of the month shown, in the Day view. */
+    const val SHOW_DAY = 51
+    /** flag = on a day: day ("" = today), n = part; else the To-do list (3.12). */
+    const val OPEN_ADD = 52
+    /** text = icon. */
+    const val ADD_SET_ICON = 53
+    /** n = prio. */
+    const val ADD_SET_PRIORITY = 54
+    const val ADD_PUT_ON_TODO = 55
+    /** day, n = part. */
+    const val ADD_PUT_ON_DAY = 56
+    /** n = minutes after midnight. */
+    const val ADD_SET_START = 57
+    const val ADD_CLEAR_START = 58
+    /** n = the draft step's key. */
+    const val ADD_DELETE_STEP = 59
+    const val ADD_SAVE = 60
+    const val ADD_CANCEL = 61
 }
 
 /**

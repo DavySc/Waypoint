@@ -312,9 +312,9 @@ M5 = Scope(
     drop=(("note",), ("todo", "suggested")),
     card_drop=(),
     # The rules of M4, and 6.1-6.5, 10.3-10.5 (docs/PLAN.md "M5 decomposition"), and
-    # the glance and the next task, 10.8 and 10.9 (docs/PLAN.md D-E-10)
+    # the glance and the next task, 10.8 and 10.10 (docs/PLAN.md D-E-10)
     rules=sorted(M4.rules) + ["6.%d" % i for i in range(1, 6)]
-    + ["10.3", "10.4", "10.5", "10.8", "10.9"],
+    + ["10.3", "10.4", "10.5", "10.8", "10.10"],
     plant_files=tuple(M4.plant_files) + ("test_timer_on_folder", "test_glance_next"),
     card_notes=True,
 )

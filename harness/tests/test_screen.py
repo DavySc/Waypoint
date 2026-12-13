@@ -350,7 +350,7 @@ def test_the_whole_screen(new=Install):
             "day": MONDAY, "weekday": "Monday", "date": "7 December 2026",
             "line": text("40 min over", AMBER, True),
             "moved": undo_line(a, moved, "Moved Dentist to Tuesday · Undo"),
-            "next": None,           # 10.9: none while a card runs
+            "next": None,           # 10.10: none while a card runs
             "parts": [
                 {"heading": "Anytime", "cards": [call_card], "create": field("")},
                 {"heading": "Morning", "cards": [report_card], "create": field("")},
@@ -362,6 +362,7 @@ def test_the_whole_screen(new=Install):
         "todo": a._todo_view(), "settings": None,
         "deleted": undo_line(a, gone, "Deleted Old idea · Undo"),
         "task": None, "panel_day": None, "panel": None, "note": None, "question": None,
+        "month": None, "add": None,
         # 10.8: the glance, below.
         "glance": None,
         # 6.5: the question comes at T = 60 minutes of the running timer.

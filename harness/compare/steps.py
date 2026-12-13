@@ -29,6 +29,15 @@ MINUTE = 60_000
 DAY = 86_400_000
 
 VIEWS = ("day", "todo", "settings")
+# The controls of the Month view and the add sheet (10.9, 3.12) are no step:
+# a new step would change every random sequence, and with it the corpus and
+# its measured hints (docs/PLAN.md, "Month view and add sheet", D-MA-5).  The
+# vectors of api_ui_ma check them on the core, and the reference's tests
+# (test_month.py, test_add_sheet.py) catch their plants.
+OUTSIDE_THE_CORPUS = frozenset({
+    "show_previous_month", "show_next_month", "show_this_month", "show_day", "open_add",
+    "add_set_icon", "add_set_priority", "add_put_on_todo", "add_put_on_day", "add_set_start",
+    "add_clear_start", "add_delete_step", "add_save", "add_cancel"})
 PATHS = ("/shared/a", "/shared/b", "/private/logs", "/shared/read-only", "/missing")
 UNDO_FIELDS = ("len", "place", "deleted")
 
@@ -208,7 +217,7 @@ VOCABULARY = {
     "tie": (1, ("d", len(KEYS))),
     "untitled": (1, ("d", 8, 4)),
     # the glance and the next task, in any view (docs/PLAN.md D-E)
-    # covers: 0.1, 10.8, 10.9
+    # covers: 0.1, 10.8, 10.10
     "glance_tick": (4, ("d", 8, 4)),
     "start_next": (3, ("d",)),
 }
@@ -825,7 +834,7 @@ class Resolver:
             yield ("press", d, "untick" if card["ticked"] else "tick", task)
 
     def _start_next(self, d):
-        """10.9: Start on the line of the next task (the glance names it in
+        """10.10: Start on the line of the next task (the glance names it in
         every view; the Day view shows the line on today)."""
         glance = self.screens[d].get("glance")
         if glance and glance["next"] is not None:

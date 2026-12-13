@@ -1,4 +1,4 @@
-"""The glance and the next task on the reference: SPEC.md 10.8, 10.9 and
+"""The glance and the next task on the reference: SPEC.md 10.8, 10.10 and
 0.1 (their controls, also when an action had to wait); docs/PLAN.md
 "Glance, next task, usual length (edge batch)".
 
@@ -154,7 +154,7 @@ def test_the_running_card_on_the_glance(new=Install):
     assert (glance(a)["running"], glance(a)["run_start"]) == (None, None)
 
 
-# ---- 10.9: the next task ---------------------------------------------------------------
+# ---- 10.10: the next task ---------------------------------------------------------------
 
 def next_line(a, place=0):
     shown = a.screen()
@@ -163,7 +163,7 @@ def next_line(a, place=0):
 
 
 def test_the_next_task(new=Install):
-    # covers: 10.9, 4.2
+    # covers: 10.10, 4.2
     a = install(new)
     late, morning, timed, anytime, tuesday, thursday, listed = week(a)
     # Parts 0 to 3, in the order of 4.2.
@@ -208,7 +208,7 @@ def test_the_next_task(new=Install):
 
 
 def test_start_the_next_task(new=Install):
-    # covers: 10.9, 6.1, 10.8
+    # covers: 10.10, 6.1, 10.8
     a = install(new)
     late, morning, timed, anytime, tuesday, thursday, listed = week(a)
     for view in ("settings", "day"):
@@ -302,7 +302,7 @@ def test_glance_controls_in_folder_unavailable_mode(new=App):
 
 
 def test_glance_controls_that_waited(new=App):
-    # covers: 0.1, 10.8, 10.9
+    # covers: 0.1, 10.8, 10.10
     a = install(new)
     late, morning, timed, anytime, tuesday, thursday, listed = week(a)
     s1 = step(a, 8, tuesday, "first")
@@ -340,7 +340,7 @@ TESTS = [test_the_glance, test_the_glance_follows_today, test_the_running_card_o
 
 @pytest.mark.parametrize("test", TESTS[:6], ids=[t.__name__ for t in TESTS[:6]])
 def test_on_the_app(test):
-    # covers: 10.8, 10.9
+    # covers: 10.8, 10.10
     test(App)
 
 
@@ -542,6 +542,6 @@ PLANTED = [
     "planted, test", PLANTED,
     ids=["%s-%s" % (planted.__name__, test.__name__) for planted, test in PLANTED])
 def test_planted_bugs_are_caught(planted, test):
-    # covers: 0.1, 10.8, 10.9
+    # covers: 0.1, 10.8, 10.10
     with pytest.raises(AssertionError):
         test(planted)

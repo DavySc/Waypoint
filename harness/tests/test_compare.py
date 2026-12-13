@@ -22,7 +22,7 @@ from harness.compare import generate, measure, plants, scope
 from harness.compare.adapter import Implementation, Reference, reference
 from harness.compare.compare import (
     Difference, Reach, check, compare, first_difference, record, regression_source)
-from harness.compare.steps import VOCABULARY
+from harness.compare.steps import OUTSIDE_THE_CORPUS, VOCABULARY
 from harness.compare.world import World
 from harness.compare.core_adapter import PRESSES
 from harness.reference import views
@@ -115,9 +115,10 @@ def test_every_step_and_event_runs():
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
     # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
-    # set_step_icon: D-I-4; suggestions: 3.11, 4.5
-    assert len(controls) == 43
-    assert {"press " + name for name in controls} <= set(REACHED.events)
+    # set_step_icon: D-I-4; suggestions: 3.11, 4.5; the Month view and the add sheet: D-MA-5
+    assert len(controls) == 57 and OUTSIDE_THE_CORPUS <= controls
+    assert {"press " + name for name in controls - OUTSIDE_THE_CORPUS} <= set(REACHED.events)
+    assert not {"press " + name for name in OUTSIDE_THE_CORPUS} & set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
                   "put", "unreadable", "fault_at",
@@ -531,7 +532,7 @@ def test_an_implementation_never_gets_an_operation_of_a_later_milestone():
 
 def test_the_scope_reaches_every_event_of_the_milestone():
     pressed = {name[len("press "):] for name in SCOPED.events if name.startswith("press ")}
-    assert pressed == set(PRESSES) - M3.presses
+    assert pressed == set(PRESSES) - M3.presses - OUTSIDE_THE_CORPUS
     # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
     # set_step_icon: D-I-4
     assert len(pressed) == 27
@@ -878,7 +879,7 @@ def test_the_m5_scope_adds_the_timer_and_the_question_to_m4():
     assert M5.left_out == M4.left_out - {"minutes", "start", "stop", "still", "stop_now", "save",
                                          "glance_tick", "start_next"}
     assert M5.rules == M4.rules | {"6.1", "6.2", "6.3", "6.4", "6.5", "10.3", "10.4", "10.5",
-                                   "10.8", "10.9"}
+                                   "10.8", "10.10"}
     assert M5.allows(("press", 0, "start_timer", "t" + "0" * 16))
     assert M5.allows(("press", 0, "stop_now"))
     assert M5.allows(("field_changed", 0, ("minutes_spent", None), "5"))
@@ -894,7 +895,7 @@ def test_the_m5_projection_keeps_the_timer_and_the_question():
     assert {"deleted", "panel"} <= set(shown)
     card = shown["day"]["parts"][0]["cards"][0]
     assert {"timer", "timer_display", "len_undo", "len_undo_stamp"} <= set(card)
-    # 10.8, 10.9: the glance and the next line are compared, the note of a
+    # 10.8, 10.10: the glance and the next line are compared, the note of a
     # glance card is not (M6), as on every other card.
     assert shown["glance"]["next"] == card["task"] and shown["day"]["next"] is not None
     assert shown["glance"]["days"][0]["cards"][0]["card"] == card
@@ -904,7 +905,7 @@ def test_the_m5_projection_keeps_the_timer_and_the_question():
 
 
 def test_the_glance_steps_press_the_controls_of_the_glance():
-    # covers: 10.8, 10.9
+    # covers: 10.8, 10.10
     steps = [("create", 0, 0, "x"), ("view", 0, 2), ("glance_tick", 0, 0, 3),
              ("close_task", 0), ("glance_tick", 0, 0, 0), ("glance_tick", 0, 0, 0),
              ("start_next", 0), ("view", 0, 1), ("glance_tick", 0, 0, 2)]

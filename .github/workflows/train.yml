@@ -11,8 +11,8 @@ name: train
 # The logic is tools/train.py.  One train at a time (the concurrency group); a train that lands or
 # fails starts the next one when PRs still wait.
 on:
-  pull_request_target:
-    types: [labeled]
+  # A label `train` added: train-nudge.yml dispatches this workflow (GitHub refused to start this
+  # workflow on pull_request_target, 2026-12-13: startup_failure, no message).
   workflow_run:
     workflows: [harness, windows-shell, android-shell]
     types: [completed]
@@ -30,11 +30,10 @@ permissions:
 
 jobs:
   assemble:
-    # A label `train` added, a PR's checks finished green, by hand, or the hourly fallback.  The
-    # workflow file and tools/train.py come from main, never from a PR (pull_request_target).
+    # A label `train` added (dispatched by train-nudge.yml), a PR's checks finished green, by hand,
+    # or the hourly fallback.  The workflow file and tools/train.py come from main, never from a PR.
     if: >-
       github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
-      (github.event_name == 'pull_request_target' && github.event.label.name == 'train') ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
        github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
