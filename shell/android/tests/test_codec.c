@@ -76,6 +76,13 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
                                              id("t00000000000000a1"),
                                              WP_UNDO_LENGTH,
                                              {1765100000000LL, 3, "0123456789abcdef"}};
+    static const wp_card_step run_steps[2] = {
+        {{"s00000000000000c1"}, "Warm up", true, "run"},
+        {{"s00000000000000c2"}, "Intervals", false, "task"},
+    };
+    morning[0].fold = WP_FOLD_UNFOLDED;
+    morning[0].steps = run_steps;
+    morning[0].step_count = 2;
     morning[1] = card("t00000000000000a2", "task", "Day job");
     morning[1].timer = WP_TIMER_START;
     s->days[0].parts[1].cards = morning;

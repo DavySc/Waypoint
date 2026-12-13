@@ -442,7 +442,7 @@ int main(void)
     CHECK(l.pane.w == WPW_PANE_W);
     /* Closed menus: their four openers (icon, time of day, date,
        priority), none of their choices. */
-    CHECK(count(&l, WPW_HIT_MENU, 0) == 4);
+    CHECK(count(&l, WPW_HIT_MENU, 0) == 4 + s->step_count); /* and each step's icon */
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_ICON) == 0);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_PRIORITY) == 0);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_DAY) == 0);
@@ -464,6 +464,19 @@ int main(void)
         if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_SET_ICON) {
             CHECK(l.hits[i].arg != NULL && l.hits[i].action.text == NULL && l.hits[i].in_menu);
             CHECK(at_centre(&l, &l.hits[i]) == &l.hits[i]);
+        }
+    }
+    /* A step's icon (3.8): the icons of 10.6, for that step. */
+    st.menu = WPW_MENU_STEP_ICON;
+    st.menu_step = s->steps[0].step;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_STEP_ICON) == 12);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_ICON) == 0);
+    for (size_t i = 0; i < l.hit_count; i++) {
+        if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_SET_STEP_ICON) {
+            CHECK(strcmp(l.hits[i].action.id.text, s->steps[0].step.text) == 0);
+            CHECK(l.hits[i].in_menu && at_centre(&l, &l.hits[i]) == &l.hits[i]);
         }
     }
     st.menu = WPW_MENU_PRIO;
@@ -506,6 +519,64 @@ int main(void)
     }
     st.menu = WPW_MENU_NONE;
     st.menu_month = 0;
+
+    /* Steps on cards (10.7): the card of a task with steps has its fold
+       control; unfolded, a tick for each step, and the control folds. */
+    {
+        wp_id folded;
+        memset(&folded, 0, sizeof folded);
+        size_t nsteps = 0;
+        for (int p = 0; p < WP_PART_COUNT; p++) {
+            for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+                const wp_card *k = &s->days[0].parts[p].cards[i];
+                if (k->fold == WP_FOLD_FOLDED && nsteps == 0) {
+                    folded = k->task;
+                    nsteps = 1;
+                }
+            }
+        }
+        CHECK(nsteps == 1);
+        wpw_layout_build(&l, s, &st, W, 2 * H, &M);
+        size_t unfolds = count(&l, WPW_HIT_ACTION, WPW_ACT_UNFOLD_STEPS);
+        CHECK(unfolds >= 1);
+        const wpw_hit *u = NULL;
+        for (size_t i = 0; i < l.hit_count; i++) {
+            if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_UNFOLD_STEPS &&
+                strcmp(l.hits[i].action.id.text, folded.text) == 0) {
+                u = &l.hits[i];
+            }
+        }
+        CHECK(u != NULL && at_centre(&l, u) == u);
+        size_t ticks_before = count(&l, WPW_HIT_ACTION, WPW_ACT_TICK_STEP) +
+                              count(&l, WPW_HIT_ACTION, WPW_ACT_UNTICK_STEP);
+        CHECK(wp_unfold_steps(core, folded) == WP_OK);
+        s = wp_screen_now(core);
+        const wp_card *k = NULL;
+        for (int p = 0; p < WP_PART_COUNT; p++) {
+            for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+                if (strcmp(s->days[0].parts[p].cards[i].task.text, folded.text) == 0) {
+                    k = &s->days[0].parts[p].cards[i];
+                }
+            }
+        }
+        CHECK(k != NULL && k->fold == WP_FOLD_UNFOLDED && k->step_count > 0);
+        wpw_layout_build(&l, s, &st, W, 2 * H, &M);
+        sound(&l, W, 2 * H);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_UNFOLD_STEPS) == unfolds - 1);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_FOLD_STEPS) == 1);
+        size_t ticks_after = count(&l, WPW_HIT_ACTION, WPW_ACT_TICK_STEP) +
+                             count(&l, WPW_HIT_ACTION, WPW_ACT_UNTICK_STEP);
+        CHECK(k != NULL && ticks_after == ticks_before + k->step_count);
+        for (size_t i = 0; i < l.hit_count; i++) {
+            const wpw_hit *h = &l.hits[i];
+            if (h->kind == WPW_HIT_ACTION &&
+                (h->action.kind == WPW_ACT_TICK_STEP || h->action.kind == WPW_ACT_UNTICK_STEP)) {
+                CHECK(h->action.id.text[0] == 's' && at_centre(&l, h) == h);
+            }
+        }
+        CHECK(wp_fold_steps(core, folded) == WP_OK);
+        s = wp_screen_now(core);
+    }
 
     /* The panel. */
     wp_open_panel(core, s->days[0].day);

@@ -52,7 +52,8 @@ typedef struct stub_task {
     int usual;
     const char *runs;
     int kept;
-    bool guess; /* "· guess" (no U) */
+    bool guess;    /* "· guess" (no U) */
+    bool unfolded; /* 10.7: its card shows its steps (view state) */
 } stub_task;
 
 struct wp_core {
@@ -94,6 +95,7 @@ struct wp_core {
     wp_card task_card;
     wp_step steps[MAX_STEPS];
     wp_offer offers[MAX_TASKS];
+    wp_card_step card_steps[MAX_TASKS][MAX_STEPS]; /* by task index */
     /* 10.9: the Month view's month (its first day); 3.12: the add sheet's draft. */
     long month;
     bool add_open;
@@ -363,7 +365,7 @@ static bool has_note(const stub_task *t)
     return !t->done && t->len > 0 && t->usual > 0 && (diff < 0 ? -diff : diff) >= 10;
 }
 
-static void make_card(wp_core *c, wp_card *k, const stub_task *t)
+static void make_card(wp_core *c, wp_card *k, const stub_task *t, bool in_view)
 {
     memset(k, 0, sizeof *k);
     k->task = t->id;
@@ -394,6 +396,20 @@ static void make_card(wp_core *c, wp_card *k, const stub_task *t)
     }
     if (n > 0) {
         k->texts[k->text_count++] = (wp_text){fmt(c, "%zu/%zu", done, n), WP_COLOUR_PLAIN, false};
+    }
+    /* 10.7: a card in the view with steps has a fold control. */
+    if (n > 0 && in_view) {
+        k->fold = t->unfolded ? WP_FOLD_UNFOLDED : WP_FOLD_FOLDED;
+    }
+    if (k->fold == WP_FOLD_UNFOLDED) {
+        wp_card_step *out = c->card_steps[t - c->tasks];
+        for (size_t s = 0; s < t->step_count; s++) {
+            if (!t->steps[s].deleted) {
+                out[k->step_count++] = (wp_card_step){t->steps[s].id, t->steps[s].title,
+                                                      t->steps[s].done, t->steps[s].icon};
+            }
+        }
+        k->steps = out;
     }
     k->timer = WP_TIMER_NONE;
     if (t->len_undo) {
@@ -499,7 +515,7 @@ static void build(wp_core *c)
                 stub_task *list[MAX_TASKS];
                 size_t n = target_tasks(c, day, p, 0, list);
                 for (size_t i = 0; i < n; i++) {
-                    make_card(c, &c->cards[k][p][i], list[i]);
+                    make_card(c, &c->cards[k][p][i], list[i], true);
                 }
                 sd->parts[p].heading = PARTS[p];
                 sd->parts[p].cards = c->cards[k][p];
@@ -522,7 +538,7 @@ static void build(wp_core *c)
             stub_task *list[MAX_TASKS];
             size_t n = target_tasks(c, -1, 0, prio, list);
             for (size_t i = 0; i < n; i++) {
-                make_card(c, &c->todo_cards[g][i], list[i]);
+                make_card(c, &c->todo_cards[g][i], list[i], true);
             }
             /* SPEC 4.1: the priority groups always, "Done" with a task. */
             if (prio >= 0 || n > 0) {
@@ -567,7 +583,7 @@ static void build(wp_core *c)
 
     if (c->open_task >= 0 && visible(&c->tasks[c->open_task])) {
         const stub_task *t = &c->tasks[c->open_task];
-        make_card(c, &c->task_card, t);
+        make_card(c, &c->task_card, t, false);
         s->task = &c->task_card;
         s->task_title = (wp_input){c->task_title, true};
         s->task_length = (wp_input){c->task_length, true};
@@ -1021,17 +1037,23 @@ wp_status wp_close_note(wp_core *c, wp_id task)
     return WP_OK;
 }
 
-/* 10.7: the stub's cards have no fold control (WP_FOLD_NONE); these do nothing
-   here (docs/PLAN.md "Steps on cards"). */
+/* 10.7: which cards show their steps, view state (docs/PLAN.md "Steps on
+   cards", D-S-1). */
 wp_status wp_fold_steps(wp_core *c, wp_id task)
 {
-    (void)c, (void)task;
+    int i = find(c, task);
+    if (i >= 0) {
+        c->tasks[i].unfolded = false;
+    }
     return WP_OK;
 }
 
 wp_status wp_unfold_steps(wp_core *c, wp_id task)
 {
-    (void)c, (void)task;
+    int i = find(c, task);
+    if (i >= 0) {
+        c->tasks[i].unfolded = true;
+    }
     return WP_OK;
 }
 

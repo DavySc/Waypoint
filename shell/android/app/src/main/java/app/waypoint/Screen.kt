@@ -89,6 +89,10 @@ data class Card(
     val timer: Int,
     val timerDisplay: String?,
     val lengthUndo: UndoOffer,
+    /** 10.7: Fold.NONE (no visible step), FOLDED or UNFOLDED. */
+    val fold: Int = Fold.NONE,
+    /** The visible steps while unfolded, else empty. */
+    val steps: List<CardStep> = emptyList(),
 )
 
 /** A To-do group (SPEC 4.1): prio 3..0, or -1 for "Done", which has no input. */
@@ -107,7 +111,17 @@ data class ShownDay(
     val moveUndo: UndoOffer,
 )
 
-data class Step(val step: String, val title: Input, val ticked: Boolean)
+data class Step(val step: String, val title: Input, val ticked: Boolean, val icon: String)
+
+/** A step on an unfolded card (10.7): only its tick is a control there. */
+data class CardStep(val step: String, val title: String, val ticked: Boolean, val icon: String)
+
+/** wp_fold. */
+object Fold {
+    const val NONE = 0
+    const val FOLDED = 1
+    const val UNFOLDED = 2
+}
 
 data class Offer(
     val task: String,
