@@ -1424,6 +1424,16 @@ wp_status wp_show_other_suggestions(wp_core *c)
     return WP_OK;
 }
 
+/* 12.2: the stub's export is the header alone (the stub keeps no items). */
+const char *wp_export_text(wp_core *c, size_t *len)
+{
+    static const char text[] = "\xEF\xBB\xBFtype,id,task,title,icon,priority,day,part,start,"
+                               "length_min,measured_min,done,done_utc,created_utc\r\n";
+    (void)c;
+    *len = sizeof text - 1;
+    return text;
+}
+
 const wp_screen *wp_screen_now(wp_core *c)
 {
     build(c);

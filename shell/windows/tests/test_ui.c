@@ -605,6 +605,7 @@ int main(void)
     }
     CHECK(budgets == 7);
     CHECK(count(&l, WPW_HIT_PICK_FOLDER, 0) == 1);
+    CHECK(count(&l, WPW_HIT_EXPORT, 0) == 1); /* 12.1 */
 
     /* M4 (docs/PLAN.md, Windows shell M8a): each Move names its offer. */
     wp_show_view(core, WP_VIEW_DAY);

@@ -141,7 +141,7 @@ if(WIN32)
   endif()
   foreach(app ${WPW_APPS})
     add_executable(${app} WIN32 src/main.c src/host_win.c src/render.cpp src/watch.c src/instance.c
-                   src/placement.c src/install.c src/updater.c res/waypoint.rc)
+                   src/placement.c src/install.c src/updater.c src/startup.c res/waypoint.rc)
     target_include_directories(${app} PRIVATE src res)
     target_compile_definitions(${app} PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
     if(app STREQUAL "waypoint" AND NOT WPW_RELEASE STREQUAL "")

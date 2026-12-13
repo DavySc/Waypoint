@@ -28,6 +28,7 @@ struct wp_core {
     wp_addsheet add;          /* 3.12: the add sheet's draft while ui.add_open; memory only */
     wp_date today;            /* the local date read by the last wp_ui_refresh (0.1) */
     int64_t today_start;      /* the start of today read with it (0.1, wp_hlc_now) */
+    wp_buf exported;          /* the last wp_export_text (12.2) */
 };
 
 /* Cache faults for the next wp_open (waypoint_test.h, wp_test_fail_cache

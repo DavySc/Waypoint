@@ -65,21 +65,16 @@ static size_t sg_find(const wp_task_rec *tasks, size_t n, const char *id)
     return n;
 }
 
-/* The keys of the visible tasks (keys[i].k NULL for the others). */
-static wp_err sg_task_keys(const wp_task_rec *tasks, size_t n, wp_arena *arena, wp_buf *tmp,
-                           sg_key **out)
+/* The keys of the visible tasks (keys[i].k NULL for the others): the key (8.1) each record
+   carries from items.c. */
+static wp_err sg_task_keys(const wp_task_rec *tasks, size_t n, wp_arena *arena, sg_key **out)
 {
     sg_key *keys = wp_arena_alloc(arena, n * sizeof *keys);
     if (keys == NULL)
         return WP_ERR_NO_MEMORY;
     for (size_t i = 0; i < n; i++) {
-        keys[i].k = NULL;
-        keys[i].n = 0;
-        if (!tasks[i].visible)
-            continue;
-        wp_err e = sg_key_of(arena, tmp, tasks[i].title, tasks[i].title_len, &keys[i]);
-        if (e != WP_ERR_OK)
-            return e;
+        keys[i].k = tasks[i].visible ? tasks[i].key : NULL;
+        keys[i].n = tasks[i].visible ? tasks[i].key_len : 0;
     }
     *out = keys;
     return WP_ERR_OK;
@@ -100,11 +95,8 @@ static bool sg_counts(const wp_task_rec *tasks, size_t n, const sg_key *keys,
 wp_err wp_suggest_counting(const wp_task_rec *tasks, size_t n, const wp_suggest_added *added,
                            size_t added_count, wp_arena *arena, bool *counts)
 {
-    wp_buf tmp;
-    wp_buf_init(&tmp);
     sg_key *keys = NULL;
-    wp_err e = sg_task_keys(tasks, n, arena, &tmp, &keys);
-    wp_buf_free(&tmp);
+    wp_err e = sg_task_keys(tasks, n, arena, &keys);
     if (e != WP_ERR_OK)
         return e;
     for (size_t j = 0; j < added_count; j++) {
@@ -121,11 +113,6 @@ typedef struct sg_entry {
     int64_t created; /* -1 for an added task that counts (4.5: it is passed over) */
     bool taken;
 } sg_entry;
-
-static int sg_entry_cmp(const void *a, const void *b)
-{
-    return sg_key_cmp(((const sg_entry *)a)->key, ((const sg_entry *)b)->key);
-}
 
 /* The first entry whose key is not below `k`. */
 static size_t sg_lower(const sg_entry *table, size_t m, sg_key k)
@@ -427,7 +414,7 @@ static wp_err sg_list(sg_ctx *c, int64_t today_start, const wp_suggest_added *ad
                       size_t added_count, const wp_suggest_item **out, size_t *count)
 {
     const size_t n = c->n;
-    wp_err e = sg_task_keys(c->tasks, n, c->arena, &c->tmp, &c->keys);
+    wp_err e = sg_task_keys(c->tasks, n, c->arena, &c->keys);
     if (e != WP_ERR_OK)
         return e;
     bool *counting = wp_arena_alloc(c->arena, n * sizeof *counting);
@@ -444,8 +431,15 @@ static wp_err sg_list(sg_ctx *c, int64_t today_start, const wp_suggest_added *ad
         if (added_counts[j])
             counting[i] = true;
     }
+    /* The table in the order of the keys: each task at its key_rank (items.c), so no sort. */
+    size_t *by_rank = wp_arena_alloc(c->arena, n * sizeof *by_rank);
+    if (by_rank == NULL)
+        return WP_ERR_NO_MEMORY;
+    for (size_t i = 0; i < n; i++)
+        by_rank[c->tasks[i].key_rank] = i;
     c->table_count = 0;
-    for (size_t i = 0; i < n; i++) {
+    for (size_t r = 0; r < n; r++) {
+        const size_t i = by_rank[r];
         const wp_task_rec *t = &c->tasks[i];
         if (!t->visible)
             continue;
@@ -454,7 +448,6 @@ static wp_err sg_list(sg_ctx *c, int64_t today_start, const wp_suggest_added *ad
         c->table[c->table_count++] = (sg_entry){c->keys[i], counting[i] ? -1 : t->created,
                                                 !counting[i] && (on_list || ahead)};
     }
-    qsort(c->table, c->table_count, sizeof *c->table, sg_entry_cmp);
 
     c->cand_count = 0;
     if ((e = sg_next_steps(c)) != WP_ERR_OK || (e = sg_usual(c)) != WP_ERR_OK)

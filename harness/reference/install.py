@@ -21,6 +21,7 @@ shown and enabled, the commit before the action, what the action closes.
 
 from harness.reference import items
 from harness.reference.edits import TaskEdits
+from harness.reference.export import Export
 from harness.reference.fields import Fields
 from harness.reference.lists import Lists
 from harness.reference.screen import Screen
@@ -38,7 +39,7 @@ UNDO_MS = 10000                 # 7.4: an undo slot lives this long past its sta
 
 
 class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, TaskEdits, Steps,
-              Lists):
+              Lists, Export):
     def __init__(self, install_id, clock, rng, private=None):
         self.id = install_id
         self.clock = clock

@@ -163,6 +163,30 @@ const char *wpw_host_win_watch_folder(void *ctx)
     return h->last_listed[0] != '\0' ? h->last_listed : NULL;
 }
 
+bool wpw_host_win_write_file(void *ctx, const char *where, const char *data, size_t len)
+{
+    (void)ctx;
+    wchar_t *w = join(where, NULL);
+    if (w == NULL) {
+        return false;
+    }
+    HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    bool ok = true;
+    while (ok && len > 0) {
+        DWORD part = len > 0x40000000u ? 0x40000000u : (DWORD)len;
+        DWORD wrote = 0;
+        ok = WriteFile(h, data, part, &wrote, NULL) && wrote == part;
+        data += part;
+        len -= part;
+    }
+    ok = ok && FlushFileBuffers(h);
+    return CloseHandle(h) && ok;
+}
+
 static bool folder_list(void *ctx, const char *folder, void (*each)(void *arg, const char *name),
                         void *arg)
 {
