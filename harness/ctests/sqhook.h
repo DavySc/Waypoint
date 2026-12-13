@@ -9,7 +9,7 @@
      SQH_BLOBERR    randomblob(8) raises an error;
      SQH_BUSY_DEST  the new connection starts a write transaction, so that it is no backup destination.
    sqh_arm(db, mode, k) arms an open connection.  sqh_arm_new(mode, k) arms every connection opened from
-   now on (an auto extension), until sqh_disarm().  sqh_fired() says whether the last arming fired.
+   now on (an auto extension), until sqh_disarm(); sqh_arm_next(mode, k) only the next one.  sqh_fired() says whether the last arming fired.
    Include after the C library headers. */
 #ifndef WP_TEST_SQHOOK_H
 #define WP_TEST_SQHOOK_H
@@ -32,6 +32,7 @@ typedef enum sqh_mode {
 
 static sqh_mode sqh_new_mode = SQH_NONE;
 static long sqh_new_k = 0;
+static bool sqh_new_once = false;
 static long sqh_left = -1;
 static bool sqh_hit = false;
 
@@ -137,6 +138,8 @@ static int sqh_on_open(sqlite3 *db, char **msg, const sqlite3_api_routines *api)
     if (sqh_new_mode != SQH_NONE) {
         sqh_hit = false;
         sqh_arm(db, sqh_new_mode, sqh_new_k);
+        if (sqh_new_once)
+            sqh_new_mode = SQH_NONE;
     }
     return SQLITE_OK;
 }
@@ -150,6 +153,15 @@ static inline void sqh_arm_new(sqh_mode mode, long k)
     sqh_left = -1;
     sqh_new_mode = mode;
     sqh_new_k = k;
+    sqh_new_once = false;
+}
+
+/* Arm only the next connection opened (the cache that a rebuild makes, not the one made after it
+   failed). */
+static inline void sqh_arm_next(sqh_mode mode, long k)
+{
+    sqh_arm_new(mode, k);
+    sqh_new_once = true;
 }
 
 static inline void sqh_disarm(void)

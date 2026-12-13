@@ -47,6 +47,8 @@
 #include "fakes.h"
 #include "fields.h"
 #include "screen_json.h"
+#include "sqfail.h"
+#include "sqhook.h"
 #include "values.h"
 #include "vec.h"
 #include "waypoint.h"
@@ -2927,6 +2929,437 @@ static void test_e4_commit_then_exit(void)
               (int)st);
     seq_end(&q);
 }
+
+/* ---- M5: the timer and the question of 6.5 under the controls -------------------------------- */
+
+#define RUN6 INT64_C(1799999000000) /* the start of deliver_run's run */
+#define MIN6 INT64_C(60000)
+static const wp_field MINUTES6 = {WP_FIELD_MINUTES_SPENT, {{0}}, 0};
+
+/* api_start5 with this install's timer on N1 (60 minutes: T is 120) and the clock `minutes`
+   elapsed minutes after its start. */
+static void api_start6(seq *q, const char *view_day_task, int64_t minutes)
+{
+    api_start5(q, view_day_task);
+    deliver_run(q, N1);
+    q->dev.now_ms = RUN6 + minutes * MIN6 + 30000;
+}
+
+static bool timer6(seq *q, const char *task, int64_t start)
+{
+    bool running = false;
+    wp_id id;
+    int64_t at = 0;
+    memset(&id, 0, sizeof id);
+    if (wp_test_own_run(q->core, &running, &id, &at) != WP_OK)
+        return false;
+    return task == NULL ? !running : running && strcmp(id.text, task) == 0 && at == start;
+}
+
+static bool question6(seq *q)
+{
+    const wp_screen *s = wp_screen_now(q->core);
+    return s != NULL && s->question != NULL;
+}
+
+static bool tail_has(seq *q, size_t from, const char *text)
+{
+    const wp_fake_file *f = own_file(q);
+    const size_t n = strlen(text);
+    for (size_t i = from; f && f->exists && i + n <= f->len; i++)
+        if (memcmp(f->data + i, text, n) == 0)
+            return true;
+    return false;
+}
+
+/* 6.5, 0.7: the question comes at T elapsed minutes; input in its field makes it dirty and no
+   edit; Enter in it does nothing; "Save" with a value above the elapsed minutes makes no edit and
+   empties the field; "Save" with a value ends the timer at run.start + m minutes; then the question
+   is gone and the field with it.  10.2: fourteen days. */
+static void test_m5_question(void)
+{
+    static seq q;
+    api_start6(&q, "day," DAY4 ",-", 119);
+    wp_core *core = q.core;
+    vec_check(!question6(&q) && timer6(&q, N1, RUN6), NULL, "6.5",
+              "the question shows at 119 elapsed minutes of a task of 60");
+    vec_check(wp_field_changed(core, MINUTES6, "5", NULL) == WP_OK &&
+                  !core->fields.minutes_spent.dirty,
+              NULL, "0.7", "input in the field of a question that is not shown was taken");
+    q.dev.now_ms += MIN6;
+    vec_check(question6(&q), NULL, "6.5", "no question at 120 elapsed minutes of a task of 60");
+    size_t own = own_len(&q);
+    vec_check(wp_set_day_count(core, 14) == WP_OK && core->ui.day_count == 14 &&
+                  wp_set_day_count(core, 1) == WP_OK && core->ui.day_count == 1 && question6(&q),
+              NULL, "10.2", "fourteen days, then one, beside the question");
+    vec_check(wp_field_changed(core, MINUTES6, "7x", NULL) == WP_OK &&
+                  core->fields.minutes_spent.dirty && own_len(&q) == own,
+              NULL, "0.7", "input in the field of the question");
+    char *dirty = dump(&core->fields);
+    vec_check(wp_field_enter(core, MINUTES6) == WP_OK && own_len(&q) == own &&
+                  timer6(&q, N1, RUN6) && core->fields.minutes_spent.dirty,
+              NULL, "0.7", "Enter in the field of the question did something");
+    char *after = dump(&core->fields);
+    vec_check(strcmp(dirty, after) == 0, NULL, "0.7", "Enter changed the field of the question: %s",
+              after);
+    free(dirty);
+    free(after);
+    /* 121 is above the elapsed minutes: no edit, the question stays, the field is empty */
+    vec_check(wp_field_changed(core, MINUTES6, "121", NULL) == WP_OK &&
+                  wp_save_minutes_spent(core) == WP_OK && own_len(&q) == own &&
+                  timer6(&q, N1, RUN6) && !core->fields.minutes_spent.dirty && question6(&q),
+              NULL, "6.5", "Save of 121 at 120 elapsed minutes");
+    /* an empty field has no value: nothing */
+    vec_check(wp_save_minutes_spent(core) == WP_OK && own_len(&q) == own && timer6(&q, N1, RUN6) &&
+                  question6(&q),
+              NULL, "6.5", "Save of an empty field");
+    char seg[200];
+    snprintf(seg, sizeof seg,
+             "\"start\":%" PRId64 ",\"end\":%" PRId64 "}],[\"r" INSTALL "\",\"run\",null]", RUN6,
+             RUN6 + 45 * MIN6);
+    vec_check(wp_field_changed(core, MINUTES6, "45", NULL) == WP_OK &&
+                  wp_save_minutes_spent(core) == WP_OK && tail_has(&q, own, seg) &&
+                  timer6(&q, NULL, 0) && !core->fields.minutes_spent.dirty && !question6(&q),
+              NULL, "6.5", "Save of 45 at 120 elapsed minutes");
+    seq_end(&q);
+
+    /* "Still working": the question comes back at elapsed + T; "Stop now" ends at now */
+    api_start6(&q, "day," DAY4 ",-", 130);
+    core = q.core;
+    own = own_len(&q);
+    vec_check(question6(&q) && wp_still_working(core) == WP_OK && !question6(&q) &&
+                  own_len(&q) == own && timer6(&q, N1, RUN6),
+              NULL, "6.5", "Still working at 130 elapsed minutes");
+    q.dev.now_ms = RUN6 + 249 * MIN6 + 59999;
+    vec_check(!question6(&q) && wp_stop_now(core) == WP_OK && timer6(&q, N1, RUN6) &&
+                  wp_save_minutes_spent(core) == WP_OK && own_len(&q) == own,
+              NULL, "6.5", "the controls of a snoozed question did something at 249 minutes");
+    q.dev.now_ms = RUN6 + 250 * MIN6;
+    snprintf(seg, sizeof seg,
+             "\"start\":%" PRId64 ",\"end\":%" PRId64 "}],[\"r" INSTALL "\",\"run\",null]", RUN6,
+             RUN6 + 250 * MIN6);
+    vec_check(question6(&q) && wp_stop_now(core) == WP_OK && tail_has(&q, own, seg) &&
+                  timer6(&q, NULL, 0) && !question6(&q),
+              NULL, "6.5", "Stop now at 250 elapsed minutes, snoozed at 130");
+    seq_end(&q);
+}
+
+/* A line of another install with the greatest stamp there is, so that every edit of this install
+   is refused by step 3 of 1.12, 6.3's included: it gives this install a run on a string that is no
+   task (2.4), which stays (6.3 rule 2 cannot write).  D-M5-8: no card has its control, a Start is
+   an edit (refused here), and the question shows for it with len 0 (T = 120). */
+static void test_m5_run_on_a_string(void)
+{
+    static seq q;
+    static const char *const names[] = {"x", "t00000000000000zz"};
+    for (size_t i = 0; i < COUNT(names); i++) {
+        api_start5(&q, "day," DAY4 ",-");
+        wp_core *core = q.core;
+        char json[512], line[600];
+        int n = snprintf(json, sizeof json,
+                         "{\"l\":9007199254740991,\"c\":9007199254740991,"
+                         "\"d\":\"00000000000000dd\",\"w\":[[\"r" INSTALL
+                         "\",\"run\",{\"task\":\"%s\",\"start\":%" PRId64 "}]]}",
+                         names[i], RUN6);
+        int m = snprintf(line, sizeof line, "%08" PRIx32 " %s\n",
+                         wp_crc32((const uint8_t *)json, (size_t)n), json);
+        wp_fake_deliver(wp_fake_folder_find(&q.dev, ROOT), "00000000000000dd.log",
+                        (const uint8_t *)line, (size_t)m);
+        const size_t own = own_len(&q);
+        vec_check(wp_folder_changed(core) == WP_OK && core->store.exit == WP_OK &&
+                      !core->store.unavailable && own_len(&q) == own,
+                  NULL, "6.3", "the pass that reads a run on \"%s\"", names[i]);
+        bool running = false;
+        wp_id id;
+        int64_t at = 0;
+        vec_check(wp_test_own_run(core, &running, &id, &at) == WP_OK && running && at == RUN6, NULL,
+                  "1.12", "the run on \"%s\" was ended though no edit can be made", names[i]);
+        q.dev.now_ms = RUN6 + 119 * MIN6;
+        const wp_screen *s = wp_screen_now(core);
+        vec_check(s != NULL && s->question == NULL, NULL, "6.5",
+                  "the question of a run on \"%s\" at 119 minutes", names[i]);
+        vec_check(wp_stop_timer(core, id_of(N1)) == WP_OK &&
+                      wp_start_timer(core, id_of(N1)) == WP_OK && own_len(&q) == own &&
+                      wp_test_own_run(core, &running, &id, &at) == WP_OK && running && at == RUN6,
+                  NULL, "6.1", "Stop and Start on a card beside a run on \"%s\"", names[i]);
+        q.dev.now_ms = RUN6 + 120 * MIN6;
+        s = wp_screen_now(core);
+        vec_check(s != NULL && s->question != NULL, NULL, "6.5",
+                  "no question for a run on \"%s\" at 120 minutes", names[i]);
+        vec_check(wp_stop_now(core) == WP_OK && own_len(&q) == own, NULL, "1.12",
+                  "Stop now wrote a line that step 3 refuses");
+        seq_end(&q);
+    }
+}
+
+typedef struct case6 {
+    const char *name;
+    const char *ui;
+    wp_status (*call)(wp_core *);
+    bool typed;  /* "45" in the field of the question first */
+    int64_t end; /* the elapsed minutes at which the clean call ends the timer, or -1 */
+} case6;
+
+CALL(t_changed, wp_field_changed(core, MINUTES6, "30", NULL))
+CALL(t_enter, wp_field_enter(core, MINUTES6))
+CALL(t_start, wp_start_timer(core, id_of(N2)))
+CALL(t_stop, wp_stop_timer(core, id_of(N1)))
+CALL(t_tick, wp_tick(core, id_of(N1)))
+CALL(t_delete, wp_delete_task(core, id_of(N1)))
+CALL(t_pass, wp_folder_changed(core))
+
+static const case6 cases6[] = {
+    {"input in the field of the question", "day," DAY4 ",-", t_changed, false, -1},
+    {"input in the dirty field of the question", "day," DAY4 ",-", t_changed, true, -1},
+    {"Enter in the field of the question", "day," DAY4 ",-", t_enter, true, -1},
+    {"Start on another card", "todo," DAY4 ",-", t_start, false, 125},
+    {"Start on another card, the field dirty", "todo," DAY4 ",-", t_start, true, 125},
+    {"Stop", "day," DAY4 ",-", t_stop, false, 125},
+    {"Stop, the field dirty", "day," DAY4 ",-", t_stop, true, 125},
+    {"Still working", "day," DAY4 ",-", c_still, false, -1},
+    {"Still working, the field dirty", "day," DAY4 ",-", c_still, true, -1},
+    {"Stop now", "day," DAY4 ",-", c_stop_now, false, 125},
+    {"Stop now, the field dirty", "day," DAY4 ",-", c_stop_now, true, 125},
+    {"Save", "day," DAY4 ",-", c_save, true, 45},
+    {"Save of an empty field", "day," DAY4 ",-", c_save, false, -1},
+    {"tick of the running card", "day," DAY4 ",-", t_tick, true, 125},
+    {"delete of the running card", "day," DAY4 "," N1, t_delete, true, 125},
+    {"wp_time_passed", "day," DAY4 ",-", c_time, true, -1},
+    {"a read pass", "day," DAY4 ",-", t_pass, true, -1},
+};
+
+static void start6(seq *q, const case6 *c)
+{
+    api_start6(q, c->ui, 125);
+    if (c->typed)
+        vec_check(wp_field_changed(q->core, MINUTES6, "45", NULL) == WP_OK &&
+                      q->core->fields.minutes_spent.dirty,
+                  NULL, "0.7", "%s: setup: the field of the question", c->name);
+    q->dev.now_ms = RUN6 + 125 * MIN6;
+}
+
+/* What the timer is after a case: as before, or ended where the clean call ends it (the segment is
+   in the own log).  Never anything else. */
+static void check6(seq *q, const case6 *c, size_t own, bool must_be_done, const char *how, long k)
+{
+    char seg[200];
+    snprintf(seg, sizeof seg, "\"start\":%" PRId64 ",\"end\":%" PRId64 "}]", RUN6,
+             RUN6 + c->end * MIN6);
+    const bool grown = own_len(q) != own;
+    bool running = false;
+    wp_id id;
+    int64_t at = 0;
+    wp_status st = wp_test_own_run(q->core, &running, &id, &at);
+    vec_check(st == WP_OK, NULL, "1.9", "%s, %s %ld: the run cannot be read: %d", c->name, how, k,
+              (int)st);
+    if (grown)
+        vec_check(c->end >= 0 && tail_has(q, own, seg) &&
+                      (!running || (c->call == t_start && strcmp(id.text, N2) == 0)),
+                  NULL, "6.2", "%s, %s %ld: the own log grew without the end of the timer", c->name,
+                  how, k);
+    else
+        vec_check(running && strcmp(id.text, N1) == 0 && at == RUN6 &&
+                      !(must_be_done && c->end >= 0),
+                  NULL, "6.2", "%s, %s %ld: no line, and the timer is %s", c->name, how, k,
+                  running ? "on" : "off");
+}
+
+/* Every allocation of the core, then of SQLite, failing in turn under each control of the timer,
+   with the question shown: WP_OK or WP_NO_MEMORY, the timer as it was or ended as the clean call
+   ends it, and the core usable. */
+static void test_m5_out_of_memory(void)
+{
+    static seq q;
+    for (size_t i = 0; i < COUNT(cases6); i++) {
+        const case6 *c = &cases6[i];
+        start6(&q, c);
+        size_t own = own_len(&q);
+        wp_status st = c->call(q.core);
+        vec_check(st == WP_OK, NULL, "0.1", "%s: the clean call gave status %d", c->name, (int)st);
+        check6(&q, c, own, true, "clean", 0);
+        seq_end(&q);
+        for (int kind = 0; kind < 2; kind++) {
+            long failed = 0, clean = 0;
+            for (long k = 0; k < 4000 && clean < 3; k++) {
+                start6(&q, c);
+                own = own_len(&q);
+                if (kind == 0)
+                    wp_buf_fail_after(k);
+                else
+                    sq_fail_after(k);
+                st = c->call(q.core);
+                wp_buf_fail_after(-1);
+                const bool fired = kind == 0 ? st == WP_NO_MEMORY : sq_countdown < 0;
+                sq_fail_after(-1);
+                vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                          "%s: %s %ld failing: status %d", c->name,
+                          kind ? "SQLite's allocation" : "allocation", k, (int)st);
+                failed += st == WP_NO_MEMORY;
+                clean = fired ? 0 : clean + 1;
+                check6(&q, c, own, !fired, kind ? "SQLite's allocation" : "allocation", k);
+                vec_check(wp_folder_changed(q.core) == WP_OK && wp_screen_now(q.core) != NULL, NULL,
+                          "1.9", "%s: %s %ld failing: the core is not usable", c->name,
+                          kind ? "SQLite's allocation" : "allocation", k);
+                seq_end(&q);
+            }
+            vec_check(clean == 3, NULL, "0.1", "%s still fails with 4000 failures of kind %d",
+                      c->name, kind);
+            (void)failed;
+        }
+    }
+}
+
+/* 1.9 under each control of the timer: the cache cannot be read where this install's run is read.
+   It is remade and the control goes on (or did nothing: the timer is as it was); when it cannot be
+   deleted the app ends. */
+static void test_m5_cache_read(void)
+{
+    static seq q;
+    for (int ends = 0; ends < 2; ends++) {
+        for (size_t i = 0; i < COUNT(cases6); i++) {
+            const case6 *c = &cases6[i];
+            start6(&q, c);
+            const size_t own = own_len(&q);
+            spoil_loaded(&q);
+            q.dev.fail_delete_cache = ends == 1;
+            wp_status st = c->call(q.core);
+            if (ends == 1) {
+                vec_check(st == WP_EXIT_NO_LOCAL_DATA &&
+                              q.core->store.exit == WP_EXIT_NO_LOCAL_DATA &&
+                              wp_screen_now(q.core) == NULL,
+                          NULL, "1.9", "%s with the cache unreadable and undeletable: status %d",
+                          c->name, (int)st);
+            } else {
+                vec_check(st == WP_OK && q.core->store.exit == WP_OK, NULL, "1.9",
+                          "%s with the cache unreadable: status %d", c->name, (int)st);
+                check6(&q, c, own, false, "the cache unreadable", 0);
+                vec_check(wp_screen_now(q.core) != NULL, NULL, "1.9",
+                          "%s with the cache unreadable: no screen", c->name);
+            }
+            seq_end(&q);
+        }
+    }
+}
+
+/* 1.10: in "Folder unavailable" mode the question is not shown and its controls do nothing; it is
+   back with the folder. */
+static void test_m5_question_unavailable(void)
+{
+    static seq q;
+    api_start6(&q, "day," DAY4 ",-", 125);
+    wp_core *core = q.core;
+    wp_fake_folder *d = wp_fake_folder_find(&q.dev, ROOT);
+    const size_t own = own_len(&q);
+    vec_check(question6(&q) && wp_field_changed(core, MINUTES6, "45", NULL) == WP_OK &&
+                  core->fields.minutes_spent.dirty,
+              NULL, "6.5", "setup: the question and its field");
+    d->available = false;
+    vec_check(wp_folder_changed(core) == WP_OK && core->store.unavailable && !question6(&q) &&
+                  !core->fields.minutes_spent.dirty,
+              NULL, "1.10", "the question is shown in Folder unavailable mode");
+    vec_check(wp_field_changed(core, MINUTES6, "45", NULL) == WP_OK &&
+                  !core->fields.minutes_spent.dirty && wp_save_minutes_spent(core) == WP_OK &&
+                  wp_still_working(core) == WP_OK && wp_stop_now(core) == WP_OK &&
+                  wp_stop_timer(core, id_of(N1)) == WP_OK && own_len(&q) == own && !question6(&q),
+              NULL, "1.10", "a control of the question did something in Folder unavailable mode");
+    d->available = true;
+    wp_status back = wp_thirty_seconds_passed(core); /* the attempt of 1.10 */
+    vec_check(back == WP_OK && !core->store.unavailable && question6(&q) && timer6(&q, N1, RUN6) &&
+                  own_len(&q) == own,
+              NULL, "1.10",
+              "the folder is back: status %d, unavailable %d, question %d, timer %d, "
+              "own log %zu (was %zu)",
+              (int)back, (int)core->store.unavailable, (int)question6(&q),
+              (int)timer6(&q, N1, RUN6), own_len(&q), own);
+    seq_end(&q);
+}
+
+/* 1.9 at every place a control of the timer reads the cache: the statement running there is
+   interrupted (every virtual machine instruction of SQLite in turn).  The cache is remade and the
+   control went on or did nothing (the timer as it was, or ended as the clean call ends it); when
+   the cache cannot be deleted the app ends. */
+static void test_m5_cache_interrupted(void)
+{
+    static seq q;
+    for (int ends = 0; ends < 2; ends++) {
+        for (size_t i = 0; i < COUNT(cases6); i++) {
+            const case6 *c = &cases6[i];
+            long exits = 0;
+            bool fired = true;
+            for (long k = 0; fired; k++) {
+                if (k > 20000)
+                    vec_die("%s: more than 20000 instructions", c->name);
+                start6(&q, c);
+                load_items(&q);
+                const size_t own = own_len(&q);
+                sqlite3 *db = wp_cache_db(q.core->store.cache);
+                const uint64_t serial = q.core->store.cache_serial;
+                q.dev.fail_delete_cache = ends == 1;
+                sqh_arm(db, SQH_INTERRUPT, k);
+                wp_status st = c->call(q.core);
+                fired = sqh_fired();
+                if (q.core->store.cache != NULL && q.core->store.cache_serial == serial)
+                    sqh_unarm(db);
+                else
+                    sqh_left = -1;
+                q.dev.fail_delete_cache = false;
+                vec_check(st == q.core->store.exit &&
+                              (st == WP_OK || (ends == 1 && fired && st == WP_EXIT_NO_LOCAL_DATA)),
+                          NULL, "1.9",
+                          "%s, instruction %ld interrupted (ends %d): status %d, exit %d", c->name,
+                          k, ends, (int)st, (int)q.core->store.exit);
+                if (st == WP_OK) {
+                    check6(&q, c, own, !fired, "instruction", k);
+                    vec_check(wp_screen_now(q.core) != NULL, NULL, "1.9",
+                              "%s, instruction %ld interrupted: no screen", c->name, k);
+                } else {
+                    exits++;
+                    vec_check(wp_screen_now(q.core) == NULL, NULL, "1.9",
+                              "%s, instruction %ld interrupted: a screen after the exit", c->name,
+                              k);
+                }
+                seq_end(&q);
+            }
+            vec_check(ends == 0 || exits > 0, NULL, "1.9", "%s: no interrupted run ended the app",
+                      c->name);
+        }
+    }
+}
+
+/* 1.9: a cache error in the read pass that rebuilds the cache, its last step (6.3) included, ends
+   the app.  The rebuild runs on a new connection, interrupted at every instruction in turn. */
+static void test_m5_rebuild_interrupted(void)
+{
+    static seq q;
+    const case6 *c = &cases6[COUNT(cases6) - 1]; /* a read pass */
+    long exits = 0, k = 0;
+    for (bool fired = true; fired; k++) {
+        if (k > 100000)
+            vec_die("the rebuild: more than 100000 instructions");
+        start6(&q, c);
+        load_items(&q);
+        const size_t own = own_len(&q);
+        lose_cache(q.core);
+        sqh_arm_next(SQH_INTERRUPT, k);
+        wp_status st = wp_folder_changed(q.core);
+        fired = sqh_fired();
+        sqh_disarm();
+        vec_check(st == q.core->store.exit &&
+                      (st == WP_OK || (fired && st == WP_EXIT_NO_LOCAL_DATA)),
+                  NULL, "1.9", "the rebuild interrupted at instruction %ld: status %d, exit %d", k,
+                  (int)st, (int)q.core->store.exit);
+        if (st == WP_OK) {
+            check6(&q, c, own, false, "instruction of the rebuild", k);
+            vec_check(wp_screen_now(q.core) != NULL, NULL, "1.9",
+                      "the rebuild interrupted at instruction %ld: no screen", k);
+        } else {
+            exits++;
+        }
+        seq_end(&q);
+    }
+    vec_check(exits > 100, NULL, "1.9", "only %ld interrupted rebuilds of %ld ended the app", exits,
+              k);
+}
 #endif
 
 static long replay(const char *path, long *events)
@@ -2968,6 +3401,8 @@ static void test_tapped_behind(void)
 
 int main(int argc, char **argv)
 {
+    sq_install(); /* SQLite's allocator can fail (test_m5_out_of_memory), its small allocations too */
+    sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0, 0);
     cache_dir = argc > 2 ? argv[2] : argv[1];
     long events = 0;
     long seqs = replay(vec_path(argc, argv, "api_ui.tsv"), &events);
@@ -3011,6 +3446,13 @@ int main(int argc, char **argv)
     test_tapped_behind();
     test_e4_no_cache_in_the_frame();
     test_e4_commit_then_exit();
+    test_m5_question();
+    test_m5_run_on_a_string();
+    test_m5_out_of_memory();
+    test_m5_cache_read();
+    test_m5_question_unavailable();
+    test_m5_cache_interrupted();
+    test_m5_rebuild_interrupted();
 #endif
     test_empty_id();
     test_screen_out_of_memory();
