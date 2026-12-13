@@ -79,3 +79,10 @@ start reads the whole cache: SQLite steps about 25% of it, the CRC of the other 
 (56 MB with the conflict copies) 12%, checking values (1.6) and parsing JSON most of the rest.
 Getting under 150 ms needs the decoded snapshot kept in the cache (or a smaller cache), which
 changes what a damaged cache does; that is a design decision, not a tuning.
+
+## The Windows app's start
+
+The Windows app logs every start to `startup.log` in its private folder
+(`%LOCALAPPDATA%\Waypoint\...`, next to the window placement file): the loader's time, wWinMain
+to the core's first screen, that screen to the first frame drawn, and the total
+(`shell/windows/src/startup.c`).  The file keeps about the last 64 KiB of lines.
