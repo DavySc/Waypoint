@@ -65,6 +65,11 @@ bool wp_utf8_valid(const uint8_t *s, size_t len)
     uint32_t cp;
 
     while (i < len) {
+        /* ASCII, most of every line, without the call (docs/PERF.md). */
+        if (s[i] < 0x80) {
+            i++;
+            continue;
+        }
         size_t n = wp_utf8_seq(s + i, len - i, false, &cp);
         if (n == 0) {
             return false;

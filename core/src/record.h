@@ -40,6 +40,15 @@ typedef struct wp_task_rec {
     const uint8_t *key;   /* 8.1, key_len bytes in the items arena; init: "" */
     size_t key_len;
     int64_t measured; /* 6.4: measured minutes, from every segment of the task */
+    /* Set by items.c (docs/PERF.md); init: NULL and 0.  The tasks that count as samples
+       (8.2: visible, done, measured >= 1) with this task's key, as indexes, in the order of
+       8.2, this task itself included when it counts; NULL: not worked out (notes.c then
+       looks through every task). */
+    const size_t *samples;
+    size_t sample_count;
+    /* Set by items.c (docs/PERF.md); init: 0.  The task's place, from 0, among all the snapshot's
+       tasks ordered by key (8.1, byte order) and then id. */
+    size_t key_rank;
 } wp_task_rec;
 
 /* A segment (2.3) whose effective `seg` is not null. */

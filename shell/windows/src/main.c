@@ -45,6 +45,7 @@
 #include "fit.h"
 #include "host_win.h"
 #include "render.h"
+#include "startup.h"
 #include "resource.h"
 #include "ui.h"
 #include "update.h"
@@ -113,6 +114,7 @@ typedef struct app {
     wpw_watch watch;
     unsigned watch_passes; /* WPW_ACT_FOLDER_CHANGED posted by the watch */
     wchar_t placement_path[MAX_PATH + 32];
+    wchar_t private_dir[MAX_PATH]; /* where startup.log goes; "" when unknown */
     bool maximized;
     int hover_band;      /* wpw_layout_band under the pointer, or -1 */
     bool tracking_leave; /* TrackMouseEvent asked for WM_MOUSELEAVE */
@@ -876,6 +878,7 @@ static void take_screen(void)
     }
     wpw_snapshot_free(g.snap);
     g.snap = s;
+    wpw_startup_mark(WPW_START_SCREEN, NULL, NULL, NULL, 0);
     wpw_watch_arm(&g.watch, s->watch_folder);
     relayout();
     if (g.layout.drag_lost) {
@@ -1245,6 +1248,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         BeginPaint(hwnd, &ps);
         if (!wpw_render_window(g.render, hwnd, &g.layout, g.dpi, g.st.dark)) {
             InvalidateRect(hwnd, NULL, FALSE);
+        } else if (g.snap != NULL) {
+            /* The first frame with a screen of the core (docs/PERF.md). */
+            wchar_t line[256];
+            if (wpw_startup_mark(WPW_START_FRAME, g.private_dir, g.release, line, 256) &&
+                g.smoke_dir != NULL) {
+                say(L"smoke: start %ls", line);
+            }
         }
         EndPaint(hwnd, &ps);
         return 0;
@@ -1505,6 +1515,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     (void)prev;
     (void)cmd;
+    wpw_startup_mark(WPW_START_MAIN, NULL, NULL, NULL, 0);
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv != NULL && argc == 2 && wcscmp(argv[1], L"--probe") == 0) {
@@ -1554,6 +1565,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     HANDLE instance_mutex = NULL;
     if (wpw_private_dir(g.data_root, private_dir, MAX_PATH)) {
         key = wpw_instance_key(private_dir);
+        wcscpy_s(g.private_dir, MAX_PATH, private_dir);
         if (!wpw_instance_first(key, &instance_mutex)) {
             LocalFree(argv);
             return 0;

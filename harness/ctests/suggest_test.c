@@ -46,6 +46,25 @@ static wp_date ahead(wp_date d, int days)
     return d;
 }
 
+/* A snapshot's records carry their key (8.1) and key_rank (items.c, record.h): add_task works
+   out the key, once (before any allocation hook), into this pool; run_list the ranks. */
+static uint8_t key_pool[1 << 20];
+static size_t key_used;
+
+static void set_key(wp_task_rec *t)
+{
+    wp_buf k;
+    wp_buf_init(&k);
+    if (wp_key(&k, t->title, t->title_len) != WP_ERR_OK || key_used + k.len > sizeof key_pool)
+        vec_die("cannot work out a key");
+    if (k.len > 0)
+        memcpy(key_pool + key_used, k.data, k.len);
+    t->key = key_pool + key_used;
+    t->key_len = k.len;
+    key_used += k.len;
+    wp_buf_free(&k);
+}
+
 /* The next task, id "t" and 16 hex digits of its index + 1 (so the array is by id ascending),
    visible, with `title`. */
 static wp_task_rec *add_task(world *w, const char *title)
@@ -59,6 +78,7 @@ static wp_task_rec *add_task(world *w, const char *title)
     t->title = (const uint8_t *)title;
     t->title_len = strlen(title);
     t->visible = true;
+    set_key(t);
     return t;
 }
 
@@ -243,10 +263,37 @@ static bool same_items(const wp_suggest_item *a, size_t an, const wp_suggest_ite
     return true;
 }
 
+static const wp_task_rec *rank_of;
+
+static int by_key_then_id(const void *pa, const void *pb)
+{
+    const wp_task_rec *a = &rank_of[*(const size_t *)pa], *b = &rank_of[*(const size_t *)pb];
+    size_t n = a->key_len < b->key_len ? a->key_len : b->key_len;
+    int c = n > 0 ? memcmp(a->key, b->key, n) : 0;
+    if (c == 0 && a->key_len != b->key_len)
+        c = a->key_len < b->key_len ? -1 : 1;
+    return c != 0 ? c : strcmp(a->id.text, b->id.text);
+}
+
+/* The world's tasks with their key_rank, as items.c sets it. */
+static const wp_task_rec *ranked(const world *w)
+{
+    static wp_task_rec tasks[MAX_TASKS];
+    size_t order[MAX_TASKS];
+    memcpy(tasks, w->tasks, w->n * sizeof *tasks);
+    for (size_t i = 0; i < w->n; i++)
+        order[i] = i;
+    rank_of = tasks;
+    qsort(order, w->n, sizeof *order, by_key_then_id);
+    for (size_t r = 0; r < w->n; r++)
+        tasks[order[r]].key_rank = r;
+    return tasks;
+}
+
 static wp_err run_list(const world *w, const wp_suggest_added *added, size_t added_count,
                        wp_arena *arena, const wp_suggest_item **out, size_t *count)
 {
-    return wp_suggest_list(w->tasks, w->n, w->steps, w->ns, w->today, w->today_start, added,
+    return wp_suggest_list(ranked(w), w->n, w->steps, w->ns, w->today, w->today_start, added,
                            added_count, arena, out, count);
 }
 
@@ -460,7 +507,9 @@ static void test_counting(void)
             if (e != WP_ERR_NO_MEMORY)
                 break;
         }
-    vec_check(failed > 10, NULL, "MEM-1", "counting: %zu failed", failed);
+    /* The keys come with the records (items.c), so counting only takes its key array from the
+       arena: it fails while the arena's block is too small, for each `left` below that size. */
+    vec_check(failed > 5, NULL, "MEM-1", "counting: %zu failed", failed);
     for (size_t i = 0; i < 8; i++)
         wp_buf_free(&key[i]);
 }
@@ -560,9 +609,34 @@ static void test_state(void)
     vec_check(st.added == NULL && st.added_cap == 0, NULL, "4.5", "free");
 }
 
+/* 4.5, 8.1: a next step whose title is empty (2.2 allows it) is a suggestion with the empty
+   key; the keys of tasks come with their records, a step's key is worked out here. */
+static void test_empty_step(void)
+{
+    static world w;
+    memset(&w, 0, sizeof w);
+    w.today = wp_day_today(2026, 3, 18);
+    w.today_start = 1000;
+    wp_task_rec *p = add_task(&w, "Plan");
+    p->created = 50;
+    add_step(&w, "Buy", 1, true);
+    add_step(&w, "", 2, false);
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    const wp_suggest_item *got = NULL;
+    size_t count = 0;
+    wp_err e = run_list(&w, NULL, 0, arena, &got, &count);
+    vec_check(e == WP_ERR_OK && count == 1 && got[0].title_len == 0 && got[0].key_len == 0 &&
+                  strcmp(got[0].reason, "Next step of Plan") == 0,
+              NULL, "4.5", "an empty next step: error %d, %zu suggestions", (int)e, count);
+    wp_arena_free(arena);
+}
+
 int main(int argc, char **argv)
 {
     (void)argc, (void)argv;
+    test_empty_step();
     test_list();
     test_counting();
     test_state();

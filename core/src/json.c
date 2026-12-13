@@ -415,18 +415,101 @@ static int parse_all(parser *p)
     }
 }
 
-wp_err wp_json_parse(const uint8_t *in, size_t len, wp_arena *arena, bool *valid, wp_json_doc *doc)
+void wp_json_work_init(wp_json_work *work)
 {
+    wp_buf_init(&work->nodes);
+    wp_buf_init(&work->strings);
+    wp_buf_init(&work->frames);
+    wp_buf_init(&work->names);
+}
+
+void wp_json_work_free(wp_json_work *work)
+{
+    wp_buf_free(&work->nodes);
+    wp_buf_free(&work->strings);
+    wp_buf_free(&work->frames);
+    wp_buf_free(&work->names);
+}
+
+/* The kind of a lone scalar that needs no parser (docs/PERF.md): null, true, false, an integer
+   in its plain form, or a string with no escape and no control character; WP_JSON_ARRAY for
+   anything else (the parser then reads it). */
+static wp_json_kind plain_scalar(const uint8_t *in, size_t len)
+{
+    if (len == 4 && memcmp(in, "null", 4) == 0)
+        return WP_JSON_NULL;
+    if (len == 4 && memcmp(in, "true", 4) == 0)
+        return WP_JSON_TRUE;
+    if (len == 5 && memcmp(in, "false", 5) == 0)
+        return WP_JSON_FALSE;
+    size_t i = len > 0 && in[0] == '-' ? 1 : 0;
+    if (i < len && in[i] >= '0' && in[i] <= '9') {
+        /* -?(0|[1-9][0-9]*) and nothing after it. */
+        size_t j = i + 1;
+        while (in[i] != '0' && j < len && in[j] >= '0' && in[j] <= '9')
+            j++;
+        return j == len ? WP_JSON_NUMBER : WP_JSON_ARRAY;
+    }
+    if (len < 2 || in[0] != '"' || in[len - 1] != '"')
+        return WP_JSON_ARRAY;
+    for (size_t k = 1; k + 1 < len; k++)
+        if (in[k] == '"' || in[k] == '\\' || in[k] < 0x20)
+            return WP_JSON_ARRAY;
+    return WP_JSON_STRING;
+}
+
+/* The one node the parser makes for such a scalar of kind `kind`. */
+static wp_err parse_plain(const uint8_t *in, size_t len, wp_json_kind kind, wp_arena *arena,
+                          bool *valid, wp_json_doc *doc)
+{
+    const bool string = kind == WP_JSON_STRING;
+    /* A string's bytes are UTF-8 (1.3 b); the other kinds are ASCII by their form. */
+    if (string && !wp_utf8_valid(in, len)) {
+        *valid = false;
+        return WP_ERR_OK;
+    }
+    wp_json_node *node = wp_arena_alloc(arena, sizeof *node);
+    uint8_t *strings = wp_arena_alloc(arena, string ? len - 2 : 0);
+    if (node == NULL || strings == NULL)
+        return WP_ERR_NO_MEMORY;
+    node->kind = kind;
+    node->raw = (wp_span){0, len};
+    node->text = kind == WP_JSON_NUMBER ? node->raw : (wp_span){0, string ? len - 2 : 0};
+    node->first = WP_JSON_NONE;
+    node->next = WP_JSON_NONE;
+    node->count = 0;
+    if (string && len > 2)
+        memcpy(strings, in + 1, len - 2);
+    doc->input = in;
+    doc->nodes = node;
+    doc->node_count = 1;
+    doc->strings = strings;
+    *valid = true;
+    return WP_ERR_OK;
+}
+
+wp_err wp_json_parse_with(const uint8_t *in, size_t len, wp_arena *arena, wp_json_work *work,
+                          bool *valid, wp_json_doc *doc)
+{
+    const wp_json_kind plain = plain_scalar(in, len);
+    if (plain != WP_JSON_ARRAY)
+        return parse_plain(in, len, plain, arena, valid, doc);
+
     wp_err err = WP_ERR_OK;
     bool ok = false;
     parser p;
     memset(&p, 0, sizeof p);
     p.in = in;
     p.len = len;
-    wp_buf_init(&p.nodes);
-    wp_buf_init(&p.strings);
-    wp_buf_init(&p.frames);
-    wp_buf_init(&p.names);
+    /* The work's buffers, emptied; given back with their room at the end (MEM-7). */
+    p.nodes = work->nodes;
+    p.strings = work->strings;
+    p.frames = work->frames;
+    p.names = work->names;
+    wp_buf_clear(&p.nodes);
+    wp_buf_clear(&p.strings);
+    wp_buf_clear(&p.frames);
+    wp_buf_clear(&p.names);
 
     if (len >= 3 && in[0] == 0xEF && in[1] == 0xBB && in[2] == 0xBF) {
         /* invalid: byte order mark */
@@ -454,11 +537,20 @@ wp_err wp_json_parse(const uint8_t *in, size_t len, wp_arena *arena, bool *valid
             }
         }
     }
-    wp_buf_free(&p.nodes);
-    wp_buf_free(&p.strings);
-    wp_buf_free(&p.frames);
-    wp_buf_free(&p.names);
+    work->nodes = p.nodes;
+    work->strings = p.strings;
+    work->frames = p.frames;
+    work->names = p.names;
     if (err == WP_ERR_OK)
         *valid = ok;
+    return err;
+}
+
+wp_err wp_json_parse(const uint8_t *in, size_t len, wp_arena *arena, bool *valid, wp_json_doc *doc)
+{
+    wp_json_work work;
+    wp_json_work_init(&work);
+    wp_err err = wp_json_parse_with(in, len, arena, &work, valid, doc);
+    wp_json_work_free(&work);
     return err;
 }

@@ -12,6 +12,10 @@ struct wp_cache {
     wp_cache_faults *faults;
     wp_arena *arena;
     uint64_t commits;
+    /* The change journal (wp_cache_note): the last WP_CACHE_JOURNAL item ids, a ring. */
+    uint64_t changes;
+    uint8_t journal[WP_CACHE_JOURNAL][WP_CACHE_JOURNAL_ID];
+    uint8_t journal_len[WP_CACHE_JOURNAL];
 };
 
 static const char WP_CACHE_SCHEMA_SQL[] =
@@ -82,6 +86,7 @@ static wp_err make_cache(sqlite3 *db, wp_cache_faults *faults, wp_cache **cache)
     c->faults = faults;
     c->arena = arena;
     c->commits = 0;
+    c->changes = 0;
     *cache = c;
     return WP_ERR_OK;
 }
@@ -293,6 +298,29 @@ wp_err wp_cache_commit(wp_cache *cache)
 uint64_t wp_cache_commits(const wp_cache *cache)
 {
     return cache->commits;
+}
+
+void wp_cache_note(wp_cache *cache, const uint8_t *item, size_t len)
+{
+    size_t slot = (size_t)(cache->changes % WP_CACHE_JOURNAL);
+    /* A longer id is no id of section 2's kinds; it is noted as no item. */
+    size_t n = len <= WP_CACHE_JOURNAL_ID ? len : 0;
+    if (n > 0)
+        memcpy(cache->journal[slot], item, n);
+    cache->journal_len[slot] = (uint8_t)n;
+    cache->changes++;
+}
+
+uint64_t wp_cache_changes(const wp_cache *cache)
+{
+    return cache->changes;
+}
+
+void wp_cache_changed(const wp_cache *cache, uint64_t index, const uint8_t **item, size_t *len)
+{
+    size_t slot = (size_t)(index % WP_CACHE_JOURNAL);
+    *item = cache->journal[slot];
+    *len = cache->journal_len[slot];
 }
 
 void wp_cache_rollback(wp_cache *cache)

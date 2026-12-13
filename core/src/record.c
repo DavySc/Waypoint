@@ -109,6 +109,9 @@ void wp_record_task_init(wp_task_rec *task, const char id[18])
     task->key = (const uint8_t *)"";
     task->key_len = 0;
     task->measured = 0;
+    task->samples = NULL;
+    task->sample_count = 0;
+    task->key_rank = 0;
 }
 
 void wp_record_step_init(wp_step_rec *step, const char id[18])

@@ -1,0 +1,6 @@
+{
+  "_doc": "Budgets of the perf bench (docs/PERF.md), in milliseconds, for the median of the runs on the 5-year folder of gen.py on a GitHub ubuntu-24.04 runner. Passes not named here are measured only.",
+  "warm": 150,
+  "edit": 16,
+  "days14": 16
+}

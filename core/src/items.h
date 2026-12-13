@@ -17,10 +17,20 @@ typedef struct wp_items {
     size_t step_count;
     int budget[7]; /* 2.5, Monday first */
     /* Private to items.c. */
-    wp_arena *arena;   /* records and their strings */
+    wp_arena *arena;   /* the records' strings and keys */
     wp_arena *scratch; /* one value's parse; reset per value */
+    wp_arena *rows;    /* one item's entries while it is reread; reset per item */
+    wp_buf task_buf;   /* the arrays behind tasks and steps */
+    wp_buf step_buf;
+    wp_buf seg_buf;    /* the segments whose `seg` is not null, by segment id */
+    wp_buf sample_buf; /* the tasks' `samples` lists, one after another (record.h) */
+    wp_buf by_key;     /* every task's index, by key (8.1) then id: the order of key_rank */
+    wp_buf spare;      /* room for the next by_key while it is merged; and the marks of a patch */
+    wp_json_work json; /* the parser's buffers, reused per value */
     bool loaded;
-    wp_store_token token; /* the store's token when loaded */
+    wp_store_token token; /* the store's token when loaded or patched */
+    uint64_t seen;        /* wp_cache_changes when loaded or patched */
+    size_t reread;        /* records reread since the last whole load */
 } wp_items;
 
 void wp_items_init(wp_items *items); /* empty, not loaded; allocates nothing */
@@ -29,7 +39,12 @@ void wp_items_free(wp_items *items); /* accepts an initialised wp_items */
 /* Make `items` hold the cache's effective values now.  When it is loaded
    and wp_store_token_now(store) equals the token it was loaded at, it is
    kept as it is (no cache read, no allocation).  Otherwise it is reloaded
-   from store->cache, which must be open (WP_ASSERT).  Never touches
+   from store->cache, which must be open (WP_ASSERT): when the cache is the
+   same one and its change journal (wp_cache_changed) still holds every
+   item noted since, only those items are reread (docs/PERF.md); else, or
+   when that fails, or when the records reread since the last whole load
+   outnumber the records, the whole cache is read.  Both ways give the
+   same records.  Never touches
    store->arena.  WP_ERR_CACHE: reading the cache failed (the caller
    applies 1.9).  WP_ERR_NO_MEMORY.  On any error `items` is empty (no
    tasks, no steps, the default budget) and not loaded.  After a reload

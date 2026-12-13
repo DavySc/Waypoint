@@ -32,6 +32,13 @@ static bool notes_before(const wp_task_rec *tasks, size_t a, size_t b)
 size_t wp_notes_samples(const wp_task_rec *tasks, size_t n, size_t x, size_t out[3])
 {
     size_t k = 0;
+    if (tasks[x].samples != NULL) {
+        /* items.c's list of the key's samples, already in the order of 8.2. */
+        for (size_t i = 0; i < tasks[x].sample_count && k < 3; i++)
+            if (tasks[x].samples[i] != x)
+                out[k++] = tasks[x].samples[i];
+        return k;
+    }
     for (size_t t = 0; t < n; t++) {
         if (!notes_counts(tasks, t, x))
             continue;

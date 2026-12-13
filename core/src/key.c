@@ -31,6 +31,27 @@ wp_err wp_key(wp_buf *out, const uint8_t *in, size_t len)
     if (len == 0)
         return WP_ERR_OK;
 
+    /* ASCII only (docs/PERF.md): NFC leaves it as it is, its white space is U+0009..U+000D and
+       U+0020, and its simple lowercase mapping is A-Z to a-z; the same key, without utf8proc. */
+    size_t ascii = 0;
+    while (ascii < len && in[ascii] < 0x80)
+        ascii++;
+    if (ascii == len) {
+        err = wp_buf_reserve(out, len);
+        if (err != WP_ERR_OK)
+            return err;
+        for (size_t i = 0; i < len; i++) {
+            const uint8_t c = in[i];
+            const bool space = c == ' ' || (c >= 0x09 && c <= 0x0D);
+            if (space && !in_space)
+                out->data[out->len++] = ' ';
+            else if (!space)
+                out->data[out->len++] = (uint8_t)(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+            in_space = space;
+        }
+        return WP_ERR_OK;
+    }
+
     wp_buf_init(&tmp);
     wp_buf_init(&cps_buf);
 
