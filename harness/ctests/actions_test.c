@@ -47,6 +47,7 @@
 #define OWN_LOG "00000000000000aa.log"
 #define OTHER_LOG "00000000000000bb.log"
 #define INSTALL "00000000000000aa"
+#define OTHER_ID "00000000000000bb" /* the install of OTHER_LOG */
 
 static const char *cache_dir;
 static long cache_serial;
@@ -1181,8 +1182,9 @@ static void direct_start(run *r, const char *now)
    made no edit, the cache is rebuilt from the logs as after an edit, and nothing is left due. */
 static void test_read_error(void)
 {
-    static const char *names[] = {"put_on_day", "set_start", "create_step", "move_step",
-                                  "change_budget"};
+    static const char *names[] = {"put_on_day",  "set_start",       "create_step",
+                                  "move_step",   "change_budget",   "create_task",
+                                  "start_timer", "move_to_next_day"};
     for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
         static run r;
         direct_start(&r, "1800000000000");
@@ -1206,8 +1208,15 @@ static void test_read_error(void)
             e = wp_actions_create_step(&a, &t, (const uint8_t *)"new", 3, &res);
         else if (k == 3)
             e = wp_actions_move_step(&a, &s, NULL, &res);
-        else
+        else if (k == 4)
             e = wp_actions_change_budget(&a, 2, 60, &res);
+        else if (k == 5) /* 3.2: the read is the snapshot's, for the U of the title's key */
+            e = wp_actions_create_task(&a, (const uint8_t *)"new", 3, (wp_date){2026, 12, 9}, -1, 0,
+                                       &res);
+        else if (k == 6)
+            e = wp_actions_start_timer(&a, &t, &res);
+        else
+            e = wp_actions_move_to_next_day(&a, &t, (wp_date){2026, 12, 9}, &res);
         vec_check(e == WP_ERR_OK && !res.edited, NULL, "1.9", "%s with a cache read error: %d %d",
                   names[k], (int)e, (int)res.edited);
         vec_check(own_len(&r) == before, NULL, "1.9", "%s with a cache read error wrote", names[k]);
@@ -2090,6 +2099,60 @@ static void test_timer_no_cache(void)
                       "timer with no cache %d: %ld failing runs, %ld ends", which, fails, ends);
     }
 }
+
+/* 3.2, 8.2, 8.3: a task created with a title whose key has a "usually" gets its length U, also
+   with every allocation failing in turn: nothing, or the whole edit.  Three done tasks of the
+   title (30, 30 and 31 minutes measured, 8.2), titles of 40 to 50 bytes, so that some write of
+   the length is the one that needs more room for the values (1.12 step 4). */
+static void test_create_usual_memory(void)
+{
+    static run r;
+    const int64_t t0 = strtoll(NOW_TUE, NULL, 10);
+    long fails = 0;
+    for (int l = 40; l <= 50; l++) {
+        char title[64];
+        memset(title, 'Y', (size_t)l);
+        title[l] = '\0';
+        char extra[3072];
+        size_t n = 0;
+        static const int took[3] = {30, 30, 31};
+        for (int i = 0; i < 3; i++) {
+            const int64_t start = t0 - (int64_t)(10 - 2 * i) * 60 * MIN;
+            n += (size_t)snprintf(
+                extra + n, sizeof extra - n,
+                "%s[\"t00000000000000e%d\",\"title\",\"%s\"],[\"t00000000000000e%d\",\"done\","
+                "%" PRId64 "],[\"g00000000000000e%d\",\"seg\",{\"task\":\"t00000000000000e%d\","
+                "\"by\":\"" OTHER_ID "\",\"start\":%" PRId64 ",\"end\":%" PRId64 "}]",
+                i ? "," : "", i, title, i, start + took[i] * MIN, i, i, start,
+                start + took[i] * MIN);
+        }
+        bool reached_end = false;
+        for (long k = 0; k < 200 && !reached_end; k++) {
+            rich_start_with(&r, extra);
+            wp_act a = mk_act(&r);
+            const size_t before = own_len(&r);
+            wp_act_result res = {false, NOT_SET};
+            wp_buf_fail_after(k);
+            wp_err e = wp_actions_create_task(&a, (const uint8_t *)title, (size_t)l,
+                                              (wp_date){2026, 12, 8}, -1, 0, &res);
+            wp_buf_fail_after(-1);
+            const bool grown = own_len(&r) != before;
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                      "create with a usual, title of %d, allocation %ld failing: error %d", l, k,
+                      (int)e);
+            if (e == WP_ERR_NO_MEMORY && !grown)
+                fails++;
+            if (e == WP_ERR_OK) {
+                reached_end = true;
+                vec_check(res.edited && tail_count(&r, before, "\"len\",30]") == 1, NULL, "3.2",
+                          "create with a usual, title of %d: the length U is not written", l);
+            }
+            run_end(&r);
+        }
+        vec_check(reached_end, NULL, "1.12", "create with a usual, title of %d: still failing", l);
+    }
+    vec_check(fails > 11, NULL, "1.12", "create with a usual: only %ld failing runs", fails);
+}
 #endif
 
 int main(int argc, char **argv)
@@ -2121,6 +2184,7 @@ int main(int argc, char **argv)
     test_timer_start_over_a_string();
     test_timer_rule3_errors();
     test_timer_no_cache();
+    test_create_usual_memory();
 #endif
     return vec_done("actions");
 }

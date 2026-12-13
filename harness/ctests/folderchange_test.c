@@ -28,6 +28,9 @@
 #define EARLY "0000000000000011.log"
 #define T ((int64_t)1800000000000)
 #define NEW "/new"
+/* rich_setup's long log: it sorts before the others, so that a copy that runs out of memory
+   reading it has logs left to copy (folderchange.c stops at once). */
+#define LONG_LOG "0000000000000022.log"
 #define AA "00000000000000aa"
 
 /* ---- The driver: the change of folder -------------------------------------- */
@@ -731,8 +734,8 @@ static void rich_setup(wp_fake *dev, app *a)
     uint8_t big[3000];
     for (size_t i = 0; i < sizeof big; i++)
         big[i] = (uint8_t)(i % 26 == 25 ? '\n' : 'a' + i % 26);
-    wp_fake_deliver(root_of(dev), "00000000000000cc.log", big, sizeof big);
-    wp_fake_deliver(nf, "00000000000000cc.log", big, sizeof big - 1);
+    wp_fake_deliver(root_of(dev), LONG_LOG, big, sizeof big);
+    wp_fake_deliver(nf, LONG_LOG, big, sizeof big - 1);
 }
 
 typedef enum { FAIL_BUF, FAIL_SQLITE } fail_what;
@@ -768,7 +771,7 @@ static void sweep_change(const char *label, void (*make)(wp_fake *, app *), fail
                       (int)e, (int)a.store.exit);
         }
         if (a.store.exit == WP_RESTART) {
-            static const char *const names[] = {EARLY, AA ".log", OTHER, "00000000000000cc.log"};
+            static const char *const names[] = {EARLY, AA ".log", OTHER, LONG_LOG};
             for (int i = 0; i < 4; i++) {
                 const wp_fake_file *from = file_in(&dev, ROOT, names[i]);
                 bool found = false;

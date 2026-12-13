@@ -2561,6 +2561,28 @@ static void test_value_big(void)
     free(line);
 }
 
+static void second_load_offer(void *arg, wp_id task, bool blue)
+{
+    (void)task;
+    (void)blue;
+    (*(long *)arg)++;
+}
+
+/* One of the entry points of test_m4_second_load: wp_test_day (0), wp_test_offers (1),
+   wp_test_undo_offered (2); for wp_test_day *f is its free minutes. */
+static wp_status second_load_call(e4 *q, int call, int64_t *f)
+{
+    const char *line = NULL;
+    bool amber = false;
+    long offers = 0;
+    bool offered = false;
+    if (call == 0)
+        return wp_test_day(q->core, e4_day(DAY4), f, &line, &amber);
+    if (call == 1)
+        return wp_test_offers(q->core, e4_day(DAY4), second_load_offer, &offers);
+    return wp_test_undo_offered(q->core, e4_id(A4), WP_UNDO_LENGTH, &offered);
+}
+
 /* R4: the second load of the snapshot of test_ui_start: with the panel open, the refresh of
    wp_ui_begin meets the cache error in the offers' read of the run (1.9), remakes the cache and
    carries on; the load that follows (the cache changed) can run out of memory.  Every result is
@@ -2568,34 +2590,47 @@ static void test_value_big(void)
 static void test_m4_second_load(void)
 {
     static e4 q;
-    long failed = 0;
-    for (long k = 0; k < 400; k++) {
-        e4_fixture(&q);
-        vec_check(wp_open_panel(q.core, e4_day(DAY4)) == WP_OK, NULL, "5.3", "setup: the panel");
-        e4_spoil_cache(&q);
-        int64_t f = 5;
-        const char *line = NULL;
-        bool amber = false;
-        wp_buf_fail_after(k);
-        wp_status st = wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber);
-        wp_buf_fail_after(-1);
-        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "1.9",
-                  "wp_test_day, panel open, spoiled cache, allocation %ld failing: status %d", k,
-                  (int)st);
-        if (st == WP_NO_MEMORY) {
-            failed++;
-            /* the cache made empty by the failed rebuild is filled by the next read pass (1.9) */
-            vec_check(wp_folder_changed(q.core) == WP_OK, NULL, "1.9", "setup: the read pass");
-            wp_status again = wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber);
-            vec_check(again == WP_OK && f == -50 && line, NULL, "1.9",
-                      "wp_test_day after the failure of allocation %ld: status %d, %lld", k,
-                      (int)again, (long long)f);
+    /* `bare`: no last step of a pass (6.3), whose read of the snapshot (wp_actions_after_read_pass)
+       would load it right after the rebuild; the call's own read then loads it whole. */
+    for (int call = 0; call < 3; call++) {
+        for (int bare = 0; bare < 2; bare++) {
+            long failed = 0;
+            for (long k = 0; k < 400; k++) {
+                e4_fixture(&q);
+                vec_check(wp_open_panel(q.core, e4_day(DAY4)) == WP_OK, NULL, "5.3",
+                          "setup: the panel");
+                if (bare)
+                    q.core->store.last_step = NULL;
+                e4_spoil_cache(&q);
+                int64_t f = 5;
+                wp_buf_fail_after(k);
+                wp_status st = second_load_call(&q, call, &f);
+                wp_buf_fail_after(-1);
+                vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "1.9",
+                          "call %d (bare %d), panel open, spoiled cache, allocation %ld failing: "
+                          "status %d",
+                          call, bare, k, (int)st);
+                if (st == WP_NO_MEMORY) {
+                    failed++;
+                    /* the cache made empty by the failed rebuild is filled by the next read pass
+                       (1.9) */
+                    vec_check(wp_folder_changed(q.core) == WP_OK, NULL, "1.9",
+                              "setup: the read pass");
+                    wp_status again = second_load_call(&q, call, &f);
+                    vec_check(again == WP_OK && (call != 0 || f == -50), NULL, "1.9",
+                              "call %d after the failure of allocation %ld: status %d, %lld", call,
+                              k, (int)again, (long long)f);
+                }
+                e4_close(&q);
+                if (st == WP_OK && k > 0)
+                    break;
+            }
+            vec_check(failed > 0, NULL, "1.9",
+                      "call %d (bare %d): no allocation failure reached "
+                      "the second load",
+                      call, bare);
         }
-        e4_close(&q);
-        if (st == WP_OK && k > 0)
-            break;
     }
-    vec_check(failed > 0, NULL, "1.9", "no allocation failure reached the second load");
 }
 
 /* 1.9: a cache error met by the day, the offers or Undo on offer: the cache is remade, what was
@@ -3074,11 +3109,17 @@ static void test_m5_failures(void)
                   (int)st);
         e5_check(&q, (call5)which, own, true, "clean", 0);
         e4_close(&q);
-        for (int kind = 0; kind < 2; kind++) {
+        /* Kinds 2 and 3 are 0 and 1 with the snapshot loaded whole by the call: a patch that
+           fails is followed by a load (items.h), so its failures look clean, and three of them
+           in a row would end the sweep before the call's later allocations. */
+        for (int kinds = 0; kinds < 4; kinds++) {
+            const int kind = kinds % 2;
             long clean = 0, failed = 0;
             for (long k = 0; k < 4000 && clean < 3; k++) {
                 e5_fixture(&q);
                 own = e4_own_len(&q);
+                if (kinds >= 2)
+                    q.core->items.loaded = false;
                 if (kind == 0)
                     wp_buf_fail_after(k);
                 else

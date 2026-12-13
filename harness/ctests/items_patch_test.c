@@ -2,12 +2,13 @@
    after any run of edits, wp_items_get on a snapshot that was loaded before (and so patched
    from the cache's change journal, or loaded again when the journal cannot say) gives exactly
    what a first wp_items_get on a fresh wp_items gives: every task and step record, the keys
-   (8.1), measured minutes (6.4), sample lists (8.2), key ranks, budget (2.5) and order.
+   (8.1), measured minutes (6.4), sample lists (8.2), key ranks, budget (2.5), order and the
+   greatest end of the own segments (E of 6.1).
    The edits are random (seeded, so a failure repeats): tasks, steps and segments created,
    changed and deleted, by two devices so that some writes lose (1.12), some values not
    allowed (1.6), runs of many edits that overflow the journal or reread more items than the
    snapshot has, a transaction rolled back, and every allocation failing in turn. */
-// covers: 1.6, 1.12, 2.6, 6.4, 8.1, 8.2
+// covers: 1.6, 1.12, 2.6, 6.1, 6.4, 8.1, 8.2
 #include <inttypes.h>
 #include <sqlite3.h>
 
@@ -248,7 +249,8 @@ static void compare(const char *what, long round, const wp_items *kept, wp_store
     if (wp_items_get(&fresh, store) != WP_ERR_OK)
         vec_die("a first load failed");
     bool ok = kept->task_count == fresh.task_count && kept->step_count == fresh.step_count &&
-              memcmp(kept->budget, fresh.budget, sizeof fresh.budget) == 0;
+              memcmp(kept->budget, fresh.budget, sizeof fresh.budget) == 0 &&
+              kept->own_last_end == fresh.own_last_end;
     size_t bad = SIZE_MAX;
     for (size_t i = 0; ok && i < fresh.task_count; i++)
         if (!same_task(&kept->tasks[i], &fresh.tasks[i], kept, &fresh)) {
@@ -275,6 +277,7 @@ static void run(const char *db_path, int tasks, int steps, int segs, long rounds
     remove(db_path);
     wp_store store;
     memset(&store, 0, sizeof store);
+    memcpy(store.install_id, ID, sizeof store.install_id); /* E of 6.1: the segments `by` ID */
     if (wp_cache_create(db_path, ID, NULL, &store.cache) != WP_ERR_OK)
         vec_die("cannot make the cache at %s", db_path);
     store.cache_serial = 1;
