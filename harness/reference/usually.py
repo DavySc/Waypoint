@@ -63,7 +63,15 @@ class Usually:
     def samples(self, task):
         """8.2: the tasks whose measured minutes count for `task`, at most
         three."""
-        key = self.key(task)
+        return self.key_samples(self.key(task), task)
+
+    def key_samples(self, key, task=None):
+        """8.2: the samples of a task with key `key` that is not one of
+        them (`task`, or a task that does not exist yet: 3.2, 3.11)."""
+        index = getattr(self, "_sample_index", None)
+        if index is not None:
+            # Inside one screen() (screen.py): the same tasks, ordered once.
+            return [t for t in index.get(key, ()) if t != task][:3]
         found = [t for t in self.task_ids()
                  if t != task and self.visible(t) and self.key(t) == key
                  and self.value(t, "done") is not None
@@ -71,9 +79,27 @@ class Usually:
         found.sort(key=lambda t: (-self.value(t, "done"), t.encode()))
         return found[:3]
 
+    def sample_index(self):
+        """Every possible sample of 8.2 by key, in the order of 8.2: the
+        list key_samples filters, computed once (a speed-up for the
+        self-test only; it changes no result)."""
+        index = {}
+        for t in self.task_ids():
+            if (self.visible(t) and self.value(t, "done") is not None
+                    and self.measured_minutes(t) >= 1):
+                index.setdefault(self.key(t), []).append(t)
+        for found in index.values():
+            found.sort(key=lambda t: (-self.value(t, "done"), t.encode()))
+        return index
+
     def usually(self, task):
         """8.2, 8.3: U, or None when the task has no "usually"."""
-        samples = self.samples(task)
+        return self.key_usually(self.key(task), task)
+
+    def key_usually(self, key, task=None):
+        """8.2, 8.3: the U of key `key` (for a task that is not one of
+        its samples), or None."""
+        samples = self.key_samples(key, task)
         if len(samples) < 3:
             return None
         return round_usual(sorted(self.measured_minutes(t) for t in samples)[1])
@@ -85,11 +111,10 @@ class Usually:
         if not self.visible(task) or self.value(task, "done") is not None:
             return None
         length = self.value(task, "len")
-        if length == 0:
-            return None
         usual = self.usually(task)
         if usual is None:
-            return {"text": "guess", "colour": GREY, "tappable": False}
+            # 8.4: "· guess" only for a task with a length.
+            return {"text": "guess", "colour": GREY, "tappable": False} if length > 0 else None
         if abs(usual - length) < 10:
             return None
         colour = GREY if self.value(task, "kept") == usual else AMBER

@@ -216,6 +216,10 @@ VOCABULARY = {
     "dropped": (1, ("d", 8, "t")),
     "tie": (1, ("d", len(KEYS))),
     "untitled": (1, ("d", 8, 4)),
+    # the glance and the next task, in any view (docs/PLAN.md D-E)
+    # covers: 0.1, 10.8, 10.10
+    "glance_tick": (4, ("d", 8, 4)),
+    "start_next": (3, ("d",)),
 }
 
 
@@ -234,6 +238,16 @@ def moved_lines(screen):
     lines = [day["moved"] for day in shown_days(screen)]
     lines.append((screen.get("todo") or {}).get("moved"))
     return [line for line in lines if line]
+
+
+def glance_cards(screen):
+    """10.8: the cards of the glance, today's and then the next day's, and
+    the running card; none on a screen of an app that has ended."""
+    glance = screen.get("glance")
+    if not glance:
+        return []
+    cards = [g["card"] for day in glance["days"] for g in day["cards"]]
+    return cards + ([glance["running"]] if glance["running"] is not None else [])
 
 
 def view_cards(screen):
@@ -798,13 +812,43 @@ class Resolver:
             self.timed[d] = card["task"]
             yield ("press", d, "start_timer", card["task"])
 
+    def _glance_tick(self, d, n, m):
+        """10.8: a control of the n-th card of the glance, in whatever view
+        is shown: for m 0 its tick, 1 the tick of one of its steps (all of
+        them, folded or not), 2 its Start or Stop, 3 its task view."""
+        card = pick(glance_cards(self.screens[d]), n)
+        if card is None:
+            return
+        task = card["task"]
+        step = pick(card["steps"], n) if m == 1 else None
+        if step is not None:
+            yield ("press", d, "untick_step" if step["ticked"] else "tick_step", step["step"])
+        elif m == 2 and card["timer"] == "start":
+            self.timed[d] = task
+            yield ("press", d, "start_timer", task)
+        elif m == 2 and card["timer"] == "stop":
+            yield ("press", d, "stop_timer", task)
+        elif m == 3:
+            yield ("press", d, "open_task", task)
+        else:
+            yield ("press", d, "untick" if card["ticked"] else "tick", task)
+
+    def _start_next(self, d):
+        """10.10: Start on the line of the next task (the glance names it in
+        every view; the Day view shows the line on today)."""
+        glance = self.screens[d].get("glance")
+        if glance and glance["next"] is not None:
+            self.timed[d] = glance["next"]
+            yield ("press", d, "start_timer", glance["next"])
+
     def _stop(self, d):
         yield self.stop_press(d)
 
     def stop_press(self, d):
         """The Stop control as the screen shows it: of the running card,
         or of no card (STACK.md: a shell reports the item it used)."""
-        running = [c["task"] for c in all_cards(self.screens[d]) if c["timer"] == "stop"]
+        running = [c["task"] for c in all_cards(self.screens[d]) + glance_cards(self.screens[d])
+                   if c["timer"] == "stop"]
         return ("press", d, "stop_timer", running[0] if running else None)
 
     def undo_press(self, d, task, field):

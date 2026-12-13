@@ -62,7 +62,9 @@ on the same item is shown and enabled: a tick control and not an un-tick
 control, the Stop control of that task's card, the "Undo" of the slot
 with that stamp, a step and the step it was dropped before that are both
 steps of the open task view, a step's tick control of the task view or
-of an unfolded card, a fold control and not an unfold control, "Use N" of that task's note with the same
+of an unfolded card, a card's control on the glance (10.8: tick, a
+step's tick, Start or Stop, open its task view, while the glance still
+shows that card with that control), a fold control and not an unfold control, "Use N" of that task's note with the same
 N, the close control of that task's view or note.  The commit of 0.7 is made first, also
 before a press that is then not carried out, and the test is made once,
 after it.
@@ -207,6 +209,35 @@ class Views:
             return True
         task = self.value(step, "task")
         return task in ui.unfolded and step in self.steps(task) and task in self.view_tasks()
+
+    def glance_days(self):
+        """10.8: today and the day after it (today alone on 9999-12-31)."""
+        today = self.today()
+        after = items.day_after(today)
+        return [today] if after is None else [today, after]
+
+    def glance_tasks(self):
+        """10.8: the tasks whose cards the glance shows: those of its
+        days in the order of the Day view, then the running card when its
+        task is elsewhere."""
+        tasks = [t for day in self.glance_days() for part in self.day_parts(day)
+                 for t in part]
+        running = self.running_card()
+        return tasks + ([running] if running is not None and running not in tasks else [])
+
+    def glance_shown(self, task):
+        """10.8: True when the glance shows the card of `task`."""
+        return task is not None and task in self.glance_tasks()
+
+    def next_task(self):
+        """10.10: the next task, or None."""
+        if self.running_card() is not None:
+            return None
+        for part in self.day_parts(self.today()):
+            for task in part:
+                if self.value(task, "done") is None:
+                    return task
+        return None
 
     def question(self):
         """6.5: "Did you forget this timer?" is shown (with a folder, not
@@ -379,7 +410,12 @@ class Views:
                 # 0.1: "only for the same step".
                 return any(k == args[0] for k, _ in ui.add["steps"])
             return True
-        if name in ("open_task", "put_on_todo", "put_on_day"):
+        if name == "open_task":
+            # 10.9: a chip counts as a card shown for this and 3.6 with no
+            # position; 10.8: a card of the glance opens its task view too.
+            return (self.card_shown(task) or self.chip_shown(task)
+                    or self.glance_shown(task))
+        if name in ("put_on_todo", "put_on_day"):
             # 10.9: a chip counts as a card shown for these, and only these.
             return self.card_shown(task) or self.chip_shown(task)
         if name in ("drop_on_todo", "drop_on_day"):
@@ -393,7 +429,7 @@ class Views:
         if name in ("tick", "untick"):
             # 0.1: "a tick control that has become an un-tick control
             # does not" stand for the same action.
-            return self.card_shown(task) \
+            return (self.card_shown(task) or self.glance_shown(task)) \
                 and (self.value(task, "done") is None) == (name == "tick")
         # 0.1: "a control that closes a task view or a note only if it
         # would close the same task's view or note".  The panel, the day
@@ -422,7 +458,9 @@ class Views:
                 and self.value(task, "place") is not None
         if name in ("tick_step", "untick_step"):
             # 10.7: the task view's steps, and those of an unfolded card.
-            return self.step_shown(task) \
+            # 10.8: and the visible steps of a card of the glance.
+            return (self.step_shown(task) or self.glance_shown(self.value(task, "task"))
+                    and task in self.steps(self.value(task, "task"))) \
                 and self.value(task, "done") == (name == "untick_step")
         if name in ("fold_steps", "unfold_steps"):
             # 0.1: a fold control that has become an unfold control does
@@ -444,11 +482,16 @@ class Views:
         if name == "move_to_next_day":
             return any(o["task"] == task for o in self.panel_offers())
         if name == "start_timer":
-            return self.card_shown(task) and self.timer_control(task) == "start"
+            # 10.8, 10.10: also on a card of the glance; the Start of the
+            # next line is that of the next task, a card of the glance.
+            return (self.card_shown(task) or self.glance_shown(task)) \
+                and self.timer_control(task) == "start"
         if name == "stop_timer":
             # 10.3: the Stop control is the timer control of the running
-            # card; on any other card it is a Start control or none.
-            return self.card_shown(task) and self.timer_control(task) == "stop"
+            # card; on any other card it is a Start control or none.  The
+            # glance always shows the running card (10.8).
+            return (self.card_shown(task) or self.glance_shown(task)) \
+                and self.timer_control(task) == "stop"
         if name in ("still_working", "stop_now", "save_minutes_spent"):
             return self.question()
         if name == "undo":

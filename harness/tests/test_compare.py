@@ -151,9 +151,11 @@ def test_every_view_and_what_is_open_on_it_is_reached():
     assert "day + panel" in states
     assert "exit: Cannot open local data" in states
     # The panel is of the day view, and a note or a task view closes it
-    # (5.4, 10.2); the settings view has no cards.
+    # (5.4, 10.2); the settings view has no cards, so no note opens there,
+    # but the glance does open a task view over it (10.8).
+    assert "settings + task" in states
     assert not any("panel" in s and ("todo" in s or "task" in s or "note" in s)
-                   or "settings" in s and ("task" in s or "note" in s) for s in states)
+                   or "settings" in s and "note" in s for s in states), sorted(states)
 
 
 def test_every_part_of_the_screen_held_something():
@@ -376,7 +378,7 @@ SCOPED = Reach()
 for _n in range(400):
     record(generate.sequence(_n, M3), reach=SCOPED, scope=M3)
 
-LATER_KEYS = ("deleted", "panel", "note", "question")
+LATER_KEYS = ("deleted", "panel", "note", "question", "glance")
 LATER_CARD_KEYS = ("timer", "timer_display", "len_undo", "len_undo_stamp")
 
 
@@ -392,8 +394,10 @@ def test_a_step_left_out_makes_only_operations_of_later_milestones():
     # Each step of the left-out kinds, with every argument at 0, on an
     # app that has a task shown and open, makes operations the scope does
     # not allow; every other kind of the vocabulary makes one that it does
-    # allow somewhere in the corpus.
-    for kind in sorted(M3.left_out):
+    # allow somewhere in the corpus.  The glance steps are left out for
+    # another reason (scope.GLANCE_STEPS): they press controls of the
+    # glance, which the scope projects away.
+    for kind in sorted(M3.left_out - set(scope.GLANCE_STEPS)):
         spec = VOCABULARY[kind][1]
         step = (kind,) + tuple("x" if a in ("t", "u") else 0 for a in spec)
         steps = [("create", 0, 0, "x"), ("open_task", 0, 0), step]
@@ -426,6 +430,7 @@ def test_the_projection_drops_what_later_milestones_own_and_cuts_texts():
     assert screen == full                           # the projection is a copy
     assert not set(LATER_KEYS) & set(shown)
     assert "line" not in shown["day"] and "moved" not in shown["day"]
+    assert "next" not in shown["day"] and screen["day"]["next"]["text"] == "Next: x"
     card = shown["day"]["parts"][0]["cards"][0]
     assert not set(LATER_CARD_KEYS) & set(card) and card["title"] == "x"
     assert "line" in screen["day"] and "timer" in screen["day"]["parts"][0]["cards"][0]
@@ -571,9 +576,10 @@ def test_the_scope_reaches_every_view_and_what_is_open_on_it():
     for view in ("day", "todo"):
         assert view + " + task" in states and view + " + task + banner" in states, view
     assert "exit: Cannot open local data" in states
-    # What later milestones own is never open, and a settings view has no task.
+    # What later milestones own is never open.  (A settings view can have a
+    # task view: a press of open_task that waited finds the card on the
+    # glance, 10.8, whose own steps the scope leaves out.)
     assert not any(w in s for s in states for w in ("panel", "note", "question"))
-    assert not any("settings + task" in s for s in states)
 
 
 def test_the_scope_reaches_every_part_of_the_screen_it_compares():
@@ -648,7 +654,7 @@ M4_PLANTS = [(n, cls) for n, cls in EVERY
              if M4.has_plant(n, cls) and n not in plants.KNOWN_MISSES]
 M4_MISSES = scope.M4_KNOWN_MISSES
 M4_REACHED = 400                        # sequences of the M4 corpus the reach tests look at
-M4_LATER_KEYS = ("note", "question")
+M4_LATER_KEYS = ("note", "question", "glance")
 M4_LATER_CARD_KEYS = ("timer", "timer_display")
 
 
@@ -850,4 +856,165 @@ def test_the_regressions_the_m4_scope_admits_hold_under_it():
         if all(generate.well_formed(step, M4) for step in steps):
             admitted += 1
             compare(steps, reference(M4.app(App)), scope=M4)
+    assert admitted > 0
+
+
+# ---- the M5 scope (scope.py, docs/PLAN.md H13d) -----------------------------------
+
+M5 = scope.M5
+M5_CORPUS = measure.Corpus(scope=M5)
+M5_HINTS = measure.load_hints(M5)
+M5_PLANTS = [(n, cls) for n, cls in EVERY
+             if M5.has_plant(n, cls) and n not in plants.KNOWN_MISSES]
+M5_MISSES = scope.M5_KNOWN_MISSES
+M5_REACHED = 400                        # sequences of the M5 corpus the reach test looks at
+M5_ADDED_PRESSES = {"start_timer", "stop_timer", "still_working", "stop_now",
+                    "save_minutes_spent"}
+
+
+def test_the_m5_scope_adds_the_timer_and_the_question_to_m4():
+    assert M5.presses == M4.presses - M5_ADDED_PRESSES
+    assert {"use_usual", "keep_length", "open_note", "add_suggestion"} <= M5.presses
+    assert M5.fields == frozenset()
+    assert M5.left_out == M4.left_out - {"minutes", "start", "stop", "still", "stop_now", "save",
+                                         "glance_tick", "start_next"}
+    assert M5.rules == M4.rules | {"6.1", "6.2", "6.3", "6.4", "6.5", "10.3", "10.4", "10.5",
+                                   "10.8", "10.10"}
+    assert M5.allows(("press", 0, "start_timer", "t" + "0" * 16))
+    assert M5.allows(("press", 0, "stop_now"))
+    assert M5.allows(("field_changed", 0, ("minutes_spent", None), "5"))
+    assert not M5.allows(("press", 0, "open_note", "t" + "0" * 16, True))
+    assert not M5.allows(("press", 0, "use_usual", "t" + "0" * 16, 30))
+    assert set(M5_MISSES) <= {n for n, _ in M5_PLANTS}
+
+
+def test_the_m5_projection_keeps_the_timer_and_the_question():
+    screen = record([("create", 0, 0, "x")])[-1][2][0][0]
+    shown = M5.project(screen)
+    assert "note" not in shown and "question" in shown
+    assert {"deleted", "panel"} <= set(shown)
+    card = shown["day"]["parts"][0]["cards"][0]
+    assert {"timer", "timer_display", "len_undo", "len_undo_stamp"} <= set(card)
+    # 10.8, 10.10: the glance and the next line are compared, the note of a
+    # glance card is not (M6), as on every other card.
+    assert shown["glance"]["next"] == card["task"] and shown["day"]["next"] is not None
+    assert shown["glance"]["days"][0]["cards"][0]["card"] == card
+    guess = {"text": "guess", "colour": "grey", "tappable": False}
+    glance = dict(screen["glance"], running=dict(card, texts=[guess]))
+    assert M5.project(dict(screen, glance=glance))["glance"]["running"]["texts"] == []
+
+
+def test_the_glance_steps_press_the_controls_of_the_glance():
+    # covers: 10.8, 10.10
+    steps = [("create", 0, 0, "x"), ("view", 0, 2), ("glance_tick", 0, 0, 3),
+             ("close_task", 0), ("glance_tick", 0, 0, 0), ("glance_tick", 0, 0, 0),
+             ("start_next", 0), ("view", 0, 1), ("glance_tick", 0, 0, 2)]
+    made = [op[2] for _, op, _ in record(steps) if op is not None and op[0] == "press"]
+    assert made == ["show_view", "open_task", "close_task", "tick", "untick", "start_timer",
+                    "show_view", "stop_timer"], made
+
+
+def test_the_m5_reference_has_the_timer_and_no_note():
+    # covers: 6.1, 6.2
+    device = __import__("harness.compare.world", fromlist=["Device"]).Device(0)
+    app = M5.app(App)(device.clock, device.rng, device.private, device.disk)
+    assert M5.app(App) is M5.app(App)
+    task = app.create_task("x")
+    assert app.note(task) is None and app.timer_control(task) == "start"
+    app.start_timer(task)
+    assert app.own_run()["task"] == task and app.running_card() == task
+    assert app.timer_control(task) == "stop" and app.question() is False
+    device.clock.advance(120 * 60_000)
+    assert app.question() is True
+    app.stop_now()
+    assert app.own_run() is None and app.measured_minutes(task) == 120
+
+
+def test_the_reference_equals_itself_under_the_m5_scope():
+    for number in range(12):
+        assert check(M5_CORPUS.recording(number), reference(M5.app(App)), scope=M5) is None
+    for number in range(8):
+        for _, _, seen in M5_CORPUS.recording(number):
+            for screen, second, _ in seen.values():
+                for shown in (screen, second):
+                    if shown is not None and "exit" not in shown:
+                        assert "note" not in shown
+
+
+@settings(max_examples=15, deadline=None, database=None, derandomize=True,
+          suppress_health_check=list(HealthCheck))
+@given(generate.sequences(scope=M5))
+def test_the_reference_equals_itself_under_the_m5_scope_on_hypothesis_sequences(steps):
+    assert all(generate.well_formed(step, M5) for step in steps)
+    compare(steps, reference(M5.app(App)), scope=M5)
+
+
+def test_the_m5_scope_reaches_the_timer_and_the_question():
+    # covers: 6.1, 6.2, 6.3, 6.5, 10.3, 10.4, 10.5
+    reach = Reach()
+    forms = set()
+    for number in range(M5_REACHED):
+        for _, _, seen in record(generate.sequence(number, M5), reach=reach, scope=M5):
+            for observed in seen.values():
+                for screen in observed[:2]:
+                    if screen is None or "exit" in screen:
+                        continue
+                    if screen["question"]:
+                        forms.add("question")
+                        if screen["question"]["minutes_spent"]["content"]:
+                            forms.add("minutes typed")
+                    for card in scope._cards(screen):
+                        if card["timer"] == "stop":
+                            forms.add("running card")
+                            if any(t["colour"] == "amber" for t in card["texts"]):
+                                forms.add("running card, amber")
+                        assert (card["timer"] is None) == card["ticked"]     # 10.3
+                        if any(t["text"].startswith("took ") for t in card["texts"]):
+                            forms.add("took")
+    assert forms == {"question", "minutes typed", "running card", "running card, amber",
+                     "took"}, forms
+    for name in sorted(M5_ADDED_PRESSES):
+        assert reach.events["press " + name] > 0, name
+    assert reach.events["field_changed minutes_spent"] > 0
+    assert reach.events["field_enter minutes_spent"] > 0
+    assert set(reach.steps) == set(M5.vocabulary)
+    # 6.3 after a read pass: the edit in the pass's last step.
+    assert reach.outcomes["last step: written"] > 0
+
+
+def test_there_are_plants_on_the_rules_of_m5():
+    assert len(M5_PLANTS) > len(M4_PLANTS)
+    assert set(M5_HINTS) <= {n for n, _ in M5_PLANTS}
+    assert all(len(reason) > 20 for reason in M5_MISSES.values())
+    on_6 = [n for n, cls in M5_PLANTS if n.startswith("compare.") and re.search(
+        r"\b6\.\d\b", (cls.__doc__ or "").split(":")[0])]
+    assert len(on_6) >= 8
+
+
+def test_every_plant_on_the_rules_of_m5_is_found_under_the_scope_within_the_budget():
+    # covers: 6.1, 6.2, 6.3, 6.4, 6.5, 10.3, 10.4, 10.5
+    missed = [name for name, cls in M5_PLANTS if name not in M5_MISSES
+              and M5_CORPUS.found_at(cls, measure.BUDGET, M5_HINTS.get(name))[0] is None]
+    assert missed == []
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", sorted(M5_MISSES))
+def test_the_misses_under_the_m5_scope_are_still_missed(name):
+    assert M5_CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] is None, name
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", [n for n, _ in M5_PLANTS if n not in M5_MISSES])
+def test_the_hints_under_the_m5_scope_are_the_first_sequence_that_finds(name):
+    assert M5_CORPUS.found_at(BY_NAME[name], measure.BUDGET)[0] == M5_HINTS.get(name), name
+
+
+def test_the_regressions_the_m5_scope_admits_hold_under_it():
+    admitted = 0
+    for path in REGRESSIONS:
+        steps = load(path)["SEQUENCE"]
+        if all(generate.well_formed(step, M5) for step in steps):
+            admitted += 1
+            compare(steps, reference(M5.app(App)), scope=M5)
     assert admitted > 0

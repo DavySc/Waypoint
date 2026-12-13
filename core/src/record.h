@@ -55,6 +55,8 @@ typedef struct wp_task_rec {
 typedef struct wp_seg_rec {
     const uint8_t *task; /* any string, not NUL-terminated; arena or static "" */
     size_t task_len;
+    const uint8_t *by; /* the install that wrote it; as `task` */
+    size_t by_len;
     int64_t start, end; /* end > start */
 } wp_seg_rec;
 
@@ -91,9 +93,11 @@ wp_err wp_record_task_set(wp_task_rec *task, const uint8_t *field, size_t field_
 wp_err wp_record_step_set(wp_step_rec *step, const uint8_t *field, size_t field_len,
                           const wp_json_doc *doc, size_t node, wp_arena *arena);
 /* 2.3: `node` is an allowed `seg` value; *present false for null.  The
-   task string is copied into `arena`.  WP_ERR_NO_MEMORY. */
+   task and by strings are copied into `arena`.  WP_ERR_NO_MEMORY. */
 wp_err wp_record_seg_set(wp_seg_rec *seg, bool *present, const wp_json_doc *doc, size_t node,
                          wp_arena *arena);
+/* The value node of member `name` of the object `node`, or WP_JSON_NONE. */
+size_t wp_record_member(const wp_json_doc *doc, size_t node, const char *name);
 /* 2.5: `node` is an allowed budget (7 integers 0..1440). */
 void wp_record_budget_set(int budget[7], const wp_json_doc *doc, size_t node);
 

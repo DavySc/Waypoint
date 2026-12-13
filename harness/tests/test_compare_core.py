@@ -562,21 +562,12 @@ def test_the_m3_comparison_runs_and_finds_a_bug():
         compare_m3(reference(plant), corpus_size=20, budget=5)
 
 
-@pytest.mark.skipif(not LIBRARY, reason="WAYPOINT_CORE_LIB is not set")
-def test_m3_on_the_core():
-    # covers: 0.7, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9
-    # covers: 4.1, 4.2, 4.3, 4.4, 10.2
-    # Layer 3 under the M3 scope (scope.py, D-M3-13) on the core.  Until
-    # WO-3.12 gives the core its controls the library has not got every
-    # function a comparison calls; that is found from the library's
-    # symbols (`lacking`, a ctypes lookup that fails for a missing one),
-    # and the test is skipped, as test_replay.py skips without a library.
-    missing = lacking(LIBRARY, entry_points_of(scope.M3))
-    if missing:
-        pytest.skip("the core has not got %s%s yet (WO-3.12)"
-                    % (", ".join(missing[:4]), " and %d more" % (len(missing) - 4)
-                       if len(missing) > 4 else ""))
-    compare_m3(ca.core(LIBRARY))
+# test_m3_on_the_core and test_m4_on_the_core ran here until M5 (docs/PLAN.md
+# D-M5-12): the references of those scopes have no timer, and the core has
+# one from M5 on (a run that another device's line gives this install is
+# ended by 6.3, which those references leave alone), so the core is compared
+# under the widest scope it fills, test_m5_on_the_core below.  The M3 and M4
+# scopes stay, with their own tests on the reference (test_compare.py).
 
 
 # ---- layer 3 under the M4 scope, on the core (docs/PLAN.md H13c) -------------------
@@ -599,14 +590,36 @@ def test_the_m4_comparison_runs_and_finds_a_bug():
         compare_m3(reference(plant), corpus_size=60, budget=5, a_scope=scope.M4)
 
 
+# ---- layer 3 under the M5 scope, on the core (docs/PLAN.md H13d) -------------------
+
+def test_the_m5_scope_calls_only_what_the_header_declares():
+    names = entry_points_of(scope.M5)
+    declared = header() + open(os.path.join(HEADERS, "waypoint_test.h"), encoding="utf-8").read()
+    assert [n for n in sorted(names) if not re.search(r"\b%s\(" % n, declared)] == []
+    assert {"wp_start_timer", "wp_stop_timer", "wp_still_working", "wp_stop_now",
+            "wp_save_minutes_spent", "wp_undo", "wp_move_to_next_day"} <= names
+    for later in ("wp_open_note", "wp_use_usual", "wp_keep_length"):
+        assert later not in names
+
+
+def test_the_m5_comparison_runs_and_finds_a_bug():
+    # What test_m5_on_the_core runs, on the reference with the note off
+    # (it passes) and on a plant of the timer rule of 3.4 (it fails).
+    compare_m3(reference(scope.M5.app(App)), corpus_size=6, budget=5, a_scope=scope.M5)
+    plant = scope.M5.app(dict(plants.everything())["compare.TickLeavesTheTimerRunning"])
+    with pytest.raises(AssertionError):
+        compare_m3(reference(plant), corpus_size=60, budget=5, a_scope=scope.M5)
+
+
 @pytest.mark.skipif(not LIBRARY, reason="WAYPOINT_CORE_LIB is not set")
-def test_m4_on_the_core():
+def test_m5_on_the_core():
+    # covers: 0.7, 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9
+    # covers: 4.1, 4.2, 4.3, 4.4, 10.2
     # covers: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 7.1, 7.2, 7.3, 7.4, 7.5, 9.1
-    # Layer 3 under the M4 scope (scope.py, H13c) on the core.  The
-    # library has every function of waypoint.h from M3 on (the controls of
-    # M4 as stubs until WO-4.09), so this is not skipped for a lacking
-    # symbol: it is listed in core_pytests.txt when WO-4.09 makes it pass.
-    compare_m3(ca.core(LIBRARY), a_scope=scope.M4)
+    # covers: 6.1, 6.2, 6.3, 6.4, 6.5, 10.3, 10.4, 10.5, 10.8, 10.10
+    # Layer 3 under the M5 scope (scope.py, H13d) on the core: everything
+    # but the note of 8.4-8.6 and the suggestions.
+    compare_m3(ca.core(LIBRARY), a_scope=scope.M5)
 
 
 def test_every_function_of_the_header_is_in_the_library():

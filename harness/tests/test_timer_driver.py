@@ -7,6 +7,8 @@ in CI or with WAYPOINT_SLOW=1) up to the sizes of the WaypointTimer
 configs themselves.
 """
 
+import os
+
 import pytest
 
 from harness.reference.install import Install
@@ -78,6 +80,53 @@ def test_timer_driver_larger(name):
     # covers: 6.1, 6.2, 6.3, T1, T2, T2b, T3, T4, T4b, T5, T6, T7
     bounds, states, steps = SLOW[name]
     assert TimerDriver(Install, bounds).run() == (states, steps)
+
+
+# ---- on the core (docs/PLAN.md H12c) -------------------------------------------
+#
+# The same enumerations with the C core behind harness/compare/core_adapter.py
+# CoreReplayInstall: the rules by wp_test_user_action, the last step of a read
+# pass by wp_test_after_read_pass, the run and the measured minutes by
+# wp_test_own_run and wp_test_measured_minutes, the question from the screen,
+# every state a wp_test_clone.  Run when WAYPOINT_CORE_LIB names the shared
+# library.  The same states and steps as on the reference: the core's logs are
+# the reference's, byte for byte.
+
+LIBRARY = os.environ.get("WAYPOINT_CORE_LIB")
+needs_core = pytest.mark.skipif(not LIBRARY, reason="WAYPOINT_CORE_LIB is not set")
+
+
+@needs_core
+@pytest.mark.parametrize("name", sorted(CONFIGS))
+def test_timer_driver_on_the_core(name):
+    # covers: 6.1, 6.2, 6.3, 6.4, 6.5, T1, T2, T2b, T3, T4, T4b, T5, T6, T7
+    from harness.compare.core_adapter import core_install
+    bounds, states, steps = CONFIGS[name]
+    assert TimerDriver(core_install(LIBRARY), bounds).run() == (states, steps)
+
+
+@needs_core
+@pytest.mark.slow
+@pytest.mark.parametrize("name", ["restart", "three", "order_full", "jumps_d_full"])
+def test_timer_driver_larger_on_the_core(name):
+    # covers: 6.1, 6.2, 6.3, T1, T2, T2b, T3, T4, T4b, T5, T6, T7
+    from harness.compare.core_adapter import core_install
+    bounds, states, steps = SLOW[name]
+    assert TimerDriver(core_install(LIBRARY), bounds).run() == (states, steps)
+
+
+def test_timer_driver_through_the_core_adapter():
+    # The path of the two tests above, on the reference behind the adapter's
+    # Python face (harness/tests/core_standin.py): it passes, and it catches.
+    # covers: 6.1, 6.2, 6.3, 6.5
+    from harness.tests.core_standin import standin_install
+    for name in ("ticks", "correct"):
+        bounds, states, steps = CONFIGS[name]
+        assert TimerDriver(standin_install(), bounds).run() == (states, steps)
+    with pytest.raises(Failed):
+        TimerDriver(standin_install(StopKeepsRun), CONFIGS["local"][0]).run()
+    with pytest.raises(Failed):
+        TimerDriver(standin_install(EndNotClampedToStart), CONFIGS["jumps"][0]).run()
 
 
 # ---- planted bugs ------------------------------------------------------------

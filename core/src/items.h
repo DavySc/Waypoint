@@ -16,6 +16,9 @@ typedef struct wp_items {
     const wp_step_rec *steps; /* every step item (kind s), by id ascending */
     size_t step_count;
     int budget[7]; /* 2.5, Monday first */
+    /* E of 6.1: the greatest `end` among the segments whose `by` is the
+       store's install id; 0 when there is none. */
+    int64_t own_last_end;
     /* Private to items.c. */
     wp_arena *arena;   /* the records' strings and keys */
     wp_arena *scratch; /* one value's parse; reset per value */
@@ -56,5 +59,10 @@ wp_err wp_items_get(wp_items *items, wp_store *store);
    or items->steps, or SIZE_MAX. */
 size_t wp_items_task(const wp_items *items, const uint8_t *id, size_t len);
 size_t wp_items_step(const wp_items *items, const uint8_t *id, size_t len);
+
+/* 8.1: the index in items->tasks of a task whose key is `key` (key_len
+   bytes; its `samples` are the key's, record.h), or SIZE_MAX when no task
+   has it.  A binary search of the order by key. */
+size_t wp_items_key_task(const wp_items *items, const uint8_t *key, size_t key_len);
 
 #endif /* WP_ITEMS_H */

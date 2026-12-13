@@ -11,6 +11,7 @@ import pytest
 from harness.reference import items
 from harness.reference.install import Install
 from harness.reference.storage import App
+from harness.reference.usually import title_key
 from harness.tests.lists_kit import (
     shown_groups,
     MONDAY, SUNDAY, TUESDAY, count, install, last, later, log, raw, step, task, wrote)
@@ -320,6 +321,9 @@ class _Create(Install):
         writes = self.writes(task, now, title, day, part)
         if prio > 0:
             writes.append((task, "prio", prio))
+        usual = self.key_usually(title_key(title))     # 3.2, 8.2
+        if usual is not None:
+            writes.append((task, "len", usual))
         self._act(now, writes, creating=self.creating)
         return task
 

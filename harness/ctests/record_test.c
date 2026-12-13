@@ -390,30 +390,69 @@ static void run_near_names(void)
     wp_arena_free(arena);
 }
 
-/* 2.3: a segment value is null (no segment) or {start, end, task}. */
+/* 2.3: a segment value is null (no segment) or {task, by, start, end}. */
 static void run_seg(void)
 {
-    static const uint8_t seg_json[] = "{\"task\":\"t0123456789abcdef\",\"end\":90,\"start\":30}";
+    static const uint8_t seg_json[] =
+        "{\"task\":\"t0123456789abcdef\",\"end\":90,\"by\":\"fedcba9876543210\",\"start\":30}";
     static const uint8_t null_json[] = "null";
     wp_arena *arena = NULL;
     if (wp_arena_new(&arena) != WP_ERR_OK)
         vec_die("out of memory");
     wp_json_doc doc;
     bool valid = false;
-    wp_seg_rec seg = {(const uint8_t *)"keep", 4, 7, 8};
+    wp_seg_rec seg = {.task = (const uint8_t *)"keep",
+                      .task_len = 4,
+                      .by = (const uint8_t *)"me",
+                      .by_len = 2,
+                      .start = 7,
+                      .end = 8};
     bool present = true;
     if (wp_json_parse(null_json, sizeof null_json - 1, arena, &valid, &doc) != WP_ERR_OK || !valid)
         vec_die("not JSON");
     vec_check(wp_record_seg_set(&seg, &present, &doc, 0, arena) == WP_ERR_OK && !present &&
-                  seg.task_len == 4 && seg.start == 7 && seg.end == 8,
+                  seg.task_len == 4 && seg.by_len == 2 && seg.start == 7 && seg.end == 8,
               NULL, "2.3", "a null segment is present or changed the record");
     if (wp_json_parse(seg_json, sizeof seg_json - 1, arena, &valid, &doc) != WP_ERR_OK || !valid)
         vec_die("not JSON");
     vec_check(wp_record_seg_set(&seg, &present, &doc, 0, arena) == WP_ERR_OK && present &&
                   seg.start == 30 && seg.end == 90 && seg.task_len == 17 &&
-                  memcmp(seg.task, "t0123456789abcdef", 17) == 0,
-              NULL, "2.3", "segment: present %d start %lld end %lld", present, (long long)seg.start,
-              (long long)seg.end);
+                  memcmp(seg.task, "t0123456789abcdef", 17) == 0 && seg.by_len == 16 &&
+                  memcmp(seg.by, "fedcba9876543210", 16) == 0,
+              NULL, "2.3", "segment: present %d start %lld end %lld by_len %zu", present,
+              (long long)seg.start, (long long)seg.end, seg.by_len);
+    wp_arena_free(arena);
+}
+
+/* wp_record_member: the value node of the member of that name, or WP_JSON_NONE: also for a name
+   that is the beginning of a key, or as long as one, and in an empty object. */
+static void run_member(void)
+{
+    static const uint8_t json[] = "{\"task\":\"t\",\"start\":30,\"end\":90,\"by\":null}";
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_json_doc doc;
+    bool valid = false;
+    if (wp_json_parse(json, sizeof json - 1, arena, &valid, &doc) != WP_ERR_OK || !valid)
+        vec_die("not JSON");
+    const size_t task = wp_record_member(&doc, 0, "task"),
+                 start = wp_record_member(&doc, 0, "start"), end = wp_record_member(&doc, 0, "end"),
+                 by = wp_record_member(&doc, 0, "by");
+    vec_check(task != WP_JSON_NONE && doc.nodes[task].kind == WP_JSON_STRING &&
+                  start != WP_JSON_NONE && doc.nodes[start].kind == WP_JSON_NUMBER &&
+                  end != WP_JSON_NONE && doc.nodes[end].kind == WP_JSON_NUMBER && end != start &&
+                  by != WP_JSON_NONE && doc.nodes[by].kind == WP_JSON_NULL,
+              NULL, "2.3", "a member that is there is not found");
+    static const char *const absent[] = {"",    "t",   "tas", "tasks", "TASK", "tusk", "stark",
+                                         "ent", "bye", "b",   "at",    "day",  "30",   "null"};
+    for (size_t i = 0; i < sizeof absent / sizeof absent[0]; i++)
+        vec_check(wp_record_member(&doc, 0, absent[i]) == WP_JSON_NONE, NULL, "2.3",
+                  "the member \"%s\" is found in an object without it", absent[i]);
+    if (wp_json_parse((const uint8_t *)"{}", 2, arena, &valid, &doc) != WP_ERR_OK || !valid)
+        vec_die("not JSON");
+    vec_check(wp_record_member(&doc, 0, "task") == WP_JSON_NONE, NULL, "2.3",
+              "a member is found in an empty object");
     wp_arena_free(arena);
 }
 
@@ -437,6 +476,7 @@ int main(int argc, char **argv)
     }
     run_near_names();
     run_seg();
+    run_member();
     vec_check(WP_ICON_COUNT == 12, NULL, "10.6", "WP_ICON_COUNT is %d", WP_ICON_COUNT);
     vec_check(wp_values_icon_name(0) != NULL && strcmp(wp_values_icon_name(0), "task") == 0 &&
                   strcmp(wp_values_icon_name(WP_ICON_COUNT - 1), "people") == 0,

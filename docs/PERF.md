@@ -59,7 +59,8 @@ left with TEXT items) make it fall back to collecting and sorting.
 **Records carry their key, rank and samples** (record.h): `key_rank` is the task's place by key
 then id, so suggestions (4.5) build their table without sorting or working out keys again, and
 `samples` lists the tasks that count as samples of the same key (8.2), so the "usually" notes do
-not look through every task.
+not look through every task.  The length a new task gets (3.2, 3.11) finds a task of its title's key
+by a binary search of the order by key (`wp_items_key_task`) and reads that task's list.
 
 **The resume test of the own log does not checksum the whole log** (store.c).  Spec 1.7 compares
 the CRC-32 of the first `pos` bytes of a log with the cache's.  For this device's own log the store

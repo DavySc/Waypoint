@@ -13,12 +13,13 @@ static bool same_bytes(const uint8_t *a, size_t a_len, const uint8_t *b, size_t 
     return a_len == b_len && (a_len == 0 || memcmp(a, b, a_len) == 0);
 }
 
-/* 8.2: tasks[t] counts as a sample of tasks[x]. */
-static bool notes_counts(const wp_task_rec *tasks, size_t t, size_t x)
+/* 8.2: tasks[t] counts as a sample of a task with key `key` that is not tasks[not_x]. */
+static bool notes_counts(const wp_task_rec *tasks, size_t t, const uint8_t *key, size_t key_len,
+                         size_t not_x)
 {
     const wp_task_rec *s = &tasks[t];
-    return t != x && s->visible && s->done && s->measured >= 1 &&
-           same_bytes(s->key, s->key_len, tasks[x].key, tasks[x].key_len);
+    return t != not_x && s->visible && s->done && s->measured >= 1 &&
+           same_bytes(s->key, s->key_len, key, key_len);
 }
 
 /* 8.2: tasks[a] comes before tasks[b]: `done` descending, then id. */
@@ -29,18 +30,20 @@ static bool notes_before(const wp_task_rec *tasks, size_t a, size_t b)
     return strcmp(tasks[a].id.text, tasks[b].id.text) < 0;
 }
 
-size_t wp_notes_samples(const wp_task_rec *tasks, size_t n, size_t x, size_t out[3])
+size_t wp_notes_key_samples(const wp_task_rec *tasks, size_t n, size_t via, const uint8_t *key,
+                            size_t key_len, size_t not_x, size_t out[3])
 {
     size_t k = 0;
-    if (tasks[x].samples != NULL) {
+    if (via != SIZE_MAX && tasks[via].samples != NULL) {
         /* items.c's list of the key's samples, already in the order of 8.2. */
-        for (size_t i = 0; i < tasks[x].sample_count && k < 3; i++)
-            if (tasks[x].samples[i] != x)
-                out[k++] = tasks[x].samples[i];
+        const wp_task_rec *v = &tasks[via];
+        for (size_t i = 0; i < v->sample_count && k < 3; i++)
+            if (v->samples[i] != not_x)
+                out[k++] = v->samples[i];
         return k;
     }
     for (size_t t = 0; t < n; t++) {
-        if (!notes_counts(tasks, t, x))
+        if (!notes_counts(tasks, t, key, key_len, not_x))
             continue;
         size_t i = k < 3 ? k++ : 3; /* insert t among the first three kept */
         while (i > 0 && notes_before(tasks, t, out[i - 1])) {
@@ -54,14 +57,25 @@ size_t wp_notes_samples(const wp_task_rec *tasks, size_t n, size_t x, size_t out
     return k;
 }
 
-bool wp_notes_usual(const wp_task_rec *tasks, size_t n, size_t x, int *usual)
+size_t wp_notes_samples(const wp_task_rec *tasks, size_t n, size_t x, size_t out[3])
+{
+    return wp_notes_key_samples(tasks, n, x, tasks[x].key, tasks[x].key_len, x, out);
+}
+
+bool wp_notes_key_usual(const wp_task_rec *tasks, size_t n, size_t via, const uint8_t *key,
+                        size_t key_len, size_t not_x, int *usual)
 {
     size_t s[3];
-    if (wp_notes_samples(tasks, n, x, s) < 3)
+    if (wp_notes_key_samples(tasks, n, via, key, key_len, not_x, s) < 3)
         return false;
     const int64_t m[3] = {tasks[s[0]].measured, tasks[s[1]].measured, tasks[s[2]].measured};
     *usual = wp_usually_round(m);
     return true;
+}
+
+bool wp_notes_usual(const wp_task_rec *tasks, size_t n, size_t x, int *usual)
+{
+    return wp_notes_key_usual(tasks, n, x, tasks[x].key, tasks[x].key_len, x, usual);
 }
 
 bool wp_notes_running(const wp_task_rec *t, const uint8_t *run_task, size_t run_len)
@@ -74,7 +88,7 @@ wp_usually_note_kind wp_notes_card(const wp_task_rec *tasks, size_t n, size_t x,
                                    int *usual)
 {
     const wp_task_rec *t = &tasks[x];
-    if (running || !t->visible || t->done || t->len == 0)
+    if (running || !t->visible || t->done)
         return WP_USUALLY_NOTE_NONE;
     int u = 0;
     const bool has = wp_notes_usual(tasks, n, x, &u);

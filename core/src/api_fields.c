@@ -17,17 +17,23 @@ wp_status wp_field_changed(wp_core *core, wp_field field, const char *content, c
     const size_t len = strlen(content);
     const size_t before_len = before ? strlen(before) : 0;
     bool input = false;
-    wp_err e = wp_fields_is_input(&core->fields, plain, (const uint8_t *)content, len,
-                                  before != NULL, (const uint8_t *)before, before_len,
-                                  wp_fields_shown(plain, &core->ui, &core->items, false), &core->ui,
-                                  &core->items, store->arena, &input);
+    bool shown = false;
+    wp_err e = wp_ui_field_shown(core, plain, &shown);
+    if (e != WP_ERR_OK || store->exit != WP_OK)
+        return wp_ui_status(core, e);
+    e = wp_fields_is_input(&core->fields, plain, (const uint8_t *)content, len, before != NULL,
+                           (const uint8_t *)before, before_len, shown, &core->ui, &core->items,
+                           store->arena, &input);
     if (e != WP_ERR_OK || !input)
         return wp_ui_status(core, e);
     bool go_on;
     e = wp_ui_action(core, &plain, &go_on);
     if (e != WP_ERR_OK || !go_on)
         return wp_ui_status(core, e);
-    if (!store->unavailable && wp_fields_shown(plain, &core->ui, &core->items, false))
+    e = wp_ui_field_shown(core, plain, &shown);
+    if (e != WP_ERR_OK || store->exit != WP_OK)
+        return wp_ui_status(core, e);
+    if (!store->unavailable && shown)
         e = wp_fields_input(&core->fields, plain, (const uint8_t *)content, len, before != NULL,
                             (const uint8_t *)before, before_len, &core->ui, &core->items,
                             store->arena);
@@ -50,7 +56,9 @@ wp_status wp_field_enter(wp_core *core, wp_field field)
     wp_err e = wp_ui_action(core, &plain, &go_on);
     if (e != WP_ERR_OK || !go_on)
         return wp_ui_status(core, e);
-    if (store->unavailable || !wp_fields_shown(plain, &core->ui, &core->items, false))
+    bool shown = false;
+    e = wp_ui_field_shown(core, plain, &shown);
+    if (e != WP_ERR_OK || store->unavailable || !shown)
         return wp_ui_status(core, e);
     /* 0.7: Enter in the field of 6.5 and in the add sheet's length input does nothing. */
     if (plain.kind != WP_FIELD_MINUTES_SPENT && plain.kind != WP_FIELD_ADD_LENGTH) {

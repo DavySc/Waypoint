@@ -33,6 +33,11 @@ void wp_views_init(wp_ui *ui, wp_date today);
 size_t wp_views_days(const wp_ui *ui, wp_date out[WP_DAYS_MAX]);
 /* The place (0 the first) of `day` among the days shown, or -1. */
 int wp_views_day_place(const wp_ui *ui, wp_date day);
+/* 10.8: the days of the glance, today and the day after it, into
+   out[0..n); returns n (1 when today is 9999-12-31). */
+size_t wp_views_glance_days(wp_date today, wp_date out[2]);
+/* 10.8: `day` is a day of the glance. */
+bool wp_views_on_glance(wp_date today, wp_date day);
 
 /* Each function below is one change of 10.2.  It returns true when it
    closed a task view: the caller then discards that view's fields (0.7).

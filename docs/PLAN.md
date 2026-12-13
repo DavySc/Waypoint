@@ -833,6 +833,87 @@ checks (offers, ownrun, undo vectors and ctests) come first.
 None. Sections 5, 7 and 9 and the reference answer every case the
 work orders needed; the decisions above are about the code only.
 
+## M5 decomposition
+
+Architect's plan for M5 (timer: SPEC section 6, 10.3, 10.4, and the
+"took N" of 10.5), 2026-12-12, Fable. Davy cannot start a timer on
+Android until the core has it, so the milestone is cut for speed: the
+architect builds it in one thread, in the order below, with no work
+orders (the leaves `measured.c` WO-5.01 and `timertext.c` WO-5.02 exist;
+`ownrun.c` reads the run since M4; `items.c` measures since the notes).
+Template: "M4 decomposition" above.
+
+### Shape
+
+| Layer | Module | What |
+|---|---|---|
+| API | `api_ui.c`, `api_fields.c`; `test_entries.c` | `wp_start_timer`, `wp_stop_timer`, `wp_still_working`, `wp_stop_now`, `wp_save_minutes_spent` become real; the field of 6.5; `wp_test_after_read_pass`, `wp_test_own_run`, `wp_test_measured_minutes`, the timer names of `wp_test_user_action` |
+| Frame | `ui.c` | The question of 6.5 in the refresh (its field goes when it does); the last step of a read pass (6.3) |
+| Screen | `screen.c` | Timer control and display of a card, text 2 of the running card (10.4) and of a done card (10.5), the question and its field, its time in `next_change` |
+| Rules | `actions.c` | 6.1 start, 6.2 end with a wanted `x`, the timer rule of 3.4 and 3.5 in the edit of tick and delete, 6.3, 6.5 "Still working", "Stop now", "Save" |
+| Model | `timer.c` (new) | Pure: `e` of 6.2, `T` and the question of 6.5, the snooze and its stored form, the newer run of 6.3 rule 3 |
+| Leaves | `measured.c`, `timertext.c`, `ownrun.c` (built); `items.c` gains E of 6.1 | |
+
+`wp_core` gains `snooze` and `pass` (the arena of the last step).
+
+### Decisions
+
+| # | Decision |
+|---|---|
+| D-M5-1 | **Every timer edit goes through the one edit helper** of `actions.c` (D-M3-4): the segment write of 6.2 and the `run` write are writes of the same edit as the tick, delete or start they belong to, in the order of the reference (`timer.py _end_writes`: the task's write, the segment, `run`). User actions fill undo slots as any action (`_act`: a delete with the timer rule fills the `deleted` slot); the edit of 6.3 fills none (the reference's `edit`). |
+| D-M5-2 | **E of 6.1** (the greatest `end` of this install's segments) is kept by the snapshot (`wp_items.own_last_end`, computed with the measured minutes at load), so a start costs no scan. `wp_seg_rec` gains `by`. |
+| D-M5-3 | **6.3 is `store->last_step`**, set by `wp_open` before the store opens, so the startup pass and the pass that ends "Folder unavailable" mode evaluate it (1.8, 1.10). It runs with the pass's "now", in an arena of its own (`core->pass`: the action that caused the pass may still hold `core->act`), reloads the snapshot, and makes its edit with `in_last_step` set, so what the edit leaves due runs when the pass has ended (1.9, 1.12). A cache read error there is 1.9 for "an edit made in the last step": exit in the rebuilding pass, else a rebuild due. Out of memory there: the timer is not ended in this pass; the pass reports `WP_ERR_NO_MEMORY` (`store->last_step_no_memory`) and the next pass tests again. |
+| D-M5-4 | **Rule 3 of 6.3** scans the cache's `run` entries (`wp_entries_each`) only when a timer runs and rules 1 and 2 did not hold: one scan per read pass while a timer runs. M7 measures it with the rest (PERF-2). |
+| D-M5-5 | **The snooze** is kept in `wp_core` and in app-private storage (`WP_KEY_SNOOZE`, the reference's form `[start, minutes]`). It is read from storage once, by `wp_open` (so `wp_screen_now` calls no host; at first need if memory ran out then); "Still working" stores it and then keeps it in memory. A value that cannot be read or is not that form is no snooze. A `put` that fails keeps the memory copy: the question is snoozed until the app closes (no rule covers a storage that cannot be written; nothing is shown). `wp_test_clone` copies it. |
+| D-M5-6 | **The question is computed, never kept**: this install's run, the task's `len`, the snooze and one clock reading; not in "Folder unavailable" mode (1.10). The refresh discards the field of 6.5 when it is not shown (0.7). "Save" is the commit of that field (reference `views.py _save`): not dirty or empty, nothing; a value above the elapsed minutes makes no edit and empties the field; an edit stopped at step 2 or 3 of 1.12 keeps it dirty. |
+| D-M5-7 | **`waypoint.h` is unchanged.** `wp_card.timer`, `timer_display`, `wp_screen.question`, `minutes_spent`, `next_change` and the five controls were declared in M3 and are now filled. `waypoint_test.h` (not frozen) loses "until M5" in its comments only. |
+| D-M5-8 | **A run on a string that is no visible task** (2.4) has no card and no control: only 6.3 rule 2 ends it, at the next read pass, or a start on another task. The question can show for it (the reference's `_question`), with `len` 0. |
+| D-M5-9 | **Layer 3 under an M5 scope** (H13d): M4 plus the presses `start_timer`, `stop_timer`, `still_working`, `stop_now`, `save_minutes_spent`, the field `minutes_spent`, their steps, and the projection keeps `question`, `timer`, `timer_display`; the reference keeps everything but the opened note (8.5, 8.6) and the suggestions, whose comparison is M6's. |
+| D-M5-10 | **Vectors.** The M4 references of `gen.py` (`_M4Off`) get the timer on and the M4 projection gains `timer`, `timer_display` and `question` (`screen_json.h` writes them), so `screen.tsv`, `api_ui4.tsv`, `ui4.tsv` and `entries4.tsv` check the timer wherever their states hold a run; `api_ui4` gains timer scripts (start, switch, stop, tick and delete with the rule, the question and its three controls, 6.3 by delivered lines). `actions.tsv` gains 420 timer rows (`_t_rows`: clock steps, other installs' lines and passes before the action, every fault, allocation sweeps), which check `timer.c` through the rules; a `timer.tsv` of its own was not needed. A sequence event that gives no random bytes forces the clock's 8 bytes on both sides, since a read pass can now draw a segment id. |
+| D-M5-11 | **Layer 2 on the core**: `TimerDriver` over `CoreReplayInstall` (H12c: `log`, `after_read_pass`, `own_run`, `question_shown`, `measured_minutes`, `save_minutes`), every config of `test_timer_driver.py CONFIGS` in CI (`test_timer_driver_on_the_core`), `SLOW` nightly. The full simulator kinds on the core (timer and "usually" ops) stay with M6/M7. |
+| D-M5-12 | **`test_m5_on_the_core` takes the place of `test_m3_on_the_core` and `test_m4_on_the_core`** in `core_pytests.txt` (CHECK-CHANGE). The references of the M3 and M4 scopes have no timer (D-M3-10: no rule in a tick, no 6.3), and the core has one from M5 on: a run that another device's line gives this install is now ended by the core and left alone by those references, so the two differ at once. The M5 scope compares everything those scopes did and the timer; the M3 and M4 scopes stay with their tests on the reference. |
+
+### Order of work (each step a commit)
+
+1. This section.
+2. `timer.c`; `items.c` E.
+3. `actions.c` rules, `ui.c` last step and question, `api_ui.c` controls, `screen.c`, `test_entries.c`; vectors of D-M5-10.
+4. H12c and the timer driver on the core.
+5. H13d: the M5 scope, its self-tests, hints (`measure.py`), `KNOWN_MISSES` judged by `WAYPOINT_SLOW=1 test_compare.py`; `test_m5_on_the_core`.
+6. The gate: both compilers, sanitizers, `core_pytests.txt`, the shells' builds.
+
+### Status (2026-12-12)
+
+Steps 1 to 6 are done on the branch. Under the M5 scope 549 of 583
+plants are found within the budget; the 34 that stay
+(`scope.M5_KNOWN_MISSES`) are 31 of the note (M6), `TextsAsObjects`, and
+two the corpus reaches after sequence 1000. Every miss of M4 for the
+timer, its rule, the question and "took" is now found. The timer
+driver's twelve CI configs give the reference's state and step counts on
+the core. The harness's cache files now go with their storage object
+(`core_adapter.cache_file`): a driver run kept one per state until its
+end.
+
+### Ambiguities named
+
+- **`stop_timer` names the task** of the running card (0.1); an empty id
+  is a Stop pressed while none was shown (the header says so): only the
+  commit of 0.7.
+- **Start on the running card's task** does nothing (6.1); the control
+  test already fails, since that card shows Stop.
+- **A done task with this install's run still on it** (the tick came
+  from another device and no pass has run, or the edit of 6.3 was
+  stopped): no running card, no control (10.3); the card follows 10.5.
+- **"Take it back" (3.11)** deletes with the timer rule per task
+  (reference `suggest.py`): the end writes follow the delete of the
+  task the run is on.
+
+### Questions for Davy (behaviour)
+
+None that block. One to confirm: when app-private storage cannot be
+written, "Still working" snoozes the question only until the app closes
+(D-M5-5).
+
 ## M3 review follow-ups for M4
 
 Opus milestone review, 2026-12-09 (must-fix items done before the freeze).
@@ -1096,6 +1177,62 @@ with their delete and the step input, × (`wp_add_cancel`) and ✓
 (`wp_add_save`, enabled when `can_save`).  The To-do group inputs stay as
 they are (quick add).  The stub core of `shell/windows/stub` gains the
 functions when a shell draws them.
+
+## Glance, next task, usual length (edge batch)
+
+Davy: "We need it to be easy to start and finish tasks in waypoint."  SPEC
+changes (commit 8e86e8f): 10.8 (the glance, in every view, for widgets and
+notifications), 10.10 (the next task and its line "Next: <title>" with a
+Start control), 3.2 and 3.11 (a new task takes the usual length of its
+title's key), 8.4 and 8.5 (a task with no length gets the usually note,
+and its Keep reads "Keep no length"), 0.1 (the controls of the glance and
+of the next line).  Merged after PR 75, which took 10.9 for the Month
+view: the next task is 10.10 (it was 10.9 in commit 8e86e8f), the glance
+stays 10.8.  This changes the frozen `waypoint.h` only by new
+members at the end of `wp_shown_day` and `wp_screen` and two new structs;
+the shells are told (below).
+
+| # | Decision |
+|---|---|
+| D-E-1 | **The glance is in every screen.** `glance[0]` is today, `glance[1]` the day after (`glance_count` 1 on 9999-12-31), whatever the view, the days shown or the open task view; reading it changes nothing and it is rebuilt at every `wp_screen`.  Each day has the weekday and date texts and the day line of 10.2 and 5.2, and the cards of its visible tasks, done ones too, in the order of the Day view (parts 0 to 3, 4.2), each with its `part`, `start` (-1 for none) and `len`. |
+| D-E-2 | **A glance card is the card of 10.7 with two differences:** `fold` is `WP_FOLD_NONE` and `steps` are all the task's visible steps (4.3), folded or not.  Everything else (texts with the note, `timer`, `length_undo`) is what the card shows in a view, so a shell can draw it with its card code; the Undo of `length_undo` and the note's tap are not controls of the glance (10.8 names tick, a step's tick, Start/Stop and open). |
+| D-E-3 | **The day line of the glance is never tappable**: the panel of 5.3 is of the Day view, and opening it from a widget would need a view the widget does not have. |
+| D-E-4 | **Glance controls go through the functions a view uses** (`wp_tick`, `wp_untick`, `wp_tick_step`, `wp_untick_step`, `wp_start_timer`, `wp_stop_timer`, `wp_open_task`).  0.1 finds the control on the glance as on a view: the task is on today or the day after (or is the running card) and its card shows that control at the time of the press.  A step's tick is taken on a folded card of today or tomorrow, since the glance shows the step; on a later day it is refused as before.  Open from the glance opens the task view over any view, Settings included. |
+| D-E-5 | **The running card is on the glance wherever its task is** (10.3: the own run's task, visible and not done), with its run's `start`, so Stop and tick reach it from any view and any day.  The control check reads the own run only when the task is not on today or tomorrow, so a press needs no extra read of the clock. |
+| D-E-6 | **The next task (10.10)** is computed from the glance's today: the first visible task with `done` null through parts 0 to 3, none while a running card exists.  `wp_screen.has_next/next` carry it in every view; the Day view's today (and only today) has `has_next/next/next_text` with "Next: " and the raw title.  Its Start is `wp_start_timer(core, next)`: no new function. |
+| D-E-7 | **Usual length on create (3.2, 3.11).**  Create computes U of the title's key (8.2, 8.3) before the edit, over the tasks as read, and writes `len = U` in the same edit as `created` and `title`; with no U it writes no `len` (0, as before).  The `len` write fills no Undo slot (7.1: a create fills none).  Add of a suggestion writes the U of its key, else the suggestion's own length.  In the core the U is read before the id is drawn (`act_key_usual`), which changes no id: the random bytes are the same. |
+| D-E-8 | **The note of a task with no length (8.4, 8.5).**  With a U and `|U - 0| >= 10` the task gets "usually N" (amber, tappable) like any task; with no U and no length there is no note (no "guess" for a task with nothing to guess).  The note's Keep reads "Keep no length" for `len` 0; keeping writes `kept = U` as before. |
+| D-E-9 | **API.**  `wp_glance_card {wp_card card; int part; int start; int len;}`, `wp_glance_day {wp_day day; const char *weekday; const char *date; wp_text day_line; const wp_glance_card *cards; size_t card_count;}`; at the end of `wp_shown_day`: `bool has_next; wp_id next; const char *next_text;`; at the end of `wp_screen`: `wp_glance_day glance[2]; size_t glance_count; const wp_card *running; int64_t run_start; bool has_next; wp_id next;`.  No new function, event or status. |
+| D-E-10 | **Checks.**  Reference: `Screen._glance`, `glance_card`, `_next_line`, `keep_text`; `Views.glance_days`, `glance_tasks`, `glance_shown`, `next_task` and the glance in `_control`; `Usually.key_samples`, `key_usually`, `note`; `Install.create_task`, `Suggest.add_suggestion`.  `harness/tests/test_glance_next.py` (24 plants) and `test_usual_length.py` (8 plants).  Core: `screen.c` (`glance_make`, `next_find`, `day_make`), `api_ui.c` (`ui_on_glance`, `ui_card_or_glance`, `ui_run_glance`), `ui.c` (`wp_ui_running_card`), `views.c` (`wp_views_glance_days`, `wp_views_on_glance`), `notes.c` (`wp_notes_key_usual`), `usually.c`, `actions.c` (`act_key_usual`).  Vectors (new phases, last in their generators, TEST-11): `api_ui4` scripts of every glance control in Settings and To-do, a step tick from the glance, the running card on a far day, "Folder unavailable" mode, presses that waited, the screen of 9999-12-31, and a create with U, length 0, "Keep no length"; `actions` create_task over timed tasks of the title's key with the faults of 1.12; `api_ui_sug` sequences whose suggested keys have a U.  The M4 projection (`_project4`, `sj_m4`) carries the day's `next` and the glance.  Layer 3: the steps `glance_tick` (weight 4; m 0 tick, 1 a step's tick, 2 Start/Stop, 3 open) and `start_next` (weight 3), in the whole comparison and the M5 scope; the M3 and M4 scopes leave both out and project the glance and the next line away (`scope.GLANCE_STEPS`), so their corpora are unchanged.  `test_usual_length` is a plant file of every scope, `test_glance_next` of M5. |
+| D-E-11 | **Hints and misses.**  The whole and M5 corpora changed (new kinds), and the reference shows and accepts more in every view, so the hints of every scope were measured again (every plant from sequence 0, budget 1000).  Every plant of test_glance_next.py is found by the whole comparison and M5.  Off `plants.KNOWN_MISSES`, now found: `test_fields.SaveWithoutTheCommitBefore` (717) and `test_views.ANoteOfAnyTaskInTheTaskView` (191); under the scopes they count again (`_QUESTION`, `_NOTE` under M3/M4; M5 lists them).  On it (CHECK-CHANGE): `test_values.StartWithAFraction` (now raises before it differs: the glance formats the start of every card of today and tomorrow in every view), `test_sim_plants.MoveActsWithoutAnOffer`, and the two suggestion plants of test_usual_length.py (a suggested key with a U is rare in the corpus; the api_ui_sug vectors reach it).  Scope lists gain `test_card_steps.TickOnAFoldedCard` (the glance takes a step's tick on a folded card of today or tomorrow, D-E-4) and the three no-length note plants (M6); under M5 also `PosThenId`, `DeleteOnTheCard`, `DeleteOnlyInTheTaskView`, `DeleteOnAListedTaskNotShown` and `SaveWithoutTheCommitBefore` (each found by the whole comparison); `test_hand_order.PosOrdersTasksWithAStart` leaves the M5 list, as it is on `plants.KNOWN_MISSES`.  The new M5 corpus found a bug of 3.10 in the core (a `.from-` name taken by an empty copy of the same change), fixed with its regression `copy_after_an_empty_copy.py`. |
+
+What a shell changes: nothing is required (new members at the end of two
+structs, two new structs).  To show the feature: a widget or a
+notification draws `glance[0..glance_count)` (weekday, date, `day_line`,
+and each `cards[i].card` with the shell's card drawing, its `start` and
+`len` if wanted) and `running` with `run_start` for a live timer; its
+controls call `wp_tick`/`wp_untick`, `wp_tick_step`/`wp_untick_step`,
+`wp_start_timer`/`wp_stop_timer` as `card.timer` says, and `wp_open_task`
+(then bring the window forward).  The Day view draws, on the day with
+`has_next`, the line `next_text` below `move_undo` with a Start button
+that calls `wp_start_timer(core, next)`.  The note's Keep button shows
+`note_keep` as before (it now says "Keep no length" for length 0).  A
+shell that copies the screen copies the glance's cards, steps and texts
+as it copies a day's.  The stub core of `shell/windows/stub` needs no new
+function.
+
+After merging main (#75 Month view and add sheet, which adds no step to
+the corpus, D-MA-5) the hints of every scope were measured again (every
+plant from sequence 0, budget 1000): the whole comparison and the M3, M4
+and M5 scopes find every plant at the sequence they did, and every plant of
+`plants.KNOWN_MISSES` and of the scope lists is still missed, so
+hints*.json and the lists are unchanged.
+
+Questions for Davy: (1) should the glance's day line open the panel when
+the day is over (now it is plain)? (2) should "Next:" skip a task with a
+start time later than now, or one of a later part, in favour of an
+earlier untimed one (now strictly the order of 4.2)? (3) should a widget
+offer "Undo" of a length it shows (now not a glance control)?
 
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 

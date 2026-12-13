@@ -8,6 +8,8 @@
 #include "numfield.h"
 #include "offers.h"
 #include "ownrun.h"
+#include "timer.h"
+#include "timertext.h"
 #include "title.h"
 
 wp_status wp_ui_status(const wp_core *core, wp_err e)
@@ -114,6 +116,112 @@ wp_err wp_ui_note(wp_core *core, const wp_id *task, wp_usually_note_kind *kind, 
     return WP_ERR_OK;
 }
 
+wp_err wp_ui_timer_now(wp_core *core, wp_ui_timer *timer)
+{
+    wp_store *store = &core->store;
+    memset(timer, 0, sizeof *timer);
+    if (store->exit != WP_OK)
+        return WP_ERR_OK;
+    wp_ui_timer t;
+    memset(&t, 0, sizeof t);
+    wp_err e = wp_ownrun_get(store, store->arena, &t.running, &t.task, &t.task_len, &t.start);
+    if (e != WP_ERR_OK)
+        return ui_cache_error(core, e);
+    if (!t.running)
+        return WP_ERR_OK;
+    e = wp_timer_snooze_load(&core->snooze, &store->host.private_storage, store->arena);
+    if (e != WP_ERR_OK)
+        return e;
+    const size_t x = wp_items_task(&core->items, t.task, t.task_len);
+    t.len = x == SIZE_MAX ? 0 : core->items.tasks[x].len;
+    t.now = wp_hlc_now(store->host.clock.now_ms(store->host.clock.ctx));
+    t.question = !store->unavailable && wp_timer_question(t.start, t.len, &core->snooze, t.now);
+    *timer = t;
+    return WP_ERR_OK;
+}
+
+wp_err wp_ui_running_card(wp_core *core, size_t *task)
+{
+    *task = SIZE_MAX;
+    wp_store *store = &core->store;
+    bool running = false;
+    const uint8_t *run_task = NULL;
+    size_t run_len = 0;
+    int64_t start = 0;
+    wp_err e = wp_ownrun_get(store, store->arena, &running, &run_task, &run_len, &start);
+    if (e != WP_ERR_OK)
+        return ui_cache_error(core, e);
+    const size_t x = running ? wp_items_task(&core->items, run_task, run_len) : SIZE_MAX;
+    if (x != SIZE_MAX && wp_notes_running(&core->items.tasks[x], run_task, run_len))
+        *task = x;
+    return WP_ERR_OK;
+}
+
+wp_err wp_ui_question(wp_core *core, bool *shown)
+{
+    wp_ui_timer timer;
+    wp_err e = wp_ui_timer_now(core, &timer);
+    *shown = e == WP_ERR_OK && timer.question;
+    return e;
+}
+
+wp_err wp_ui_still_working(wp_core *core)
+{
+    wp_ui_timer timer;
+    wp_err e = wp_ui_timer_now(core, &timer);
+    if (e != WP_ERR_OK || !timer.question)
+        return e;
+    return wp_timer_snooze_store(&core->snooze, &core->store.host.private_storage, timer.start,
+                                 wp_timertext_elapsed(timer.now, timer.start) +
+                                     wp_timer_threshold(timer.len));
+}
+
+wp_err wp_ui_stop_now(wp_core *core, wp_act_result *result)
+{
+    bool shown = false;
+    result->edited = false;
+    result->outcome = WP_EDITS_DROPPED;
+    wp_err e = wp_ui_question(core, &shown);
+    if (e != WP_ERR_OK || !shown)
+        return e;
+    const wp_act act = wp_ui_act(core);
+    return wp_actions_stop_timer(&act, result);
+}
+
+wp_err wp_ui_field_shown(wp_core *core, wp_field field, bool *shown)
+{
+    bool question = false;
+    wp_err e = field.kind == WP_FIELD_MINUTES_SPENT ? wp_ui_question(core, &question) : WP_ERR_OK;
+    *shown = e == WP_ERR_OK && core->store.exit == WP_OK &&
+             wp_fields_shown(field, &core->ui, &core->items, question);
+    return e;
+}
+
+void wp_ui_last_step(void *ctx, int64_t now)
+{
+    wp_core *core = ctx;
+    wp_store *store = &core->store;
+    wp_arena_reset(core->pass);
+    const wp_act act = {.store = store,
+                        .items = &core->items,
+                        .arena = core->pass,
+                        .now = now,
+                        .undo = &core->undo,
+                        .today = core->today,
+                        .today_start = core->today_start};
+    wp_act_result result = {0};
+    const wp_err e = wp_actions_after_read_pass(&act, &result);
+    if (e == WP_ERR_NO_MEMORY) {
+        store->last_step_no_memory = true;
+    } else if (e == WP_ERR_CACHE) {
+        /* 1.9, as for an edit made in the last step of a pass. */
+        if (store->rebuilding)
+            store->exit = WP_EXIT_NO_LOCAL_DATA;
+        else
+            store->due = WP_DUE_REBUILD;
+    }
+}
+
 /* 8.5: the opened note closes when 8.4 no longer gives its task a "usually" note or the
    task's card is the running card. */
 static wp_err ui_refresh_note(wp_core *core, bool *ok)
@@ -193,7 +301,17 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok)
         if (!*ok)
             return e;
     }
-    wp_fields_discard_gone(&core->fields, ui, &core->items, false);
+    /* 0.7: the field of 6.5 goes when the question is not shown.  Only a
+       dirty one can go, so only then is the question asked. */
+    bool question = false;
+    if (core->fields.minutes_spent.dirty) {
+        e = wp_ui_question(core, &question);
+        if (e != WP_ERR_OK || store->exit != WP_OK) {
+            *ok = false;
+            return e;
+        }
+    }
+    wp_fields_discard_gone(&core->fields, ui, &core->items, question);
     wp_ui_add_sync(core);
     return WP_ERR_OK;
 }
@@ -265,7 +383,7 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
     const wp_ui *ui = &core->ui;
     int value = 0;
     if (wp_fields_number(field.kind)) {
-        WP_ASSERT(field.kind != WP_FIELD_MINUTES_SPENT && field.kind != WP_FIELD_ADD_LENGTH);
+        WP_ASSERT(field.kind != WP_FIELD_ADD_LENGTH);
         char digits[5] = {0};
         WP_ASSERT(len <= 4);
         if (len > 0)
@@ -309,6 +427,9 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
     case WP_FIELD_BUDGET:
         e = wp_actions_change_budget(&act, field.index, value, &r);
         break;
+    case WP_FIELD_MINUTES_SPENT: /* 6.5 "Save"; the caller tested the question */
+        e = wp_actions_save_minutes(&act, value, &r);
+        break;
     case WP_FIELD_ADD_TITLE: /* Enter in it is "Save" (3.12) */
         e = ui_add_save(core, &r);
         break;
@@ -322,7 +443,6 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
         wp_buf_free(&clean);
         break;
     }
-    case WP_FIELD_MINUTES_SPENT:
     case WP_FIELD_ADD_LENGTH:
         WP_ASSERT(false);
     }
