@@ -27,12 +27,12 @@ typedef struct collect {
     wp_err err; /* the first error; later entries are skipped */
 } collect;
 
-static const uint8_t *copy_bytes(wp_arena *arena, const uint8_t *src, size_t len)
+/* Copies `len` bytes to `to` and gives the byte after them. */
+static uint8_t *put_bytes(uint8_t *to, const uint8_t *src, size_t len)
 {
-    uint8_t *p = wp_arena_alloc(arena, len);
-    if (p != NULL && len > 0)
-        memcpy(p, src, len);
-    return p;
+    if (len > 0)
+        memcpy(to, src, len);
+    return to + len;
 }
 
 /* The kinds whose records items.c keeps (section 2): tasks, steps, segments, the settings. */
@@ -48,18 +48,20 @@ static void collect_add(collect *c, const uint8_t *item, size_t item_len, bool s
                         const uint8_t *field, size_t field_len, const uint8_t *value,
                         size_t value_len)
 {
-    entry *e = wp_arena_alloc(c->arena, sizeof *e);
+    /* One allocation: the entry, then the bytes of its item (unless shared), field and value. */
+    const size_t own = shared ? 0 : item_len;
+    entry *e = wp_arena_alloc(c->arena, sizeof *e + own + field_len + value_len);
     if (e == NULL) {
         c->err = WP_ERR_NO_MEMORY;
         return;
     }
-    e->item = shared ? item : copy_bytes(c->arena, item, item_len);
-    e->field = copy_bytes(c->arena, field, field_len);
-    e->value = copy_bytes(c->arena, value, value_len);
-    if (e->item == NULL || e->field == NULL || e->value == NULL) {
-        c->err = WP_ERR_NO_MEMORY;
-        return;
-    }
+    uint8_t *bytes = (uint8_t *)(e + 1);
+    e->item = shared ? item : bytes;
+    bytes = put_bytes(bytes, item, own);
+    e->field = bytes;
+    bytes = put_bytes(bytes, field, field_len);
+    e->value = bytes;
+    put_bytes(bytes, value, value_len);
     e->item_len = item_len;
     e->field_len = field_len;
     e->value_len = value_len;
@@ -75,7 +77,8 @@ static void collect_each(void *arg, const uint8_t *item, size_t item_len, const 
 {
     (void)stamp;
     collect *c = arg;
-    if (c->err == WP_ERR_OK && kept_kind(item, item_len))
+    /* After an allocation failed c->err stays WP_ERR_NO_MEMORY, whatever comes after. */
+    if (kept_kind(item, item_len))
         collect_add(c, item, item_len, false, field, field_len, value, value_len);
 }
 
@@ -868,8 +871,7 @@ static wp_err patch(wp_items *items, wp_cache *cache, uint64_t upto)
     for (uint64_t k = items->seen; err == WP_ERR_OK && k < upto; k++) {
         const uint8_t *id = NULL;
         size_t len = 0;
-        bool kept = wp_cache_changed(cache, k, &id, &len);
-        WP_ASSERT(kept);
+        wp_cache_changed(cache, k, &id, &len);
         /* The writes of one edit to one item are noted one after another. */
         if (last != NULL && len == last_len && memcmp(id, last, len) == 0)
             continue;

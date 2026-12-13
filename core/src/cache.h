@@ -45,14 +45,14 @@ uint64_t wp_cache_commits(const wp_cache *cache);
    notes the item of every entry it stores, in or out of a transaction
    that may still roll back: a note says "this item may have changed",
    never more.  wp_cache_changes counts the notes since the cache was
-   made; wp_cache_changed gives note `index` (0-based), false when it was
-   not made yet or is older than the last WP_CACHE_JOURNAL notes.  An id
+   made; wp_cache_changed gives note `index` (0-based), which must be made
+   already and among the last WP_CACHE_JOURNAL notes.  An id
    longer than WP_CACHE_JOURNAL_ID bytes (no task, step, segment or
    settings id is) is kept as the empty id. */
 enum { WP_CACHE_JOURNAL = 1024, WP_CACHE_JOURNAL_ID = 17 };
 void wp_cache_note(wp_cache *cache, const uint8_t *item, size_t len);
 uint64_t wp_cache_changes(const wp_cache *cache);
-bool wp_cache_changed(const wp_cache *cache, uint64_t index, const uint8_t **item, size_t *len);
+void wp_cache_changed(const wp_cache *cache, uint64_t index, const uint8_t **item, size_t *len);
 
 /* One transaction.  begin counts it against the faults first: an
    injected failure returns WP_ERR_CACHE and starts nothing.  commit:

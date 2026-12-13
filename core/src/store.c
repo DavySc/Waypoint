@@ -263,9 +263,9 @@ bool wp_store_head_matches(wp_store *store, const char *name, const uint8_t *byt
 {
     const bool own = strcmp(name, store->own) == 0;
     wp_buf *known = &store->own_known;
-    if (own && known->len == pos && store->own_known_head == head &&
-        (pos == 0 || memcmp(known->data, bytes, pos) == 0))
-        return true;
+    /* The bytes known are the log's first `pos`: their CRC is own_known_head (spec 1.7). */
+    if (own && known->len == pos && (pos == 0 || memcmp(known->data, bytes, pos) == 0))
+        return store->own_known_head == head;
     if (wp_crc32(bytes, pos) != head)
         return false;
     if (own) {

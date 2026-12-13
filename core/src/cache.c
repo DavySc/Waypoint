@@ -316,14 +316,11 @@ uint64_t wp_cache_changes(const wp_cache *cache)
     return cache->changes;
 }
 
-bool wp_cache_changed(const wp_cache *cache, uint64_t index, const uint8_t **item, size_t *len)
+void wp_cache_changed(const wp_cache *cache, uint64_t index, const uint8_t **item, size_t *len)
 {
-    if (index >= cache->changes || cache->changes - index > WP_CACHE_JOURNAL)
-        return false;
     size_t slot = (size_t)(index % WP_CACHE_JOURNAL);
     *item = cache->journal[slot];
     *len = cache->journal_len[slot];
-    return true;
 }
 
 void wp_cache_rollback(wp_cache *cache)
