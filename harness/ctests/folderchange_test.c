@@ -22,6 +22,7 @@
 #include "crc32.h"
 #include "folderchange.h"
 #include "logname.h"
+#include "sqfail.h"
 
 #define OTHER "00000000000000bb.log"
 #define EARLY "0000000000000011.log"
@@ -682,8 +683,208 @@ static void test_out_of_memory(void)
     vec_check(reached_end, NULL, "3.10", "the change still failed with 300 allocations allowed");
 }
 
+/* ---- names of different lengths, and what fails with more in the folders ---------------------------- */
+
+/* The copy of the first log (EARLY) takes k = 10 (its names for k = 0 to 9 are taken), the copy of the
+   second (the own log) takes k = 0: a name copied in this run is in the listing of the names taken, and
+   a shorter name is not it. */
+static void test_names_of_other_lengths(void)
+{
+    wp_fake dev;
+    app a;
+    setup(&dev, &a, true);
+    const char *own = a.store.own;
+    const wp_fake_file *src_own = file_in(&dev, ROOT, own);
+    const wp_fake_file *src_early = file_in(&dev, ROOT, EARLY);
+    const int64_t now = T + 5000;
+    wp_fake_folder *nf = wp_fake_folder_find(&dev, NEW);
+    wp_fake_deliver(nf, EARLY, (const uint8_t *)"x\n", 2);
+    wp_fake_deliver(nf, own, (const uint8_t *)"y\n", 2);
+    for (int k = 0; k < 10; k++) {
+        char taken[64];
+        copy_name(taken, sizeof taken, EARLY, now, k);
+        wp_fake_deliver(nf, taken, (const uint8_t *)"taken\n", 6);
+    }
+    wp_err e = run(&a, NEW, now);
+    char want_early[64], want_own[64];
+    copy_name(want_early, sizeof want_early, EARLY, now, 10);
+    copy_name(want_own, sizeof want_own, own, now, 0);
+    vec_check(e == WP_ERR_OK && a.store.exit == WP_RESTART, NULL, "3.10", "the change: %d, exit %d",
+              (int)e, (int)a.store.exit);
+    vec_check(same_bytes(file_in(&dev, NEW, want_early), src_early) &&
+                  same_bytes(file_in(&dev, NEW, want_own), src_own),
+              NULL, "3.10", "copies under %s and %s are missing or wrong", want_early, want_own);
+    end_setup(&dev, &a);
+}
+
+/* A folder with logs that differ from the same names in the new folder, and a log longer than any the
+   read pass met: a copy that needs every kind of memory. */
+static void rich_setup(wp_fake *dev, app *a)
+{
+    setup(dev, a, true);
+    wp_fake_folder *nf = wp_fake_folder_find(dev, NEW);
+    const wp_fake_file *src_early = file_in(dev, ROOT, EARLY);
+    const wp_fake_file *src_other = file_in(dev, ROOT, OTHER);
+    wp_fake_deliver(nf, OTHER, src_other->data, src_other->len); /* equal: not copied */
+    wp_fake_deliver(nf, EARLY, (const uint8_t *)"not the same, and longer than a copy name\n", 42);
+    wp_fake_deliver(nf, a->store.own, src_early->data, src_early->len);
+    uint8_t big[3000];
+    for (size_t i = 0; i < sizeof big; i++)
+        big[i] = (uint8_t)(i % 26 == 25 ? '\n' : 'a' + i % 26);
+    wp_fake_deliver(root_of(dev), "00000000000000cc.log", big, sizeof big);
+    wp_fake_deliver(nf, "00000000000000cc.log", big, sizeof big - 1);
+}
+
+typedef enum { FAIL_BUF, FAIL_SQLITE } fail_what;
+
+/* Run the change with the k-th allocation failing, then again: what ran out of memory changed nothing
+   that matters, and the second run does the change. */
+static void sweep_change(const char *label, void (*make)(wp_fake *, app *), fail_what what)
+{
+    bool reached_end = false;
+    for (long k = 0; k < 600 && !reached_end; k++) {
+        wp_fake dev;
+        app a;
+        make(&dev, &a);
+        if (what == FAIL_BUF)
+            wp_buf_fail_after(k);
+        else
+            sq_fail_after(k);
+        wp_err e = run(&a, NEW, T + 3);
+        wp_buf_fail_after(-1);
+        sq_fail_after(-1);
+        vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "3.10",
+                  "%s: a change with allocation %ld failing gave error %d", label, k, (int)e);
+        if (e == WP_ERR_OK && a.store.exit == WP_RESTART)
+            reached_end = true;
+        else if (e == WP_ERR_NO_MEMORY) {
+            vec_check(a.store.exit == WP_OK && !a.store.folder_error, NULL, "3.10",
+                      "%s: k=%ld: out of memory, but exit is %d or the error of 3.10 is shown",
+                      label, k, (int)a.store.exit);
+            a.store.folder_error = false;
+            e = run(&a, NEW, T + 4);
+            vec_check(e == WP_ERR_OK && a.store.exit == WP_RESTART && !a.store.folder_error, NULL,
+                      "3.10", "%s: k=%ld: the change run again: error %d, exit %d", label, k,
+                      (int)e, (int)a.store.exit);
+        }
+        if (a.store.exit == WP_RESTART) {
+            static const char *const names[] = {EARLY, AA ".log", OTHER, "00000000000000cc.log"};
+            for (int i = 0; i < 4; i++) {
+                const wp_fake_file *from = file_in(&dev, ROOT, names[i]);
+                bool found = false;
+                wp_fake_folder *d = wp_fake_folder_find(&dev, NEW);
+                for (size_t j = 0; d && j < d->count && from; j++)
+                    found = found || (d->files[j]->exists && same_bytes(d->files[j], from));
+                vec_check(found || !from, NULL, "3.10",
+                          "%s: k=%ld: the bytes of %s are not in the new folder", label, k,
+                          names[i]);
+            }
+        }
+        end_setup(&dev, &a);
+    }
+    vec_check(reached_end, NULL, "3.10", "%s: the change still failed with 600 allocations allowed",
+              label);
+}
+
+static void plain_setup(wp_fake *dev, app *a)
+{
+    setup(dev, a, true);
+}
+
+static void test_out_of_memory_more(void)
+{
+    sweep_change("rich, core memory", rich_setup, FAIL_BUF);
+    sweep_change("rich, SQLite memory", rich_setup, FAIL_SQLITE);
+    sweep_change("plain, SQLite memory", plain_setup, FAIL_SQLITE);
+}
+
+/* The listings fill the arena up to its last block: the array of the logs is the allocation that
+   needs a new block, and it can fail. */
+static void test_out_of_memory_arena_edge(void)
+{
+    for (int n = 293; n <= 303; n++) {
+        bool reached_end = false;
+        for (long k = 0; k < 80 && !reached_end; k++) {
+            wp_fake dev;
+            app a;
+            setup(&dev, &a, true);
+            wp_fake_folder *root = root_of(&dev);
+            char name[256];
+            for (int i = 0; i < n - 4; i++) { /* the folder holds 4 files already */
+                memset(name, 'x', 199);
+                snprintf(name + 199 - 6, sizeof name - 193, "%06d", i);
+                name[199] = '\0';
+                wp_fake_deliver(root, name, (const uint8_t *)"z", 1);
+            }
+            wp_arena_reset(a.store.arena);
+            wp_buf_fail_after(k);
+            wp_err e = run(&a, NEW, T + 3);
+            wp_buf_fail_after(-1);
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "3.10",
+                      "n=%d k=%ld: a change with allocation failing gave error %d", n, k, (int)e);
+            if (e == WP_ERR_OK)
+                reached_end = true;
+            else
+                vec_check(a.store.exit == WP_OK && private_is(&dev, WP_KEY_FOLDER, ROOT), NULL,
+                          "3.10", "n=%d k=%ld: out of memory, but the folder in use changed", n, k);
+            end_setup(&dev, &a);
+        }
+        vec_check(reached_end, NULL, "3.10", "n=%d: the change still failed with 80 allocations",
+                  n);
+    }
+}
+
+/* 1.9, 3.10 step 3 needs the cache: a core without one makes it first. */
+static void test_without_cache(void)
+{
+    wp_fake dev;
+    app a;
+    /* the host cannot delete the old cache file: the app ends, nothing is copied or stored */
+    setup(&dev, &a, true);
+    wp_cache_close(a.store.cache);
+    a.store.cache = NULL;
+    dev.fail_delete_cache = true;
+    wp_err e = run(&a, NEW, T);
+    vec_check(e == WP_ERR_OK && a.store.exit == WP_EXIT_NO_LOCAL_DATA &&
+                  count_files(&dev, NEW) == 0 && private_is(&dev, WP_KEY_FOLDER, ROOT),
+              NULL, "1.9", "no cache and no delete: error %d, exit %d, %zu files in the new folder",
+              (int)e, (int)a.store.exit, count_files(&dev, NEW));
+    dev.fail_delete_cache = false;
+    end_setup(&dev, &a);
+
+    /* out of memory when the cache is made again: the change is not made, the next one is */
+    bool reached_end = false;
+    for (long k = 0; k < 200 && !reached_end; k++) {
+        setup(&dev, &a, true);
+        wp_cache_close(a.store.cache);
+        a.store.cache = NULL;
+        wp_buf_fail_after(k);
+        e = run(&a, NEW, T);
+        wp_buf_fail_after(-1);
+        vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.9",
+                  "no cache, allocation %ld failing: error %d", k, (int)e);
+        if (e == WP_ERR_NO_MEMORY) {
+            vec_check(a.store.exit == WP_OK && count_files(&dev, NEW) == 0 &&
+                          private_is(&dev, WP_KEY_FOLDER, ROOT),
+                      NULL, "1.9", "k=%ld: out of memory, but the change went on", k);
+            e = run(&a, NEW, T);
+            vec_check(e == WP_ERR_OK && a.store.exit == WP_RESTART, NULL, "1.9",
+                      "k=%ld: the change after the cache could be made: error %d, exit %d", k,
+                      (int)e, (int)a.store.exit);
+        } else {
+            reached_end = true;
+            vec_check(a.store.exit == WP_RESTART, NULL, "1.9", "k=%ld: no restart", k);
+        }
+        end_setup(&dev, &a);
+    }
+    vec_check(reached_end, NULL, "1.9", "the change without a cache still failed for 200");
+}
+
 int main(int argc, char **argv)
 {
+    sq_install();
+    sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0,
+                   0); /* small allocations go to the hooked allocator too */
     const char *vectors = vec_path(argc, argv, "storage.tsv");
     app a;
     memset(&a, 0, sizeof a);
@@ -713,5 +914,9 @@ int main(int argc, char **argv)
     test_source_problems();
     test_failures();
     test_out_of_memory();
+    test_names_of_other_lengths();
+    test_out_of_memory_more();
+    test_out_of_memory_arena_edge();
+    test_without_cache();
     return vec_done("folderchange");
 }

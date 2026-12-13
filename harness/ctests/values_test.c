@@ -53,6 +53,39 @@ int main(int argc, char **argv)
         free(item);
         free(field);
     }
+    /* 2.2, 2.4: the day of a place and the task of a segment's "by" are strings: a number in
+       their place is not allowed (the text of the same members is). */
+    static const struct {
+        wp_kind kind;
+        const char *field;
+        const char *json;
+        bool want;
+    } members[] = {
+        {WP_KIND_TASK, "place", "{\"day\":\"2026-12-07\",\"part\":1,\"start\":null,\"at\":0}",
+         true},
+        {WP_KIND_TASK, "place", "{\"day\":5,\"part\":1,\"start\":null,\"at\":0}", false},
+        {WP_KIND_TASK, "place", "{\"day\":null,\"part\":1,\"start\":null,\"at\":0}", false},
+        {WP_KIND_SEGMENT, "seg",
+         "{\"task\":\"t\",\"by\":\"0123456789abcdef\",\"start\":1,\"end\":2}", true},
+        {WP_KIND_SEGMENT, "seg", "{\"task\":\"t\",\"by\":5,\"start\":1,\"end\":2}", false},
+        {WP_KIND_SEGMENT, "seg", "{\"task\":\"t\",\"by\":null,\"start\":1,\"end\":2}", false},
+    };
+    for (size_t i = 0; i < sizeof members / sizeof *members; i++) {
+        size_t len = strlen(members[i].json);
+        uint8_t *in = malloc(len);
+        if (!in)
+            vec_die("out of memory");
+        memcpy(in, members[i].json, len);
+        wp_json_doc doc;
+        bool valid = false;
+        wp_arena_reset(arena);
+        if (wp_json_parse(in, len, arena, &valid, &doc) != WP_ERR_OK || !valid)
+            vec_die("member case does not parse");
+        vec_check(wp_values_allowed(members[i].kind, (const uint8_t *)members[i].field,
+                                    strlen(members[i].field), &doc, 0) == members[i].want,
+                  NULL, "2", "member case %zu: allowed is not %d", i, members[i].want);
+        free(in);
+    }
     wp_arena_free(arena);
     return vec_done("values");
 }

@@ -8,7 +8,10 @@
 #include "buf.h"
 #include "cache.h"
 #include "entries.h"
+#include "crc32.h"
 #include "line.h"
+#include "sqfail.h"
+#include "sqhook.h"
 #include "vec.h"
 
 #define ID "0123456789abcdef"
@@ -242,8 +245,314 @@ static void check_get(wp_cache *cache, const vec_file *v, wp_arena *arena)
     vec_check(e == WP_ERR_OK && !found, v, "1.5", "found an entry nobody wrote");
 }
 
+/* ---- SQLite errors and a cache file that breaks the schema's promises --------------- */
+
+static void fixed_edit(wp_arena *arena, const char *item, const char *field, const char *value,
+                       int64_t l, wp_edit *edit)
+{
+    char json[512];
+    int n = snprintf(json, sizeof json,
+                     "{\"l\":%" PRId64 ",\"c\":0,\"d\":\"" ID "\",\"w\":[[\"%s\",\"%s\",%s]]}", l,
+                     item, field, value);
+    if (n < 0 || (size_t)n >= sizeof json)
+        vec_die("line too long");
+    static char line[600]; /* the edit points into it */
+    int m = snprintf(line, sizeof line, "%08x %s\n",
+                     (unsigned)wp_crc32((const uint8_t *)json, (size_t)n), json);
+    bool valid = false;
+    wp_arena_reset(arena);
+    if (wp_line_parse((const uint8_t *)line, (size_t)m, arena, &valid, edit) != WP_ERR_OK || !valid)
+        vec_die("fixed line is not valid");
+}
+
+static wp_err apply_edit(wp_cache *c, const wp_edit *edit)
+{
+    if (wp_cache_begin(c) != WP_ERR_OK)
+        vec_die("begin failed");
+    wp_err e = wp_entries_apply(c, edit);
+    if (e == WP_ERR_OK)
+        return wp_cache_commit(c);
+    wp_cache_rollback(c);
+    return e;
+}
+
+static wp_err get_one(wp_cache *c, wp_arena *arena, bool *found, size_t *len)
+{
+    wp_stamp s;
+    const uint8_t *v = NULL;
+    *found = false;
+    *len = 0;
+    return wp_entries_get(c, (const uint8_t *)"a", 1, (const uint8_t *)"b", 1, arena, found, &s, &v,
+                          len);
+}
+
+static void count_each(void *arg, const uint8_t *item, size_t item_len, const uint8_t *field,
+                       size_t field_len, const wp_stamp *stamp, const uint8_t *value,
+                       size_t value_len)
+{
+    (void)item;
+    (void)item_len;
+    (void)field;
+    (void)field_len;
+    (void)stamp;
+    (void)value;
+    (void)value_len;
+    ++*(size_t *)arg;
+}
+
+static void raw_row(wp_cache *c, const char *values)
+{
+    char sql[256];
+    snprintf(sql, sizeof sql, "DELETE FROM entries; INSERT INTO entries VALUES(%s)", values);
+    char *msg = NULL;
+    if (sqlite3_exec(wp_cache_db(c), sql, NULL, NULL, &msg) != SQLITE_OK)
+        vec_die("cannot write a row: %s", msg ? msg : "?");
+}
+
+/* A row with a stamp outside what the cache promises (l, c below 2^53, d of 16 bytes) is an error
+   for every reader, not a value (MEM-4). */
+static void test_broken_rows(wp_arena *arena)
+{
+    static const struct {
+        const char *row, *label;
+    } rows[] = {
+        {"x'61', x'62', -1, 0, '" ID "', x'31'", "l below 0"},
+        {"x'61', x'62', 9007199254740992, 0, '" ID "', x'31'", "l of 2^53"},
+        {"x'61', x'62', 1, -1, '" ID "', x'31'", "c below 0"},
+        {"x'61', x'62', 1, 9007199254740992, '" ID "', x'31'", "c of 2^53"},
+        {"x'61', x'62', 1, 0, '0123456789abcde', x'31'", "d of 15 bytes"},
+        {"x'61', x'62', 1, 0, '0123456789abcdef0', x'31'", "d of 17 bytes"},
+    };
+    wp_edit edit;
+    fixed_edit(arena, "a", "b", "1", 5, &edit);
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        wp_cache *c = fresh_cache();
+        raw_row(c, rows[i].row);
+        bool found = true;
+        size_t len = 0;
+        vec_check(get_one(c, arena, &found, &len) == WP_ERR_CACHE, NULL, "1.5", "get with %s",
+                  rows[i].label);
+        size_t count = 0;
+        vec_check(wp_entries_each(c, count_each, &count) == WP_ERR_CACHE && count == 0, NULL, "1.5",
+                  "each with %s", rows[i].label);
+        int64_t l = 7, cc = 7;
+        wp_err e = wp_entries_newest(c, &l, &cc);
+        /* newest reads l and c only: a bad d is not its business */
+        vec_check(i < 4 ? (e == WP_ERR_CACHE && l == 7 && cc == 7) : e == WP_ERR_OK, NULL, "1.11",
+                  "newest with %s: error %d", rows[i].label, (int)e);
+        vec_check(apply_edit(c, &edit) == WP_ERR_CACHE, NULL, "1.5", "apply over %s",
+                  rows[i].label);
+        wp_cache_close(c);
+    }
+    /* an empty value is a value: found, no bytes */
+    wp_cache *c = fresh_cache();
+    raw_row(c, "x'61', x'62', 1, 0, '" ID "', x''");
+    bool found = false;
+    size_t len = 9;
+    vec_check(get_one(c, arena, &found, &len) == WP_ERR_OK && found && len == 0, NULL, "1.5",
+              "get of an empty value");
+    wp_cache_close(c);
+}
+
+typedef wp_err (*entry_op)(wp_cache *c, wp_arena *arena, bool *good, sweep_kind kind, long k,
+                           bool *fired);
+
+static wp_err op_apply(wp_cache *c, wp_arena *arena, bool *good, sweep_kind kind, long k,
+                       bool *fired)
+{
+    wp_edit edit;
+    fixed_edit(arena, "a", "b", "1", 6, &edit); /* newer than the row: it replaces it */
+    if (wp_cache_begin(c) != WP_ERR_OK)
+        vec_die("begin failed");
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = wp_entries_apply(c, &edit);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = true;
+    return e;
+}
+
+static wp_err op_get(wp_cache *c, wp_arena *arena, bool *good, sweep_kind kind, long k, bool *fired)
+{
+    bool found = false;
+    size_t len = 0;
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = get_one(c, arena, &found, &len);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = found && len == 1;
+    return e;
+}
+
+static wp_err op_newest(wp_cache *c, wp_arena *arena, bool *good, sweep_kind kind, long k,
+                        bool *fired)
+{
+    (void)arena;
+    int64_t l = 0, cc = 0;
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = wp_entries_newest(c, &l, &cc);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = l == 5 && cc == 0;
+    return e;
+}
+
+static wp_err op_each(wp_cache *c, wp_arena *arena, bool *good, sweep_kind kind, long k,
+                      bool *fired)
+{
+    (void)arena;
+    size_t count = 0;
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = wp_entries_each(c, count_each, &count);
+    *fired = disarm(wp_cache_db(c), kind);
+    *good = count == 1;
+    return e;
+}
+
+/* Every operation with SQLite failing in turn: an error, never a wrong answer. */
+static void test_sqlite_errors(wp_arena *arena)
+{
+    static const struct {
+        entry_op op;
+        const char *name;
+    } ops[] = {{op_apply, "apply"}, {op_get, "get"}, {op_newest, "newest"}, {op_each, "each"}};
+    for (size_t o = 0; o < sizeof ops / sizeof *ops; o++) {
+        for (int kind = 0; kind < SW_COUNT; kind++) {
+            for (long k = 0; k < SWEEP_MAX; k++) {
+                wp_cache *c = fresh_cache();
+                raw_row(c, "x'61', x'62', 5, 0, '" ID "', x'31'");
+                bool good = false, fired = false;
+                wp_err e = ops[o].op(c, arena, &good, (sweep_kind)kind, k, &fired);
+                wp_cache_rollback(c);
+                wp_cache_close(c);
+                if (!fired) {
+                    vec_check(e == WP_ERR_OK && good, NULL, "1.5",
+                              "%s with no %s failing: error %d", ops[o].name,
+                              sweep_label((sweep_kind)kind), (int)e);
+                    break;
+                }
+                vec_check((e == WP_ERR_OK && good && kind == SW_ALLOC) ||
+                              error_fits(e, (sweep_kind)kind),
+                          NULL, "1.5", "%s with %s %ld failing: error %d", ops[o].name,
+                          sweep_label((sweep_kind)kind), k, (int)e);
+                vec_check(k + 1 < SWEEP_MAX, NULL, "1.5", "the sweep did not end");
+            }
+        }
+    }
+}
+
+/* A name or a value that SQLite refuses as too long is an error, and writes nothing. */
+static void test_too_long(wp_arena *arena)
+{
+#define LONG40 "0123456789012345678901234567890123456789"
+    static const struct {
+        const char *item, *field, *value;
+        const char *label;
+    } cases[] = {
+        {LONG40, "b", "1", "item"},
+        {"a", LONG40, "1", "field"},
+        {"a", "b", "\"" LONG40 "\"", "value"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        wp_cache *c = fresh_cache();
+        wp_edit edit;
+        fixed_edit(arena, cases[i].item, cases[i].field, cases[i].value, 5, &edit);
+        sqlite3_limit(wp_cache_db(c), SQLITE_LIMIT_LENGTH, 30); /* the least SQLite allows */
+        wp_err e = apply_edit(c, &edit);
+        sqlite3_limit(wp_cache_db(c), SQLITE_LIMIT_LENGTH, 1000000);
+        size_t count = 0;
+        vec_check(e == WP_ERR_CACHE && wp_entries_each(c, count_each, &count) == WP_ERR_OK &&
+                      count == 0,
+                  NULL, "1.5", "apply of a too long %s: error %d, %zu entries", cases[i].label,
+                  (int)e, count);
+        /* a read of the same name */
+        bool found = true;
+        wp_stamp st;
+        const uint8_t *v = NULL;
+        size_t vl = 0;
+        sqlite3_limit(wp_cache_db(c), SQLITE_LIMIT_LENGTH, 30);
+        e = wp_entries_get(c, (const uint8_t *)cases[i].item, strlen(cases[i].item),
+                           (const uint8_t *)cases[i].field, strlen(cases[i].field), arena, &found,
+                           &st, &v, &vl);
+        sqlite3_limit(wp_cache_db(c), SQLITE_LIMIT_LENGTH, 1000000);
+        if (i < 2)
+            vec_check(e == WP_ERR_CACHE, NULL, "1.5", "get of a too long %s: error %d",
+                      cases[i].label, (int)e);
+        wp_cache_close(c);
+    }
+}
+
+/* A cache file in UTF-16 (SQLite converts text on the way in and out, which allocates): the
+   operations with allocation failing in turn end in an error, never in a wrong answer. */
+static wp_cache *utf16_cache(const char *path, const char *row)
+{
+    remove(path);
+    sqlite3 *db = NULL;
+    if (sqlite3_open(path, &db) != SQLITE_OK)
+        vec_die("cannot make a database");
+    char *msg = NULL;
+    char sql[1500];
+    snprintf(
+        sql, sizeof sql,
+        "PRAGMA encoding = 'UTF-16le';"
+        "CREATE TABLE meta(key TEXT PRIMARY KEY, value) WITHOUT ROWID;"
+        "CREATE TABLE entries(item BLOB NOT NULL, field BLOB NOT NULL, l INTEGER NOT NULL, "
+        "c INTEGER NOT NULL, d TEXT NOT NULL, value BLOB NOT NULL, "
+        "PRIMARY KEY(item, field)) WITHOUT ROWID;"
+        "CREATE TABLE logs(name BLOB PRIMARY KEY, pos INTEGER NOT NULL, head INTEGER NOT NULL) "
+        "WITHOUT ROWID;"
+        "INSERT INTO meta VALUES('schema', 1), ('damaged', 0), ('install', '" ID "'), "
+        "('generation', 5);%s%s",
+        row ? "INSERT INTO entries VALUES(" : "", row ? row : "");
+    if (row)
+        strcat(sql, ")");
+    if (sqlite3_exec(db, sql, NULL, NULL, &msg) != SQLITE_OK)
+        vec_die("cannot fill a database: %s", msg ? msg : "?");
+    sqlite3_close(db);
+    wp_cache *c = NULL;
+    bool usable = false;
+    if (wp_cache_open(path, ID, NULL, &usable, &c) != WP_ERR_OK || !usable || !c)
+        vec_die("cannot open the UTF-16 cache");
+    return c;
+}
+
+static void test_utf16(wp_arena *arena, const char *dir)
+{
+    char path[4200];
+    snprintf(path, sizeof path, "%s/entries_test_utf16.db", dir);
+    static const struct {
+        entry_op op;
+        const char *name;
+    } ops[] = {{op_apply, "apply"}, {op_get, "get"}, {op_each, "each"}};
+    for (size_t o = 0; o < sizeof ops / sizeof *ops; o++) {
+        for (long k = 0; k < SWEEP_MAX; k++) {
+            wp_cache *c = utf16_cache(path, "x'61', x'62', 5, 0, '" ID "', x'31'");
+            bool good = false, fired = false;
+            wp_err e = ops[o].op(c, arena, &good, SW_ALLOC, k, &fired);
+            wp_cache_rollback(c);
+            wp_cache_close(c);
+            if (!fired) {
+                vec_check(e == WP_ERR_OK && good, NULL, "1.5",
+                          "UTF-16 %s with no allocation failing: error %d", ops[o].name, (int)e);
+                break;
+            }
+            /* memory ran out: an error, whichever way the cache reports what it could not read */
+            vec_check((e == WP_ERR_OK && good) || e == WP_ERR_NO_MEMORY || e == WP_ERR_CACHE, NULL,
+                      "CONV-4", "UTF-16 %s with allocation %ld failing: error %d", ops[o].name, k,
+                      (int)e);
+            vec_check(k + 1 < SWEEP_MAX, NULL, "1.5", "the sweep did not end");
+        }
+    }
+    remove(path);
+    char wal[4300];
+    snprintf(wal, sizeof wal, "%s-wal", path);
+    remove(wal);
+    snprintf(wal, sizeof wal, "%s-shm", path);
+    remove(wal);
+}
+
 int main(int argc, char **argv)
 {
+    sq_install();
+    sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0,
+                   0); /* small allocations go to the hooked allocator too */
     wp_arena *arena = NULL;
     if (wp_arena_new(&arena) != WP_ERR_OK)
         vec_die("out of memory");
@@ -336,6 +645,10 @@ int main(int argc, char **argv)
         }
         wp_cache_close(c);
     }
+    test_broken_rows(arena);
+    test_sqlite_errors(arena);
+    test_too_long(arena);
+    test_utf16(arena, argc > 1 ? argv[1] : ".");
     wp_arena_free(arena);
     return vec_done("entries");
 }

@@ -93,6 +93,23 @@ static void failures(void)
     vec_check(wp_buf_reserve(&b, SIZE_MAX - 1) == WP_ERR_NO_MEMORY, NULL, "MEM-2",
               "reserve of SIZE_MAX - 1");
     wp_buf_free(&b);
+    /* wp_buf_terminate needs one byte past len: with the buffer full and the allocation failing it
+       reports the error and leaves the buffer as it was. */
+    wp_buf full;
+    wp_buf_init(&full);
+    if (wp_buf_reserve(&full, 64) != WP_ERR_OK)
+        vec_die("out of memory");
+    uint8_t fill[64];
+    memset(fill, 'f', sizeof fill);
+    if (wp_buf_append(&full, fill, sizeof fill) != WP_ERR_OK)
+        vec_die("out of memory");
+    uint8_t *data = full.data;
+    wp_buf_fail_after(0);
+    wp_err te = wp_buf_terminate(&full);
+    wp_buf_fail_after(-1);
+    vec_check(te == WP_ERR_NO_MEMORY && full.len == 64 && full.cap == 64 && full.data == data, NULL,
+              "CONV-4", "terminate of a full buffer under a failing allocation");
+    wp_buf_free(&full);
 }
 
 /* The strictest alignment a C11 object can need (max_align_t is missing
@@ -126,6 +143,9 @@ static void arena(void)
     if (big)
         memset(big, 1, (size_t)4 << 20);
     vec_check(wp_arena_alloc(a, SIZE_MAX) == NULL, NULL, "MEM-2", "alloc of SIZE_MAX");
+    /* Small enough to be rounded, too big to add the block header to. */
+    vec_check(wp_arena_alloc(a, SIZE_MAX - sizeof(strictest)) == NULL, NULL, "MEM-2",
+              "alloc that cannot hold a block header");
     wp_arena_reset(a);
     for (int i = 0; i < 1000; i++) {
         char *p = wp_arena_alloc(a, 100);
@@ -139,6 +159,8 @@ static void arena(void)
     wp_buf_fail_after(-1);
     wp_arena_free(a);
     wp_arena_free(NULL);
+    wp_arena_reset(NULL); /* accepts NULL like free */
+    wp_buf_free(NULL);    /* accepts NULL */
 }
 
 int main(void)
