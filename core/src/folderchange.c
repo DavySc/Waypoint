@@ -95,17 +95,19 @@ static wp_err folderchange_copy(wp_store *store, const char *path, int64_t now,
         e = folderchange_name(logs[i], now, there, there_count, &added, different, &out);
         if (e != WP_ERR_OK)
             break;
+        /* Every name written is taken, a log's own name too: a later
+           log's .from- name must not be one of them (3.10 step 2).  Noted
+           before the write, so that out of memory leaves no copy of this
+           log behind (a name noted and not written is the last one). */
+        e = wp_buf_append(&added, out.data, out.len + 1);
+        if (e != WP_ERR_OK)
+            break;
         /* Step 2 flushes every copy, an empty one too (wp_files_append
            does not flush when it only creates). */
         const char *to = (const char *)out.data;
         if (!wp_files_append(f, path, to, store->bytes.data, store->bytes.len) ||
-            (store->bytes.len == 0 && !f->flush(f->ctx, path, to))) {
+            (store->bytes.len == 0 && !f->flush(f->ctx, path, to)))
             *failed = true;
-        } else {
-            /* Every name written is taken, a log's own name too: a later
-               log's .from- name must not be one of them (3.10 step 2). */
-            e = wp_buf_append(&added, out.data, out.len + 1);
-        }
     }
     wp_buf_free(&other);
     wp_buf_free(&out);

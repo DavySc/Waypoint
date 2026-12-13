@@ -156,7 +156,7 @@ static void newer_each(void *arg, const uint8_t *item, size_t item_len, const ui
 {
     newer *n = arg;
     if (n->err != WP_ERR_OK || wp_id_kind(item, item_len) != WP_KIND_RUN || field_len != 3 ||
-        memcmp(field, "run", 3) != 0 || (item_len == 17 && memcmp(item, n->own_item, 17) == 0))
+        memcmp(field, "run", 3) != 0 || memcmp(item, n->own_item, 17) == 0) /* a run id: 17 bytes */
         return;
     if (wp_stamp_cmp(stamp, &n->own) <= 0)
         return;

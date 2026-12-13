@@ -31,6 +31,17 @@ static wp_status test_status(const wp_store *store, wp_err e)
     return WP_OK;
 }
 
+/* The status of an entry point whose read ended with `e`.  1.9: after WP_ERR_CACHE the cache is
+   remade and what was asked is not answered (the caller has set its outputs to "none"). */
+static wp_status test_read_status(wp_store *store, wp_err e)
+{
+    if (e == WP_ERR_CACHE) {
+        store->due = WP_DUE_REBUILD;
+        e = wp_store_after_action(store);
+    }
+    return test_status(store, e);
+}
+
 /* Every entry point that works on the store starts here: the arena is
    reset; the app has ended when this is not WP_OK. */
 static wp_status test_begin(wp_store *store)
@@ -72,11 +83,7 @@ wp_status wp_test_apply_line(wp_core *core, const uint8_t *line, size_t len, boo
         return WP_OK;
     }
     wp_err e = wp_readpass_apply_line(store, line, len, valid);
-    if (e == WP_ERR_CACHE) {
-        store->due = WP_DUE_REBUILD;
-        e = wp_store_after_action(store);
-    }
-    return test_status(store, e);
+    return test_read_status(store, e);
 }
 
 wp_status wp_test_entry(wp_core *core, const char *item, const char *field, bool *found, int64_t *l,
@@ -92,17 +99,14 @@ wp_status wp_test_entry(wp_core *core, const char *item, const char *field, bool
     wp_err e =
         wp_entries_get(store->cache, (const uint8_t *)item, strlen(item), (const uint8_t *)field,
                        strlen(field), store->arena, found, &stamp, value, value_len);
-    if (e == WP_ERR_CACHE) {
-        /* 1.9: the cache is remade; what was asked is not answered. */
+    if (e == WP_ERR_CACHE)
         *found = false;
-        store->due = WP_DUE_REBUILD;
-        e = wp_store_after_action(store);
-    } else if (e == WP_ERR_OK && *found) {
+    else if (e == WP_ERR_OK && *found) {
         *l = stamp.l;
         *c = stamp.c;
         memcpy(d, stamp.d, sizeof stamp.d);
     }
-    return test_status(store, e);
+    return test_read_status(store, e);
 }
 
 wp_status wp_test_next_stamp(wp_core *core, bool *refused, int64_t *l, int64_t *c)
@@ -112,9 +116,12 @@ wp_status wp_test_next_stamp(wp_core *core, bool *refused, int64_t *l, int64_t *
     if (status != WP_OK)
         return status;
     int64_t big_l = 0, big_c = 0;
+    *refused = false;
+    *l = 0;
+    *c = 0;
     wp_err e = wp_entries_newest(store->cache, &big_l, &big_c);
     if (e != WP_ERR_OK)
-        return test_status(store, e);
+        return test_read_status(store, e);
     wp_stamp stamp;
     const int64_t now = wp_hlc_now(store->host.clock.now_ms(store->host.clock.ctx));
     *refused = !wp_hlc_next(big_l, big_c, now, store->install_id, &stamp);
@@ -163,8 +170,7 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
     wp_items_init(&c->items); /* the copy loads its own snapshot */
     c->ui = core->ui;
     c->snooze = core->snooze;
-    if (c->store.last_step == wp_ui_last_step)
-        c->store.last_step_ctx = c; /* 6.3 on the copy */
+    c->store.last_step_ctx = c; /* 6.3 on the copy */
     c->today = core->today;
     c->today_start = core->today_start;
     wp_undo_init(&c->undo, core->today);
@@ -249,7 +255,7 @@ wp_status wp_test_each_entry(wp_core *core,
     wp_buf_free(&st.text);
     if (e == WP_ERR_OK && st.no_memory)
         e = WP_ERR_NO_MEMORY;
-    return test_status(store, e);
+    return test_read_status(store, e);
 }
 
 wp_status wp_test_newest_lc(wp_core *core, int64_t *l, int64_t *c)
@@ -258,7 +264,9 @@ wp_status wp_test_newest_lc(wp_core *core, int64_t *l, int64_t *c)
     wp_status status = test_begin(store);
     if (status != WP_OK)
         return status;
-    return test_status(store, wp_entries_newest(store->cache, l, c));
+    *l = 0;
+    *c = 0;
+    return test_read_status(store, wp_entries_newest(store->cache, l, c));
 }
 
 wp_status wp_test_value(wp_core *core, const char *item, const char *field, const char **json)
@@ -271,6 +279,7 @@ wp_status wp_test_value(wp_core *core, const char *item, const char *field, cons
         return status;
     const uint8_t *value = NULL;
     size_t value_len = 0;
+    *json = NULL;
     wp_err e =
         wp_effective_value(store->cache, (const uint8_t *)item, strlen(item),
                            (const uint8_t *)field, strlen(field), store->arena, &value, &value_len);
@@ -279,7 +288,7 @@ wp_status wp_test_value(wp_core *core, const char *item, const char *field, cons
         if (value != NULL && *json == NULL)
             e = WP_ERR_NO_MEMORY;
     }
-    return test_status(store, e);
+    return test_read_status(store, e);
 }
 
 wp_status wp_test_read_cache_file(const char *cache_path, bool *exists, uint64_t *generation,
@@ -420,7 +429,11 @@ wp_status wp_test_store_shown(wp_core *core, bool *unavailable, const char **dam
     if (e == WP_ERR_OK &&
         wp_hlc_clock_wrong(big_l, wp_hlc_now(store->host.clock.now_ms(store->host.clock.ctx))))
         *clock_warning = WP_LABEL_CLOCK_WRONG;
-    return test_status(store, e);
+    if (e == WP_ERR_CACHE) {
+        *damaged_lines = NULL;
+        *clock_warning = NULL;
+    }
+    return test_read_status(store, e);
 }
 
 /* ---- M4: the day, the offers, undo on offer, any user action (WO-4.08) ------------------------ */
@@ -947,7 +960,8 @@ wp_status wp_test_own_run(wp_core *core, bool *running, wp_id *task, int64_t *st
     if (e == WP_ERR_OK) {
         *running = is_running;
         memset(task, 0, sizeof *task);
-        /* A run on a string that is no task id (2.4) is given as an empty id. */
+        /* A run on a string that does not fit a wp_id (2.4: 18 bytes or
+           more, or with U+0000 in it) is given as an empty id. */
         if (is_running && run_len < sizeof task->text && memchr(run_task, 0, run_len) == NULL)
             memcpy(task->text, run_task, run_len);
         *start = is_running ? run_start : 0;

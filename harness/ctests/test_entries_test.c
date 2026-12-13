@@ -1,4 +1,4 @@
-// covers: 1.3, 1.5, 1.6, 1.9, 1.10, 1.11, 1.12, 1.14, 3.10, S1, S2, S3, S4, S5
+// covers: 1.3, 1.5, 1.6, 1.9, 1.10, 1.11, 1.12, 1.14, 2.4, 3.10, 6.1, 6.2, 6.3, 6.4, 6.5, S1, S2, S3, S4, S5
 /* Checks of WO-2.14 (core/src/test_entries.c, core/include/waypoint_test.h):
    the test entry points of the store, on the C fakes of H11.
 
@@ -40,6 +40,9 @@
 #include "core.h"
 #include "waypoint.h"
 #include "waypoint_test.h"
+#include "cache.h"
+#include "sqfail.h"
+#include "sqhook.h"
 
 #define ROOT "/private/logs"
 #define ME "00000000000000aa"
@@ -1830,8 +1833,1377 @@ static void run_m4_entries(const char *path)
 }
 #endif
 
+/* ---- WO-E4: exits, arguments, and requests that fail ------------------------------------- */
+
+/* A request for memory no machine has must fail, not abort, under ASan. */
+const char *__asan_default_options(void);
+const char *__asan_default_options(void)
+{
+    return "allocator_may_return_null=1";
+}
+
+static void count_each(void *arg, const char *item, const char *field, int64_t l, int64_t c,
+                       const char d[17], const uint8_t *value, size_t value_len)
+{
+    (void)item, (void)field, (void)l, (void)c, (void)d, (void)value, (void)value_len;
+    ++*(size_t *)arg;
+}
+
+/* waypoint_test.h: after an exit status every entry point returns that status, and does
+   nothing (1.9, 1.12). */
+static void test_every_entry_after_exit(void)
+{
+    static const wp_status exits[] = {WP_EXIT_ALREADY_RUNNING, WP_EXIT_NO_LOCAL_DATA, WP_RESTART};
+    for (size_t x = 0; x < sizeof exits / sizeof exits[0]; x++) {
+        wp_fake dev;
+        new_device(&dev, "every-exit");
+        deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+        wp_core *core = start(&dev);
+        core->store.exit = exits[x];
+        const size_t own = file_len(&dev, ME ".log");
+        uint8_t line[1200];
+        const size_t n =
+            make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+        bool valid = true, found = true, refused = true;
+        bool unavailable = true;
+        int64_t l = -5, c = -5;
+        char d[17] = "x";
+        const uint8_t *v = NULL;
+        size_t vl = 0, calls = 0;
+        const char *json = "stale", *o = "stale", *damaged = "stale", *clock = "stale",
+                   *folder = "stale";
+        const wp_status want = exits[x];
+        vec_check(wp_test_apply_line(core, line, n, &valid) == want && valid, NULL, "1.9",
+                  "wp_test_apply_line after exit %d", (int)want);
+        vec_check(wp_test_entry(core, "t0000000000000007", "len", &found, &l, &c, d, &v, &vl) ==
+                          want &&
+                      found && l == -5,
+                  NULL, "1.9", "wp_test_entry after exit %d", (int)want);
+        vec_check(wp_test_next_stamp(core, &refused, &l, &c) == want && refused && l == -5, NULL,
+                  "1.9", "wp_test_next_stamp after exit %d", (int)want);
+        vec_check(wp_test_each_entry(core, count_each, &calls) == want && calls == 0, NULL, "1.9",
+                  "wp_test_each_entry after exit %d", (int)want);
+        vec_check(wp_test_newest_lc(core, &l, &c) == want && l == -5, NULL, "1.9",
+                  "wp_test_newest_lc after exit %d", (int)want);
+        vec_check(wp_test_value(core, "t0000000000000007", "len", &json) == want &&
+                      strcmp(json, "stale") == 0,
+                  NULL, "1.9", "wp_test_value after exit %d", (int)want);
+        vec_check(wp_test_edit(core, "[[\"t0000000000000001\",\"len\",30]]", &o) == want &&
+                      strcmp(o, "stale") == 0,
+                  NULL, "1.9", "wp_test_edit after exit %d", (int)want);
+        vec_check(wp_test_store_shown(core, &unavailable, &damaged, &clock, &folder) == want &&
+                      unavailable && strcmp(damaged, "stale") == 0,
+                  NULL, "1.9", "wp_test_store_shown after exit %d", (int)want);
+        vec_check(file_len(&dev, ME ".log") == own, NULL, "1.9",
+                  "an entry point wrote after exit %d", (int)want);
+        wp_close(core);
+        end_device(&dev);
+    }
+}
+
+/* A NULL item or field is an invalid argument, and an empty line is no line (1.3). */
+static void test_entry_arguments(void)
+{
+    wp_fake dev;
+    new_device(&dev, "entry-args");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_core *core = start(&dev);
+    bool found = true;
+    int64_t l = -5, c = -5;
+    char d[17] = "x";
+    const uint8_t *v = NULL;
+    size_t vl = 0;
+    const char *json = "stale";
+    vec_check(wp_test_entry(core, NULL, "len", &found, &l, &c, d, &v, &vl) == WP_INVALID_ARGUMENT,
+              NULL, "0.1", "wp_test_entry without an item");
+    vec_check(wp_test_entry(core, "t0000000000000007", NULL, &found, &l, &c, d, &v, &vl) ==
+                  WP_INVALID_ARGUMENT,
+              NULL, "0.1", "wp_test_entry without a field");
+    vec_check(wp_test_value(core, NULL, "len", &json) == WP_INVALID_ARGUMENT, NULL, "0.1",
+              "wp_test_value without an item");
+    vec_check(wp_test_value(core, "t0000000000000007", NULL, &json) == WP_INVALID_ARGUMENT, NULL,
+              "0.1", "wp_test_value without a field");
+    vec_check(found && l == -5 && strcmp(json, "stale") == 0, NULL, "0.1",
+              "an invalid argument set an output");
+    /* 1.6: a field this version does not know has no value. */
+    json = "stale";
+    vec_check(wp_test_value(core, "t0000000000000007", "nothing", &json) == WP_OK && json == NULL,
+              NULL, "1.6", "the value of an unknown field");
+    /* 1.3: no bytes are no line; the cache is as it was. */
+    const size_t entries = entry_count(core);
+    bool valid = true;
+    vec_check(wp_test_apply_line(core, (const uint8_t *)"\n", 0, &valid) == WP_OK && !valid, NULL,
+              "1.3", "an empty line is valid");
+    vec_check(entry_count(core) == entries, NULL, "1.3", "an empty line changed the cache");
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* A copy whose suggestions cannot be copied, whose cache cannot be made, or that runs out of memory
+   anywhere: no copy, a status, nothing leaked. */
+static void test_clone_fails(void)
+{
+    wp_fake dev, dev2;
+    new_device(&dev, "clone-fails");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_core *core = start(&dev);
+    /* 4.5: an added task whose key cannot be copied. */
+    const wp_id task = {"t0000000000000001"};
+    vec_check(wp_suggest_state_reserve(&core->suggest, (const uint8_t *)"k", 1) == WP_ERR_OK, NULL,
+              "3.11", "setup: reserve");
+    wp_suggest_state_commit(&core->suggest, &task, true);
+    core->suggest.added[0].key_len = (size_t)1 << 50;
+    new_device(&dev2, "clone-fails-2");
+    copy_folder(&dev, &dev2);
+    wp_core *copy = (wp_core *)&dev; /* must be set to NULL */
+    vec_check(wp_test_clone(core, wp_fake_host(&dev2), &copy) == WP_NO_MEMORY && copy == NULL, NULL,
+              "1.9", "wp_test_clone with a suggestion key that cannot be copied");
+    core->suggest.added[0].key_len = 1;
+    end_device(&dev2);
+    /* 1.9: the copy's cache cannot be made: "Cannot open local data". */
+    new_device(&dev2, "clone-fails-3");
+    copy_folder(&dev, &dev2);
+    wp_host h = *wp_fake_host(&dev2);
+    h.private_storage.cache_path = "/no/such/folder/cache.sqlite";
+    copy = (wp_core *)&dev;
+    vec_check(wp_test_clone(core, &h, &copy) == WP_EXIT_NO_LOCAL_DATA && copy == NULL, NULL, "1.9",
+              "wp_test_clone into a cache that cannot be made");
+    end_device(&dev2);
+    /* Every allocation failing in turn; the folder is 64 bytes long, as long as the first block of
+       the buffer that holds the copy, so that the NUL after it needs a second one. */
+    uint8_t saved[64];
+    const size_t saved_len = core->store.folder.len;
+    vec_check(saved_len <= sizeof saved, NULL, "H11", "setup: the folder is long");
+    memcpy(saved, core->store.folder.data, saved_len);
+    wp_buf_clear(&core->store.folder);
+    for (int i = 0; i < 64; i++)
+        vec_check(wp_buf_append_byte(&core->store.folder, '/') == WP_ERR_OK, NULL, "H11",
+                  "setup: the folder");
+    bool done = false;
+    long failed = 0;
+    for (long k = 0; k < 200 && !done; k++) {
+        new_device(&dev2, "clone-fails-n");
+        copy_folder(&dev, &dev2);
+        copy = NULL;
+        wp_buf_fail_after(k);
+        wp_status s = wp_test_clone(core, wp_fake_host(&dev2), &copy);
+        wp_buf_fail_after(-1);
+        vec_check(s == WP_OK || s == WP_NO_MEMORY, NULL, "0.1",
+                  "wp_test_clone with allocation %ld failing: status %d", k, (int)s);
+        if (s == WP_OK) {
+            vec_check(copy != NULL &&
+                          entry_is(copy, "t0000000000000007", "len", T - 9, 0, OTHER, "15"),
+                      NULL, "1.9", "allocation %ld failing but the copy is not a copy", k);
+            done = true;
+        } else {
+            failed++;
+            vec_check(copy == NULL, NULL, "1.9", "allocation %ld failed, but a copy was made", k);
+        }
+        if (copy)
+            wp_close(copy);
+        end_device(&dev2);
+    }
+    vec_check(done && failed > 5, NULL, "0.1", "%ld allocations failed the clone", failed);
+    wp_buf_clear(&core->store.folder);
+    vec_check(wp_buf_append(&core->store.folder, saved, saved_len) == WP_ERR_OK &&
+                  wp_buf_terminate(&core->store.folder) == WP_ERR_OK,
+              NULL, "H11", "restoring the folder");
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* 1.9: a cache that is spoiled under the open core is met by the next read of any entry point:
+   the cache is deleted and remade by a read pass at once, and what was asked is not answered. */
+typedef enum spoiled_call {
+    SP_NEWEST,
+    SP_NEXT_STAMP,
+    SP_VALUE,
+    SP_EACH,
+    SP_SHOWN,
+    SP_COUNT
+} spoiled_call;
+
+static void test_spoiled_cache(void)
+{
+    static const char *const names[] = {"wp_test_newest_lc", "wp_test_next_stamp", "wp_test_value",
+                                        "wp_test_each_entry", "wp_test_store_shown"};
+    for (int which = 0; which < SP_COUNT; which++) {
+        wp_fake dev;
+        new_device(&dev, "spoiled");
+        deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+        wp_core *core = start(&dev);
+        sqlite3 *db = NULL;
+        vec_check(sqlite3_open_v2(dev.cache_path, &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK &&
+                      sqlite3_exec(db, "DROP TABLE entries", NULL, NULL, NULL) == SQLITE_OK,
+                  NULL, "H11", "setup: the table of the cache cannot be dropped");
+        sqlite3_close(db);
+        int64_t l = -5, c = -5;
+        bool refused = true, unavailable = true;
+        const char *json = "stale", *damaged = "stale", *clock = "stale", *folder = "stale";
+        size_t calls = 0;
+        wp_status s = WP_NO_MEMORY;
+        switch (which) {
+        case SP_NEWEST:
+            s = wp_test_newest_lc(core, &l, &c);
+            break;
+        case SP_NEXT_STAMP:
+            s = wp_test_next_stamp(core, &refused, &l, &c);
+            break;
+        case SP_VALUE:
+            s = wp_test_value(core, "t0000000000000007", "len", &json);
+            break;
+        case SP_EACH:
+            s = wp_test_each_entry(core, count_each, &calls);
+            break;
+        default:
+            s = wp_test_store_shown(core, &unavailable, &damaged, &clock, &folder);
+            break;
+        }
+        vec_check(s == WP_OK, NULL, "1.9", "%s on a spoiled cache: %d", names[which], (int)s);
+        /* waypoint_test.h: nothing answered, the outputs are "none" */
+        const bool lc = which == SP_NEWEST || which == SP_NEXT_STAMP;
+        vec_check((!lc || (l == 0 && c == 0)) && (which != SP_NEXT_STAMP || !refused) &&
+                      (which != SP_VALUE || json == NULL) && calls == 0 &&
+                      (which != SP_SHOWN || (damaged == NULL && clock == NULL)),
+                  NULL, "1.9", "%s answered from a spoiled cache", names[which]);
+        /* 1.9: the cache is remade at once, from the logs, as wp_test_entry does */
+        vec_check(entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"), NULL, "1.9",
+                  "%s did not remake the spoiled cache", names[which]);
+        wp_close(core);
+        end_device(&dev);
+    }
+}
+
+/* ---- every allocation failing in turn, per entry point ------------------------------------ */
+
+/* `core` is a copy (wp_test_clone) of the core of `dev`: its arenas are new, so the first
+   allocation of a call needs a block. */
+typedef struct oom_world {
+    wp_fake dev, dev2;
+    wp_core *origin, *core;
+} oom_world;
+
+/* A core with entries from another writer: the task t..07 len 15 (a valid line), one damaged line
+   (1.9) and `extra` more entries "item"/"field" pairs. */
+static void oom_open(oom_world *w, const char *name, const char *item, const char *field1,
+                     const char *field2)
+{
+    new_device(&w->dev, name);
+    deliver_line(&w->dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    deliver_line(&w->dev, OTHER ".log", T - 8, 0, OTHER, item, field1, "1"); /* "len": 1 */
+    if (field2)
+        deliver_line(&w->dev, OTHER ".log", T - 7, 0, OTHER, item, field2, "2");
+    wp_fake_folder *f = wp_fake_folder_find(&w->dev, ROOT);
+    wp_fake_file *old = wp_fake_file_find(f, OTHER ".log");
+    uint8_t *all = malloc(old->len + 8);
+    if (!all)
+        vec_die("out of memory");
+    memcpy(all, old->data, old->len);
+    memcpy(all + old->len, "damaged\n", 8);
+    wp_fake_deliver(f, OTHER ".log", all, old->len + 8);
+    free(all);
+    w->origin = start(&w->dev);
+    new_device(&w->dev2, "oom-copy");
+    copy_folder(&w->dev, &w->dev2);
+    if (wp_test_clone(w->origin, wp_fake_host(&w->dev2), &w->core) != WP_OK || !w->core)
+        vec_die("wp_test_clone failed on a fresh device");
+}
+
+static void oom_close(oom_world *w)
+{
+    wp_close(w->core);
+    end_device(&w->dev2);
+    wp_close(w->origin);
+    end_device(&w->dev);
+}
+
+typedef enum oom_call {
+    OOM_ENTRY,
+    OOM_VALUE,
+    OOM_EACH,
+    OOM_SHOWN,
+    OOM_APPLY,
+    OOM_NEWEST,
+    OOM_NEXT_STAMP,
+    OOM_EDIT,
+    OOM_DAY,    /* WO-4.08: wp_test_day */
+    OOM_CREATE, /* WO-4.08: wp_test_user_action create_task, with the id the forced bytes give */
+    OOM_CALLS
+} oom_call;
+
+/* One call; the text of what it answered in `out`. */
+static wp_status oom_run(oom_world *w, oom_call which, const char *item, const char *field1,
+                         char *out, size_t cap)
+{
+    wp_core *core = w->core;
+    out[0] = '\0';
+    switch (which) {
+    case OOM_ENTRY: {
+        bool found = false;
+        int64_t l = 0, c = 0;
+        char d[17] = "";
+        const uint8_t *v = NULL;
+        size_t vl = 0;
+        wp_status s = wp_test_entry(core, item, field1, &found, &l, &c, d, &v, &vl);
+        if (s == WP_OK)
+            snprintf(out, cap, "%d %" PRId64 " %" PRId64 " %s %.*s", (int)found, l, c,
+                     found ? d : "", found ? (int)vl : 0, found ? (const char *)v : "");
+        return s;
+    }
+    case OOM_VALUE: {
+        const char *json = "stale";
+        wp_status s = wp_test_value(core, item, field1, &json);
+        if (s == WP_OK)
+            snprintf(out, cap, "%s", json ? json : "(null)");
+        return s;
+    }
+    case OOM_EACH: {
+        size_t calls = 0;
+        wp_status s = wp_test_each_entry(core, count_each, &calls);
+        if (s == WP_OK)
+            snprintf(out, cap, "%zu", calls);
+        return s;
+    }
+    case OOM_SHOWN: {
+        bool unavailable = false;
+        const char *damaged = "stale", *clock = "stale", *folder = "stale";
+        wp_status s = wp_test_store_shown(core, &unavailable, &damaged, &clock, &folder);
+        if (s == WP_OK)
+            snprintf(out, cap, "%d|%s|%s|%s", (int)unavailable, damaged ? damaged : "(null)",
+                     clock ? clock : "(null)", folder ? folder : "(null)");
+        return s;
+    }
+    case OOM_APPLY: {
+        uint8_t line[1200];
+        size_t n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+        bool valid = false;
+        wp_status s = wp_test_apply_line(core, line, n, &valid);
+        if (s == WP_OK)
+            snprintf(out, cap, "%d", (int)valid);
+        return s;
+    }
+    case OOM_NEWEST: {
+        int64_t l = 0, c = 0;
+        wp_status s = wp_test_newest_lc(core, &l, &c);
+        if (s == WP_OK)
+            snprintf(out, cap, "%" PRId64 " %" PRId64, l, c);
+        return s;
+    }
+    case OOM_NEXT_STAMP: {
+        bool refused = true;
+        int64_t l = 0, c = 0;
+        wp_status s = wp_test_next_stamp(core, &refused, &l, &c);
+        if (s == WP_OK)
+            snprintf(out, cap, "%d %" PRId64 " %" PRId64, (int)refused, l, c);
+        return s;
+    }
+#ifdef WP_HAS_M4_ENTRIES
+    case OOM_DAY: {
+        int64_t f = 0;
+        const char *line = NULL;
+        bool amber = false;
+        wp_status s = wp_test_day(core, e4_day(DAY4), &f, &line, &amber);
+        if (s == WP_OK)
+            snprintf(out, cap, "%" PRId64 "|%s|%d", f, line ? line : "(NULL)", (int)amber);
+        return s;
+    }
+    case OOM_CREATE: {
+        const char *r = NULL;
+        e4_clear_forced(&w->dev2);
+        wp_fake_force(&w->dev2, (const uint8_t[]){0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11},
+                      8);
+        wp_status s = wp_test_user_action(core, "create_task", "[\"New\",null,null]", &r);
+        if (s == WP_OK)
+            snprintf(out, cap, "%s", r ? r : "(NULL)");
+        return s;
+    }
+#else
+    case OOM_DAY:
+    case OOM_CREATE:
+        vec_die("the entry points of WO-4.08 are not built");
+#endif
+    default: {
+        const char *o = "stale";
+        wp_status s = wp_test_edit(core,
+                                   "[[\"t0000000000000001\",\"len\",30],"
+                                   "[\"t0000000000000001\",\"title\",\"A title\"]]",
+                                   &o);
+        if (s == WP_OK)
+            snprintf(out, cap, "%s", o);
+        return s;
+    }
+    }
+}
+
+/* The call with every allocation failing in turn: the status is WP_OK with the answer of the call
+   with none failing, or WP_NO_MEMORY; the core still works (a read pass remakes what is due) and
+   leaks nothing.  Returns how many allocations made it fail. */
+static long oom_sweep(oom_call which, const char *item, const char *field1, const char *field2)
+{
+    static const char *const names[] = {
+        "wp_test_entry",      "wp_test_value",     "wp_test_each_entry", "wp_test_store_shown",
+        "wp_test_apply_line", "wp_test_newest_lc", "wp_test_next_stamp", "wp_test_edit",
+        "wp_test_day",        "create_task"};
+    oom_world w;
+    char clean[512], out[512];
+    oom_open(&w, "oom", item, field1, field2);
+    vec_check(oom_run(&w, which, item, field1, clean, sizeof clean) == WP_OK, NULL, "0.1",
+              "%s: the clean run", names[which]);
+    oom_close(&w);
+    long failed = 0;
+    bool done = false;
+    for (long k = 0; k < 400 && !done; k++) {
+        oom_open(&w, "oom", item, field1, field2);
+        wp_buf_fail_after(k);
+        wp_status s = oom_run(&w, which, item, field1, out, sizeof out);
+        wp_buf_fail_after(-1);
+        vec_check(s == WP_OK || s == WP_NO_MEMORY, NULL, "0.1",
+                  "%s: allocation %ld failing: status %d", names[which], k, (int)s);
+        if (s == WP_OK) {
+            vec_check(strcmp(out, clean) == 0, NULL, "0.1",
+                      "%s: allocation %ld failing but the call went well: %s, not %s", names[which],
+                      k, out, clean);
+            done = true;
+        } else {
+            failed++;
+            wp_test_fail_cache(w.core, 0, 0);
+            vec_check(wp_folder_changed(w.core) == WP_OK, NULL, "1.9",
+                      "%s: the read pass after allocation %ld failed", names[which], k);
+            const char *json = NULL;
+            wp_status vs = wp_test_value(w.core, "t0000000000000007", "len", &json);
+            vec_check(vs == WP_OK && json &&
+                          strcmp(json, strcmp(item, "t0000000000000007") == 0 ? "1" : "15") == 0,
+                      NULL, "1.9", "%s: allocation %ld failed and the core does not work (%s)",
+                      names[which], k, json ? json : "(null)");
+        }
+        oom_close(&w);
+    }
+    vec_check(done, NULL, "0.1", "%s still fails with 400 allocations allowed", names[which]);
+    return failed;
+}
+
+static void test_entry_points_out_of_memory(void)
+{
+    for (int which = 0; which < OOM_CALLS; which++) {
+        long failed = oom_sweep((oom_call)which, "t0000000000000007", "len", NULL);
+        /* newest_lc and next_stamp allocate nothing. */
+        vec_check(failed > 0 || which == OOM_NEWEST || which == OOM_NEXT_STAMP, NULL, "0.1",
+                  "no allocation failure reached call %d", which);
+    }
+    /* wp_test_each_entry copies "item\0field\0" in a buffer of 64 bytes at first: one entry
+       longer at each step of the copy, and a second entry that comes after the failure. */
+    static const struct {
+        size_t item, field1, field2;
+    } shape[] = {{17, 3, 4}, {64, 3, 4}, {10, 60, 61}, {10, 53, 54}};
+    for (size_t i = 0; i < sizeof shape / sizeof shape[0]; i++) {
+        char item[80], f1[80], f2[80];
+        memset(item, 'i', shape[i].item);
+        item[shape[i].item] = '\0';
+        memset(f1, 'f', shape[i].field1);
+        f1[shape[i].field1] = '\0';
+        memset(f2, 'g', shape[i].field2);
+        f2[shape[i].field2] = '\0';
+        long failed = oom_sweep(OOM_EACH, item, f1, f2);
+        vec_check(failed > 0, NULL, "0.1", "no allocation failure reached each_entry %zu", i);
+    }
+}
+
+/* ---- a core without its cache (1.9), SQLite out of memory, the edit's own arena -------------- */
+
+/* A core whose cache is gone: a rebuild that ran out of memory leaves none and the rebuild due.
+   The same setup as test_rebuild_out_of_memory, with the allocation found once. */
+static wp_core *open_without_cache(wp_fake *dev)
+{
+    static long found = -1;
+    for (long k = found < 0 ? 0 : found; k < 200; k++) {
+        new_device(dev, "no-cache");
+        deliver_line(dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+        wp_core *core = start(dev);
+        wp_test_fail_cache(core, 0, 1);
+        uint8_t line[1200];
+        size_t n = make_line(line, sizeof line, T, 0, OTHER, "t0000000000000008", "len", "20");
+        bool valid = false;
+        wp_buf_fail_after(k);
+        wp_status s = wp_test_apply_line(core, line, n, &valid);
+        wp_buf_fail_after(-1);
+        wp_test_fail_cache(core, 0, 0);
+        if (s == WP_NO_MEMORY && core->store.cache == NULL) {
+            found = k;
+            return core;
+        }
+        wp_close(core);
+        end_device(dev);
+    }
+    vec_die("no allocation failure left the core without a cache");
+}
+
+/* 1.9: a call that finds the cache gone remakes it first; when that runs out of memory it says so
+   (WP_NO_MEMORY, nothing answered), and when the new cache cannot be made the app ends. */
+static void test_call_without_cache(void)
+{
+    wp_fake dev;
+    wp_core *core = open_without_cache(&dev);
+    wp_test_fail_cache(core, 0, 1);
+    int64_t l = -5, c = -5;
+    vec_check(wp_test_newest_lc(core, &l, &c) == WP_EXIT_NO_LOCAL_DATA && l == -5, NULL, "1.9",
+              "the cache cannot be made: the app does not end");
+    vec_check(wp_test_newest_lc(core, &l, &c) == WP_EXIT_NO_LOCAL_DATA, NULL, "1.9",
+              "after the exit the status stays");
+    wp_close(core);
+    end_device(&dev);
+    bool done = false;
+    long failed = 0;
+    for (long k = 0; k < 100 && !done; k++) {
+        core = open_without_cache(&dev);
+        wp_buf_fail_after(k);
+        wp_status s = wp_test_newest_lc(core, &l, &c);
+        wp_buf_fail_after(-1);
+        vec_check(s == WP_OK || s == WP_NO_MEMORY, NULL, "1.9",
+                  "no cache, allocation %ld failing: status %d", k, (int)s);
+        if (s == WP_OK)
+            done = true;
+        else
+            failed++;
+        vec_check(wp_folder_changed(core) == WP_OK &&
+                      entry_is(core, "t0000000000000007", "len", T - 9, 0, OTHER, "15"),
+                  NULL, "1.9", "the cache was not remade after allocation %ld failed", k);
+        wp_close(core);
+        end_device(&dev);
+    }
+    vec_check(done && failed > 0, NULL, "1.9", "no allocation failure reached the rebuild");
+}
+
+/* The edit's JSON read into an arena of its own: an item of `len` bytes fills the first block to
+   the end, so that each following allocation of wp_test_edit in turn needs a block that can fail. */
+static void test_edit_arena_out_of_memory(void)
+{
+    wp_fake dev;
+    new_device(&dev, "edit-arena");
+    wp_core *core = start(&dev);
+    const char *o = NULL;
+    vec_check(wp_test_edit(core, NULL, &o) == WP_INVALID_ARGUMENT, NULL, "1.12",
+              "wp_test_edit without writes");
+    static char json[70000];
+    long failed = 0, ok = 0;
+    for (size_t len = 65400; len <= 65536; len += 4) {
+        for (long k = 0; k < 80; k++) {
+            int n = snprintf(json, sizeof json, "[[\"");
+            memset(json + n, 'a', len);
+            n += (int)len;
+            n += snprintf(json + n, sizeof json - (size_t)n, "\",\"f\",1]]");
+            o = "stale";
+            wp_buf_fail_after(k);
+            wp_status s = wp_test_edit(core, json, &o);
+            wp_buf_fail_after(-1);
+            if (s == WP_NO_MEMORY) {
+                failed++;
+                continue;
+            }
+            ok++;
+            vec_check(s == WP_OK && o && strcmp(o, "stale") != 0, NULL, "1.12",
+                      "item of %zu bytes, allocation %ld failing: status %d", len, k, (int)s);
+            break;
+        }
+    }
+    vec_check(failed > 100 && ok > 20, NULL, "0.1", "%ld failed, %ld went well", failed, ok);
+    wp_close(core);
+    end_device(&dev);
+}
+
+/* SQLite's allocator failing in turn under the entry points that read the cache. */
+static void test_cache_reads_out_of_memory(void)
+{
+    static const char *const names[] = {"wp_test_entry", "wp_test_value", "wp_test_each_entry",
+                                        "wp_test_store_shown"};
+    for (int which = 0; which < 4; which++) {
+        oom_world w;
+        char clean[512], out[512];
+        oom_open(&w, "sqoom", "t0000000000000007", "len", NULL);
+        vec_check(oom_run(&w, (oom_call)which, "t0000000000000007", "len", clean, sizeof clean) ==
+                      WP_OK,
+                  NULL, "0.1", "%s: the clean run", names[which]);
+        oom_close(&w);
+        bool done = false;
+        long failed = 0;
+        for (long k = 0; k < 400 && !done; k++) {
+            oom_open(&w, "sqoom", "t0000000000000007", "len", NULL);
+            sq_fail_after(k);
+            wp_status s = oom_run(&w, (oom_call)which, "t0000000000000007", "len", out, sizeof out);
+            sq_fail_after(-1);
+            vec_check(s == WP_OK || s == WP_NO_MEMORY, NULL, "0.1",
+                      "%s: SQLite allocation %ld failing: status %d", names[which], k, (int)s);
+            if (s == WP_OK) {
+                vec_check(strcmp(out, clean) == 0, NULL, "0.1",
+                          "%s: SQLite allocation %ld failing but the call went well: %s",
+                          names[which], k, out);
+                done = true;
+            } else {
+                failed++;
+                const char *json = NULL;
+                vec_check(wp_folder_changed(w.core) == WP_OK &&
+                              wp_test_value(w.core, "t0000000000000007", "len", &json) == WP_OK &&
+                              json && strcmp(json, "1") == 0,
+                          NULL, "1.9",
+                          "%s: SQLite allocation %ld failed and the core does not work",
+                          names[which], k);
+            }
+            oom_close(&w);
+        }
+        vec_check(done && failed > 0, NULL, "0.1", "%s: %ld SQLite allocations failed it",
+                  names[which], failed);
+    }
+    /* wp_test_read_cache_file: the cache file read from outside. */
+    wp_fake dev;
+    new_device(&dev, "peek-oom");
+    deliver_line(&dev, OTHER ".log", T - 9, 0, OTHER, "t0000000000000007", "len", "15");
+    wp_core *core = start(&dev);
+    bool done = false;
+    long failed = 0;
+    for (long k = 0; k < 100 && !done; k++) {
+        bool exists = false;
+        uint64_t generation = 0;
+        sq_fail_after(k);
+        wp_status s = wp_test_read_cache_file(dev.cache_path, &exists, &generation, NULL, NULL);
+        sq_fail_after(-1);
+        vec_check(s == WP_OK || s == WP_NO_MEMORY, NULL, "0.1",
+                  "wp_test_read_cache_file, SQLite allocation %ld failing: status %d", k, (int)s);
+        if (s == WP_OK)
+            done = true;
+        else
+            failed++;
+    }
+    vec_check(done && failed > 0, NULL, "0.1",
+              "no SQLite allocation failed wp_test_read_cache_file");
+    wp_close(core);
+    end_device(&dev);
+}
+
+#ifdef WP_HAS_M4_ENTRIES
+/* ---- WO-E4: the entry points of WO-4.08 on a spoiled cache, a run, arguments ----------------- */
+
+static void e4_spoil_cache(e4 *q)
+{
+    sqlite3 *db = NULL;
+    vec_check(sqlite3_open_v2(q->dev.cache_path, &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK &&
+                  sqlite3_exec(db, "DROP TABLE entries", NULL, NULL, NULL) == SQLITE_OK,
+              NULL, "H11", "setup: the table of the cache cannot be dropped");
+    sqlite3_close(db);
+}
+
+/* R5: wp_test_value of a value as long as the line limit allows (a step's `task` may be any string,
+   1.3): the value is copied three times into the arena (the entry, the parsed string, the answer),
+   each copy a block of its own, and any allocation can fail.  Every failure gives WP_NO_MEMORY, an
+   answer is the stored text, and the next call answers. */
+static void test_value_big(void)
+{
+    enum { BIG = 40000, ROOM = BIG + 512 };
+    char *value = malloc(BIG + 3);
+    char *json = malloc(ROOM);
+    uint8_t *line = malloc(ROOM + 16);
+    if (!value || !json || !line)
+        vec_die("out of memory");
+    value[0] = '"';
+    memset(value + 1, 'x', BIG);
+    value[BIG + 1] = '"';
+    value[BIG + 2] = '\0';
+    int n = snprintf(json, ROOM,
+                     "{\"l\":%" PRId64 ",\"c\":0,\"d\":\"" OTHER "\",\"w\":[[\"s0000000000000001\","
+                     "\"task\",%s]]}",
+                     (int64_t)(T - 9), value);
+    int m = snprintf((char *)line, ROOM + 16, "%08" PRIx32 " %s\n",
+                     crc32_of((const uint8_t *)json, (size_t)n), json);
+    if (n < 0 || n >= ROOM || m < 0 || m >= ROOM + 16)
+        vec_die("line too long");
+    wp_fake dev, dev2;
+    new_device(&dev, "big");
+    wp_fake_deliver(wp_fake_folder_find(&dev, ROOT), OTHER ".log", line, (size_t)m);
+    wp_core *origin = start(&dev);
+    new_device(&dev2, "big-copy");
+    copy_folder(&dev, &dev2);
+    long failed = 0;
+    for (long k = 0; k < 40; k++) {
+        wp_core *copy = NULL;
+        if (wp_test_clone(origin, wp_fake_host(&dev2), &copy) != WP_OK || !copy)
+            vec_die("wp_test_clone failed on a fresh device");
+        const char *got = "stale";
+        wp_buf_fail_after(k);
+        wp_status st = wp_test_value(copy, "s0000000000000001", "task", &got);
+        const bool fired = st == WP_NO_MEMORY;
+        wp_buf_fail_after(-1);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                  "wp_test_value of a long value, allocation %ld failing: status %d", k, (int)st);
+        if (st == WP_OK)
+            vec_check(got && strcmp(got, value) == 0, NULL, "1.6",
+                      "wp_test_value of a long value, allocation %ld failing: another text", k);
+        if (fired) {
+            failed++;
+            got = "stale";
+            vec_check(wp_test_value(copy, "s0000000000000001", "task", &got) == WP_OK && got &&
+                          strcmp(got, value) == 0,
+                      NULL, "1.6", "wp_test_value after the failure of allocation %ld", k);
+        }
+        wp_close(copy);
+    }
+    vec_check(failed > 0, NULL, "0.1", "no allocation failure reached wp_test_value");
+    end_device(&dev2);
+    wp_close(origin);
+    end_device(&dev);
+    free(value);
+    free(json);
+    free(line);
+}
+
+/* R4: the second load of the snapshot of test_ui_start: with the panel open, the refresh of
+   wp_ui_begin meets the cache error in the offers' read of the run (1.9), remakes the cache and
+   carries on; the load that follows (the cache changed) can run out of memory.  Every result is
+   WP_OK or WP_NO_MEMORY and after the next read pass the call answers from the logs. */
+static void test_m4_second_load(void)
+{
+    static e4 q;
+    long failed = 0;
+    for (long k = 0; k < 400; k++) {
+        e4_fixture(&q);
+        vec_check(wp_open_panel(q.core, e4_day(DAY4)) == WP_OK, NULL, "5.3", "setup: the panel");
+        e4_spoil_cache(&q);
+        int64_t f = 5;
+        const char *line = NULL;
+        bool amber = false;
+        wp_buf_fail_after(k);
+        wp_status st = wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber);
+        wp_buf_fail_after(-1);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "1.9",
+                  "wp_test_day, panel open, spoiled cache, allocation %ld failing: status %d", k,
+                  (int)st);
+        if (st == WP_NO_MEMORY) {
+            failed++;
+            /* the cache made empty by the failed rebuild is filled by the next read pass (1.9) */
+            vec_check(wp_folder_changed(q.core) == WP_OK, NULL, "1.9", "setup: the read pass");
+            wp_status again = wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber);
+            vec_check(again == WP_OK && f == -50 && line, NULL, "1.9",
+                      "wp_test_day after the failure of allocation %ld: status %d, %lld", k,
+                      (int)again, (long long)f);
+        }
+        e4_close(&q);
+        if (st == WP_OK && k > 0)
+            break;
+    }
+    vec_check(failed > 0, NULL, "1.9", "no allocation failure reached the second load");
+}
+
+/* 1.9: a cache error met by the day, the offers or Undo on offer: the cache is remade, what was
+   asked is not answered, and the next call answers as on a cache that was never spoiled. */
+static void test_m4_spoiled_cache(void)
+{
+    static e4 q;
+    int64_t f = 5;
+    const char *line = NULL;
+    bool amber = true, offered = false;
+    offers_out o = {{0}};
+
+    /* The day after an edit and a spoiled cache: the snapshot is read again, the error is met, the
+       cache is remade and the day is answered from it (B4 now takes 15 minutes: 100 - 105). */
+    for (int fault = 0; fault < 2; fault++) {
+        e4_fixture(&q);
+        const char *outcome = NULL;
+        vec_check(wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber) == WP_OK && f == -50, NULL,
+                  "5.1", "setup: the day");
+        vec_check(wp_test_edit(q.core, "[[\"" B4 "\",\"len\",15]]", &outcome) == WP_OK && outcome &&
+                      strcmp(outcome, "written") == 0,
+                  NULL, "1.12", "setup: the edit");
+        e4_spoil_cache(&q);
+        f = 5;
+        line = NULL;
+        amber = true;
+        if (fault) {
+            /* 1.9: the new cache cannot be made: "Cannot open local data". */
+            wp_test_fail_cache(q.core, 0, 1);
+            vec_check(wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber) ==
+                              WP_EXIT_NO_LOCAL_DATA &&
+                          f == 5 && line == NULL && amber,
+                      NULL, "1.9", "wp_test_day on a spoiled cache that cannot be remade");
+            vec_check(wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber) == WP_EXIT_NO_LOCAL_DATA,
+                      NULL, "1.9", "after the exit the status stays");
+        } else {
+            vec_check(wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber) == WP_OK && f == -5 &&
+                          line && amber,
+                      NULL, "1.9", "wp_test_day on a spoiled cache gave %lld", (long long)f);
+        }
+        e4_close(&q);
+    }
+
+    /* The offers and Undo on offer, with the snapshot made: the cache error is met by their own read. */
+    e4_fixture(&q);
+    e4_setup(&q);
+    vec_check(wp_test_day(q.core, e4_day(DAY4), &f, &line, &amber) == WP_OK, NULL, "5.1",
+              "setup: the day");
+    e4_spoil_cache(&q);
+    vec_check(wp_test_offers(q.core, e4_day(DAY4), e4_offer_cb, &o) == WP_OK && o.text[0] == '\0',
+              NULL, "1.9", "wp_test_offers on a spoiled cache gave %s", o.text);
+    vec_check(wp_test_offers(q.core, e4_day(DAY4), e4_offer_cb, &o) == WP_OK && o.text[0] != '\0',
+              NULL, "5.3", "wp_test_offers after the rebuild gave nothing");
+    e4_close(&q);
+    e4_fixture(&q);
+    e4_setup(&q);
+    vec_check(wp_test_undo_offered(q.core, e4_id(A4), WP_UNDO_LENGTH, &offered) == WP_OK && offered,
+              NULL, "7.2", "setup: Undo on offer");
+    e4_spoil_cache(&q);
+    offered = false;
+    vec_check(wp_test_undo_offered(q.core, e4_id(A4), WP_UNDO_LENGTH, &offered) == WP_OK &&
+                  !offered,
+              NULL, "1.9", "wp_test_undo_offered on a spoiled cache answered");
+    e4_close(&q);
+}
+
+/* 5.3: the task of this install's own run is not offered. */
+static void test_m4_offers_with_a_run(void)
+{
+    static e4 q;
+    e4_fixture(&q);
+    offers_out o = {{0}};
+    vec_check(wp_test_offers(q.core, e4_day(DAY4), e4_offer_cb, &o) == WP_OK &&
+                  strcmp(o.text, A4 ":1;" B4 ":1;" C4 ":0") == 0,
+              NULL, "5.3", "the offers of the over day: %s", o.text);
+    const char *outcome = NULL;
+    vec_check(wp_test_edit(q.core,
+                           "[[\"r00000000000000aa\",\"run\",{\"task\":\"" A4
+                           "\",\"start\":1799999000000}]]",
+                           &outcome) == WP_OK &&
+                  outcome && strcmp(outcome, "written") == 0,
+              NULL, "2.4", "setup: the run");
+    o.text[0] = '\0';
+    vec_check(wp_test_offers(q.core, e4_day(DAY4), e4_offer_cb, &o) == WP_OK &&
+                  strcmp(o.text, B4 ":1;" C4 ":0") == 0,
+              NULL, "5.3", "the offers with a run on " A4 ": %s", o.text);
+    e4_close(&q);
+}
+
+/* The arguments of the user actions that are not a task, a day or a number, and the two actions
+   of 8.5. */
+static void test_m4_argument_edges(void)
+{
+    static e4 q;
+    e4_fixture(&q);
+    wp_core *core = q.core;
+    bad4 b = {&q, e4_calls(&q.dev), e4_own_len(&q), 0};
+    const char *r = "stale";
+    static const struct {
+        const char *name, *args;
+    } bad[] = {
+        {"tick", "[\"" A4 "x\"]"},                        /* 18 bytes: no room for the NUL */
+        {"tick", "[\"t00000000000000a1\\u0000\"]"},       /* the NUL inside */
+        {"put_on_day", "[\"" A4 "\",\"2027-01-15x\",1]"}, /* 11 bytes: no room for the NUL */
+        {"put_on_day", "[\"" A4 "\",\"2027-01-15\\u0000\",1]"},
+        {"rename_step", "[1,\"x\"]"}, /* a step is a string */
+        {"move_step", "[null,null]"},
+        {"create_task", "[\"x\",\"" DAY4 "\",null]"}, /* a day needs its part */
+        {"create_task", "[\"x\",\"" TOMORROW4 "\",null]"},
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        char what[160];
+        snprintf(what, sizeof what, "wp_test_user_action(%s, %s)", bad[i].name, bad[i].args);
+        bad4_check(&b, what, wp_test_user_action(core, bad[i].name, bad[i].args, &r));
+    }
+    vec_check(strcmp(r, "stale") == 0, NULL, "0.1", "an invalid call set *result_json");
+
+    /* 8.5: "Use N" writes len = N, "Keep" writes kept = N. */
+    const char *json = NULL;
+    vec_check(e4_act(&q, "use_usual", "[\"" A4 "\",45]", &r) == WP_OK && r &&
+                  strcmp(r, "null") == 0,
+              NULL, "8.5", "use_usual");
+    vec_check(wp_test_value(core, A4, "len", &json) == WP_OK && json && strcmp(json, "45") == 0,
+              NULL, "8.5", "use_usual: len is %s", json ? json : "(null)");
+    vec_check(e4_act(&q, "keep_length", "[\"" B4 "\",30]", &r) == WP_OK && r &&
+                  strcmp(r, "null") == 0,
+              NULL, "8.5", "keep_length");
+    vec_check(wp_test_value(core, B4, "kept", &json) == WP_OK && json && strcmp(json, "30") == 0,
+              NULL, "8.5", "keep_length: kept is %s", json ? json : "(null)");
+    e4_close(&q);
+}
+
+/* ---- M5: the timer through the test entry points (6.1 to 6.5, D-M5-11) ------------------------- */
+
+#define MIN5 ((int64_t)60000)
+#define NOBODY5 "t00000000000000ff"
+
+/* wp_test_own_run: the run is on `task` since `start`, or (task NULL) there is none. */
+static bool e5_on(e4 *q, const char *task, int64_t start)
+{
+    bool running = task == NULL;
+    wp_id id;
+    int64_t at = -5;
+    memset(&id, 'z', sizeof id);
+    if (wp_test_own_run(q->core, &running, &id, &at) != WP_OK)
+        return false;
+    if (task == NULL)
+        return !running && id.text[0] == '\0' && at == 0;
+    return running && strcmp(id.text, task) == 0 && at == start;
+}
+
+static int64_t e5_measured(e4 *q, const char *task)
+{
+    int64_t minutes = -5;
+    if (wp_test_measured_minutes(q->core, e4_id(task), &minutes) != WP_OK)
+        return -1;
+    return minutes;
+}
+
+/* The user action did nothing: no line, "null". */
+static bool e5_nothing(e4 *q, const char *name, const char *args)
+{
+    const size_t own = e4_own_len(q);
+    const char *r = NULL;
+    return e4_act(q, name, args, &r) == WP_OK && r && strcmp(r, "null") == 0 &&
+           e4_own_len(q) == own;
+}
+
+static bool e5_edit(e4 *q, const char *name, const char *args)
+{
+    const size_t own = e4_own_len(q);
+    const char *r = NULL;
+    return e4_act(q, name, args, &r) == WP_OK && r && strcmp(r, "null") == 0 && e4_own_len(q) > own;
+}
+
+/* A line of the other install applied with no last step after it (wp_test_apply_line). */
+static void e5_apply(e4 *q, int64_t l, const char *item, const char *field, const char *value)
+{
+    uint8_t line[1200];
+    const size_t n = make_line(line, sizeof line, l, 0, OTHER, item, field, value);
+    bool valid = false;
+    vec_check(wp_test_apply_line(q->core, line, n, &valid) == WP_OK && valid, NULL, "1.5",
+              "setup: the line of %s %s", item, field);
+}
+
+/* Start, stop, the three answers of the question, the last step of a pass alone, the run and the
+   measured minutes, on a task of 60 minutes (A4, B4: T = 120) and one of 30 (C4: T = 60). */
+static void test_m5_direct(void)
+{
+    static e4 q;
+    e4_fixture(&q);
+    wp_core *core = q.core;
+    const int64_t t0 = NOW4;
+    vec_check(e5_on(&q, NULL, 0) && e5_measured(&q, A4) == 0, NULL, "2.4",
+              "a new install has a run or measured minutes");
+    vec_check(e5_nothing(&q, "stop_timer", "[]") && e5_nothing(&q, "stop_now", "[]") &&
+                  e5_nothing(&q, "still_working", "[]") && e5_nothing(&q, "save_minutes", "[0]") &&
+                  e5_nothing(&q, "save_minutes", "[null]"),
+              NULL, "6.2", "an end of no timer did something");
+    vec_check(e5_nothing(&q, "start_timer", "[\"" NOBODY5 "\"]") && e5_on(&q, NULL, 0), NULL, "6.1",
+              "a start on a task that is not visible");
+    vec_check(e5_edit(&q, "start_timer", "[\"" A4 "\"]") && e5_on(&q, A4, t0), NULL, "6.1",
+              "start on " A4);
+    vec_check(e5_nothing(&q, "start_timer", "[\"" A4 "\"]") && e5_on(&q, A4, t0), NULL, "6.1",
+              "a start on the task of the run did something");
+    q.dev.now_ms = t0 + 10 * MIN5 + 30000;
+    vec_check(e5_nothing(&q, "stop_now", "[]") && e5_nothing(&q, "still_working", "[]") &&
+                  e5_nothing(&q, "save_minutes", "[3]") && e5_on(&q, A4, t0),
+              NULL, "6.5", "an answer to a question that is not shown did something");
+    vec_check(e5_edit(&q, "stop_timer", "[]") && e5_on(&q, NULL, 0) && e5_measured(&q, A4) == 10 &&
+                  e5_measured(&q, B4) == 0 && e5_measured(&q, NOBODY5) == 0,
+              NULL, "6.4", "stop after 10.5 minutes: measured %lld",
+              (long long)e5_measured(&q, A4));
+
+    /* 6.5: Still working at 125 of T = 120: the question is back at 245; Save then */
+    const int64_t t1 = q.dev.now_ms;
+    vec_check(e5_edit(&q, "start_timer", "[\"" B4 "\"]") && e5_on(&q, B4, t1), NULL, "6.1",
+              "start on " B4);
+    q.dev.now_ms = t1 + 125 * MIN5;
+    vec_check(e5_nothing(&q, "still_working", "[]") && e5_nothing(&q, "save_minutes", "[5]") &&
+                  e5_nothing(&q, "stop_now", "[]") && e5_on(&q, B4, t1),
+              NULL, "6.5", "Still working, then the answers of the snoozed question");
+    q.dev.now_ms = t1 + 244 * MIN5 + 59999;
+    vec_check(e5_nothing(&q, "save_minutes", "[5]") && e5_on(&q, B4, t1), NULL, "6.5",
+              "Save one millisecond before the snooze ends");
+    q.dev.now_ms = t1 + 245 * MIN5;
+    vec_check(e5_nothing(&q, "save_minutes", "[null]") && e5_nothing(&q, "save_minutes", "[246]") &&
+                  e5_nothing(&q, "save_minutes", "[-1]") &&
+                  e5_nothing(&q, "save_minutes", "[-9007199254740991]") && e5_on(&q, B4, t1),
+              NULL, "6.5",
+              "Save of an empty field, of more than the elapsed minutes, or of less than 0");
+    vec_check(e5_edit(&q, "save_minutes", "[100]") && e5_on(&q, NULL, 0) &&
+                  e5_measured(&q, B4) == 100,
+              NULL, "6.5", "Save of 100: measured %lld", (long long)e5_measured(&q, B4));
+
+    /* Stop now at 61 of T = 60 */
+    const int64_t t2 = q.dev.now_ms;
+    vec_check(e5_edit(&q, "start_timer", "[\"" C4 "\"]") && e5_on(&q, C4, t2), NULL, "6.1",
+              "start on " C4);
+    q.dev.now_ms = t2 + 59 * MIN5;
+    vec_check(e5_nothing(&q, "stop_now", "[]") && e5_on(&q, C4, t2), NULL, "6.5",
+              "Stop now at 59 elapsed minutes of a task of 30");
+    q.dev.now_ms = t2 + 61 * MIN5;
+    vec_check(e5_edit(&q, "stop_now", "[]") && e5_on(&q, NULL, 0) && e5_measured(&q, C4) == 61,
+              NULL, "6.5", "Stop now at 61: measured %lld", (long long)e5_measured(&q, C4));
+
+    /* 6.3 rule 1 by the last step alone: the line that ticks the task is applied with no pass */
+    const int64_t t3 = q.dev.now_ms;
+    char value[160];
+    vec_check(e5_edit(&q, "start_timer", "[\"" A4 "\"]") && e5_on(&q, A4, t3), NULL, "6.1",
+              "start on " A4 " again");
+    snprintf(value, sizeof value, "%" PRId64, t3 + 3 * MIN5);
+    e5_apply(&q, t3 + 1, A4, "done", value);
+    q.dev.now_ms = t3 + 10 * MIN5;
+    size_t own = e4_own_len(&q);
+    vec_check(e5_on(&q, A4, t3) && e4_own_len(&q) == own, NULL, "6.3",
+              "a line applied alone ended the timer");
+    vec_check(wp_test_after_read_pass(core, -1) == WP_INVALID_ARGUMENT &&
+                  wp_test_after_read_pass(core, INT64_C(9007199254740992)) == WP_INVALID_ARGUMENT &&
+                  wp_test_after_read_pass(core, INT64_MIN) == WP_INVALID_ARGUMENT &&
+                  wp_test_after_read_pass(core, INT64_MAX) == WP_INVALID_ARGUMENT &&
+                  e4_own_len(&q) == own && e5_on(&q, A4, t3),
+              NULL, "0.1", "wp_test_after_read_pass with a now that is no time");
+    vec_check(wp_test_after_read_pass(core, q.dev.now_ms) == WP_OK && e4_own_len(&q) > own &&
+                  e5_on(&q, NULL, 0) && e5_measured(&q, A4) == 13,
+              NULL, "6.3", "the last step with the task done: measured %lld",
+              (long long)e5_measured(&q, A4));
+    own = e4_own_len(&q);
+    vec_check(wp_test_after_read_pass(core, q.dev.now_ms) == WP_OK &&
+                  wp_test_after_read_pass(core, 0) == WP_OK &&
+                  wp_test_after_read_pass(core, INT64_C(9007199254740991)) == WP_OK &&
+                  e4_own_len(&q) == own,
+              NULL, "6.3", "the last step with no timer wrote a line");
+
+    /* 2.4: a run on a string that is no task id; one that does not fit a wp_id has an empty id.
+       6.3 rule 2 ends each at the last step. */
+    static const struct {
+        const char *json, *id;
+    } runs[] = {{"x", "x"},
+                {"t00000000000000a", "t00000000000000a"},
+                {NOBODY5, NOBODY5},
+                {"", ""},
+                {A4 "x", ""},
+                {"a\\u0000b", ""},
+                {"a very long string that is no task id at all", ""}};
+    for (size_t i = 0; i < sizeof runs / sizeof runs[0]; i++) {
+        const int64_t now = q.dev.now_ms += MIN5;
+        snprintf(value, sizeof value, "{\"task\":\"%s\",\"start\":%" PRId64 "}", runs[i].json,
+                 now - 5 * MIN5 - (int64_t)i);
+        e5_apply(&q, now, "r" ME, "run", value);
+        own = e4_own_len(&q);
+        vec_check(e5_on(&q, runs[i].id, now - 5 * MIN5 - (int64_t)i), NULL, "2.4",
+                  "the run on \"%s\"", runs[i].json);
+        vec_check(wp_test_after_read_pass(core, now) == WP_OK && e4_own_len(&q) > own &&
+                      e5_on(&q, NULL, 0),
+                  NULL, "6.3", "the last step with a run on \"%s\"", runs[i].json);
+    }
+    e4_close(&q);
+}
+
+/* The entry points of the timer after an exit, and with the arguments they refuse. */
+static void test_m5_invalid(void)
+{
+    static const wp_status exits[] = {WP_EXIT_ALREADY_RUNNING, WP_EXIT_NO_LOCAL_DATA, WP_RESTART};
+    static e4 q;
+    for (size_t e = 0; e < sizeof exits / sizeof exits[0]; e++) {
+        e4_fixture(&q);
+        wp_core *core = q.core;
+        vec_check(e5_edit(&q, "start_timer", "[\"" A4 "\"]"), NULL, "6.1", "setup: the timer");
+        core->store.exit = exits[e];
+        const unsigned long calls = e4_calls(&q.dev);
+        const size_t own = e4_own_len(&q);
+        bool running = false;
+        wp_id id = e4_id(B4);
+        int64_t at = -5, minutes = -5;
+        const char *r = NULL;
+        vec_check(wp_test_after_read_pass(core, NOW4) == exits[e] &&
+                      wp_test_after_read_pass(core, -1) == exits[e],
+                  NULL, "1.9", "wp_test_after_read_pass after exit %d", (int)exits[e]);
+        vec_check(wp_test_own_run(core, &running, &id, &at) == exits[e] && !running &&
+                      strcmp(id.text, B4) == 0 && at == -5,
+                  NULL, "1.9", "wp_test_own_run after exit %d", (int)exits[e]);
+        vec_check(wp_test_measured_minutes(core, e4_id(A4), &minutes) == exits[e] &&
+                      wp_test_measured_minutes(core, e4_id("s00000000000000a1"), &minutes) ==
+                          exits[e] &&
+                      minutes == -5,
+                  NULL, "1.9", "wp_test_measured_minutes after exit %d", (int)exits[e]);
+        vec_check(wp_test_user_action(core, "stop_timer", "[]", &r) == exits[e] && r == NULL, NULL,
+                  "1.9", "stop_timer after exit %d", (int)exits[e]);
+        vec_check(e4_calls(&q.dev) == calls && e4_own_len(&q) == own, NULL, "1.9",
+                  "an entry point of the timer did something after exit %d", (int)exits[e]);
+        core->store.exit = WP_OK;
+        e4_close(&q);
+    }
+    e4_fixture(&q);
+    wp_core *core = q.core;
+    bad4 b = {&q, e4_calls(&q.dev), e4_own_len(&q), 0};
+    int64_t minutes = -5;
+    const char *r = "stale";
+    static const char *const not_tasks[] = {"s00000000000000a1", "g00000000000000a1",
+                                            "r00000000000000aa", "t00000000000000A1",
+                                            "t00000000000000a",  ""};
+    for (size_t i = 0; i < sizeof not_tasks / sizeof not_tasks[0]; i++) {
+        wp_id id;
+        memset(&id, 0, sizeof id);
+        memcpy(id.text, not_tasks[i], strlen(not_tasks[i]));
+        BAD4(wp_test_measured_minutes(core, id, &minutes));
+    }
+    wp_id full;
+    memset(&full, 't', sizeof full); /* no NUL in the id */
+    BAD4(wp_test_measured_minutes(core, full, &minutes));
+    vec_check(minutes == -5, NULL, "0.1", "an invalid call set *minutes");
+    static const struct {
+        const char *name, *args;
+    } bad[] = {
+        {"start_timer", "[]"},
+        {"start_timer", "[null]"},
+        {"start_timer", "[\"s00000000000000a1\"]"},
+        {"start_timer", "[\"" A4 "\",1]"},
+        {"stop_timer", "[\"" A4 "\"]"},
+        {"still_working", "[1]"},
+        {"stop_now", "[null]"},
+        {"save_minutes", "[]"},
+        {"save_minutes", "[\"5\"]"},
+        {"save_minutes", "[5.5]"},
+        {"save_minutes", "[true]"},
+        {"save_minutes", "[5,5]"},
+        {"save_minutes", "[9007199254740992]"},
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        char what[160];
+        snprintf(what, sizeof what, "wp_test_user_action(%s, %s)", bad[i].name, bad[i].args);
+        bad4_check(&b, what, wp_test_user_action(core, bad[i].name, bad[i].args, &r));
+    }
+    vec_check(strcmp(r, "stale") == 0, NULL, "0.1", "an invalid call set *result_json");
+    e4_close(&q);
+}
+
+/* A state for the failing calls: this install's timer on A4 for 125 minutes (the question is
+   shown), and a line that ticked A4 three minutes after the start applied with no last step. */
+static void e5_fixture(e4 *q)
+{
+    e4_fixture(q);
+    char value[64];
+    vec_check(e5_edit(q, "start_timer", "[\"" A4 "\"]"), NULL, "6.1", "setup: the timer");
+    snprintf(value, sizeof value, "%" PRId64, NOW4 + 3 * MIN5);
+    e5_apply(q, NOW4 + 1, A4, "done", value);
+    q->dev.now_ms = NOW4 + 125 * MIN5;
+}
+
+typedef enum call5 {
+    C5_OWN_RUN,
+    C5_MEASURED,
+    C5_LAST_STEP,
+    C5_STOP,
+    C5_STOP_NOW,
+    C5_STILL,
+    C5_SAVE,
+    C5_START,
+    C5_COUNT
+} call5;
+
+static const char *const call5_name[C5_COUNT] = {"wp_test_own_run",
+                                                 "wp_test_measured_minutes",
+                                                 "wp_test_after_read_pass",
+                                                 "stop_timer",
+                                                 "stop_now",
+                                                 "still_working",
+                                                 "save_minutes",
+                                                 "start_timer"};
+
+/* The minutes at which the clean call ends the timer, or -1 when it does not. */
+static const int64_t call5_end[C5_COUNT] = {-1, -1, 3, 125, 125, -1, 7, 125};
+
+static wp_status e5_call(e4 *q, call5 which)
+{
+    const char *r = NULL;
+    bool running = false;
+    wp_id id;
+    int64_t n = 0;
+    switch (which) {
+    case C5_OWN_RUN:
+        return wp_test_own_run(q->core, &running, &id, &n);
+    case C5_MEASURED:
+        return wp_test_measured_minutes(q->core, e4_id(A4), &n);
+    case C5_LAST_STEP:
+        return wp_test_after_read_pass(q->core, q->dev.now_ms);
+    case C5_STOP:
+        return wp_test_user_action(q->core, "stop_timer", "[]", &r);
+    case C5_STOP_NOW:
+        return wp_test_user_action(q->core, "stop_now", "[]", &r);
+    case C5_STILL:
+        return wp_test_user_action(q->core, "still_working", "[]", &r);
+    case C5_SAVE:
+        return wp_test_user_action(q->core, "save_minutes", "[7]", &r);
+    default:
+        return wp_test_user_action(q->core, "start_timer", "[\"" B4 "\"]", &r);
+    }
+}
+
+/* After a call that may have failed: the core answers, and the timer is as it was or ended where
+   the clean call ends it (measured minutes say where). */
+static void e5_check(e4 *q, call5 which, size_t own, bool clean, const char *how, long k)
+{
+    const bool grown = e4_own_len(q) != own;
+    bool running = false;
+    wp_id id;
+    int64_t at = 0;
+    wp_status st = wp_test_own_run(q->core, &running, &id, &at);
+    const int64_t measured = e5_measured(q, A4);
+    vec_check(st == WP_OK && measured >= 0, NULL, "1.9", "%s, %s %ld: no answer afterwards: %d",
+              call5_name[which], how, k, (int)st);
+    if (grown)
+        vec_check(call5_end[which] >= 0 && measured == call5_end[which] &&
+                      (which == C5_START ? running && strcmp(id.text, B4) == 0 : !running),
+                  NULL, "6.2", "%s, %s %ld: a line, measured %lld, running %d", call5_name[which],
+                  how, k, (long long)measured, (int)running);
+    else
+        vec_check(running && strcmp(id.text, A4) == 0 && at == NOW4 && measured == 0 &&
+                      !(clean && call5_end[which] >= 0),
+                  NULL, "6.2", "%s, %s %ld: no line, measured %lld, running %d", call5_name[which],
+                  how, k, (long long)measured, (int)running);
+}
+
+/* Every allocation of the core, then of SQLite, failing in turn; the cache spoiled (1.9: remade, or
+   the app ends when it cannot be); the statements of the cache interrupted one instruction after
+   the other. */
+static void test_m5_failures(void)
+{
+    static e4 q;
+    for (int which = 0; which < C5_COUNT; which++) {
+        e5_fixture(&q);
+        size_t own = e4_own_len(&q);
+        wp_status st = e5_call(&q, (call5)which);
+        vec_check(st == WP_OK, NULL, "0.1", "%s: the clean call gave %d", call5_name[which],
+                  (int)st);
+        e5_check(&q, (call5)which, own, true, "clean", 0);
+        e4_close(&q);
+        for (int kind = 0; kind < 2; kind++) {
+            long clean = 0, failed = 0;
+            for (long k = 0; k < 4000 && clean < 3; k++) {
+                e5_fixture(&q);
+                own = e4_own_len(&q);
+                if (kind == 0)
+                    wp_buf_fail_after(k);
+                else
+                    sq_fail_after(k);
+                st = e5_call(&q, (call5)which);
+                wp_buf_fail_after(-1);
+                const bool fired = kind == 0 ? st == WP_NO_MEMORY : sq_countdown < 0;
+                sq_fail_after(-1);
+                vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                          "%s, allocation %d.%ld failing: status %d", call5_name[which], kind, k,
+                          (int)st);
+                failed += st == WP_NO_MEMORY;
+                clean = fired ? 0 : clean + 1;
+                e5_check(&q, (call5)which, own, !fired, kind ? "SQLite's allocation" : "allocation",
+                         k);
+                e4_close(&q);
+            }
+            vec_check(clean == 3, NULL, "0.1", "%s still fails with 4000 failures of kind %d",
+                      call5_name[which], kind);
+            (void)failed;
+        }
+        for (int ends = 0; ends < 2; ends++) {
+            for (int loaded = 0; loaded < 2; loaded++) {
+                e5_fixture(&q);
+                if (loaded) /* the snapshot is read: the error is met by the call's own read */
+                    vec_check(e5_measured(&q, A4) == 0, NULL, "6.4", "setup: the snapshot");
+                own = e4_own_len(&q);
+                e4_spoil_cache(&q);
+                q.dev.fail_delete_cache = ends == 1;
+                st = e5_call(&q, (call5)which);
+                q.dev.fail_delete_cache = false;
+                if (loaded && which == C5_MEASURED) /* answered from the snapshot: no read */
+                    vec_check(st == WP_OK, NULL, "6.4",
+                              "%s on a spoiled cache, the snapshot read: status %d",
+                              call5_name[which], (int)st);
+                else if (ends)
+                    vec_check(st == WP_EXIT_NO_LOCAL_DATA, NULL, "1.9",
+                              "%s on a spoiled cache that cannot be deleted: status %d",
+                              call5_name[which], (int)st);
+                else
+                    vec_check(st == WP_OK && q.core->store.exit == WP_OK, NULL, "1.9",
+                              "%s on a spoiled cache: status %d", call5_name[which], (int)st);
+                e4_close(&q);
+            }
+        }
+        for (int ends = 0; ends < 2; ends++) {
+            long exits = 0;
+            bool fired = true;
+            for (long k = 0; fired; k++) {
+                if (k > 20000)
+                    vec_die("%s: more than 20000 instructions", call5_name[which]);
+                e5_fixture(&q);
+                if (which != C5_MEASURED) /* the snapshot is read: the call's own reads are met */
+                    vec_check(e5_measured(&q, A4) == 0, NULL, "6.4", "setup: the snapshot");
+                own = e4_own_len(&q);
+                sqlite3 *db = wp_cache_db(q.core->store.cache);
+                const uint64_t serial = q.core->store.cache_serial;
+                q.dev.fail_delete_cache = ends == 1;
+                sqh_arm(db, SQH_INTERRUPT, k);
+                st = e5_call(&q, (call5)which);
+                fired = sqh_fired();
+                if (q.core->store.cache != NULL && q.core->store.cache_serial == serial)
+                    sqh_unarm(db);
+                else
+                    sqh_left = -1;
+                q.dev.fail_delete_cache = false;
+                vec_check(st == q.core->store.exit &&
+                              (st == WP_OK || (ends == 1 && fired && st == WP_EXIT_NO_LOCAL_DATA)),
+                          NULL, "1.9", "%s, instruction %ld interrupted (ends %d): status %d",
+                          call5_name[which], k, ends, (int)st);
+                if (st == WP_OK)
+                    e5_check(&q, (call5)which, own, !fired, "instruction", k);
+                else
+                    exits++;
+                e4_close(&q);
+            }
+            vec_check(ends == 0 || exits > 0, NULL, "1.9", "%s: no interrupted run ended the app",
+                      call5_name[which]);
+        }
+    }
+}
+
+/* As test_m4_second_load, with an edit in the rebuild: this install's timer is on D4 and a line that
+   ticks D4 is in the folder, not read yet.  The panel's offers meet the spoiled cache in the
+   refresh, the rebuild's pass reads the line and its last step ends the timer (6.3 rule 1), so the
+   snapshot the refresh read is older than the cache and the entry point reads it again: that can
+   run out of memory (WP_NO_MEMORY, nothing answered).  The timer is ended once, at the done time. */
+static void test_m5_second_load(void)
+{
+    static e4 q;
+    long failed = 0, clean = 0;
+    for (long k = 0; k < 600 && clean < 3; k++) {
+        e4_fixture(&q);
+        vec_check(e5_edit(&q, "start_timer", "[\"" D4 "\"]") &&
+                      wp_open_panel(q.core, e4_day(DAY4)) == WP_OK,
+                  NULL, "5.3", "setup: the timer and the panel");
+        uint8_t line[1200];
+        char value[64];
+        snprintf(value, sizeof value, "%" PRId64, NOW4 + 2 * MIN5);
+        const size_t n =
+            make_line(line, sizeof line, NOW4 + 1, 0, "00000000000000ee", D4, "done", value);
+        wp_fake_deliver(wp_fake_folder_find(&q.dev, PATH4), "00000000000000ee.log", line, n);
+        q.dev.now_ms = NOW4 + 10 * MIN5;
+        int64_t f = 5;
+        const char *text = NULL;
+        bool amber = false;
+        vec_check(wp_test_day(q.core, e4_day(DAY4), &f, &text, &amber) == WP_OK && f == -50, NULL,
+                  "5.1", "setup: the day");
+        e4_spoil_cache(&q);
+        f = 5;
+        wp_buf_fail_after(k);
+        wp_status st = wp_test_day(q.core, e4_day(DAY4), &f, &text, &amber);
+        wp_buf_fail_after(-1);
+        vec_check(st == WP_OK ? f == -50 : st == WP_NO_MEMORY && f == 5, NULL, "1.9",
+                  "wp_test_day, an edit in the rebuild, allocation %ld failing: status %d, %lld", k,
+                  (int)st, (long long)f);
+        failed += st == WP_NO_MEMORY;
+        clean = st == WP_OK ? clean + 1 : 0;
+        vec_check(wp_folder_changed(q.core) == WP_OK &&
+                      wp_test_day(q.core, e4_day(DAY4), &f, &text, &amber) == WP_OK && f == -50 &&
+                      e5_on(&q, NULL, 0) && e5_measured(&q, D4) == 2,
+                  NULL, "6.3", "after allocation %ld failed: the day %lld, measured %lld", k,
+                  (long long)f, (long long)e5_measured(&q, D4));
+        e4_close(&q);
+    }
+    vec_check(failed > 0 && clean == 3, NULL, "1.9", "an edit in the rebuild: %ld calls failed",
+              failed);
+}
+#endif
+
 int main(int argc, char **argv)
 {
+    sq_install();
     const char *vectors = vec_path(argc, argv, "storage.tsv");
     g_dir = argc > 2 ? argv[2] : argv[1];
     app a;
@@ -1879,6 +3251,25 @@ int main(int argc, char **argv)
     test_rebuild_in_unavailable_mode();
     test_host_text_is_copied();
     test_entry_cache_error();
+    test_every_entry_after_exit();
+    test_entry_arguments();
+    test_clone_fails();
+    test_spoiled_cache();
+    test_entry_points_out_of_memory();
+    test_call_without_cache();
+    test_edit_arena_out_of_memory();
+    test_cache_reads_out_of_memory();
+#ifdef WP_HAS_M4_ENTRIES
+    test_m4_spoiled_cache();
+    test_value_big();
+    test_m4_second_load();
+    test_m4_offers_with_a_run();
+    test_m4_argument_edges();
+    test_m5_direct();
+    test_m5_invalid();
+    test_m5_failures();
+    test_m5_second_load();
+#endif
 #ifdef WP_HAS_M4_ENTRIES
     run_m4_entries(vec_path(argc, argv, "entries4.tsv"));
 #endif

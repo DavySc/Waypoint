@@ -22,6 +22,8 @@
 #include "files.h"
 #include "logname.h"
 #include "readpass.h"
+#include "sqfail.h"
+#include "sqhook.h"
 #include "store.h"
 
 #define ROOT "/private/logs"
@@ -746,6 +748,176 @@ static void test_out_of_memory(void)
     scn_list_free(&want_logs);
 }
 
+/* ---- SQLite failing in turn ----------------------------------------------------- */
+
+/* The folder of fill_oom_folder, and N of 5 in the empty cache: the pass resets it and counts. */
+static void prep_counting(wp_fake *dev, app *a)
+{
+    fill_oom_folder(dev, a);
+    set_damaged(a, 5);
+}
+
+/* The same, read once, then the logs change: one is shorter than its position, one has other bytes
+   before its position: both are read again from 0. */
+static void prep_reset(wp_fake *dev, app *a)
+{
+    fill_oom_folder(dev, a);
+    bool complete = false;
+    if (wp_readpass_logs(&a->store, &complete) != WP_ERR_OK || !complete)
+        vec_die("the first pass failed");
+    uint8_t l1[256], l2[256], buf[512], *p = buf;
+    size_t n1 = make_line(l1, sizeof l1, 15, "f", 5);
+    size_t n2 = make_line(l2, sizeof l2, 16, "g", 6);
+    p = cat(p, l1, n1);
+    wp_fake_deliver(root_of(dev), OTHER, buf, (size_t)(p - buf)); /* shorter than its position */
+    p = buf;
+    p = cat(p, l2, n2);
+    p = cat(p, "junk\n", 5);
+    wp_fake_deliver(root_of(dev), THIRD, buf,
+                    (size_t)(p - buf)); /* other bytes before its position */
+}
+
+typedef void (*pass_prep)(wp_fake *dev, app *a);
+
+/* The pass with SQLite failing in turn: an error (WP_ERR_CACHE, or memory), *complete as it was, the
+   positions real; and the same pass run again leaves what a clean pass leaves. */
+static void sweep_pass(const char *label, pass_prep prep, bool early_positions)
+{
+    wp_fake dev;
+    app a;
+    scn_bytes_list want_entries = {0}, want_logs = {0};
+    device_up(&dev, &a, 0, 0);
+    prep(&dev, &a);
+    bool complete = false;
+    if (wp_readpass_logs(&a.store, &complete) != WP_ERR_OK || !complete)
+        vec_die("the clean pass failed");
+    snapshot(&a, &want_entries, &want_logs);
+    int64_t want_n = damaged_of(&a);
+    device_down(&dev, &a);
+    for (int kind = 0; kind < SW_COUNT; kind++) {
+        bool reached_end = false;
+        for (long k = 0; k < SWEEP_MAX && !reached_end; k++) {
+            device_up(&dev, &a, 0, 0);
+            prep(&dev, &a);
+            complete = false;
+            arm(wp_cache_db(a.store.cache), (sweep_kind)kind, k);
+            wp_err e = wp_readpass_logs(&a.store, &complete);
+            bool fired = disarm(wp_cache_db(a.store.cache), (sweep_kind)kind);
+            if (!fired) {
+                reached_end = true;
+                vec_check(e == WP_ERR_OK && complete, NULL, "1.7",
+                          "%s: a pass with nothing failing: %d", label, (int)e);
+            } else if (e != WP_ERR_OK) {
+                vec_check(error_fits(e, (sweep_kind)kind) || e == WP_ERR_CACHE, NULL, "1.7",
+                          "%s: pass with %s %ld failing gave error %d", label,
+                          sweep_label((sweep_kind)kind), k, (int)e);
+                vec_check(!complete, NULL, "1.7", "%s: a failed pass changed *complete", label);
+            }
+            vec_check(!early_positions || positions_hold(&a, &dev), NULL, "1.7",
+                      "%s: after %s %ld failed, a pos or head does not match the log", label,
+                      sweep_label((sweep_kind)kind), k);
+            /* an interrupted BEGIN can have begun: the caller of a failed pass rebuilds the cache (1.9) */
+            wp_cache_rollback(a.store.cache);
+            complete = false;
+            e = wp_readpass_logs(&a.store, &complete);
+            vec_check(e == WP_ERR_OK && complete, NULL, "1.7",
+                      "%s: pass run again after %s %ld: %d", label, sweep_label((sweep_kind)kind),
+                      k, (int)e);
+            vec_check(positions_hold(&a, &dev), NULL, "1.7",
+                      "%s: after the pass run again, a pos or head is wrong", label);
+            scn_bytes_list got_entries = {0}, got_logs = {0};
+            snapshot(&a, &got_entries, &got_logs);
+            scn_compare(&want_entries, &got_entries, NULL, "entries after a failed pass", label);
+            scn_compare(&want_logs, &got_logs, NULL, "logs after a failed pass", label);
+            /* N is counted only by a pass that starts in an empty cache: not by the second */
+            if (e == WP_ERR_OK && fired && kind != SW_ALLOC)
+                vec_check(damaged_of(&a) >= 0 && damaged_of(&a) <= want_n, NULL, "1.9",
+                          "%s: N is %" PRId64
+                          " after a failed pass and a second one (clean: %" PRId64 ")",
+                          label, damaged_of(&a), want_n);
+            scn_list_free(&got_entries);
+            scn_list_free(&got_logs);
+            device_down(&dev, &a);
+            vec_check(k + 1 < SWEEP_MAX, NULL, "1.7", "%s: the sweep did not end", label);
+        }
+        vec_check(reached_end, NULL, "1.7", "%s: the pass still failed with %s %d", label,
+                  sweep_label((sweep_kind)kind), SWEEP_MAX);
+    }
+    scn_list_free(&want_entries);
+    scn_list_free(&want_logs);
+}
+
+/* wp_readpass_apply_line with SQLite failing in turn: an error and nothing applied, or the line. */
+static void sweep_apply_line(void)
+{
+    wp_fake dev;
+    app a;
+    uint8_t line1[256];
+    size_t n1 = make_line(line1, sizeof line1, 5, "f", 1);
+    for (int kind = 0; kind < SW_COUNT; kind++) {
+        bool reached_end = false;
+        for (long k = 0; k < SWEEP_MAX && !reached_end; k++) {
+            device_up(&dev, &a, 0, 0);
+            bool valid = true, found = false;
+            arm(wp_cache_db(a.store.cache), (sweep_kind)kind, k);
+            wp_err e = wp_readpass_apply_line(&a.store, line1, n1, &valid);
+            bool fired = disarm(wp_cache_db(a.store.cache), (sweep_kind)kind);
+            if (e != WP_ERR_OK) {
+                vec_check(error_fits(e, (sweep_kind)kind) || e == WP_ERR_CACHE, NULL, "1.5",
+                          "apply_line with %s %ld failing gave error %d",
+                          sweep_label((sweep_kind)kind), k, (int)e);
+                vec_check(
+                    valid && (kind != SW_DENY || (!entry_is(&a, "f", 1, &found) && !found)), NULL,
+                    "1.5",
+                    "apply_line with %s %ld failing: *valid changed or the line is half applied",
+                    sweep_label((sweep_kind)kind), k);
+            } else {
+                vec_check(valid && entry_is(&a, "f", 1, &found), NULL, "1.5",
+                          "apply_line with %s %ld surviving gave a wrong cache",
+                          sweep_label((sweep_kind)kind), k);
+            }
+            if (!fired)
+                reached_end = true;
+            device_down(&dev, &a);
+        }
+        vec_check(reached_end, NULL, "1.5", "apply_line still failed with %s %d",
+                  sweep_label((sweep_kind)kind), SWEEP_MAX);
+    }
+}
+
+/* The listing fills the pass's arena up to its last block: the array of the logs needs a new one, and
+   its allocation can fail. */
+static void sweep_arena_edge(void)
+{
+    wp_fake dev;
+    app a;
+    for (int n = 293; n <= 303; n++) {
+        bool reached_end = false;
+        for (long k = 0; k < 60 && !reached_end; k++) {
+            device_up(&dev, &a, 0, 0);
+            char name[256];
+            for (int i = 0; i < n; i++) {
+                memset(name, 'x', 199);
+                snprintf(name + 199 - 6, sizeof name - 193, "%06d", i);
+                name[199] = '\0';
+                wp_fake_deliver(root_of(&dev), name, (const uint8_t *)"z", 1);
+            }
+            bool complete = false;
+            wp_buf_fail_after(k);
+            wp_err e = wp_readpass_logs(&a.store, &complete);
+            wp_buf_fail_after(-1);
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.7",
+                      "n=%d k=%ld: a pass with allocation failing gave error %d", n, k, (int)e);
+            vec_check(e == WP_ERR_NO_MEMORY ? !complete : complete, NULL, "1.7",
+                      "n=%d k=%ld: *complete is %d after error %d", n, k, (int)complete, (int)e);
+            if (e == WP_ERR_OK)
+                reached_end = true;
+            device_down(&dev, &a);
+        }
+        vec_check(reached_end, NULL, "1.7", "n=%d: the pass still failed with 60 allocations", n);
+    }
+}
+
 /* ---- store->bytes is reused (MEM-7), the pass's last step is not run -------- */
 
 static void test_reuse(void)
@@ -771,6 +943,9 @@ static void test_reuse(void)
 
 int main(int argc, char **argv)
 {
+    sq_install();
+    sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0,
+                   0); /* small allocations go to the hooked allocator too */
     const char *vectors = vec_path(argc, argv, "storage.tsv");
     app a;
     memset(&a, 0, sizeof a);
@@ -794,6 +969,10 @@ int main(int argc, char **argv)
     test_counting_reset();
     test_fresh();
     test_out_of_memory();
+    sweep_pass("counting", prep_counting, true);
+    sweep_pass("reset", prep_reset, false);
+    sweep_apply_line();
+    sweep_arena_edge();
     test_reuse();
     return vec_done("readpass");
 }
