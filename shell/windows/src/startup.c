@@ -4,10 +4,10 @@
 #include <stdio.h>
 #include <windows.h>
 
-enum { POINTS = 3, LOG_CAP = 64 * 1024 };
+enum { WPW_MARKS = 3, LOG_CAP = 64 * 1024 };
 
-static LARGE_INTEGER at[POINTS];
-static bool seen[POINTS];
+static LARGE_INTEGER at[WPW_MARKS];
+static bool seen[WPW_MARKS];
 static double created_ms = -1.0; /* the process's creation, ms before WPW_START_MAIN */
 static bool written;
 
@@ -56,7 +56,7 @@ static void append(const wchar_t *dir, const wchar_t *line)
 bool wpw_startup_mark(wpw_start_point point, const wchar_t *dir, const char *release, wchar_t *line,
                       size_t cap)
 {
-    if ((int)point < 0 || (int)point >= POINTS || seen[point]) {
+    if ((int)point < 0 || (int)point >= WPW_MARKS || seen[point]) {
         return false;
     }
     seen[point] = true;
