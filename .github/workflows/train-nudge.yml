@@ -1,0 +1,22 @@
+name: train-nudge
+
+# A label `train` added to a PR starts the next train (train.yml, docs/CI.md) at once, instead of
+# when some PR's checks next finish.  Only a dispatch: train.yml decides what is ready, from main.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  nudge:
+    if: github.event.label.name == 'train' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/dispatches" -f ref=main
