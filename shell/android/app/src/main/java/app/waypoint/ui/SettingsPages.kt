@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.waypoint.Act
 import app.waypoint.CoreBridge
 import app.waypoint.Field
@@ -109,32 +110,38 @@ fun SettingsView(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {
 @Composable
 private fun MainPage(s: Screen) {
     val p = Theme.colours
+    // As Tiimo's: a round back button, the gear and a bold title, then plain
+    // rows under bold section headings, each with an icon, a value and a chevron.
+    IconButton("left", {
+        CoreBridge.post(app.waypoint.Action(Act.SHOW_VIEW, n = app.waypoint.View.DAY))
+        CoreBridge.post(Act.TODAY)
+    }, tag = "settings:close", boxed = true)
+    Gap(16.dp)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon("settings", p.text, size = 26.dp)
         Box(Modifier.width(10.dp))
-        T(Labels.SETTINGS, Theme.type.title, p.text)
+        T(Labels.SETTINGS, Theme.type.bodyBold.copy(fontSize = 28.sp, lineHeight = 34.sp), p.text)
     }
-    Heading(Words.YOUR_DAY)
-    Group {
-        NavRow("clock", Words.BUDGETS, budgetSummary(s), "settings:budgets") { page = Page.BUDGETS }
-        Divider()
-        val r = Reminding.prefs
-        val on = r.before || r.atStart || r.timeUp || r.parts.any { it }
-        NavRow("bell", Words.REMINDERS, if (on) Words.ON else Words.OFF, "settings:reminders") { page = Page.REMINDERS }
-    }
-    Heading(Words.LOOK)
-    Group {
-        NavRow(if (ThemeChoice.dark) "moon" else "sun", Labels.THEME, Labels.THEMES[if (ThemeChoice.dark) 1 else 0], "settings:theme") {
-            page = Page.THEME
-        }
-    }
-    Heading(Words.SYNC)
-    Group {
-        NavRow("folder", Words.FOLDER, s.folder?.substringAfterLast('/') ?: "", "settings:folder") { page = Page.FOLDER }
-        Divider()
-        NavRow("book", Words.DATA, "", "settings:data") { page = Page.DATA }
-    }
+    Section(Words.YOUR_DAY)
+    val r = Reminding.prefs
+    val on = r.before || r.atStart || r.timeUp || r.parts.any { it }
+    NavRow("clock", Words.BUDGETS, budgetSummary(s), "settings:budgets", plain = true) { page = Page.BUDGETS }
+    NavRow("bell", Words.REMINDERS, if (on) Words.ON else Words.OFF, "settings:reminders", plain = true) { page = Page.REMINDERS }
+    Section(Words.LOOK)
+    NavRow(
+        if (ThemeChoice.dark) "moon" else "sun", Labels.THEME, Labels.THEMES[if (ThemeChoice.dark) 1 else 0],
+        "settings:theme", plain = true,
+    ) { page = Page.THEME }
+    Section(Words.SYNC)
+    NavRow("folder", Words.FOLDER, s.folder?.substringAfterLast('/') ?: "", "settings:folder", plain = true) { page = Page.FOLDER }
+    NavRow("book", Words.DATA, "", "settings:data", plain = true) { page = Page.DATA }
     Lines(s)
+}
+
+/** A bold section heading of the list (Tiimo's "Settings", "Profile"). */
+@Composable
+private fun Section(text: String) {
+    T(text, Theme.type.bodyBold, Theme.colours.text, Modifier.padding(top = 24.dp, bottom = 4.dp))
 }
 
 /** "8 h a day" when every day has the same budget, else "Varies". */
@@ -329,15 +336,15 @@ private fun Divider() {
 
 /** A row that opens a page: icon, label, its value, a chevron. */
 @Composable
-private fun NavRow(icon: String, label: String, value: String, tag: String, onClick: () -> Unit) {
+private fun NavRow(icon: String, label: String, value: String, tag: String, plain: Boolean = false, onClick: () -> Unit) {
     val p = Theme.colours
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = if (plain) 48.dp else 52.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = if (plain) 0.dp else 14.dp)
             .testTag(tag),
     ) {
         Icon(icon, p.text)
