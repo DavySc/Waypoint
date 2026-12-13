@@ -1225,10 +1225,10 @@ static void test_invalid_arguments(void)
     /* The add sheet's controls at the same edges (3.12). */
     for (size_t i = 0; i < args.good_day_count && st == WP_OK; i++)
         for (size_t k = 0; k < args.good_part_count && st == WP_OK; k++) {
-            const wp_day d = day_of(args.good_days[i]);
-            st = wp_open_add(core, &d, args.good_part[k]);
+            const wp_day good = day_of(args.good_days[i]);
+            st = wp_open_add(core, &good, args.good_part[k]);
             if (st == WP_OK)
-                st = wp_add_put_on_day(core, d, args.good_part[k]);
+                st = wp_add_put_on_day(core, good, args.good_part[k]);
         }
     for (size_t i = 0; i < args.good_icon_count && st == WP_OK; i++)
         st = wp_add_set_icon(core, args.good_icons[i]);
