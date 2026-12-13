@@ -7,6 +7,12 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -162,6 +168,15 @@ class SmokeTest {
         // (a card taller with its steps may not fit below it otherwise).
         rule.onNodeWithTag("card:${plan.task}").performScrollTo()
         rule.onNodeWithTag("part:0").performScrollTo()
+        // Away from the view's bottom edge, where a held card scrolls the view
+        // (App.kt, 72 px): the drop spot would move from under the finger.
+        val low = rule.onNodeWithTag("card:${plan.task}").fetchSemanticsNode().boundsInRoot.top + 20f
+        if (low > 380f) {
+            rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+                and hasAnyDescendant(hasTestTag("part:0")))
+                .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, low - 380f) }
+            rule.waitForIdle()
+        }
         val from = rule.onNodeWithTag("card:${plan.task}").fetchSemanticsNode().boundsInRoot
         val to = rule.onNodeWithTag("card:${run.task}").fetchSemanticsNode().boundsInRoot
         assertTrue("both cards are in sight", to.height > 0f && from.height > 0f)
