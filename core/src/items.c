@@ -796,8 +796,8 @@ static wp_err reread(wp_items *items, wp_cache *cache, const uint8_t *id, size_t
     if (err != WP_ERR_OK || n == 0)
         return err;
     items->reread++;
-    size_t at;
-    bool inserted;
+    size_t at = 0;
+    bool inserted = false;
     if (kind == WP_KIND_SETTINGS) {
         wp_record_budget_init(items->budget);
         return fill_budget(items, rows, n);
