@@ -174,8 +174,19 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
     s->month_day_count = 14;
     static const wp_add_step asteps[1] = {{3, "Book \xC3\xA9"}};
     static wp_add_sheet add;
-    add = (wp_add_sheet){in("Plan the trip", true), "book", 2, true, {{0}}, "8 December 2026",
-                         2, 780, in("45", true), asteps, 1, in("", true), true};
+    add = (wp_add_sheet){in("Plan the trip", true),
+                         "book",
+                         2,
+                         true,
+                         {{0}},
+                         "8 December 2026",
+                         2,
+                         780,
+                         in("45", true),
+                         asteps,
+                         1,
+                         in("", true),
+                         true};
     snprintf(add.day.text, sizeof add.day.text, "2026-12-08");
     s->add = &add;
 }
