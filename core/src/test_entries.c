@@ -170,8 +170,7 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
     wp_items_init(&c->items); /* the copy loads its own snapshot */
     c->ui = core->ui;
     c->snooze = core->snooze;
-    if (c->store.last_step == wp_ui_last_step)
-        c->store.last_step_ctx = c; /* 6.3 on the copy */
+    c->store.last_step_ctx = c; /* 6.3 on the copy */
     c->today = core->today;
     c->today_start = core->today_start;
     wp_undo_init(&c->undo, core->today);
@@ -961,7 +960,8 @@ wp_status wp_test_own_run(wp_core *core, bool *running, wp_id *task, int64_t *st
     if (e == WP_ERR_OK) {
         *running = is_running;
         memset(task, 0, sizeof *task);
-        /* A run on a string that is no task id (2.4) is given as an empty id. */
+        /* A run on a string that does not fit a wp_id (2.4: 18 bytes or
+           more, or with U+0000 in it) is given as an empty id. */
         if (is_running && run_len < sizeof task->text && memchr(run_task, 0, run_len) == NULL)
             memcpy(task->text, run_task, run_len);
         *start = is_running ? run_start : 0;

@@ -2249,7 +2249,7 @@ static void own_log_behind(seq *q)
    "usually 30 min" on each); four tasks with a step done and one to do, "Plan 0" to "Plan 3" (four
    suggestions, "Next 0" to "Next 3", for 4.5).  Today is 2027-01-15; the view, day and task view
    as given. */
-static void api_start5(seq *q, const char *view_day_task)
+static void api_device5(seq *q)
 {
     memset(q, 0, sizeof *q);
     char path[4096];
@@ -2300,6 +2300,11 @@ static void api_start5(seq *q, const char *view_day_task)
         len += make_line(buf + len, sizeof buf - len, l++, w);
     }
     wp_fake_deliver(d, OTHER_LOG, buf, len);
+}
+
+static void api_start5(seq *q, const char *view_day_task)
+{
+    api_device5(q);
     seq_start(q);
     put_ui(q->core, view_day_task);
 }
@@ -3360,6 +3365,136 @@ static void test_m5_rebuild_interrupted(void)
     vec_check(exits > 100, NULL, "1.9", "only %ld interrupted rebuilds of %ld ended the app", exits,
               k);
 }
+
+/* 6.5, D-M5-5: the snooze is read from app-private storage when the app opens; when memory ran
+   out there it is read at the first need, by the screen or by a control of the question, and until
+   that read has been made neither answers (WP_NO_MEMORY, no screen).  The stored snooze then
+   counts: the question of a timer of 125 minutes (T = 120), snoozed to 500, is not shown. */
+static void test_m5_snooze_read_later(void)
+{
+    static seq q;
+    for (int use = 0; use < 3; use++) {
+        bool found = false;
+        long refused = 0;
+        for (long k = 0; k < 400 && !found; k++) {
+            api_device5(&q);
+            char w[256], stored[64];
+            uint8_t line[512];
+            snprintf(w, sizeof w,
+                     "[\"r" INSTALL "\",\"run\",{\"task\":\"" N1 "\",\"start\":%" PRId64 "}]",
+                     RUN6);
+            size_t n = make_line(line, sizeof line, 500, w);
+            wp_fake_deliver(wp_fake_folder_find(&q.dev, ROOT), "00000000000000dd.log", line, n);
+            snprintf(stored, sizeof stored, "[%" PRId64 ", 500]", RUN6);
+            wp_fake_put(&q.dev, WP_KEY_SNOOZE, (const uint8_t *)stored, strlen(stored));
+            q.dev.now_ms = RUN6 + 125 * MIN6;
+            wp_buf_fail_after(k);
+            wp_status st = wp_open(wp_fake_host(&q.dev), &q.core);
+            wp_buf_fail_after(-1);
+            vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                      "wp_open with allocation %ld failing: status %d", k, (int)st);
+            q.open = st == WP_OK;
+            if (st == WP_OK && !q.core->snooze.loaded) {
+                found = true;
+                wp_core *core = q.core;
+                const size_t own = own_len(&q);
+                for (long j = 0; j < 200; j++) {
+                    wp_buf_fail_after(j);
+                    const wp_screen *s = NULL;
+                    wp_status call = WP_OK;
+                    if (use == 0)
+                        s = wp_screen_now(core);
+                    else
+                        call = use == 1 ? wp_stop_now(core) : wp_still_working(core);
+                    wp_buf_fail_after(-1);
+                    const bool failed = use == 0 ? s == NULL : call == WP_NO_MEMORY;
+                    vec_check(use == 0 || call == WP_OK || call == WP_NO_MEMORY, NULL, "0.1",
+                              "use %d, allocation %ld failing: status %d", use, j, (int)call);
+                    if (!failed) {
+                        vec_check(core->snooze.loaded && core->snooze.set &&
+                                      core->snooze.start == RUN6 && core->snooze.minutes == 500,
+                                  NULL, "6.5", "use %d: an answer without the stored snooze", use);
+                        vec_check(use != 0 || s->question == NULL, NULL, "6.5",
+                                  "the question of a snoozed timer is shown");
+                        break;
+                    }
+                    refused += !core->snooze.loaded;
+                }
+                vec_check(own_len(&q) == own && timer6(&q, N1, RUN6) && !question6(&q), NULL, "6.5",
+                          "use %d: the snoozed timer was ended, or its question is shown", use);
+            }
+            seq_end(&q);
+        }
+        vec_check(found && refused > 0, NULL, "6.5",
+                  "use %d: no wp_open left the snooze unread (%d), or no later read failed (%ld)",
+                  use, (int)found, refused);
+    }
+}
+
+/* The cache cannot be read under the refresh (the offers of the open panel read this install's
+   run), the rebuild's pass reads a line that ticks the task of the timer, and its last step ends
+   the timer (6.3 rule 1): the snapshot the refresh read is then older than the cache, and the
+   screen reads it again, which can run out of memory.  No screen then; after the next pass the
+   timer is ended, once. */
+static void test_m5_edit_in_the_rebuild(void)
+{
+    static seq q;
+    long failed = 0, clean = 0;
+    for (long k = 0; k < 600 && clean < 3; k++) {
+        api_start5(&q, "day," DAY4 ",-");
+        deliver_run(&q, N2);
+        k_panel(&q);
+        uint8_t line[512];
+        char w[128];
+        snprintf(w, sizeof w, "[\"" N2 "\",\"done\",%" PRId64 "]", RUN6 + 2 * MIN6);
+        const size_t n = make_line(line, sizeof line, 600, w);
+        wp_fake_deliver(wp_fake_folder_find(&q.dev, ROOT), "00000000000000ee.log", line, n);
+        const size_t own = own_len(&q);
+        spoil_loaded(&q);
+        wp_buf_fail_after(k);
+        const wp_screen *s = wp_screen_now(q.core);
+        wp_buf_fail_after(-1);
+        failed += s == NULL;
+        clean = s == NULL ? 0 : clean + 1;
+        /* whatever failed, the next pass leaves the timer ended at the done time, once */
+        vec_check(wp_folder_changed(q.core) == WP_OK && wp_screen_now(q.core) != NULL &&
+                      q.core->store.exit == WP_OK,
+                  NULL, "1.9", "no screen after allocation %ld failed under the rebuild", k);
+        char seg[200];
+        snprintf(seg, sizeof seg,
+                 "\"start\":%" PRId64 ",\"end\":%" PRId64 "}],[\"r" INSTALL "\",\"run\",null]",
+                 RUN6, RUN6 + 2 * MIN6);
+        const wp_fake_file *f = own_file(&q);
+        int ends = 0;
+        for (size_t i = own; f && f->exists && i + 10 <= f->len; i++)
+            ends += memcmp(f->data + i, "\"run\",null", 10) == 0;
+        vec_check(tail_has(&q, own, seg) && ends == 1 && timer6(&q, NULL, 0), NULL, "6.3",
+                  "allocation %ld failing: the timer on a done task is not ended at the done "
+                  "time, or %d times",
+                  k, ends);
+        seq_end(&q);
+    }
+    vec_check(failed > 0 && clean == 3, NULL, "1.9", "the rebuild with an edit: %ld failed",
+              failed);
+}
+
+/* 3.10: "Change" when the cache is gone and cannot be made again: the app ends, nothing is copied. */
+static void test_m5_change_folder_without_cache(void)
+{
+    static seq q;
+    api_start5(&q, "settings," DAY4 ",-");
+    wp_fake_mkdir(&q.dev, NEW);
+    load_items(&q);
+    lose_cache(q.core);
+    q.dev.fail_delete_cache = true;
+    wp_status st = wp_change_folder(q.core, NEW);
+    const wp_fake_folder *d = wp_fake_folder_find(&q.dev, NEW);
+    vec_check(st == WP_EXIT_NO_LOCAL_DATA && q.core->store.exit == WP_EXIT_NO_LOCAL_DATA &&
+                  !private_is(&q.dev, WP_KEY_FOLDER, NEW) && d != NULL &&
+                  wp_fake_file_find(d, OTHER_LOG) == NULL,
+              NULL, "1.9", "wp_change_folder without a cache that can be made: status %d", (int)st);
+    seq_end(&q);
+}
 #endif
 
 static long replay(const char *path, long *events)
@@ -3453,6 +3588,9 @@ int main(int argc, char **argv)
     test_m5_question_unavailable();
     test_m5_cache_interrupted();
     test_m5_rebuild_interrupted();
+    test_m5_snooze_read_later();
+    test_m5_edit_in_the_rebuild();
+    test_m5_change_folder_without_cache();
 #endif
     test_empty_id();
     test_screen_out_of_memory();

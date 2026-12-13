@@ -3152,6 +3152,53 @@ static void test_m5_failures(void)
         }
     }
 }
+
+/* As test_m4_second_load, with an edit in the rebuild: this install's timer is on D4 and a line that
+   ticks D4 is in the folder, not read yet.  The panel's offers meet the spoiled cache in the
+   refresh, the rebuild's pass reads the line and its last step ends the timer (6.3 rule 1), so the
+   snapshot the refresh read is older than the cache and the entry point reads it again: that can
+   run out of memory (WP_NO_MEMORY, nothing answered).  The timer is ended once, at the done time. */
+static void test_m5_second_load(void)
+{
+    static e4 q;
+    long failed = 0, clean = 0;
+    for (long k = 0; k < 600 && clean < 3; k++) {
+        e4_fixture(&q);
+        vec_check(e5_edit(&q, "start_timer", "[\"" D4 "\"]") &&
+                      wp_open_panel(q.core, e4_day(DAY4)) == WP_OK,
+                  NULL, "5.3", "setup: the timer and the panel");
+        uint8_t line[1200];
+        char value[64];
+        snprintf(value, sizeof value, "%" PRId64, NOW4 + 2 * MIN5);
+        const size_t n =
+            make_line(line, sizeof line, NOW4 + 1, 0, "00000000000000ee", D4, "done", value);
+        wp_fake_deliver(wp_fake_folder_find(&q.dev, PATH4), "00000000000000ee.log", line, n);
+        q.dev.now_ms = NOW4 + 10 * MIN5;
+        int64_t f = 5;
+        const char *text = NULL;
+        bool amber = false;
+        vec_check(wp_test_day(q.core, e4_day(DAY4), &f, &text, &amber) == WP_OK && f == -50, NULL,
+                  "5.1", "setup: the day");
+        e4_spoil_cache(&q);
+        f = 5;
+        wp_buf_fail_after(k);
+        wp_status st = wp_test_day(q.core, e4_day(DAY4), &f, &text, &amber);
+        wp_buf_fail_after(-1);
+        vec_check(st == WP_OK ? f == -50 : st == WP_NO_MEMORY && f == 5, NULL, "1.9",
+                  "wp_test_day, an edit in the rebuild, allocation %ld failing: status %d, %lld", k,
+                  (int)st, (long long)f);
+        failed += st == WP_NO_MEMORY;
+        clean = st == WP_OK ? clean + 1 : 0;
+        vec_check(wp_folder_changed(q.core) == WP_OK &&
+                      wp_test_day(q.core, e4_day(DAY4), &f, &text, &amber) == WP_OK && f == -50 &&
+                      e5_on(&q, NULL, 0) && e5_measured(&q, D4) == 2,
+                  NULL, "6.3", "after allocation %ld failed: the day %lld, measured %lld", k,
+                  (long long)f, (long long)e5_measured(&q, D4));
+        e4_close(&q);
+    }
+    vec_check(failed > 0 && clean == 3, NULL, "1.9", "an edit in the rebuild: %ld calls failed",
+              failed);
+}
 #endif
 
 int main(int argc, char **argv)
@@ -3221,6 +3268,7 @@ int main(int argc, char **argv)
     test_m5_direct();
     test_m5_invalid();
     test_m5_failures();
+    test_m5_second_load();
 #endif
 #ifdef WP_HAS_M4_ENTRIES
     run_m4_entries(vec_path(argc, argv, "entries4.tsv"));
