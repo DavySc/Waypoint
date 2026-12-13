@@ -16,17 +16,19 @@
 /* 8.2: the samples of a task with key `key` (key_len bytes) that is not
    tasks[not_x] (SIZE_MAX: a task that does not exist yet, 3.2, 3.11), as
    indexes into `tasks`, in the order of 8.2 (done descending, then id), at
-   most three; returns how many. */
-size_t wp_notes_key_samples(const wp_task_rec *tasks, size_t n, const uint8_t *key, size_t key_len,
-                            size_t not_x, size_t out[3]);
+   most three; returns how many.  `via`: a task with the key `key` whose
+   `samples` (items.c, record.h) are read when worked out, so that no task
+   is looked through; SIZE_MAX, or `samples` NULL: every task is. */
+size_t wp_notes_key_samples(const wp_task_rec *tasks, size_t n, size_t via, const uint8_t *key,
+                            size_t key_len, size_t not_x, size_t out[3]);
 
 /* 8.2: the samples of tasks[x]. */
 size_t wp_notes_samples(const wp_task_rec *tasks, size_t n, size_t x, size_t out[3]);
 
 /* 8.2, 8.3: true and *usual = U when the key `key` has a "usually" for a
    task that is not tasks[not_x] (as wp_notes_key_samples). */
-bool wp_notes_key_usual(const wp_task_rec *tasks, size_t n, const uint8_t *key, size_t key_len,
-                        size_t not_x, int *usual);
+bool wp_notes_key_usual(const wp_task_rec *tasks, size_t n, size_t via, const uint8_t *key,
+                        size_t key_len, size_t not_x, int *usual);
 
 /* 8.2, 8.3: true and *usual = U when tasks[x] has a "usually". */
 bool wp_notes_usual(const wp_task_rec *tasks, size_t n, size_t x, int *usual);

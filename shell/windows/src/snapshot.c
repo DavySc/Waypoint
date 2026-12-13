@@ -226,6 +226,8 @@ wpw_snapshot *wpw_snapshot_copy_watch(const wp_screen *screen, uint64_t seq,
     cursor c = {block + head, 0, arrays};
     walk(&c, &snap->screen);
     snap->watch_folder = text(&c, watch_folder);
+    snap->export_seq = 0;
+    snap->export_ok = false;
     return snap;
 }
 

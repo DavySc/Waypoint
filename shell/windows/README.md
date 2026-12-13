@@ -138,6 +138,16 @@ updates. Each release also carries `Waypoint.exe` and `Waypoint.exe.sha256`.
   SHA-256 or an older tag is dropped). The download itself is not run in
   CI: the API's limit per address makes it flaky on shared runners.
 
+## Export (SPEC 12)
+
+Settings "Your data" has **Export…**: a save dialog offers
+`Waypoint <today>.csv`, then `WPW_ACT_EXPORT` carries the path to the core
+thread, which asks `wp_export_text` and writes it with the host's
+`write_file` (`wpw_host_win_write_file`). Every later screen carries the
+result (`wpw_snapshot.export_seq`/`export_ok`), and Settings says
+"Exported" or "Could not export" until another view is shown. What leaves
+the device at all is in `docs/PRIVACY.md`.
+
 ## Decisions taken here
 
 - **One C++ file.** The SDK declares Direct2D and DirectWrite for C++ only,
@@ -228,6 +238,12 @@ updates. Each release also carries `Waypoint.exe` and `Waypoint.exe.sha256`.
   there creates the task and then drops it before the card below
   (`create_before` in `core_thread.c`: 3.2 then 3.6 in its own part,
   which writes only `pos`, so no undo is offered).
+- **Steps on cards and step icons** (10.7, 3.8; core PR 57). A card with a
+  fold control has a strip at its foot: the bar, "k/n" and a chevron, the
+  whole strip being the control. Unfolded, each step is a row above the
+  strip: its icon (tinted as a task's), its title, its tick. In the task
+  view each step's icon sits beside its tick and opens the icon menu for
+  that step (`WPW_MENU_STEP_ICON`, `menu_step`).
 
 ## Not done yet
 

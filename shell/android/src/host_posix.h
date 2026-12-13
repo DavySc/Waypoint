@@ -34,5 +34,9 @@ int64_t wpa_host_ms_to_next_date(void *ctx);
    `watch_folder` (shell/windows/src/core_thread.h); valid until the next
    call on the host. */
 const char *wpa_host_watch_folder(void *ctx);
+/* 12.1: `len` bytes into the file `where`, made or replaced whole (a
+   temporary file beside it, then a rename); true when all were written.
+   For the core thread's `write_file`. */
+bool wpa_host_write_file(void *ctx, const char *where, const char *data, size_t len);
 
 #endif

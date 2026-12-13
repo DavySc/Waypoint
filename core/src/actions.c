@@ -194,9 +194,12 @@ static wp_err act_key_usual(const wp_act *a, const uint8_t *title, size_t len, i
     wp_buf key;
     wp_buf_init(&key);
     wp_err e = wp_key(&key, title, len);
-    if (e == WP_ERR_OK)
-        *has = wp_notes_key_usual(a->items->tasks, a->items->task_count, key.data, key.len,
-                                  SIZE_MAX, usual);
+    if (e == WP_ERR_OK) {
+        /* No task with the key: no sample (8.2).  Else its list of the key's samples. */
+        const size_t via = wp_items_key_task(a->items, key.data, key.len);
+        *has = via != SIZE_MAX && wp_notes_key_usual(a->items->tasks, a->items->task_count, via,
+                                                     key.data, key.len, SIZE_MAX, usual);
+    }
     wp_buf_free(&key);
     return e;
 }

@@ -149,7 +149,9 @@ jobs:
     # Every merge to main that can change the app gives an APK on a dated
     # pre-release (as the Windows zips), once the smoke test passed and the
     # release build started on the emulator.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A push to main, or train.yml's dispatch on main after a train landed (a push by the
+    # workflow token starts no workflow, docs/CI.md).
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: [native, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

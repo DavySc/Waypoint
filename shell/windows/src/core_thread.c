@@ -145,7 +145,14 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
                                        a->text2 != NULL ? a->text2 : "");
     case WPW_ACT_SHOW_OTHER_SUGGESTIONS:
         return wp_show_other_suggestions(core);
+    case WPW_ACT_FOLD_STEPS:
+        return wp_fold_steps(core, a->id);
+    case WPW_ACT_UNFOLD_STEPS:
+        return wp_unfold_steps(core, a->id);
+    case WPW_ACT_SET_STEP_ICON:
+        return wp_set_step_icon(core, a->id, a->text != NULL ? a->text : "");
     case WPW_ACT_PUT_ON_TODAY: /* made a PUT_ON_DAY by the core thread (on_today) */
+    case WPW_ACT_EXPORT:       /* carried out by the core thread (export_to) */
         break;
     case WPW_ACT_FOLDER_CHANGED:
         return wp_folder_changed(core);
@@ -171,6 +178,8 @@ typedef struct state {
     int64_t next_change; /* of the last screen, core clock */
     bool ticking;        /* the last screen shows seconds (10.4) */
     int date[3];         /* local date at the last look */
+    uint64_t export_seq; /* the last export (snapshot.h) */
+    bool export_ok;
 } state;
 
 static int64_t min_timeout(int64_t a, int64_t b)
@@ -206,7 +215,25 @@ static void publish(state *st)
         }
     }
     const char *watch = st->t->watch_folder != NULL ? st->t->watch_folder(st->t->ctx) : NULL;
-    wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_copy_watch(s, st->seq, watch));
+    wpw_snapshot *snap = wpw_snapshot_copy_watch(s, st->seq, watch);
+    if (snap != NULL) {
+        snap->export_seq = st->export_seq;
+        snap->export_ok = st->export_ok;
+    }
+    wpw_bridge_put_screen(st->t->bridge, snap);
+}
+
+/* 12.1: the export text, written where the user chose. */
+static void export_to(state *st, const wpw_action *a, uint64_t seq)
+{
+    if (a->kind != WPW_ACT_EXPORT) {
+        return;
+    }
+    size_t len = 0;
+    const char *text = wp_export_text(st->core, &len);
+    st->export_seq = seq;
+    st->export_ok = text != NULL && a->text != NULL && st->t->write_file != NULL &&
+                    st->t->write_file(st->t->ctx, a->text, text, len);
 }
 
 static void read_date(state *st, int out[3])
@@ -317,6 +344,7 @@ static void run(void *arg)
                 return;
             }
             on_today(&st, &a);
+            export_to(&st, &a, seq);
             wp_status s = wpw_core_apply(st.core, &a);
             st.seq = seq;
             if (a.kind == WPW_ACT_FOLDER_CHANGED) {

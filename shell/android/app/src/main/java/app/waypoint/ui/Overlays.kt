@@ -375,10 +375,12 @@ fun TaskSheet(s: Screen, t: TaskView) {
  * and remove; then the input of a new step.
  */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun StepsCard(t: TaskView, edit: Boolean) {
     val p = Theme.colours
     val steps = t.steps
     var moving by remember { mutableStateOf<String?>(null) }
+    var iconMenu by remember { mutableStateOf<String?>(null) }
     var dy by remember { mutableStateOf(0f) }
     var rowH by remember { mutableStateOf(1f) }
     val grips = edit && steps.size > 1
@@ -424,6 +426,33 @@ private fun StepsCard(t: TaskView, edit: Boolean) {
                             .background(if (step.ticked) p.muted else Color.Transparent)
                             .border(2.dp, if (step.ticked) p.muted else p.text, CircleShape),
                     )
+                }
+                // 3.8, D-I-3: the step's icon control, as the task's.
+                Box {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = edit) { iconMenu = if (iconMenu == step.step) null else step.step }
+                            .testTag("step-icon:${step.step}"),
+                    ) { Icon(step.icon, if (step.ticked) p.muted else p.text, size = 18.dp) }
+                    Menu(iconMenu == step.step, { iconMenu = null }, "menu:step-icon") {
+                        FlowRow(maxItemsInEachRow = 6, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            for (name in ICON_NAMES) {
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            iconMenu = null
+                                            CoreBridge.post(Action(Act.SET_STEP_ICON, id = step.step, text = name))
+                                        }
+                                        .testTag("step-icon:${step.step}:$name")
+                                        .padding(4.dp),
+                                ) { IconDot(name, ring = if (name == step.icon) p.accent else null) }
+                            }
+                        }
+                    }
                 }
                 CoreField(
                     Field(FieldKind.STEP_TITLE, item = step.step), step.title, "",

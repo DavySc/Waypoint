@@ -1643,6 +1643,7 @@ typedef struct call4 {
     const char *action, *args; /* a user action, or NULL: one of the three queries (`query`) */
     int query;                 /* 1 day, 2 offers, 3 undo_offered len, 4 undo_offered place */
     bool force;                /* force the id of create_task */
+    bool fresh;                /* on the fixture as opened: the snapshot's first load */
 } call4;
 
 /* The call, and what it gave as text. */
@@ -1689,7 +1690,8 @@ static void sweep4(const call4 *c)
     static e4 q;
     char clean[512], tail_clean[8192];
     e4_fixture(&q);
-    e4_setup(&q);
+    if (!c->fresh)
+        e4_setup(&q);
     size_t own = e4_own_len(&q);
     e4_clear_forced(&q.dev);
     if (c->force)
@@ -1704,7 +1706,8 @@ static void sweep4(const call4 *c)
     for (long k = 0; k < 3000 && !done; k++) {
         char out[512];
         e4_fixture(&q);
-        e4_setup(&q);
+        if (!c->fresh)
+            e4_setup(&q);
         own = e4_own_len(&q);
         e4_clear_forced(&q.dev);
         if (c->force)
@@ -1740,23 +1743,28 @@ static void sweep4(const call4 *c)
 static void test_m4_out_of_memory(void)
 {
     static const call4 calls[] = {
-        {"wp_test_day", NULL, NULL, 1, false},
-        {"wp_test_offers", NULL, NULL, 2, false},
-        {"wp_test_undo_offered len", NULL, NULL, 3, false},
-        {"wp_test_undo_offered place", NULL, NULL, 4, false},
-        {"set_length", "set_length", "[\"" B4 "\",15]", 0, false},
-        {"create_task", "create_task", "[\"New\",\"" DAY4 "\",2]", 0, true},
-        {"create_task on the To-do list", "create_task", "[\"New\",null,null]", 0, true},
-        {"move", "move", "[\"" A4 "\",\"" DAY4 "\"]", 0, false},
-        {"move of a task not offered", "move", "[\"" D4 "\",\"" DAY4 "\"]", 0, false},
-        {"undo", "undo", "[\"" A4 "\",\"len\"]", 0, false},
-        {"undo of the move", "undo", "[\"" C4 "\",\"place\"]", 0, false},
-        {"undo without a slot", "undo", "[\"" B4 "\",\"len\"]", 0, false},
-        {"put_on_day", "put_on_day", "[\"" B4 "\",\"" TOMORROW4 "\",3]", 0, false},
-        {"delete", "delete", "[\"" B4 "\"]", 0, false},
-        {"set_title with a NUL", "set_title", "[\"" B4 "\",\"a\\u0000b\"]", 0, false},
-        {"change_budget", "change_budget", "[4,500]", 0, false},
-        {"create_step", "create_step", "[\"" B4 "\",\"first\"]", 0, true},
+        {"wp_test_day", NULL, NULL, 1, false, false},
+        {"wp_test_offers", NULL, NULL, 2, false, false},
+        {"wp_test_undo_offered len", NULL, NULL, 3, false, false},
+        {"wp_test_undo_offered place", NULL, NULL, 4, false, false},
+        /* Right after the open: the call loads the items snapshot (items.c keeps it up to date
+           by change after that, so the calls above may allocate nothing more). */
+        {"wp_test_day first", NULL, NULL, 1, false, true},
+        {"wp_test_offers first", NULL, NULL, 2, false, true},
+        {"wp_test_undo_offered first", NULL, NULL, 3, false, true},
+        {"set_length", "set_length", "[\"" B4 "\",15]", 0, false, false},
+        {"create_task", "create_task", "[\"New\",\"" DAY4 "\",2]", 0, true, false},
+        {"create_task on the To-do list", "create_task", "[\"New\",null,null]", 0, true, false},
+        {"move", "move", "[\"" A4 "\",\"" DAY4 "\"]", 0, false, false},
+        {"move of a task not offered", "move", "[\"" D4 "\",\"" DAY4 "\"]", 0, false, false},
+        {"undo", "undo", "[\"" A4 "\",\"len\"]", 0, false, false},
+        {"undo of the move", "undo", "[\"" C4 "\",\"place\"]", 0, false, false},
+        {"undo without a slot", "undo", "[\"" B4 "\",\"len\"]", 0, false, false},
+        {"put_on_day", "put_on_day", "[\"" B4 "\",\"" TOMORROW4 "\",3]", 0, false, false},
+        {"delete", "delete", "[\"" B4 "\"]", 0, false, false},
+        {"set_title with a NUL", "set_title", "[\"" B4 "\",\"a\\u0000b\"]", 0, false, false},
+        {"change_budget", "change_budget", "[4,500]", 0, false, false},
+        {"create_step", "create_step", "[\"" B4 "\",\"first\"]", 0, true, false},
     };
     for (size_t i = 0; i < sizeof calls / sizeof calls[0]; i++)
         sweep4(&calls[i]);
@@ -3129,6 +3137,8 @@ static void test_m5_failures(void)
                 sqlite3 *db = wp_cache_db(q.core->store.cache);
                 const uint64_t serial = q.core->store.cache_serial;
                 q.dev.fail_delete_cache = ends == 1;
+                if (which == C5_MEASURED) /* a whole load: no patch, which a load follows */
+                    q.core->items.loaded = false;
                 sqh_arm(db, SQH_INTERRUPT, k);
                 st = e5_call(&q, (call5)which);
                 fired = sqh_fired();

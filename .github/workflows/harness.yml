@@ -13,16 +13,39 @@ on:
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
+    inputs:
+      light:
+        description: "Only the PR lane (the train already ran the rest on this commit)"
+        type: boolean
+        default: false
+  # The train (train.yml, docs/CI.md): the whole workflow on the train's merge of the queued PRs.
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to check (the train's tip)
+        type: string
+        required: true
+      base:
+        description: The main commit the train starts from
+        type: string
+        required: true
 
-# One run per branch or PR: a newer push cancels the older run.
+# Two lanes (docs/CI.md).  The PR lane runs on every push of a PR: the C core, its checks, both
+# Windows builds, Android, coverage, check-drift, the Python checks against the core and the fast
+# self-test.  The train lane adds the slow self-test (eight shards) and the replays on the core
+# (six shards), about 90% of the runner minutes; it runs once per train (train.yml) on the merge
+# of every queued PR, on a push to main that did not come from a train, and nightly.
+#
+# One run per branch or PR: a newer push cancels the older run.  The train's own call never
+# cancels or is cancelled (train.yml runs one train at a time).
 # Linux jobs run on ubuntu-24.04, not ubuntu-latest: on 2026-12-09
 # ubuntu-latest began landing on a 26.04 image without the packages
 # these jobs install (MinGW, Wine, clang-format, ...).
 # Every job has a timeout-minutes, about twice its usual time: a hung job
 # otherwise holds the run (and the PR waiting on all-green) for 6 hours.
 concurrency:
-  group: harness-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: harness-${{ inputs.ref && 'train' || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !inputs.ref }}
 
 jobs:
   changes:
@@ -34,17 +57,44 @@ jobs:
     timeout-minutes: 10
     outputs:
       selftest: ${{ steps.decide.outputs.selftest }}
+      train: ${{ steps.lane.outputs.train }}
+      selftest_parts: ${{ steps.lane.outputs.selftest_parts }}
+      core_python_parts: ${{ steps.lane.outputs.core_python_parts }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           fetch-depth: 0
+      - id: lane
+        # The train lane: the train's call, a push to main, nightly, or by hand (unless `light`,
+        # which train.yml sets for main after it landed: that commit already ran it).  A PR: the
+        # PR lane.
+        env:
+          EVENT: ${{ github.event_name }}
+          CALLED: ${{ inputs.ref != '' }}
+          LIGHT: ${{ inputs.light == true }}
+        run: |
+          if [ "$CALLED" = true ]; then train=true
+          elif [ "$EVENT" = pull_request ] || [ "$LIGHT" = true ]; then train=false
+          else train=true; fi
+          echo "train=$train" >> "$GITHUB_OUTPUT"
+          if [ $train = true ]; then
+            echo 'selftest_parts=["fast","slow-0/8","slow-1/8","slow-2/8","slow-3/8","slow-4/8","slow-5/8","slow-6/8","slow-7/8"]' >> "$GITHUB_OUTPUT"
+            echo 'core_python_parts=["checks","replay-0/6","replay-1/6","replay-2/6","replay-3/6","replay-4/6","replay-5/6"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'selftest_parts=["fast"]' >> "$GITHUB_OUTPUT"
+            echo 'core_python_parts=["checks"]' >> "$GITHUB_OUTPUT"
+          fi
+          echo "lane: $([ $train = true ] && echo train || echo PR)"
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CALLED: ${{ inputs.ref != '' }}
+          BASE: ${{ inputs.base || github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # Nightly, by hand, or no usable base (a new branch): run it.
-          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] ||
+          # Nightly, by hand, or no usable base (a new branch): run it.  The train's call: by
+          # what the train changes, whatever started the train.
+          if { [ "$CALLED" != true ] && { [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; }; } ||
              ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             echo "selftest=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -69,6 +119,8 @@ jobs:
         cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v5
         with:
           # 3.13: its unicodedata is Unicode 15.1, the version the
@@ -76,6 +128,8 @@ jobs:
           python-version: "3.13"
       - name: Rule coverage (HARNESS.md layer 6)
         run: python harness/coverage/rule_coverage.py --strict
+      - name: Only the update check reaches the network (docs/PRIVACY.md)
+        run: python -I harness/build_checks/privacy_check.py
       - name: Format of the core (STYLE.md CONV-3)
         run: |
           files=$(git ls-files 'core/src/*.c' 'core/src/*.h')
@@ -113,9 +167,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [fast, slow-0/8, slow-1/8, slow-2/8, slow-3/8, slow-4/8, slow-5/8, slow-6/8, slow-7/8]
+        # PR lane: fast only; train lane: all nine (job `changes`).
+        part: ${{ fromJSON(needs.changes.outputs.selftest_parts) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -157,6 +214,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -187,6 +246,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -213,6 +274,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -254,14 +317,18 @@ jobs:
     # runner (1.06M steps, each a wp_test_clone); they are split over six
     # runners by WAYPOINT_REPLAY_SPLIT (harness/replay/replay.py), which
     # together take every step; the other ids run in part `checks`.
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, replay-0/6, replay-1/6, replay-2/6, replay-3/6, replay-4/6, replay-5/6]
+        # PR lane: checks only; train lane: the six replay parts too (job `changes`).
+        part: ${{ fromJSON(needs.changes.outputs.core_python_parts) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -315,6 +382,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
@@ -325,7 +393,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ inputs.base || github.event.pull_request.base.sha || github.event.before }}
         run: |
           mkdir -p evidence
           if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
@@ -363,6 +431,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"

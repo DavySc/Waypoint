@@ -732,6 +732,17 @@ const wp_screen *wp_screen_now(wp_core *core);
    again before the next call; undo slots 10 seconds old go (7.4).  No edit is made (9.1). */
 wp_status wp_time_passed(wp_core *core);
 
+/* ---- Export (section 12) ------------------------------------------------- */
+
+/* 12.1, 12.2: the export text, `*len` bytes of UTF-8 (not NUL-terminated),
+   read from the cache now.  As wp_screen_now does, what happens by itself
+   is applied first; no edit is made, no field is committed or discarded,
+   and nothing shown changes.  The text belongs to the core and stays
+   valid until the next call on this core.  NULL (and `*len` 0) as
+   wp_screen_now returns NULL: out of memory, a cache that cannot be read,
+   or after an exit status. */
+const char *wp_export_text(wp_core *core, size_t *len);
+
 #ifdef __cplusplus
 }
 #endif

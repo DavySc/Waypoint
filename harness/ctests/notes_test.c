@@ -130,7 +130,8 @@ static void check_case(const vec_file *v, bool every_room)
               "usually %d (has %d), want %lld", usual, has, want_u);
     /* 8.2, 8.3: the U of x's key for a task that does not exist yet (3.2, 3.11). */
     usual = -7;
-    has = wp_notes_key_usual(recs, rec_count, recs[c.x].key, recs[c.x].key_len, SIZE_MAX, &usual);
+    has = wp_notes_key_usual(recs, rec_count, SIZE_MAX, recs[c.x].key, recs[c.x].key_len, SIZE_MAX,
+                             &usual);
     want_u = vec_int(v, 12);
     vec_check(has == (want_u >= 0) && (!has || usual == want_u), v, "8.2, 3.2",
               "the key's usually %d (has %d), want %lld", usual, has, want_u);

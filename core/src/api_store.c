@@ -79,6 +79,7 @@ void wp_close(wp_core *core)
     wp_fields_free(&core->fields);
     wp_folds_free(&core->folds);
     wp_items_free(&core->items);
+    wp_buf_free(&core->exported);
     wp_undo_free(&core->undo);
     wp_suggest_state_free(&core->suggest);
     wp_arena_free(core->act);

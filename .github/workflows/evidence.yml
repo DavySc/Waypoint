@@ -29,6 +29,7 @@ on:
 permissions:
   contents: read
   actions: read
+  statuses: read
 
 # One run per commit and kind: a light run after a merge must not cancel the full run of the
 # same commit (2026-12-11: the nightly run was cancelled that way after 2 hours).
@@ -299,9 +300,31 @@ jobs:
             logs/
           retention-days: 30
 
+  perf:
+    # The perf bench (docs/PERF.md): a 5-year folder, every pass timed, medians against
+    # tools/bench/budgets.json.  Measured, not gated: it is in the report, not in all-green.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Bench
+        run: tools/bench/run.sh perf 9 3 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf
+          path: perf/
+          retention-days: 30
+
   report:
     # H17: one report from the raw outputs above and of the harness run of the same commit.
-    needs: [coverage-c, coverage-py, fuzz, mutation]
+    needs: [coverage-c, coverage-py, fuzz, mutation, perf]
     if: always() && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -341,17 +364,49 @@ jobs:
           run-id: ${{ env.HARNESS_RUN }}
           github-token: ${{ github.token }}
           path: harness-art
+      - name: The train run that landed this commit (its slow self-test and replays)
+        # A commit that a train landed (train.yml, docs/CI.md) ran the train lane in the train's
+        # run; its harness run on main is the PR lane only.  The train marks the commit with a
+        # status `train` that links its run.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" \
+                --jq '[.[] | select(.context == "train" and .state == "success")][0].target_url // ""')
+          run=$(echo "$url" | sed -n 's#.*/actions/runs/\([0-9]*\).*#\1#p')
+          echo "TRAIN_RUN=$run" >> "$GITHUB_ENV"
+          echo "train run: ${run:-none}"
+          if [ -n "$run" ]; then
+            # Its jobs join the list (named "test / <job>" there).
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" > raw/train-jobs.json
+            python3 - <<'PY'
+          import json, os
+          main = json.load(open("raw/jobs.json")) if os.path.exists("raw/jobs.json") else {"jobs": []}
+          train = json.load(open("raw/train-jobs.json"))
+          main["jobs"] += train.get("jobs", [])
+          json.dump(main, open("raw/jobs.json", "w"))
+          PY
+            rm raw/train-jobs.json
+          fi
+      - uses: actions/download-artifact@v4
+        if: env.TRAIN_RUN != ''
+        with:
+          run-id: ${{ env.TRAIN_RUN }}
+          github-token: ${{ github.token }}
+          pattern: results-*
+          path: train-art
       - name: Gather the raw outputs
         run: |
           mkdir -p raw/results raw/coverage raw/fuzz raw/mutation
           # Each results-* artifact holds results/<job>/*.xml, without the results/ folder.
-          for d in art/results-* harness-art/results-*; do
+          for d in train-art/results-* art/results-* harness-art/results-*; do
             if [ -d "$d" ]; then cp -r "$d/." raw/results/; fi
           done
           shopt -s nullglob
           if [ -f harness-art/drift/drift.json ]; then cp harness-art/drift/drift.json raw/; fi
           for f in art/fuzz-*/fuzz/*.log; do cp "$f" raw/fuzz/; done
           for f in art/mutation-*/mutation/*.json; do cp "$f" raw/mutation/; done
+          if [ -f art/perf/bench.json ]; then mkdir -p raw/perf; cp art/perf/bench.json art/perf/folder.json raw/perf/; fi
           python tools/evidence/evidence.py facts raw/facts.json
       - name: Merge the profiles, per layer and all together
         run: |
@@ -392,6 +447,10 @@ jobs:
           if r["mutation"]:
               m = r["mutation"]
               print(f"- mutants: {m['mutants']}, killed {m['killed']}, survived {m['survived']}")
+          if r["perf"]:
+              for x in r["perf"]["passes"]:
+                  b = f" (budget {x['budget_ms']}: {x['verdict']})" if x["budget_ms"] else ""
+                  print(f"- speed {x['pass']}: {x['median_ms']:.1f} ms{b}")
           print(f"- red: {len(r['red'])}")
           for x in r["red"][:30]:
               print(f"  - {x}")

@@ -1996,6 +1996,9 @@ static void test_timer_rule3_errors(void)
             sqlite3 *db = wp_cache_db(r.a.store.cache);
             const uint64_t serial = r.a.store.cache_serial;
             wp_act_result res = {false, NOT_SET};
+            /* A whole load of the snapshot: a patch that fails is followed by one (items.h), which
+               would meet the failure's one shot. */
+            r.items.loaded = false;
             if (kind == 0)
                 wp_buf_fail_after(k);
             else

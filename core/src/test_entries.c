@@ -167,6 +167,8 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
     /* The buffers are the copy's own; the scratch one starts empty (MEM-7). */
     wp_buf_init(&c->store.folder);
     wp_buf_init(&c->store.bytes);
+    wp_buf_init(&c->store.own_known); /* the copy learns its own log afresh */
+    c->store.own_known_head = 0;
     wp_items_init(&c->items); /* the copy loads its own snapshot */
     c->ui = core->ui;
     c->snooze = core->snooze;
