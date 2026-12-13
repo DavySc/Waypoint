@@ -2283,13 +2283,13 @@ static float top_bar(ctx *c, float x0, float w)
         wpw_rect ar = {rx, by, WPW_BUTTON, WPW_BUTTON};
         fill(c, ar, WPW_C_ACCENT, WPW_BUTTON / 2.0f);
         icon(c, (wpw_rect){ar.x + 11, ar.y + 11, 18, 18}, "plus", WPW_C_ONACC);
-        wpw_hit *h = act(c, ar, WPW_ACT_OPEN_ADD);
-        if (h != NULL) {
-            h->action.flag = s->view != WP_VIEW_TODO;
+        wpw_hit *add = act(c, ar, WPW_ACT_OPEN_ADD);
+        if (add != NULL) {
+            add->action.flag = s->view != WP_VIEW_TODO;
             if (s->view == WP_VIEW_DAY && s->day_count > 0) {
-                h->action.day = s->days[0].day;
+                add->action.day = s->days[0].day;
             }
-            h->action.n = WP_PART_ANYTIME;
+            add->action.n = WP_PART_ANYTIME;
         }
         rx -= 12;
     }
