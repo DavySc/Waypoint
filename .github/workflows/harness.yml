@@ -76,6 +76,8 @@ jobs:
           python-version: "3.13"
       - name: Rule coverage (HARNESS.md layer 6)
         run: python harness/coverage/rule_coverage.py --strict
+      - name: Only the update check reaches the network (docs/PRIVACY.md)
+        run: python -I harness/build_checks/privacy_check.py
       - name: Format of the core (STYLE.md CONV-3)
         run: |
           files=$(git ls-files 'core/src/*.c' 'core/src/*.h')

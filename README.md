@@ -2,6 +2,17 @@
 
 A day planner for Windows and Android that works without a server.
 
+## Your data stays yours
+
+Waypoint has no account, no server and no telemetry. Your plans are plain
+log files in a folder you choose, one per device; to use them on two
+devices you sync that folder with a tool of your own, such as Syncthing
+(`docs/SYNC.md`). The only thing the apps send over the network is a
+check for a newer version of Waypoint on GitHub, which carries nothing
+about you. Settings has **Export…**, which writes all your tasks and steps
+to a CSV file for any spreadsheet. The details, and the check that holds
+the code to them, are in `docs/PRIVACY.md`.
+
 ## Layout
 
 | Folder | What is in it |

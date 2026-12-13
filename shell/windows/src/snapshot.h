@@ -24,6 +24,11 @@ typedef struct wpw_snapshot {
     /* The folder the core last listed (the shared folder, 1.1): the UI
        thread watches it for changes (1.8).  NULL when not known. */
     const char *watch_folder;
+    /* 12.1: the sequence number of the last WPW_ACT_EXPORT the core
+       thread carried out (0: none yet), and whether its file was written
+       whole.  Every later screen carries the same two. */
+    uint64_t export_seq;
+    bool export_ok;
 } wpw_snapshot;
 
 /* A copy of `screen` in one allocation, or NULL when memory ran out. */

@@ -24,8 +24,8 @@ SHARED = {"bridge", "snapshot", "plat_thread", "wtf8"}
 
 # What the UI thread may call of the core side: starting and ending the
 # thread, and setting up the host before the thread starts and freeing it
-# after it ended.  wpw_host_win_ms_to_next_date and wpw_host_win_watch_folder
-# are only handed to the core thread as pointers.
+# after it ended.  wpw_host_win_ms_to_next_date, wpw_host_win_watch_folder
+# and wpw_host_win_write_file are only handed to the core thread as pointers.
 UI_MAY_USE = {
     "wpw_core_thread_start",
     "wpw_core_thread_join",
@@ -33,6 +33,7 @@ UI_MAY_USE = {
     "wpw_host_win_free",
     "wpw_host_win_ms_to_next_date",
     "wpw_host_win_watch_folder",
+    "wpw_host_win_write_file",
 }
 
 # update.c reads GitHub's list of releases with the core library's JSON

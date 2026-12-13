@@ -46,6 +46,22 @@ static float fake_height(void *ctx, wpw_font f, const char *t, float w)
 
 static const wpw_measure M = {NULL, fake_height, fake_width};
 
+/* 12.1: the file the core thread wrote, kept here (core thread only, read
+   after the screen that reports it). */
+static char written[8192];
+static size_t written_len;
+
+static bool write_file(void *ctx, const char *where, const char *data, size_t len)
+{
+    (void)ctx;
+    if (strcmp(where, "fail") == 0 || len > sizeof written) {
+        return false;
+    }
+    memcpy(written, data, len);
+    written_len = len;
+    return true;
+}
+
 /* The newest screen once one with at least `seq` came (TEST-9). */
 static wpw_snapshot *screen_after(wpw_bridge *b, waiter *w, uint64_t seq)
 {
@@ -85,6 +101,17 @@ static void act(wpw_bridge *b, wpw_action_kind kind, int n, wp_id id)
     a.kind = kind;
     a.n = n;
     a.id = id;
+    post(b, &a);
+}
+
+static void export_to(wpw_bridge *b, const char *where)
+{
+    wpw_action a;
+    memset(&a, 0, sizeof a);
+    a.kind = WPW_ACT_EXPORT;
+    a.text = malloc(strlen(where) + 1);
+    CHECK(a.text != NULL);
+    strcpy(a.text, where);
     post(b, &a);
 }
 
@@ -150,6 +177,7 @@ int main(void)
     t.host = *wp_fake_host(&fake);
     t.bridge = wpw_bridge_new(wake, &w);
     t.ms_to_next_date = far_away;
+    t.write_file = write_file;
     CHECK(t.bridge != NULL && wpw_core_thread_start(&t));
 
     /* A new device: the Day view on today, nothing on it. */
@@ -242,6 +270,28 @@ int main(void)
     s = screen_after(t.bridge, &w, last);
     CHECK(s != NULL && s->status == WP_OK && card_titled(&s->screen, "Water the plants") == NULL);
     lay_out(&s->screen);
+    wpw_snapshot_free(s);
+
+    /* Settings "Export…" (12.1): the core thread writes the export text
+       and the next screen says it did; a write that fails says so too. */
+    export_to(t.bridge, "Waypoint.csv");
+    uint64_t exported = last;
+    s = screen_after(t.bridge, &w, last);
+    CHECK(s != NULL && s->export_seq == exported && s->export_ok);
+    CHECK(written_len > 3 && memcmp(written, "\xEF\xBB\xBFtype,id,task,title", 21) == 0);
+    {
+        const char *want = ",Write the weekly plan,";
+        bool found = false;
+        for (size_t i = 0; i + strlen(want) <= written_len && !found; i++) {
+            found = memcmp(written + i, want, strlen(want)) == 0;
+        }
+        CHECK(found);
+    }
+    wpw_snapshot_free(s);
+    export_to(t.bridge, "fail");
+    exported = last;
+    s = screen_after(t.bridge, &w, last);
+    CHECK(s != NULL && s->export_seq == exported && !s->export_ok);
     wpw_snapshot_free(s);
 
     act(t.bridge, WPW_ACT_QUIT, 0, (wp_id){{0}});

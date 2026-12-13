@@ -24,6 +24,10 @@ typedef struct wpw_core_thread {
     /* The folder the host last listed, for the UI's watch (1.8): read on
        the core thread before each screen.  May be NULL, and may return NULL. */
     const char *(*watch_folder)(void *ctx);
+    /* 12.1: writes `len` bytes to the file `where` (as WPW_ACT_EXPORT
+       carries it), replacing it; true when all were written.  May be NULL:
+       every export then fails. */
+    bool (*write_file)(void *ctx, const char *where, const char *data, size_t len);
     void *ctx;
     wpw_thread thread;
 } wpw_core_thread;

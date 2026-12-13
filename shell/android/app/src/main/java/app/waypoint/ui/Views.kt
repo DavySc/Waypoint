@@ -462,9 +462,9 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
     }
 }
 
-/** Settings (10.2): the budgets of 3.9, the folder of 3.10, the lines of 1.9 and 1.14, and the theme. */
+/** Settings (10.2): the budgets of 3.9, the folder of 3.10, the lines of 1.9 and 1.14, "Your data" (12.1), and the theme. */
 @Composable
-fun SettingsView(s: Screen, onChangeFolder: () -> Unit) {
+fun SettingsView(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
     val p = Theme.colours
     T(Labels.SETTINGS, Theme.type.title, p.text)
     Label(Labels.BUDGETS)
@@ -488,6 +488,7 @@ fun SettingsView(s: Screen, onChangeFolder: () -> Unit) {
         Gap(8.dp)
         T(line, Theme.type.small, p.warn)
     }
+    DataSection(onExport)
     Label(Labels.THEME)
     ButtonRow {
         Labels.THEMES.forEachIndexed { i, name ->
