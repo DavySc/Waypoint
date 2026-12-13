@@ -80,7 +80,7 @@ static wp_err readpass_log(wp_store *store, const char *name, bool counting, int
         if (!valid && counting)
             (*n)++;
     }
-    if (strcmp(name, store->own) == 0)
+    if (strcmp(name, store->own) == 0 && at > from)
         wp_store_own_seen(store, from, store->bytes.data + from, at - from);
     return WP_ERR_OK;
 }
