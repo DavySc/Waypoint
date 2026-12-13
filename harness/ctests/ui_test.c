@@ -1122,6 +1122,53 @@ static void test_clone_slots(void)
 }
 #endif
 
+/* wp_test_clone copies the open add sheet's draft (3.12): its steps are the copy's own. */
+static void test_clone_add(void)
+{
+    static seq q;
+    direct_start(&q, "day,2026-12-08,-");
+    wp_core *core = q.core;
+    const wp_field step = {WP_FIELD_ADD_STEP, {{0}}, 0};
+    vec_check(wp_open_add(core, NULL, 0) == WP_OK, NULL, "3.12", "setup: open");
+    for (int i = 0; i < 3; i++) {
+        wp_field_changed(core, step, i == 0 ? "One" : i == 1 ? "Two" : "Three", NULL);
+        wp_field_enter(core, step);
+    }
+    vec_check(core->add.step_count == 3, NULL, "3.12", "setup: three draft steps");
+    bool cloned = false, failed = false;
+    for (long k = 0; k < 400 && !cloned; k++) {
+        wp_fake dev2;
+        char path[4096];
+        snprintf(path, sizeof path, "%s/ui_test-a%ld.sqlite", cache_dir, cache_serial++);
+        wp_fake_init(&dev2, path, 1);
+        copy_folder(&q.dev, &dev2);
+        wp_core *copy = NULL;
+        wp_buf_fail_after(k);
+        wp_status s = wp_test_clone(core, wp_fake_host(&dev2), &copy);
+        wp_buf_fail_after(-1);
+        if (s != WP_OK) {
+            vec_check(s == WP_NO_MEMORY && copy == NULL, NULL, "3.12",
+                      "wp_test_clone with allocation %ld failing: status %d", k, (int)s);
+            failed = true;
+            wp_fake_cache_delete(&dev2);
+            wp_fake_free(&dev2);
+            continue;
+        }
+        vec_check(copy->ui.add_open && copy->add.step_count == 3 && copy->add.steps[2].key == 3 &&
+                      copy->add.steps[1].title.len == 3 &&
+                      memcmp(copy->add.steps[1].title.data, "Two", 3) == 0 &&
+                      copy->add.steps[1].title.data != core->add.steps[1].title.data,
+                  NULL, "3.12", "the copy's draft is not the original's, or shares its memory");
+        wp_close(copy);
+        wp_fake_cache_delete(&dev2);
+        wp_fake_free(&dev2);
+        cloned = true;
+    }
+    vec_check(cloned && failed, NULL, "3.12", "wp_test_clone of the draft: cloned %d, failed %d",
+              (int)cloned, (int)failed);
+    seq_end(&q);
+}
+
 #ifdef WP_HAS_M4_CONTROLS
 /* One row of ui4.tsv. */
 static void panel_row(const vec_file *v)
@@ -1228,6 +1275,7 @@ int main(int argc, char **argv)
     test_date_change();
     test_clone_slots();
 #endif
+    test_clone_add();
     test_close_with_dirty_fields();
     return vec_done("ui");
 }

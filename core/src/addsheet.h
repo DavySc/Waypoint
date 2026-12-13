@@ -47,8 +47,6 @@ void wp_addsheet_put_on_todo(wp_addsheet *a);
 /* The start stays only when partOf(start) is `part`. */
 void wp_addsheet_put_on_day(wp_addsheet *a, wp_date day, int part);
 void wp_addsheet_set_start(wp_addsheet *a, int start); /* and the part partOf(start) */
-/* The draft has a step with this key. */
-bool wp_addsheet_has_step(const wp_addsheet *a, int key);
 void wp_addsheet_delete_step(wp_addsheet *a, int key);
 /* Add a draft step with the cleaned, not empty title `title` (`len`
    bytes) and the next key, at the end; with WP_ADDSHEET_MAX_STEPS steps

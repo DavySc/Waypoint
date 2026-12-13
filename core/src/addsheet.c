@@ -79,15 +79,6 @@ void wp_addsheet_set_start(wp_addsheet *a, int start)
     a->part = wp_values_part_of(start);
 }
 
-bool wp_addsheet_has_step(const wp_addsheet *a, int key)
-{
-    for (size_t i = 0; i < a->step_count; i++) {
-        if (a->steps[i].key == key)
-            return true;
-    }
-    return false;
-}
-
 void wp_addsheet_delete_step(wp_addsheet *a, int key)
 {
     size_t i = 0;
