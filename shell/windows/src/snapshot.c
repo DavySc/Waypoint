@@ -197,6 +197,56 @@ static void walk(cursor *c, wp_screen *s)
     }
     s->question = text(c, s->question);
     winput(c, &s->minutes_spent);
+
+    /* 10.9: the Month view. */
+    s->month_title = text(c, s->month_title);
+    const wp_month_day *mdays = s->month_days;
+    wp_month_day *mdst = array(c, mdays, s->month_day_count, sizeof *mdays);
+    for (size_t i = 0; i < s->month_day_count; i++) {
+        wp_month_day md = mdays[i];
+        md.number = text(c, md.number);
+        const wp_chip *chips = md.chips;
+        wp_chip *cdst = array(c, chips, md.chip_count, sizeof *chips);
+        for (size_t k = 0; k < md.chip_count; k++) {
+            wp_chip ch = chips[k];
+            ch.icon = text(c, ch.icon);
+            ch.title = text(c, ch.title);
+            if (cdst != NULL) {
+                cdst[k] = ch;
+            }
+        }
+        md.chips = cdst;
+        if (mdst != NULL) {
+            mdst[i] = md;
+        }
+    }
+    s->month_days = mdst;
+
+    /* 3.12: the add sheet. */
+    const wp_add_sheet *add = s->add;
+    wp_add_sheet *adst = array(c, add, add != NULL ? 1 : 0, sizeof *add);
+    if (add != NULL) {
+        wp_add_sheet a = *add;
+        winput(c, &a.title);
+        a.icon = text(c, a.icon);
+        a.date = text(c, a.date);
+        winput(c, &a.length);
+        winput(c, &a.create_step);
+        const wp_add_step *asteps = a.steps;
+        wp_add_step *astdst = array(c, asteps, a.step_count, sizeof *asteps);
+        for (size_t i = 0; i < a.step_count; i++) {
+            wp_add_step st = asteps[i];
+            st.title = text(c, st.title);
+            if (astdst != NULL) {
+                astdst[i] = st;
+            }
+        }
+        a.steps = astdst;
+        if (adst != NULL) {
+            *adst = a;
+        }
+    }
+    s->add = adst;
 }
 
 wpw_snapshot *wpw_snapshot_copy(const wp_screen *screen, uint64_t seq)

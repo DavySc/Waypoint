@@ -98,6 +98,7 @@ typedef struct app {
     focus_kind focus;
     wp_field field;
     wp_id start_task;
+    bool start_add;  /* the start field is the add sheet's (3.12), not a task's */
     char *edit_text; /* WTF-8 of the field as the user last saw it */
     bool syncing;    /* setting the text from the screen: not input */
     /* --smoke */
@@ -388,6 +389,7 @@ static void focus_hit(const wpw_hit *h)
     g.focus = h->kind == WPW_HIT_START ? FOCUS_START : FOCUS_FIELD;
     g.field = h->field;
     g.start_task = h->action.id;
+    g.start_add = h->action.kind == WPW_ACT_ADD_SET_START;
     set_edit_text(h->content != NULL ? h->content : "");
     /* The layout draws the field typed in without its own text (ui.h);
        `h` is the old layout's, so nothing reads it after this. */
@@ -446,10 +448,10 @@ static void edit_enter(void)
         memset(&a, 0, sizeof a);
         a.id = g.start_task;
         if (t != NULL && t[0] == '\0') {
-            a.kind = WPW_ACT_CLEAR_START;
+            a.kind = g.start_add ? WPW_ACT_ADD_CLEAR_START : WPW_ACT_CLEAR_START;
             post(&a);
         } else if (wpw_parse_time(t, &minutes)) {
-            a.kind = WPW_ACT_SET_START;
+            a.kind = g.start_add ? WPW_ACT_ADD_SET_START : WPW_ACT_SET_START;
             a.n = minutes;
             post(&a);
         }
@@ -645,6 +647,14 @@ static void click(float x, float y)
         toggle_sidebar();
         break;
     case WPW_HIT_DAYS:
+        /* From the Month view (10.9) the switch goes back to the days, laid out this way. */
+        if (g.snap != NULL && g.snap->screen.view == WP_VIEW_MONTH) {
+            wpw_action a;
+            memset(&a, 0, sizeof a);
+            a.kind = WPW_ACT_SHOW_VIEW;
+            a.n = WP_VIEW_DAY;
+            post(&a);
+        }
         set_days_view(h->delta);
         break;
     case WPW_HIT_FOLD:
@@ -858,7 +868,8 @@ static void take_screen(void)
     }
     const wp_screen *old = g.snap != NULL ? &g.snap->screen : NULL;
     if (old == NULL || old->task == NULL || s->screen.task == NULL ||
-        strcmp(old->task->task.text, s->screen.task->task.text) != 0) {
+        strcmp(old->task->task.text, s->screen.task->task.text) != 0 ||
+        (old->add == NULL) != (s->screen.add == NULL)) {
         g.st.menu = WPW_MENU_NONE;
         g.st.menu_month = 0;
         g.st.pane_scroll = 0;
@@ -1325,6 +1336,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == VK_ESCAPE && g.st.menu != WPW_MENU_NONE) {
             g.st.menu = WPW_MENU_NONE;
             relayout_paint();
+            return 0;
+        }
+        if (wp == VK_ESCAPE && g.snap != NULL && g.snap->screen.add != NULL) {
+            wpw_action a; /* 3.12: Esc is the add sheet's Cancel */
+            memset(&a, 0, sizeof a);
+            a.kind = WPW_ACT_ADD_CANCEL;
+            post(&a);
             return 0;
         }
         break;

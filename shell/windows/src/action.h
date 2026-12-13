@@ -60,6 +60,21 @@ typedef enum wpw_action_kind {
     WPW_ACT_ADD_SUGGESTION,         /* text = title, text2 = reason (3.11, 4.5) */
     WPW_ACT_TAKE_BACK_SUGGESTION,   /* text = title, text2 = reason (3.11) */
     WPW_ACT_SHOW_OTHER_SUGGESTIONS, /* 4.5 */
+    /* The Month view (10.9) and the add sheet (3.12). */
+    WPW_ACT_PREVIOUS_MONTH,
+    WPW_ACT_NEXT_MONTH,
+    WPW_ACT_THIS_MONTH,
+    WPW_ACT_SHOW_DAY,         /* day: a day of the month shown, in the Day view */
+    WPW_ACT_OPEN_ADD,         /* flag = on a day: day, n = part; else the To-do list */
+    WPW_ACT_ADD_SET_ICON,     /* text = icon name */
+    WPW_ACT_ADD_SET_PRIORITY, /* n = prio */
+    WPW_ACT_ADD_PUT_ON_TODO,
+    WPW_ACT_ADD_PUT_ON_DAY, /* day, n = part */
+    WPW_ACT_ADD_SET_START,  /* n = time of day */
+    WPW_ACT_ADD_CLEAR_START,
+    WPW_ACT_ADD_DELETE_STEP, /* n = the draft step's key */
+    WPW_ACT_ADD_SAVE,
+    WPW_ACT_ADD_CANCEL,
     /* Host events, not user actions. */
     WPW_ACT_FOLDER_CHANGED, /* a file in the folder changed (1.8) */
     WPW_ACT_TIME_PASSED,    /* the date, zone or clock changed */
