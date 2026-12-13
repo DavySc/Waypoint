@@ -148,6 +148,36 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
     s->question = "Did you forget this timer?";
     s->minutes_spent = in("12", true);
     s->next_change = INT64_MAX;
+
+    /* 10.9, 3.12: a month of two weeks' places (the codec does not look at the view), one empty
+       (past 9999-12-31 in a real one), and the add sheet with a draft step. */
+    static wp_chip chips[2];
+    chips[0] = (wp_chip){id("t00000000000000a1"), "run", "Run \xF0\x9F\x8F\x83", true, 1};
+    chips[1] = (wp_chip){id("t00000000000000a2"), "task", "Day job", false, 3};
+    static wp_month_day mdays[14];
+    for (int i = 0; i < 14; i++) {
+        mdays[i] = (wp_month_day){{{0}}, NULL, false, false, NULL, 0};
+        if (i < 13) {
+            snprintf(mdays[i].day.text, sizeof mdays[i].day.text, "2026-12-%02d", 7 + i);
+            static const char *const NUMBERS[13] = {"7",  "8",  "9",  "10", "11", "12", "13",
+                                                    "14", "15", "16", "17", "18", "19"};
+            mdays[i].number = NUMBERS[i];
+            mdays[i].in_month = true;
+        }
+    }
+    mdays[0].today = true;
+    mdays[0].chips = chips;
+    mdays[0].chip_count = 2;
+    snprintf(s->month.text, sizeof s->month.text, "2026-12-01");
+    s->month_title = "December 2026";
+    s->month_days = mdays;
+    s->month_day_count = 14;
+    static const wp_add_step asteps[1] = {{3, "Book \xC3\xA9"}};
+    static wp_add_sheet add;
+    add = (wp_add_sheet){in("Plan the trip", true), "book", 2, true, {{0}}, "8 December 2026",
+                         2, 780, in("45", true), asteps, 1, in("", true), true};
+    snprintf(add.day.text, sizeof add.day.text, "2026-12-08");
+    s->add = &add;
 }
 
 static bool same_file(const char *path, const uint8_t *bytes, size_t len, bool write)
