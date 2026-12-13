@@ -294,9 +294,31 @@ jobs:
             logs/
           retention-days: 30
 
+  perf:
+    # The perf bench (docs/PERF.md): a 5-year folder, every pass timed, medians against
+    # tools/bench/budgets.json.  Measured, not gated: it is in the report, not in all-green.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Bench
+        run: tools/bench/run.sh perf 9 3 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf
+          path: perf/
+          retention-days: 30
+
   report:
     # H17: one report from the raw outputs above and of the harness run of the same commit.
-    needs: [coverage-c, coverage-py, fuzz, mutation]
+    needs: [coverage-c, coverage-py, fuzz, mutation, perf]
     if: always() && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -347,6 +369,7 @@ jobs:
           if [ -f harness-art/drift/drift.json ]; then cp harness-art/drift/drift.json raw/; fi
           for f in art/fuzz-*/fuzz/*.log; do cp "$f" raw/fuzz/; done
           for f in art/mutation-*/mutation/*.json; do cp "$f" raw/mutation/; done
+          if [ -f art/perf/bench.json ]; then mkdir -p raw/perf; cp art/perf/bench.json art/perf/folder.json raw/perf/; fi
           python tools/evidence/evidence.py facts raw/facts.json
       - name: Merge the profiles, per layer and all together
         run: |
@@ -387,6 +410,10 @@ jobs:
           if r["mutation"]:
               m = r["mutation"]
               print(f"- mutants: {m['mutants']}, killed {m['killed']}, survived {m['survived']}")
+          if r["perf"]:
+              for x in r["perf"]["passes"]:
+                  b = f" (budget {x['budget_ms']}: {x['verdict']})" if x["budget_ms"] else ""
+                  print(f"- speed {x['pass']}: {x['median_ms']:.1f} ms{b}")
           print(f"- red: {len(r['red'])}")
           for x in r["red"][:30]:
               print(f"  - {x}")

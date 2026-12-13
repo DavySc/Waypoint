@@ -46,7 +46,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 REPORT_VERSION = 1
 # The raw inputs a full report has; the report lists the ones it was built without.
 EXPECTED = ["facts.json", "jobs.json", "results/", "coverage/all.json.gz", "fuzz/", "mutation/",
-            "drift.json"]
+            "drift.json", "perf/bench.json"]
 
 LAYERS = [
     ("c", "C checks (harness/ctests, H4)"),
@@ -519,6 +519,23 @@ def mutation_section(raw: str, equivalent: list[list[str]]):
             "survivors": survivors}
 
 
+def perf_section(raw: str):
+    """The perf bench (docs/PERF.md, tools/bench): its passes against tools/bench/budgets.json.
+    Measured, not gated: a pass over budget shows as "over", never red (runners' speed varies)."""
+    bench_path = os.path.join(raw, "perf", "bench.json")
+    if not os.path.exists(bench_path):
+        return None
+    sys.path.insert(0, os.path.join(REPO, "tools", "bench"))
+    try:
+        import budget
+    finally:
+        sys.path.pop(0)
+    folder_path = os.path.join(raw, "perf", "folder.json")
+    folder = read_json(folder_path) if os.path.exists(folder_path) else {}
+    return {"folder": {k: folder.get(k) for k in ("tasks", "total_lines", "bytes")},
+            "passes": budget.rows(read_json(bench_path), budget.budgets())}
+
+
 def build(raw: str) -> dict:
     inputs = {}
     for folder, _, names in os.walk(raw):
@@ -604,6 +621,7 @@ def build(raw: str) -> dict:
                      "gate": "measured only (docs/PLAN.md H19 turns on the gate)"},
         "mutation": mutation,
         "fuzzing": fuzz,
+        "perf": perf_section(raw),
         "model_checking": None,   # H17b: states explored per TLA+ config, replayed steps per adapter
         "check_drift": drift,
         "missing": [want for want in EXPECTED if not any(i == want or i.startswith(want) for i in inputs)],
@@ -757,6 +775,23 @@ def render_html(r: dict) -> str:
         w("</table></details>")
     else:
         w("<p>Not in this report (Mull runs nightly: docs/PLAN.md H18b).</p>")
+
+    w("<h2>Speed</h2>")
+    pf = r.get("perf")
+    if pf:
+        fo = pf["folder"]
+        w(f"<p>Perf bench (<code>docs/PERF.md</code>) on a 5-year folder: {esc(fo['tasks'])} tasks, "
+          f"{esc(fo['total_lines'])} lines. Medians in ms; measured, not gated.</p>")
+        w("<table><tr><th>Pass</th><th>Median</th><th>Range</th><th>Runs</th><th>Peak memory</th>"
+          "<th>Budget</th></tr>")
+        for x in pf["passes"]:
+            cls = {"ok": "ok", "over": "bad"}.get(x["verdict"], "")
+            w(f"<tr><td>{esc(x['what'])}</td><td class=\"{cls}\">{x['median_ms']:.1f}</td>"
+              f"<td>{x['min_ms']:.1f}..{x['max_ms']:.1f}</td><td>{x['runs']}</td>"
+              f"<td>{x['rss_kb'] / 1024:.0f} MB</td><td>{esc(x['budget_ms'] or '')}</td></tr>")
+        w("</table>")
+    else:
+        w("<p>Not in this report.</p>")
 
     w("<h2>Model checking</h2><p>Not collected yet (docs/PLAN.md H17b).</p>")
 
