@@ -29,10 +29,8 @@ class MainActivity : ComponentActivity() {
         /** From the widget's "+": show today with the "+" sheet open. */
         const val ACTION_ADD = "app.waypoint.action.ADD"
 
-        /** Counts of ACTION_OPEN and ACTION_ADD, for ui/App.kt. */
+        /** Count of ACTION_OPEN and ACTION_ADD, for ui/App.kt. */
         var opened by mutableStateOf(0)
-            private set
-        var addRequested by mutableStateOf(0)
             private set
     }
 
@@ -89,7 +87,8 @@ class MainActivity : ComponentActivity() {
         CoreBridge.post(Action(Act.SHOW_VIEW, n = View.DAY))
         CoreBridge.post(Act.TODAY)
         opened++
-        if (intent.action == ACTION_ADD) addRequested++
+        // 3.12: the add sheet on today's Anytime.
+        if (intent.action == ACTION_ADD) CoreBridge.post(Action(Act.OPEN_ADD, flag = true, day = "", n = 0))
         intent.getStringExtra(Reminding.EXTRA_TASK)?.let { CoreBridge.post(Act.OPEN_TASK, it) }
     }
 
