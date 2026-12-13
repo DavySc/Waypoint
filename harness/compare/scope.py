@@ -537,6 +537,8 @@ M4_KNOWN_MISSES = dict(
 # m5), and so are compare.TheRunningTaskIsOffered and
 # test_views.DeleteOnlyInTheTaskView.  What stays is the note (M6) and
 # plants the M5 corpus reaches only after its first 1000 sequences.
+# test_hand_order.PosOrdersTasksWithAStart is not here: the whole
+# comparison misses it (plants.KNOWN_MISSES), so it is no plant of a scope.
 _M5_NOTE = ("differs only in a note (8.4-8.6, 10.2) or in what it offers (Use, Keep, the "
             "usual length): M6; the scope's reference has no note, the note is projected "
             "away and its controls are not pressed")
@@ -563,15 +565,50 @@ M5_KNOWN_MISSES = dict(
     {name: _M5_NOTE for name in _M5_NOTE_PLANTS},
     **{
         "test_screen.TextsAsObjects": _PLAIN,
+        # The steps on cards and the step icons of PR 57 changed the corpus
+        # (as they did those of M3 and M4): plants its first 1000 sequences
+        # found before are found later now.  Each is reachable under the scope;
+        # the number is the first sequence of the M5 corpus that finds it.
         "test_fields.NothingClosesBetweenTheCommitAndTheAction":
             "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
-            "sequence 1573 finds it): a dirty field that stays open between its commit "
-            "and the action (0.7); the whole comparison and the M4 scope find it, and "
-            "test_fields.py",
-        "test_hand_order.PosOrdersTasksWithAStart":
+            "sequence 5353 finds it): "
+            "a dirty field that stays open between its commit and the action (0.7); the "
+            "whole comparison and test_fields.py find it",
+        "test_card_steps.FoldForgottenWithoutSteps":
             "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
-            "sequence 2648 finds it): two tasks with a start time in one part whose `pos` "
-            "and start order differ; the whole comparison and test_hand_order.py find it",
+            "sequence 1419 finds it): an unfolded card whose last visible step goes and "
+            "then a new one comes; the whole comparison and test_card_steps.py find it",
+        "test_hand_order.PosThenId":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
+            "sequence 1314 finds it): two tasks of one list with the same `pos` (written "
+            "elsewhere, or kept through 3.3 or 3.7) whose old key and id order differ; the "
+            "whole comparison and test_hand_order.py find it",
+        "test_steps.MoveNumbersDeletedStepsToo":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
+            "sequence 1458 finds it): a step moved in a task that has a deleted step with "
+            "a title, which the move must not number (3.8); the whole comparison and "
+            "test_steps.py find it",
+        "test_views.FolderErrorGoneWhenNothingIsInput":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
+            "sequence 1589 finds it): a field given its own content again while Settings "
+            "shows the error of a folder change, which stays (3.10); the whole comparison "
+            "and test_views.py find it",
+        "test_views.StartOnACardThatIsNotShown":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
+            "sequence 1428 finds it): Start pressed for a card that the view no longer "
+            "shows (a press that waited while its card went); the whole comparison and "
+            "test_views.py find it",
+        "test_views.DeleteOnTheCard":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
+            "sequence 2223 finds it): Delete pressed for a card of the view whose task "
+            "view is not open (a press that waited while its task view closed); the whole "
+            "comparison and test_views.py find it",
+        "test_views.DeleteOnAListedTaskNotShown":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus; "
+            "sequence 4638 finds it): "
+            "a delete pressed for a task of the To-do list while Settings is shown, where "
+            "the list and its delete control are not (10.7); the whole comparison and "
+            "test_views.py find it",
     })
 
 
