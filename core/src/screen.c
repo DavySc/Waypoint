@@ -363,7 +363,9 @@ static wp_err days_make(sctx *c, wp_screen *out)
 static wp_err glance_card_make(sctx *c, size_t index, wp_card *card)
 {
     wp_err e = card_make(c, index, false, card);
-    return e == WP_ERR_OK ? card_steps_list(c, index, card) : e;
+    if (e != WP_ERR_OK || c->in->items->tasks[index].steps_visible == 0)
+        return e; /* no steps: skip the scan of every step (PERF-2) */
+    return card_steps_list(c, index, card);
 }
 
 /* 10.8: a day of the glance. */
