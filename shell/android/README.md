@@ -136,6 +136,15 @@ with `test_codec tests/golden --write`.
 
 ## Decisions taken here
 
+- Davy (2026-12-12): the bottom bar shows icons, not names (Tiimo as the
+  example): a list for To-do, a calendar day for Today, a target for Focus.
+  Each tab keeps its name as its screen-reader label, with the Tab role.
+- Davy (2026-12-12): a sideways swipe over the Day view goes to the next
+  (left) or previous (right) day, as the week strip's arrows-free swipe goes a
+  week. Cards come first: a lifted card and the week strip consume their own
+  moves, and Day cards have no swipe of their own (swipe-to-delete is on
+  To-do cards only), so the two never clash.
+
 - **One byte array per screen** across JNI rather than building Kotlin
   objects in C: `jni.c` stays thin, both ends are tested against one golden
   file, and Kotlin decodes real UTF-8 (JNI's `NewStringUTF` takes modified

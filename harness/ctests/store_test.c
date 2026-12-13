@@ -23,6 +23,7 @@
 #include "app_model.h"
 #include "crc32.h"
 #include "line.h"
+#include "sqfail.h"
 
 #define OTHER "00000000000000bb.log"
 #define OTHER_ID "00000000000000bb"
@@ -1158,8 +1159,416 @@ static void test_out_of_memory(void)
     vec_check(reached_end, NULL, "1.8", "a read pass still failed with 300 allocations allowed");
 }
 
+/* ---- more memory failing, the storage that fails, a core without a cache ------------------- */
+
+static bool g_get_fails_for_folder;
+static const wp_private *g_real_private;
+
+/* The host's get, except that the folder key cannot be read. */
+static bool get_without_folder(void *ctx, const char *key, uint8_t *out, size_t cap, size_t *len)
+{
+    (void)ctx;
+    if (g_get_fails_for_folder && strcmp(key, WP_KEY_FOLDER) == 0) {
+        *len = 0;
+        return false;
+    }
+    return g_real_private->get(g_real_private->ctx, key, out, cap, len);
+}
+
+/* 1.2: the folder key cannot be read after the install id could: Cannot open local data. */
+static void test_folder_key_unreadable(void)
+{
+    wp_fake dev;
+    app a;
+    new_device(&dev, ":memory:");
+    put_text(&dev, WP_KEY_INSTALL_ID, "00000000000000ab");
+    put_text(&dev, WP_KEY_FOLDER, ROOT);
+    wp_host host = *wp_fake_host(&dev);
+    g_real_private = &wp_fake_host(&dev)->private_storage;
+    host.private_storage.get = get_without_folder;
+    g_get_fails_for_folder = true;
+    calls before = calls_now(&dev);
+    wp_err e = sapp_open_host(&a, &dev, &host, 0, 0, NULL, NULL);
+    g_get_fails_for_folder = false;
+    vec_check(e == WP_ERR_OK && a.store.exit == WP_EXIT_NO_LOCAL_DATA &&
+                  since(&dev, &before, WP_FAKE_CALL_LIST) == 0 &&
+                  since(&dev, &before, WP_FAKE_CALL_APPEND) == 0,
+              NULL, "1.2", "an unreadable folder key: error %d, exit %d", (int)e,
+              (int)a.store.exit);
+    sapp_close(&a);
+    wp_fake_free(&dev);
+}
+
+/* A path longer than the first buffer of a value (64 bytes), as the folder key or as the default
+   folder: growing the buffer can run out of memory, and the start then says so. */
+static void test_identity_memory(void)
+{
+    static char longpath[300];
+    memset(longpath, 'p', sizeof longpath - 1);
+    longpath[0] = '/';
+    longpath[sizeof longpath - 1] = '\0';
+    for (int how = 0; how < 3; how++) {
+        bool reached_end = false;
+        for (long k = 0; k < 300 && !reached_end; k++) {
+            wp_fake dev;
+            app a;
+            new_device(&dev, ":memory:");
+            wp_host host = *wp_fake_host(&dev);
+            if (how == 0) { /* an id and a long folder key */
+                put_text(&dev, WP_KEY_INSTALL_ID, "00000000000000ab");
+                put_text(&dev, WP_KEY_FOLDER, longpath);
+                wp_fake_mkdir(&dev, longpath);
+            } else if (how == 1) { /* a first run with a long default folder */
+                host.private_storage.default_folder = longpath;
+                wp_fake_mkdir(&dev, longpath);
+            } else { /* an id, an empty folder key and a long default folder */
+                put_text(&dev, WP_KEY_INSTALL_ID, "00000000000000ab");
+                put_text(&dev, WP_KEY_FOLDER, "");
+                host.private_storage.default_folder = longpath;
+                wp_fake_mkdir(&dev, longpath);
+            }
+            wp_buf_fail_after(k);
+            wp_err e = sapp_open_host(&a, &dev, &host, 0, 0, NULL, NULL);
+            wp_buf_fail_after(-1);
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.8",
+                      "case %d: open with allocation %ld failing gave error %d", how, k, (int)e);
+            if (e == WP_ERR_OK && a.store.exit == WP_OK) {
+                reached_end = true;
+                vec_check(strcmp(app_folder(&a), longpath) == 0, NULL, "1.2",
+                          "case %d: the folder in use is not the long path", how);
+            }
+            sapp_close(&a);
+            wp_fake_free(&dev);
+        }
+        vec_check(reached_end, NULL, "1.8", "case %d: the open still failed with 300 allocations",
+                  how);
+    }
+}
+
+/* wp_store_copy_host: the strings are copied into the store's own memory; a host without a default
+   folder or a cache path is copied as it is, and running out of memory is reported. */
+static void test_copy_host(void)
+{
+    wp_fake dev;
+    new_device(&dev, ":memory:");
+    wp_host host = *wp_fake_host(&dev);
+    static const struct {
+        bool folder, cache;
+    } have[] = {{true, true}, {false, true}, {true, false}, {false, false}};
+    for (size_t i = 0; i < 4; i++) {
+        wp_store store;
+        memset(&store, 0, sizeof store);
+        wp_host h = host;
+        h.private_storage.default_folder = have[i].folder ? "/the/default/folder" : NULL;
+        h.private_storage.cache_path = have[i].cache ? ":memory:" : NULL;
+        wp_err e = wp_store_copy_host(&store, &h);
+        const wp_private *p = &store.host.private_storage;
+        vec_check(e == WP_ERR_OK &&
+                      (have[i].folder ? p->default_folder &&
+                                            p->default_folder != h.private_storage.default_folder &&
+                                            strcmp(p->default_folder, "/the/default/folder") == 0
+                                      : p->default_folder == NULL) &&
+                      (have[i].cache ? p->cache_path && strcmp(p->cache_path, ":memory:") == 0
+                                     : p->cache_path == NULL),
+                  NULL, "1.1", "copy of a host (folder %d, cache %d): error %d",
+                  (int)have[i].folder, (int)have[i].cache, (int)e);
+        wp_arena_free(store.keep);
+    }
+    /* out of memory in turn; the default folder is longer than a block, so that the cache path needs
+       a block of its own */
+    static char huge[70000];
+    memset(huge, 'h', sizeof huge - 1);
+    for (int how = 0; how < 2; how++) {
+        bool reached_end = false;
+        for (long k = 0; k < 20 && !reached_end; k++) {
+            wp_store store;
+            memset(&store, 0, sizeof store);
+            wp_host h = host;
+            h.private_storage.default_folder = how == 0 ? "/the/default/folder" : huge;
+            h.private_storage.cache_path = ":memory:";
+            wp_buf_fail_after(k);
+            wp_err e = wp_store_copy_host(&store, &h);
+            wp_buf_fail_after(-1);
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.8",
+                      "copy of a host with allocation %ld failing gave error %d", k, (int)e);
+            if (e == WP_ERR_OK) {
+                reached_end = true;
+                vec_check(strcmp(store.host.private_storage.cache_path, ":memory:") == 0, NULL,
+                          "1.8", "the copy of the cache path is wrong");
+            }
+            wp_arena_free(store.keep); /* what wp_store_close does */
+        }
+        vec_check(reached_end, NULL, "1.8", "the copy of a host still failed with 20 allocations");
+    }
+    wp_fake_free(&dev);
+}
+
+/* SQLite running out of memory in turn: at the start (the cache file is opened), in a pass, and in
+   the rebuild that an action leaves due.  An error, or done; and the same call run again works. */
+static void test_sqlite_memory(void)
+{
+    wp_fake dev;
+    app a;
+    bool reached_end = false;
+    for (long k = 0; k < 4000 && !reached_end; k++) {
+        new_device_at(&dev, true);
+        put_text(&dev, WP_KEY_INSTALL_ID, "00000000000000aa");
+        put_text(&dev, WP_KEY_FOLDER, ROOT);
+        wp_fake_mkdir(&dev, ROOT);
+        deliver_other(&dev);
+        wp_err e = sapp_open(&a, &dev, 0, 0, NULL, NULL); /* makes the cache file */
+        if (e != WP_ERR_OK)
+            vec_die("setup of the SQLite memory sweep");
+        sapp_end(&a, &dev);
+        sq_fail_after(k);
+        e = sapp_open(&a, &dev, 0, 0, NULL, NULL);
+        bool fired = sq_countdown < 0;
+        sq_fail_after(-1);
+        vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.8",
+                  "open with SQLite allocation %ld failing gave error %d", k, (int)e);
+        if (e == WP_ERR_OK && a.store.exit == WP_OK && !fired)
+            reached_end = true;
+        if (e == WP_ERR_OK && a.store.exit == WP_OK)
+            vec_check(has_entry(&a, "g") || a.store.unavailable, NULL, "1.8",
+                      "k=%ld: the open that went on did not read the log", k);
+        sapp_end(&a, &dev);
+        wp_fake_cache_delete(&dev);
+        wp_fake_free(&dev);
+    }
+    vec_check(reached_end, NULL, "1.8", "the open still failed with 4000 SQLite allocations");
+
+    for (int what = 0; what < 2; what++) { /* a read pass; the rebuild that is due */
+        reached_end = false;
+        for (long k = 0; k < 4000 && !reached_end; k++) {
+            new_device_at(&dev, true);
+            wp_fake_mkdir(&dev, ROOT);
+            wp_err e = sapp_open(&a, &dev, 0, 0, NULL, NULL);
+            if (e != WP_ERR_OK)
+                vec_die("setup of the SQLite memory sweep");
+            deliver_other(&dev);
+            if (what == 1)
+                a.store.due = WP_DUE_REBUILD;
+            sq_fail_after(k);
+            e = what == 0 ? wp_store_read_pass(&a.store) : wp_store_after_action(&a.store);
+            bool fired = sq_countdown < 0;
+            sq_fail_after(-1);
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.8",
+                      "case %d: SQLite allocation %ld failing gave error %d", what, k, (int)e);
+            if (e == WP_ERR_OK && !fired)
+                reached_end = true;
+            if (a.store.exit == WP_OK) {
+                e = what == 0 ? wp_store_read_pass(&a.store) : wp_store_after_action(&a.store);
+                if (what == 1 && e == WP_ERR_OK && a.store.cache)
+                    e = wp_store_read_pass(&a.store);
+                vec_check(e == WP_ERR_OK && a.store.cache && has_entry(&a, "f") &&
+                              has_entry(&a, "g"),
+                          NULL, "1.8", "case %d, k=%ld: the call run again did not read the logs",
+                          what, k);
+            }
+            sapp_end(&a, &dev);
+            wp_fake_cache_delete(&dev);
+            wp_fake_free(&dev);
+        }
+        vec_check(reached_end, NULL, "1.8", "case %d: still failing with 4000 SQLite allocations",
+                  what);
+    }
+}
+
+/* The rebuild that is due, run out of memory (core memory this time). */
+static void test_rebuild_memory(void)
+{
+    wp_fake dev;
+    app a;
+    bool reached_end = false;
+    for (long k = 0; k < 300 && !reached_end; k++) {
+        new_device_at(&dev, true);
+        wp_fake_mkdir(&dev, ROOT);
+        wp_err e = sapp_open(&a, &dev, 0, 0, NULL, NULL);
+        if (e != WP_ERR_OK)
+            vec_die("setup of the rebuild sweep");
+        deliver_other(&dev);
+        a.store.due = WP_DUE_REBUILD;
+        wp_buf_fail_after(k);
+        e = wp_store_after_action(&a.store);
+        wp_buf_fail_after(-1);
+        vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.9",
+                  "a rebuild with allocation %ld failing gave error %d", k, (int)e);
+        if (e == WP_ERR_OK)
+            reached_end = true;
+        else
+            vec_check(a.store.due == WP_DUE_REBUILD || a.store.cache != NULL, NULL, "1.9",
+                      "k=%ld: out of memory in the rebuild, and nothing is due", k);
+        e = wp_store_after_action(&a.store);
+        if (e == WP_ERR_OK && a.store.cache == NULL && a.store.exit == WP_OK)
+            e = wp_store_ensure_cache(&a.store);
+        if (a.store.exit == WP_OK && a.store.cache)
+            e = wp_store_read_pass(&a.store);
+        vec_check(e == WP_ERR_OK && a.store.exit == WP_OK && a.store.cache && has_entry(&a, "f") &&
+                      has_entry(&a, "g"),
+                  NULL, "1.9", "k=%ld: the rebuild run again did not read the logs: error %d", k,
+                  (int)e);
+        sapp_end(&a, &dev);
+        wp_fake_cache_delete(&dev);
+        wp_fake_free(&dev);
+    }
+    vec_check(reached_end, NULL, "1.9", "the rebuild still failed with 300 allocations");
+}
+
+typedef enum { ENTRY_READ_PASS, ENTRY_FOLDER_CHANGED, ENTRY_THIRTY, ENTRY_COUNT } entry_point;
+
+static wp_err call_entry(app *a, entry_point which)
+{
+    switch (which) {
+    case ENTRY_READ_PASS:
+        return wp_store_read_pass(&a->store);
+    case ENTRY_FOLDER_CHANGED:
+        return wp_store_folder_changed(&a->store);
+    default:
+        return wp_store_thirty_seconds(&a->store);
+    }
+}
+
+/* 1.9: an entry point of a store with no cache makes one first (wp_store_ensure_cache): when the old
+   file cannot be deleted the app ends; when memory runs out the call says so and the rebuild stays due. */
+static void test_entry_points_without_cache(void)
+{
+    for (entry_point which = 0; which < ENTRY_COUNT; which++) {
+        wp_fake dev;
+        app a;
+        new_device_at(&dev, true);
+        wp_fake_mkdir(&dev, ROOT);
+        deliver_other(&dev);
+        wp_err e = sapp_open(&a, &dev, 0, 0, NULL, NULL);
+        if (e != WP_ERR_OK)
+            vec_die("setup");
+        wp_cache_close(a.store.cache);
+        a.store.cache = NULL;
+        dev.fail_delete_cache = true;
+        calls before = calls_now(&dev);
+        e = call_entry(&a, which);
+        vec_check(e == WP_ERR_OK && a.store.exit == WP_EXIT_NO_LOCAL_DATA &&
+                      since(&dev, &before, WP_FAKE_CALL_NOW) == 0,
+                  NULL, "1.9", "entry %d, no cache, no delete: error %d, exit %d", (int)which,
+                  (int)e, (int)a.store.exit);
+        dev.fail_delete_cache = false;
+        sapp_end(&a, &dev);
+        wp_fake_cache_delete(&dev);
+        wp_fake_free(&dev);
+
+        bool reached_end = false;
+        for (long k = 0; k < 200 && !reached_end; k++) {
+            new_device_at(&dev, true);
+            wp_fake_mkdir(&dev, ROOT);
+            deliver_other(&dev);
+            e = sapp_open(&a, &dev, 0, 0, NULL, NULL);
+            if (e != WP_ERR_OK)
+                vec_die("setup");
+            wp_cache_close(a.store.cache);
+            a.store.cache = NULL;
+            wp_buf_fail_after(k);
+            e = call_entry(&a, which);
+            wp_buf_fail_after(-1);
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.9",
+                      "entry %d, no cache, allocation %ld failing: error %d", (int)which, k,
+                      (int)e);
+            if (e == WP_ERR_NO_MEMORY) {
+                vec_check((a.store.cache != NULL || a.store.due == WP_DUE_REBUILD) &&
+                              a.store.exit == WP_OK,
+                          NULL, "1.9", "entry %d, k=%ld: out of memory, but no rebuild is due",
+                          (int)which, k);
+                e = call_entry(&a, which);
+            } else {
+                reached_end = true;
+            }
+            vec_check(e == WP_ERR_OK && a.store.exit == WP_OK && a.store.cache &&
+                          has_entry(&a, "g"),
+                      NULL, "1.9", "entry %d, k=%ld: the call run again: error %d", (int)which, k,
+                      (int)e);
+            sapp_end(&a, &dev);
+            wp_fake_cache_delete(&dev);
+            wp_fake_free(&dev);
+        }
+        vec_check(reached_end, NULL, "1.9", "entry %d: still failing with 200 allocations",
+                  (int)which);
+    }
+}
+
+/* A last step that ends the app (an exit set in it): the store does not run what is due after it. */
+static void exit_in_last_step(void *ctx, int64_t now)
+{
+    app *a = ctx;
+    (void)now;
+    a->store.exit = WP_RESTART;
+    a->store.due = WP_DUE_REBUILD;
+}
+
+static void test_exit_in_last_step(void)
+{
+    wp_fake dev;
+    app a;
+    new_device(&dev, ":memory:");
+    wp_fake_mkdir(&dev, ROOT);
+    wp_err e = sapp_open(&a, &dev, 0, 0, NULL, NULL);
+    if (e != WP_ERR_OK)
+        vec_die("setup");
+    a.store.last_step = exit_in_last_step;
+    a.store.last_step_ctx = &a;
+    calls before = calls_now(&dev);
+    e = wp_store_read_pass(&a.store);
+    vec_check(e == WP_ERR_OK && a.store.exit == WP_RESTART &&
+                  since(&dev, &before, WP_FAKE_CALL_DELETE_CACHE) == 0 && a.store.cache != NULL,
+              NULL, "1.12",
+              "a pass whose last step ended the app ran what was due: error %d, exit %d", (int)e,
+              (int)a.store.exit);
+    sapp_close(&a);
+    wp_fake_free(&dev);
+}
+
+/* 1.9: a transaction of the pass fails, the cache is remade, and memory runs out in the remake or
+   after it: an error (the rebuild stays due) or done; the same call run again rebuilds. */
+static void test_cache_error_then_memory(void)
+{
+    wp_fake dev;
+    app a;
+    bool reached_end = false;
+    for (long k = 0; k < 400 && !reached_end; k++) {
+        new_device(&dev, ":memory:");
+        wp_fake_mkdir(&dev, ROOT);
+        wp_err e = sapp_open(&a, &dev, 0, 0, NULL, NULL);
+        if (e != WP_ERR_OK)
+            vec_die("setup");
+        deliver_other(&dev);
+        app_set_faults(&a, 1, 1); /* the second transaction of the pass fails */
+        wp_buf_fail_after(k);
+        e = wp_store_folder_changed(&a.store);
+        wp_buf_fail_after(-1);
+        app_rearm(&a);
+        vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.9",
+                  "a failed transaction and allocation %ld failing: error %d", k, (int)e);
+        if (e == WP_ERR_OK && a.store.exit == WP_OK)
+            reached_end = true;
+        if (e == WP_ERR_NO_MEMORY)
+            vec_check(a.store.cache != NULL || a.store.due == WP_DUE_REBUILD, NULL, "1.9",
+                      "k=%ld: out of memory after the cache failed, and no rebuild is due", k);
+        if (a.store.exit == WP_OK) {
+            e = wp_store_folder_changed(&a.store);
+            if (e == WP_ERR_OK && a.store.due != WP_DUE_NONE)
+                e = wp_store_after_action(&a.store);
+            vec_check(e == WP_ERR_OK && a.store.cache && has_entry(&a, "f") && has_entry(&a, "g"),
+                      NULL, "1.9", "k=%ld: the pass run again did not read the logs: error %d", k,
+                      (int)e);
+        }
+        sapp_close(&a);
+        wp_fake_free(&dev);
+    }
+    vec_check(reached_end, NULL, "1.9", "still failing with 400 allocations");
+}
+
 int main(int argc, char **argv)
 {
+    sq_install();
+    sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0,
+                   0); /* small allocations go to the hooked allocator too */
     const char *vectors = vec_path(argc, argv, "storage.tsv");
     app a;
     memset(&a, 0, sizeof a);
@@ -1197,5 +1606,13 @@ int main(int argc, char **argv)
     test_token();
 #endif
     test_out_of_memory();
+    test_folder_key_unreadable();
+    test_identity_memory();
+    test_copy_host();
+    test_sqlite_memory();
+    test_rebuild_memory();
+    test_entry_points_without_cache();
+    test_exit_in_last_step();
+    test_cache_error_then_memory();
     return vec_done("store");
 }

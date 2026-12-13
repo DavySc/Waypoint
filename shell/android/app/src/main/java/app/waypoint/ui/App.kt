@@ -1,6 +1,8 @@
 package app.waypoint.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import app.waypoint.Updater
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.shadow
@@ -111,6 +113,10 @@ fun App(s: Screen, onChangeFolder: () -> Unit) {
                             .fillMaxWidth()
                             .onGloballyPositioned { drag.viewport = it.boundsInRoot() }
                             .verticalScroll(scroll, enabled = !drag.active)
+                            // Swiped sideways, the Day view goes to the next or the previous day.
+                            // Children come first: a lifted card or the week strip consumes
+                            // its own moves, so this sees only a swipe of the day itself.
+                            .let { if (!focus && s.view == View.DAY && s.task == null) it.daySwipe(s.day) else it }
                             .padding(start = Size.pad, end = Size.pad, top = 28.dp, bottom = 8.dp)
                             .testTag("view"),
                     ) {
@@ -196,5 +202,18 @@ private fun UpdateToast(modifier: Modifier) {
         Button(Labels.LATER, { Updater.later = true }, tag = "update:later")
         Spacer(Modifier.width(6.dp))
         Button(Labels.INSTALL, { Updater.install(activity) }, filled = true, tag = "update:install")
+    }
+}
+
+/** A sideways swipe over the Day view: left is the next day, right the previous one. */
+private fun Modifier.daySwipe(day: String): Modifier = pointerInput(day) {
+    val far = 64.dp.toPx()
+    var swiped = 0f
+    detectHorizontalDragGestures(
+        onDragStart = { swiped = 0f },
+        onDragEnd = { if (swiped <= -far) stepDays(1) else if (swiped >= far) stepDays(-1) },
+    ) { change, dx ->
+        change.consume()
+        swiped += dx
     }
 }

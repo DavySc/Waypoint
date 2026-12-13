@@ -623,7 +623,11 @@ static void click(float x, float y)
     }
     case WPW_HIT_MENU:
         if (h->delta >= 0) {
-            g.st.menu = g.st.menu == h->delta ? WPW_MENU_NONE : h->delta;
+            bool same =
+                g.st.menu == h->delta && (h->delta != WPW_MENU_STEP_ICON ||
+                                          strcmp(g.st.menu_step.text, h->action.id.text) == 0);
+            g.st.menu = same ? WPW_MENU_NONE : h->delta;
+            g.st.menu_step = h->action.id;
             g.st.menu_month = 0;
             relayout_paint();
         }

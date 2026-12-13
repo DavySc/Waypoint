@@ -58,7 +58,8 @@ typedef enum wpw_hit_kind {
     WPW_HIT_ACTION = 0,  /* post `action` (texts: `arg` is copied into action.text) */
     WPW_HIT_FIELD,       /* a field of the core: focus it */
     WPW_HIT_START,       /* the start-time field of the task view (shell-side text) */
-    WPW_HIT_MENU,        /* a menu of the task view: open `delta` (wpw_menu), or close it
+    WPW_HIT_MENU,        /* a menu of the task view: open `delta` (wpw_menu; for a
+                            step's icon, of the step action.id), or close it
                             when it is open; -1 (the menu's own box) does nothing */
     WPW_HIT_MONTH,       /* the date menu's month: `delta` months on */
     WPW_HIT_INSERT,      /* the "+" between two cards of a part: add a task there
@@ -95,10 +96,11 @@ typedef struct wpw_hit {
 /* The menus of the task view. */
 typedef enum wpw_menu {
     WPW_MENU_NONE = 0,
-    WPW_MENU_ICON, /* 10.6 */
-    WPW_MENU_PART, /* Time of day: To-do or a part (3.6) */
-    WPW_MENU_DATE, /* a month of days (3.6) */
-    WPW_MENU_PRIO, /* 3.3 */
+    WPW_MENU_ICON,      /* 10.6 */
+    WPW_MENU_PART,      /* Time of day: To-do or a part (3.6) */
+    WPW_MENU_DATE,      /* a month of days (3.6) */
+    WPW_MENU_PRIO,      /* 3.3 */
+    WPW_MENU_STEP_ICON, /* 3.8: the icon of the step `menu_step` */
 } wpw_menu;
 
 /* How the Day screen's days are laid out (Desktop.dc.html's view switch). */
@@ -166,6 +168,7 @@ typedef struct wpw_ui_state {
        menu shows, as months from the task's day. */
     int menu;
     int menu_month;
+    wp_id menu_step; /* WPW_MENU_STEP_ICON: whose icon */
     /* Where the task view last put its task (main.c), for its Date and
        Time of day rows while no day shown holds the task. */
     wp_id placed_task;

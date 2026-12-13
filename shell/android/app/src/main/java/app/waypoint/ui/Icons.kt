@@ -51,6 +51,7 @@ private val PATHS = mapOf(
     "stop" to "M7 7h10v10H7z",
     "trash" to "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
     "settings" to "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2",
+    "focus" to "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 11.5v1",
     "list" to "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
     "day" to "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
     "bell" to "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4",

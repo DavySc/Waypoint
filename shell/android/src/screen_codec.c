@@ -115,6 +115,15 @@ static void card(out *o, const wp_card *c)
     i32(o, c->timer);
     str(o, c->timer_display);
     undo(o, &c->length_undo);
+    i32(o, c->fold);
+    size_t ns = c->fold == WP_FOLD_UNFOLDED ? c->step_count : 0;
+    i32(o, (int64_t)ns);
+    for (size_t i = 0; i < ns; i++) {
+        str(o, c->steps[i].step.text);
+        str(o, c->steps[i].title);
+        boolean(o, c->steps[i].ticked);
+        str(o, c->steps[i].icon);
+    }
 }
 
 static void cards(out *o, const wp_card *c, size_t n)
@@ -185,6 +194,7 @@ static void encode_screen(out *o, const wp_screen *s)
             str(o, s->steps[i].step.text);
             input(o, &s->steps[i].title);
             boolean(o, s->steps[i].ticked);
+            str(o, s->steps[i].icon);
         }
     }
 
