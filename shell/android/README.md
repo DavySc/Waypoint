@@ -103,7 +103,7 @@ with `test_codec tests/golden --write`.
 
 Settings "Your data" has **Export…** (`ui/DataSection.kt`, `Exporter.kt`):
 the system's "create document" screen picks where (any folder or drive the
-phone offers), `Act.EXPORT` (44) asks the core thread to write the export
+phone offers), `Act.EXPORT` (47) asks the core thread to write the export
 text into the app's cache folder (`wpa_host_write_file`: a temporary file,
 then a rename), and once a screen reports it (`nativeExportResult`, kept by
 jni.c from the snapshot, no codec change) the file is copied to the chosen
@@ -111,6 +111,15 @@ place on a thread of its own. Settings then says "Exported" or "Could not
 export". What leaves the device at all is in `docs/PRIVACY.md`.
 
 ## Decisions taken here
+
+- Davy (2026-12-12): the bottom bar shows icons, not names (Tiimo as the
+  example): a list for To-do, a calendar day for Today, a target for Focus.
+  Each tab keeps its name as its screen-reader label, with the Tab role.
+- Davy (2026-12-12): a sideways swipe over the Day view goes to the next
+  (left) or previous (right) day, as the week strip's arrows-free swipe goes a
+  week. Cards come first: a lifted card and the week strip consume their own
+  moves, and Day cards have no swipe of their own (swipe-to-delete is on
+  To-do cards only), so the two never clash.
 
 - **One byte array per screen** across JNI rather than building Kotlin
   objects in C: `jni.c` stays thin, both ends are tested against one golden

@@ -60,6 +60,9 @@ typedef enum wpw_action_kind {
     WPW_ACT_ADD_SUGGESTION,         /* text = title, text2 = reason (3.11, 4.5) */
     WPW_ACT_TAKE_BACK_SUGGESTION,   /* text = title, text2 = reason (3.11) */
     WPW_ACT_SHOW_OTHER_SUGGESTIONS, /* 4.5 */
+    WPW_ACT_FOLD_STEPS,             /* id: fold the card's steps (10.7) */
+    WPW_ACT_UNFOLD_STEPS,           /* id */
+    WPW_ACT_SET_STEP_ICON,          /* id = step, text = icon (3.8) */
     /* 12.1: text = where to write the export text (UTF-8; on Windows
        WTF-8).  Not a user action of the core: the core thread asks
        wp_export_text and writes it with wpw_core_thread.write_file; the

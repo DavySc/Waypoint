@@ -603,6 +603,43 @@ int main(int argc, char **argv)
             printf("preview: wrote 19, 20\n");
         }
     }
+    /* Steps on cards (10.7): every card with steps unfolded; then the
+       task view of one with the icon menu of its first step open. */
+    {
+        const wp_screen *s = wp_screen_now(core);
+        wp_id first;
+        memset(&first, 0, sizeof first);
+        for (int p = 0; p < WP_PART_COUNT; p++) {
+            for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+                const wp_card *k = &s->days[0].parts[p].cards[i];
+                if (k->fold == WP_FOLD_FOLDED) {
+                    first = k->task;
+                    wp_unfold_steps(core, k->task);
+                    s = wp_screen_now(core);
+                }
+            }
+        }
+        s = wp_screen_now(core);
+        wpw_layout_build(&l, s, &st, W, H, &m);
+        char path[512];
+        snprintf(path, sizeof path, "%s/18-steps-on-cards.png", argv[1]);
+        draw(&l, false, path);
+        printf("preview: wrote %s\n", path);
+        if (first.text[0] != '\0') {
+            wp_open_task(core, first);
+            s = wp_screen_now(core);
+            if (s->task != NULL && s->step_count > 0) {
+                st.menu = WPW_MENU_STEP_ICON;
+                st.menu_step = s->steps[0].step;
+                wpw_layout_build(&l, s, &st, W, H, &m);
+                snprintf(path, sizeof path, "%s/19-step-icon-menu.png", argv[1]);
+                draw(&l, false, path);
+                printf("preview: wrote %s\n", path);
+                st.menu = WPW_MENU_NONE;
+            }
+            wp_close_task(core, first);
+        }
+    }
     /* WPW_PREVIEW_WIDTHS="400,640,900": the 3-days board and the Day view
        at each of those window widths (fit.h, the narrow top bar). */
     const char *widths = getenv("WPW_PREVIEW_WIDTHS");

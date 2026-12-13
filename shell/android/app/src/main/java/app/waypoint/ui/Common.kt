@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import app.waypoint.Act
 import app.waypoint.Action
 import app.waypoint.Card
+import app.waypoint.Fold
 import app.waypoint.Colour
 import app.waypoint.CoreBridge
 import app.waypoint.Field
@@ -455,9 +456,34 @@ fun CardTexts(card: Card, s: Screen, inTaskView: Boolean, plain: Color) {
 
 /** The bar of a card's steps: "k / n steps". */
 @Composable
-fun StepsBar(k: Int, n: Int, modifier: Modifier = Modifier) {
+fun StepsBar(k: Int, n: Int, modifier: Modifier = Modifier, card: Card? = null) {
     val p = Theme.colours
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        if (card != null && card.fold != Fold.NONE) {
+            // 10.7: the card's fold control; a tap on the bar does the same.
+            val open = card.fold == Fold.UNFOLDED
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { CoreBridge.post(if (open) Act.FOLD_STEPS else Act.UNFOLD_STEPS, card.task) }
+                    .testTag("fold:${card.task}")
+                    .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
+            ) {
+                StepsBarBody(k, n)
+                Spacer(Modifier.width(4.dp))
+                Icon(if (open) "up" else "down", p.muted, size = 14.dp)
+            }
+            return@Row
+        }
+        StepsBarBody(k, n)
+    }
+}
+
+@Composable
+private fun StepsBarBody(k: Int, n: Int) {
+    val p = Theme.colours
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(56.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(p.well)) {
             Box(
                 Modifier
@@ -469,6 +495,48 @@ fun StepsBar(k: Int, n: Int, modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.width(8.dp))
         T("$k / $n ${Labels.STEPS.lowercase()}", Theme.type.tiny, p.muted)
+    }
+}
+
+/**
+ * The steps of an unfolded card (10.7): each with its icon, its title and
+ * its tick, the only step control a card has (D-S-2).
+ */
+@Composable
+fun CardSteps(card: Card, enabled: Boolean, modifier: Modifier = Modifier) {
+    if (card.fold != Fold.UNFOLDED || card.steps.isEmpty()) return
+    val p = Theme.colours
+    Column(modifier = modifier) {
+        for (st in card.steps) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("card-step:${st.step}")) {
+                Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                    Icon(st.icon, if (st.ticked) p.muted else p.text, size = 16.dp)
+                }
+                Spacer(Modifier.width(6.dp))
+                T(
+                    st.title, Theme.type.body, if (st.ticked) p.muted else p.text, Modifier.weight(1f), maxLines = 2,
+                    decoration = if (st.ticked) TextDecoration.LineThrough else null,
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = enabled) {
+                            CoreBridge.post(if (st.ticked) Act.UNTICK_STEP else Act.TICK_STEP, st.step)
+                        }
+                        .testTag("card-step-tick:${st.step}"),
+                ) {
+                    Box(
+                        Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(if (st.ticked) p.muted else Color.Transparent)
+                            .border(2.dp, if (st.ticked) p.muted else p.text, CircleShape),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -546,7 +614,8 @@ fun CardRow(card: Card, s: Screen, from: DragFrom, zone: Zone, order: List<Strin
             Tick(card, s.canEdit)
         }
         val inset = Modifier.padding(start = 60.dp, end = 12.dp, bottom = 8.dp)
-        if (steps != null) StepsBar(steps.first, steps.second, inset)
+        if (steps != null) StepsBar(steps.first, steps.second, inset, card)
+        CardSteps(card, s.canEdit, Modifier.padding(start = 54.dp, end = 2.dp, bottom = 4.dp))
         if (s.noteUse != null && s.noteTask == card.task && s.task == null) NoteButtons(s, inset)
         UndoLine(card.lengthUndo, inset, tag = "undo:${card.task}")
     }

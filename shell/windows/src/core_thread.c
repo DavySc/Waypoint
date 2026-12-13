@@ -145,6 +145,12 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
                                        a->text2 != NULL ? a->text2 : "");
     case WPW_ACT_SHOW_OTHER_SUGGESTIONS:
         return wp_show_other_suggestions(core);
+    case WPW_ACT_FOLD_STEPS:
+        return wp_fold_steps(core, a->id);
+    case WPW_ACT_UNFOLD_STEPS:
+        return wp_unfold_steps(core, a->id);
+    case WPW_ACT_SET_STEP_ICON:
+        return wp_set_step_icon(core, a->id, a->text != NULL ? a->text : "");
     case WPW_ACT_PUT_ON_TODAY: /* made a PUT_ON_DAY by the core thread (on_today) */
     case WPW_ACT_EXPORT:       /* carried out by the core thread (export_to) */
         break;
