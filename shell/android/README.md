@@ -113,7 +113,8 @@ export". What leaves the device at all is in `docs/PRIVACY.md`.
 ## Decisions taken here
 
 - Davy (2026-12-12): the bottom bar shows icons, not names (Tiimo as the
-  example): a list for To-do, a calendar day for Today, a target for Focus.
+  example): a list for To-do, a calendar day for Today, and for Focus a simple
+  analog clock (Davy, 2026-12-13; the same "timer" glyph as Windows).
   Each tab keeps its name as its screen-reader label, with the Tab role.
 - Davy (2026-12-12): a sideways swipe over the Day view goes to the next
   (left) or previous (right) day, as the week strip's arrows-free swipe goes a

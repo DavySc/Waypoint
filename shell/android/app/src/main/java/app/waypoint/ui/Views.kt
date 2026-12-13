@@ -579,7 +579,7 @@ fun ViewBar(selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier)
     val p = Theme.colours
     val names = listOf(Labels.TODO, Labels.TODAY, Labels.FOCUS)
     // Davy (2026-12-12): icons, not names, as Tiimo's bar; the names stay for screen readers.
-    val icons = listOf("list", "day", "focus")
+    val icons = listOf("list", "day", "timer")
     Row(
         modifier = modifier
             .fillMaxWidth()
