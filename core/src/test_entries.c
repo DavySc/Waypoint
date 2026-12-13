@@ -178,8 +178,9 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
     wp_undo_init(&c->undo, core->today);
     wp_suggest_state_init(&c->suggest, core->today);
     wp_addsheet_init(&c->add);
-    if (wp_addsheet_copy(&c->add, &core->add) != WP_ERR_OK ||
-        wp_undo_copy(&core->undo, &c->undo) != WP_ERR_OK ||
+    if (wp_addsheet_copy(&c->add, &core->add) != WP_ERR_OK)
+        goto done;
+    if (wp_undo_copy(&core->undo, &c->undo) != WP_ERR_OK ||
         wp_suggest_state_copy(&core->suggest, &c->suggest) != WP_ERR_OK ||
         wp_fields_copy(&c->fields, &core->fields) != WP_ERR_OK ||
         wp_arena_new(&c->act) != WP_ERR_OK || wp_arena_new(&c->shown) != WP_ERR_OK ||
