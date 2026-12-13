@@ -1,4 +1,4 @@
-// covers: 1.14, 4.1, 4.2, 4.4, 10.2, 10.6, 10.7
+// covers: 1.14, 4.1, 4.2, 4.4, 6.5, 10.2, 10.6, 10.7
 /* Checks of WO-3.10 (core/src/screen.h) against harness/vectors screen.tsv: wp_screen_build on a
    state the reference's Install.screen() (reference/screen.py) shows, serialised with
    screen_json.h and compared as text with the reference's screen() under the M3 projection of
@@ -858,6 +858,77 @@ static void test_note_sweep(void)
 #endif
 }
 
+/* 6.5 on the screen: the question shows from the snooze's minutes on while the snooze is of this
+   run, else from T on; before that its time is in next_change, unless a clock cannot hold it (a
+   stored snooze may name any minutes below 2^53).  A task of 60 minutes with this install's timer
+   on it for 16 minutes, on the day shown and seen from the To-do view. */
+static void test_question_time(void)
+{
+    static char lines[4096];
+    const int64_t start = INT64_C(1800000000000) - 16 * 60000 - 20000;
+    char w[256];
+    lines[0] = '\0';
+    add_line(lines, sizeof lines, 1, "[\"t0000000000000001\",\"title\",\"Report\"]");
+    add_line(lines, sizeof lines, 2, "[\"t0000000000000001\",\"len\",60]");
+    add_line(lines, sizeof lines, 3,
+             "[\"t0000000000000001\",\"place\",{\"day\":\"2027-01-15\",\"part\":1,\"start\":null,"
+             "\"at\":1}]");
+    snprintf(w, sizeof w,
+             "[\"r" ID "\",\"run\",{\"task\":\"t0000000000000001\",\"start\":%" PRId64 "}]", start);
+    add_line(lines, sizeof lines, 4, w);
+    static const struct {
+        wp_snooze snooze;
+        bool question;
+        int64_t due; /* minutes after the start at which the question comes; 0: no clock holds it */
+    } cases[] = {
+        {{true, false, 0, 0}, false, 120},
+        {{true, true, 0, 5}, false, 120}, /* a snooze of another run */
+        {{true, true, 1, 17}, false, 17}, /* (start is added below) */
+        {{true, true, 1, 16}, true, 0},
+        {{true, true, 1, 0}, true, 0},
+        {{true, true, 1, 300}, false, 300},
+        {{true, true, 1, INT64_C(9007199254740991)}, false, 0}, /* start + minutes overflows */
+        {{true, true, 1, INT64_C(153722867280913)}, false, 0},
+    };
+    for (int view = 0; view < 2; view++) {
+        int64_t idle = 0; /* next_change when the question's time does not count */
+        for (size_t n = 0; n < sizeof cases / sizeof cases[0]; n++) {
+            static state s;
+            wp_screen_in in;
+            direct_state(&s, &in, lines, view == 0 ? "day,2027-01-15,-" : "todo,2027-01-15,-");
+            in.today = (wp_date){2027, 1, 15};
+            wp_snooze snooze = cases[n].snooze;
+            if (snooze.start == 1)
+                snooze.start = start;
+            in.snooze = &snooze;
+            wp_arena *arena;
+            if (wp_arena_new(&arena) != WP_ERR_OK)
+                vec_die("out of memory");
+            wp_screen out;
+            garbage(&out);
+            wp_err e = wp_screen_build(&in, arena, &out);
+            vec_check(e == WP_ERR_OK && (out.question != NULL) == cases[n].question, NULL, "6.5",
+                      "view %d, snooze case %zu: error %d, question %d", view, n, (int)e,
+                      (int)(e == WP_ERR_OK && out.question != NULL));
+            if (e == WP_ERR_OK && cases[n].due == 0 && !cases[n].question) {
+                if (idle == 0)
+                    idle = out.next_change;
+                vec_check(out.next_change > in.now && out.next_change == idle, NULL, "6.5",
+                          "view %d, snooze case %zu: next_change %lld, without the question %lld",
+                          view, n, (long long)out.next_change, (long long)idle);
+            } else if (e == WP_ERR_OK && !cases[n].question) {
+                const int64_t due = start + cases[n].due * 60000;
+                vec_check(out.next_change == due, NULL, "6.5",
+                          "view %d, snooze case %zu: next_change %lld, the question %lld", view, n,
+                          (long long)out.next_change, (long long)due);
+            }
+            wp_arena_free(arena);
+            state_close(&s);
+        }
+        vec_check(idle > 0, NULL, "6.5", "view %d: no case without the question's time", view);
+    }
+}
+
 #ifndef _WIN32
 /* WO-3.10 requirement 7: a task view of a task that is not a visible task of the snapshot is a
    programmer error (the caller refreshes before): WP_ASSERT, which aborts. */
@@ -913,6 +984,7 @@ int main(int argc, char **argv)
     test_cache_error();
     test_note_sweep();
     test_newest_out_of_range();
+    test_question_time();
 #ifndef _WIN32
     test_assert("day,2026-12-08,t00000000000000aa");
     test_assert("settings,2026-12-08,s0000000000000001");
