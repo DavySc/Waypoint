@@ -390,30 +390,37 @@ static void run_near_names(void)
     wp_arena_free(arena);
 }
 
-/* 2.3: a segment value is null (no segment) or {start, end, task}. */
+/* 2.3: a segment value is null (no segment) or {task, by, start, end}. */
 static void run_seg(void)
 {
-    static const uint8_t seg_json[] = "{\"task\":\"t0123456789abcdef\",\"end\":90,\"start\":30}";
+    static const uint8_t seg_json[] =
+        "{\"task\":\"t0123456789abcdef\",\"end\":90,\"by\":\"fedcba9876543210\",\"start\":30}";
     static const uint8_t null_json[] = "null";
     wp_arena *arena = NULL;
     if (wp_arena_new(&arena) != WP_ERR_OK)
         vec_die("out of memory");
     wp_json_doc doc;
     bool valid = false;
-    wp_seg_rec seg = {(const uint8_t *)"keep", 4, 7, 8};
+    wp_seg_rec seg = {.task = (const uint8_t *)"keep",
+                      .task_len = 4,
+                      .by = (const uint8_t *)"me",
+                      .by_len = 2,
+                      .start = 7,
+                      .end = 8};
     bool present = true;
     if (wp_json_parse(null_json, sizeof null_json - 1, arena, &valid, &doc) != WP_ERR_OK || !valid)
         vec_die("not JSON");
     vec_check(wp_record_seg_set(&seg, &present, &doc, 0, arena) == WP_ERR_OK && !present &&
-                  seg.task_len == 4 && seg.start == 7 && seg.end == 8,
+                  seg.task_len == 4 && seg.by_len == 2 && seg.start == 7 && seg.end == 8,
               NULL, "2.3", "a null segment is present or changed the record");
     if (wp_json_parse(seg_json, sizeof seg_json - 1, arena, &valid, &doc) != WP_ERR_OK || !valid)
         vec_die("not JSON");
     vec_check(wp_record_seg_set(&seg, &present, &doc, 0, arena) == WP_ERR_OK && present &&
                   seg.start == 30 && seg.end == 90 && seg.task_len == 17 &&
-                  memcmp(seg.task, "t0123456789abcdef", 17) == 0,
-              NULL, "2.3", "segment: present %d start %lld end %lld", present, (long long)seg.start,
-              (long long)seg.end);
+                  memcmp(seg.task, "t0123456789abcdef", 17) == 0 && seg.by_len == 16 &&
+                  memcmp(seg.by, "fedcba9876543210", 16) == 0,
+              NULL, "2.3", "segment: present %d start %lld end %lld by_len %zu", present,
+              (long long)seg.start, (long long)seg.end, seg.by_len);
     wp_arena_free(arena);
 }
 
