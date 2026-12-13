@@ -56,7 +56,8 @@ shows() {
 }
 
 adb uninstall app.waypoint >/dev/null 2>&1 || true
-adb install -r -t "$APKS/debug/app-debug.apk"
+# -g: grant the notification permission, so its question never covers the app.
+adb install -r -t -g "$APKS/debug/app-debug.apk"
 adb logcat -c || true
 
 # A first start makes the install id (spec 10.1: a first run stores the
