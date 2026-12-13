@@ -87,7 +87,7 @@ jobs:
           # UTC time of its commit and the commit, so that the app can
           # tell a newer build (src/update.c).  Other builds have none and
           # never update themselves.
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+          if { [ "$GITHUB_EVENT_NAME" = push ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; } && [ "$GITHUB_REF" = refs/heads/main ]; then
             stamp=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d-%H%M)
             echo "tag=windows-$stamp-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
           fi
@@ -208,7 +208,9 @@ jobs:
     # a Windows zip on a dated pre-release, for the work device.  The
     # MinGW build, after its smoke test passed under Wine and the MSVC
     # build's on real Windows.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # A push to main, or train.yml's dispatch on main after a train landed (a push by the
+    # workflow token starts no workflow, docs/CI.md).
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: [linux, mingw, msvc]
     runs-on: ubuntu-24.04
     timeout-minutes: 15

@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# tools/ci-local: the checks a PR's CI runs, on this machine, before you push (docs/CI.md).
+#
+#     tools/ci-local                 # the PR lane: what CI runs on every push of a PR
+#     tools/ci-local --full          # also the train lane: slow self-test and replays (hours)
+#     tools/ci-local --only core,drift
+#     tools/ci-local --cc gcc        # one compiler for `core` (actions_test under ASan takes ~13 min
+#                                    # per compiler in a 4-core container); CI still runs both
+#     tools/ci-local --list
+#
+# Every step runs even when an earlier one failed; the summary at the end names each step, its
+# time and its log (build/ci-local/<step>.log).  Exit 0 only when every step that ran passed.  A
+# step whose tools are missing here is reported as NOT RUN and counts as a failure unless you name
+# it in --skip: CI is the confirmation, not the place to find out.  CI ONLY: the machine cannot run
+# it at all (Wine in some sandboxes); that does not fail the run.
+#
+# Setup (once per container; Ubuntu 24.04 package names, the same as CI's):
+#     pip install pytest==9.1.1 hypothesis==6.170.33 pytest-xdist==3.8.0
+#     apt-get install -y clang-format clang-18 llvm-18 libclang-rt-18-dev openjdk-21-jre-headless \
+#         gcc-mingw-w64-x86-64-win32 g++-mingw-w64-x86-64-win32 wine wine64
+# or: tools/ci-local --setup
+set -u
+cd "$(dirname "$0")/.."
+REPO=$PWD
+OUT=$REPO/build/ci-local
+JOBS=$(nproc 2>/dev/null || echo 4)
+BASE_REF=origin/main
+FULL=0
+ONLY=""
+SKIP=""
+PR_BODY=""
+CCS="gcc clang"
+
+ALL_STEPS="rules format core drift coverage core-python selftest wine shell-windows shell-android"
+FULL_STEPS="selftest-slow replays"
+
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --full) FULL=1 ;;
+        --only) ONLY=",$2,"; shift ;;
+        --skip) SKIP=",$2,"; shift ;;
+        --base) BASE_REF=$2; shift ;;
+        --cc) CCS=$(echo "$2" | tr , ' '); shift ;;
+        --pr-body) PR_BODY=$2; shift ;;
+        --list) echo "PR lane:    $ALL_STEPS"; echo "train lane: $FULL_STEPS (with --full)"; exit 0 ;;
+        --setup)
+            pip install -q pytest==9.1.1 hypothesis==6.170.33 pytest-xdist==3.8.0
+            sudo=""; [ "$(id -u)" = 0 ] || sudo=sudo
+            $sudo apt-get update -q && $sudo apt-get install -y -q clang-format clang-18 llvm-18 \
+                libclang-rt-18-dev openjdk-21-jre-headless gcc-mingw-w64-x86-64-win32 \
+                g++-mingw-w64-x86-64-win32 wine wine64
+            exit $? ;;
+        -h|--help) usage 0 ;;
+        *) echo "unknown argument: $1" >&2; usage 2 ;;
+    esac
+    shift
+done
+
+mkdir -p "$OUT"
+git fetch -q origin main 2>/dev/null || echo "(could not fetch origin/main: comparing with the local copy)"
+BASE=$(git merge-base "$BASE_REF" HEAD 2>/dev/null || git rev-parse "$BASE_REF")
+# What this branch changes, committed or not, against where it left main.
+CHANGED=$( { git diff --name-only "$BASE"; git ls-files --others --exclude-standard; } | sort -u)
+changed() { echo "$CHANGED" | grep -Eq "$1"; }
+
+
+tla_jar() {
+    cp third_party/tla/tla2tools.jar "$OUT/tla2tools.jar"
+    echo "28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b  $OUT/tla2tools.jar" |
+        sha256sum -c - >/dev/null && export TLA_JAR=$OUT/tla2tools.jar
+}
+need() {  # need TOOL...: NOT RUN (exit 3) when one is missing
+    for t in "$@"; do command -v "$t" >/dev/null || { echo "missing: $t (tools/ci-local --setup)"; return 3; }; done
+}
+needpy() { python3 -c 'import pytest, hypothesis, xdist' 2>/dev/null || { echo "missing: pytest, hypothesis, pytest-xdist"; return 3; }; }
+
+# ---- the steps: each mirrors a job of .github/workflows/*.yml ----------------------------------
+
+step_rules() { python3 harness/coverage/rule_coverage.py --strict; }
+
+step_format() {
+    need clang-format || return
+    files=$(git ls-files 'core/src/*.c' 'core/src/*.h')
+    [ -z "$files" ] || clang-format --dry-run -Werror $files
+}
+
+step_core() {  # harness.yml `core`, both compilers
+    need $CCS cmake || return
+    rc=0
+    for cc in $CCS; do
+        echo "== $cc"
+        cmake -S . -B build/$cc -DCMAKE_C_COMPILER=$cc -DWAYPOINT_SANITIZE=ON >/dev/null &&
+        cmake --build build/$cc -j "$JOBS" >/dev/null &&
+        build/$cc/headers_compile &&
+        ctest --test-dir build/$cc --output-on-failure -j "$JOBS" || rc=1
+        if [ -f build/$cc/core/libwaypoint_core.a ]; then
+            python3 harness/build_checks/core_symbols.py build/$cc/core/libwaypoint_core.a || rc=1
+        fi
+    done
+    return $rc
+}
+
+step_drift() {  # harness.yml `check-drift`, against where this branch left main
+    needpy || return
+    body=$OUT/pr-body.md
+    : > "$body"
+    if [ -n "$PR_BODY" ]; then cp "$PR_BODY" "$body"
+    else
+        br=$(git rev-parse --abbrev-ref HEAD)
+        command -v gh >/dev/null &&
+            gh api "repos/DavySc/Waypoint/pulls?head=DavySc:$br&state=open" --jq '.[0].body // ""' > "$body" 2>/dev/null
+    fi
+    python3 tools/evidence/check_drift.py --base "$BASE" --pr-body "$body" --json "$OUT/drift.json"
+}
+
+step_coverage() {  # harness.yml `coverage`
+    need clang-18 llvm-profdata-18 || return
+    needpy || return
+    CC=clang-18 harness/coverage/local.sh &&
+        python3 tools/evidence/evidence.py uncovered --unlisted --gate build/cov/all.json.gz
+}
+
+core_python() {  # PART: checks | replay
+    needpy || return
+    need java || return
+    tla_jar || return
+    cmake -S . -B build/shared -DWAYPOINT_SHARED=ON >/dev/null && cmake --build build/shared -j "$JOBS" >/dev/null || return
+    all=$(sed -e 's/#.*//' harness/build_checks/core_pytests.txt | xargs -n1)
+    if [ "$1" = checks ]; then ids=$(echo "$all" | grep -v 'test_replay\.py' | xargs)
+    else ids=$(echo "$all" | grep 'test_replay\.py' | xargs); fi
+    [ -n "$ids" ] || { echo "nothing to run"; return 0; }
+    WAYPOINT_CORE_LIB=$PWD/build/shared/core/libwaypoint.so \
+        python3 -m pytest -q -n "$JOBS" --dist worksteal $ids
+}
+step_core-python() { core_python checks; }
+step_replays() { core_python replay; }
+
+selftest_due() {  # the rule of harness.yml `changes`
+    echo "$CHANGED" | grep -E '^(spec/|core/include/|\.github/workflows/harness\.yml|harness/)' |
+        grep -Ev '^harness/(ctests|vectors|build_checks|fakes/c|fuzz|mutation)/' |
+        grep -Ev '^harness/coverage/(uncovered|skips)\.tsv$' | grep -q .
+}
+step_selftest() {
+    selftest_due || { echo "nothing the self-test reads changed: skipped, as in CI"; return 0; }
+    needpy || return; need java || return; tla_jar || return
+    python3 -m pytest -q -n "$JOBS" --dist worksteal -m "not slow" harness/tests
+}
+step_selftest-slow() {
+    selftest_due || { echo "nothing the self-test reads changed: skipped, as in CI"; return 0; }
+    needpy || return; need java || return; tla_jar || return
+    WAYPOINT_SLOW=1 python3 -m pytest -q -n "$JOBS" --dist worksteal -m slow harness/tests
+}
+
+step_wine() {  # harness.yml `windows-wine` (MSVC runs in CI only)
+    need x86_64-w64-mingw32-gcc wine cmake || return
+    # In some sandboxes (gVisor-like cloud containers, 2026-12-13) Wine 9 dies at start with
+    # "free(): invalid pointer": then this step is CI's alone.
+    if ! WINEDEBUG=-all timeout 120 wine cmd /c exit >/dev/null 2>&1; then
+        echo "Wine does not start on this machine: harness.yml windows-wine checks this in CI"; return 4
+    fi
+    cmake -S . -B build/mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake >/dev/null &&
+        cmake --build build/mingw -j "$JOBS" >/dev/null &&
+        { WINEDEBUG=-all wineboot -i >/dev/null 2>&1; wineserver -w; true; } &&
+        WINEDEBUG=-all ctest --test-dir build/mingw --output-on-failure -j "$JOBS"
+}
+
+step_shell-windows() {  # windows-shell.yml `linux`, when its paths changed
+    changed '^(shell/windows/|core/|third_party/|cmake/)' || { echo "no Windows shell path changed"; return 0; }
+    need clang-format gcc clang || return
+    files=$(git ls-files 'shell/windows/*.c' 'shell/windows/*.h' 'shell/windows/*.cpp')
+    clang-format --dry-run -Werror $files || return 1
+    for cc in gcc clang; do
+        cmake -S shell/windows -B build/wpw-$cc -DCMAKE_C_COMPILER=$cc -DWPW_SANITIZE=ON >/dev/null &&
+            cmake --build build/wpw-$cc -j "$JOBS" >/dev/null &&
+            ctest --test-dir build/wpw-$cc --output-on-failure -j "$JOBS" || return 1
+    done
+}
+
+step_shell-android() {  # android-shell.yml `native`, when its paths changed (the Gradle app: CI)
+    changed '^(shell/android/|shell/windows/(src|stub|fonts)/|core/include/)' || { echo "no Android shell path changed"; return 0; }
+    need clang-format gcc clang || return
+    files=$(git ls-files 'shell/android/*.c' 'shell/android/*.h')
+    [ -z "$files" ] || clang-format --dry-run -Werror $files || return 1
+    for cc in gcc clang; do
+        cmake -S shell/android -B build/wpa-$cc -DCMAKE_C_COMPILER=$cc -DWPA_SANITIZE=ON >/dev/null &&
+            cmake --build build/wpa-$cc -j "$JOBS" >/dev/null &&
+            ctest --test-dir build/wpa-$cc --output-on-failure -j "$JOBS" || return 1
+    done
+}
+
+# ---- run ----------------------------------------------------------------------------------------
+
+steps=$ALL_STEPS
+[ $FULL = 1 ] && steps="$steps $FULL_STEPS"
+[ -n "$ONLY" ] && steps=$(for s in $ALL_STEPS $FULL_STEPS; do case "$ONLY" in *",$s,"*) echo "$s";; esac; done)
+
+summary=""
+fail=0
+for s in $steps; do
+    case "$SKIP" in *",$s,"*) summary="$summary$(printf '%-14s skipped (--skip)' "$s")\n"; continue;; esac
+    log=$OUT/$s.log
+    printf '%-14s ... ' "$s"
+    t0=$(date +%s)
+    ( "step_$s" ) > "$log" 2>&1
+    rc=$?
+    dt=$(( $(date +%s) - t0 ))
+    case $rc in
+        0) word=ok ;;
+        3) word="NOT RUN"; fail=1 ;;
+        4) word="CI ONLY" ;;
+        *) word=FAILED; fail=1 ;;
+    esac
+    line=$(printf '%-14s %-8s %4ss  %s' "$s" "$word" "$dt" "${log#$REPO/}")
+    echo "$word (${dt}s)"
+    summary="$summary$line\n"
+    if [ $rc != 0 ] && [ $rc != 4 ]; then tail -n 15 "$log" | sed 's/^/    | /'; fi
+done
+echo
+printf "$summary"
+if [ $fail = 0 ]; then echo "all green: push, and CI confirms it"; else echo "not green: see the logs above"; fi
+exit $fail
