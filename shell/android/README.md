@@ -132,8 +132,18 @@ with `test_codec tests/golden --write`.
   shows 1 and the app draws `days[0]` (the phone boards draw one day). The
   To-do list the core also sets beside the day is drawn only in the To-do
   tab, as on the boards.
-- **The Day view:** the header's "+" opens the create input of 3.2 with a
-  choice of part (the boards draw no input per part); a week strip goes to
+- **The add sheet (3.12)**, as Tiimo's "new task" sheet: the header's "+"
+  (today's Anytime) and each part heading's "+" (that part) open it; the
+  core holds the draft, so the sheet only posts and draws: title and icon,
+  Time of day, Date (the system date picker, "No date" for To-do),
+  Duration with quick picks 15/30/45/60, Start time, Priority, draft steps,
+  Cancel and "Add task" (offered when the core can save). Back cancels it.
+- **The Month view (10.9):** the calendar button beside the gear; a
+  Monday-first grid of whole weeks, today's number in the accent, up to
+  three task icons a day then "+N"; a tap shows the day, a swipe goes a
+  month on or back, Back returns to the Day view. The To-do list the core
+  sets beside the month is not drawn on the phone (as beside the day).
+- **The Day view:** a week strip goes to
   a day (by the core's previous and next controls) and a swipe moves a
   week; empty parts say "Nothing planned". The panel (5.3) and an opened
   note (8.5) open inside the day and the card, as on the boards; a tap on
@@ -173,8 +183,8 @@ with `test_codec tests/golden --write`.
   shell's: the core's line and its control as a button; it goes when the
   core's offer goes (10 s).
 - **No "+" between cards on the phone:** Davy's reference shows it on
-  hover, which a phone does not have; the "+" in the header (with a part)
-  stays, and a new card can be dragged to its place.
+  hover, which a phone does not have; the "+" in the header and on each
+  part heading stays, and a new card can be dragged to its place.
 - **Fonts** are the Windows shell's `Figtree.ttf` and `Fraunces.ttf`
   (variable fonts), shipped as assets from `shell/windows/fonts`.
 - **Folder** (3.10): the default folder is `files/logs` in the app's own
@@ -197,3 +207,5 @@ What the boards show and the core does not give yet (queued with the
 core's work, 2026-12-11): Focus's "Now until 15:00", the planned and usual
 line, Pause, "+10" and "Next:". Design tokens generated from
 one file (STACK.md); a release key; a check by eye on a real phone.
+Dragging a Month view chip to another day or to To-do (the Windows shell
+does; the core takes it as a move, 10.9).

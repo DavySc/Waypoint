@@ -136,6 +136,39 @@ class ScreenCodecTest {
         assertEquals("Did you forget this timer?", s.question)
         assertEquals(Input("12", true), s.minutesSpent)
         assertEquals(Long.MAX_VALUE, s.nextChange)
+
+        assertEquals("2026-12-01", s.month)
+        assertEquals("December 2026", s.monthTitle)
+        assertEquals(14, s.monthDays.size)
+        assertEquals(
+            MonthDay(
+                "2026-12-07", "7", true, true,
+                listOf(
+                    Chip("t00000000000000a1", "run", "Run \uD83C\uDFC3", true, 1),
+                    Chip("t00000000000000a2", "task", "Day job", false, 3),
+                ),
+            ),
+            s.monthDays[0],
+        )
+        assertEquals(MonthDay("2026-12-19", "19", true, false, emptyList()), s.monthDays[12])
+        assertEquals(MonthDay(null, "", false, false, emptyList()), s.monthDays[13])
+        assertEquals(
+            AddSheet(
+                title = Input("Plan the trip", true),
+                icon = "book",
+                prio = 2,
+                onDay = true,
+                day = "2026-12-08",
+                date = "8 December 2026",
+                part = 2,
+                start = 780,
+                length = Input("45", true),
+                steps = listOf(AddStep(3, "Book \u00e9")),
+                createStep = Input("", true),
+                canSave = true,
+            ),
+            s.add,
+        )
     }
 
     @Test

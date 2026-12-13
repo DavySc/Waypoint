@@ -70,7 +70,7 @@ fun stepDays(delta: Long) {
 /** The Day view (10.2), as the canvas's "Phone: Today". */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun DayView(s: Screen, onAdd: () -> Unit) {
+fun DayView(s: Screen) {
     val p = Theme.colours
     val cards = s.parts.flatMap { it.cards }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -97,8 +97,13 @@ fun DayView(s: Screen, onAdd: () -> Unit) {
         }
         IconButton("settings", { CoreBridge.post(Action(Act.SHOW_VIEW, n = app.waypoint.View.SETTINGS)) },
             tag = "settings", tint = p.muted)
+        // 10.9: the month around the day shown.
+        IconButton("month", { CoreBridge.post(Action(Act.SHOW_VIEW, n = app.waypoint.View.MONTH)) },
+            tag = "month", tint = p.muted)
         Spacer(Modifier.width(8.dp))
-        IconButton("plus", onAdd, enabled = s.canEdit, tag = "add", boxed = true)
+        // 3.12: the add sheet, on the day shown in Anytime.
+        IconButton("plus", { CoreBridge.post(Action(Act.OPEN_ADD, flag = true, day = s.day, n = 0)) },
+            enabled = s.canEdit, tag = "add", boxed = true)
     }
     Gap(16.dp)
     WeekStrip(s)
@@ -124,11 +129,16 @@ fun DayView(s: Screen, onAdd: () -> Unit) {
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().background(p.parts[i]).padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().background(p.parts[i]).padding(horizontal = 12.dp, vertical = 2.dp),
             ) {
                 Icon(PART_ICONS[i], p.text, size = 16.dp)
                 Spacer(Modifier.width(8.dp))
-                T("${part.heading.uppercase()} (${part.cards.size})", Theme.type.caps, p.text)
+                T("${part.heading.uppercase()} (${part.cards.size})", Theme.type.caps, p.text, Modifier.weight(1f))
+                // 3.12: the add sheet, on this day in this part.
+                IconButton(
+                    "plus", { CoreBridge.post(Action(Act.OPEN_ADD, flag = true, day = s.day, n = i)) },
+                    Modifier.size(28.dp), enabled = s.canEdit, tag = "add:$i",
+                )
             }
             for (c in part.cards) {
                 Box(Modifier.fillMaxWidth().heightIn(min = 1.dp).background(p.edge).padding(top = 1.dp))

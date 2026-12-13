@@ -61,6 +61,28 @@ object Act {
     const val UNFOLD_STEPS = 45
     /** id = step, text = icon (3.8). */
     const val SET_STEP_ICON = 46
+    /** The Month view (10.9). */
+    const val PREVIOUS_MONTH = 47
+    const val NEXT_MONTH = 48
+    const val THIS_MONTH = 49
+    /** day: a day of the month shown, in the Day view. */
+    const val SHOW_DAY = 50
+    /** flag = on a day: day ("" = today), n = part; else the To-do list (3.12). */
+    const val OPEN_ADD = 51
+    /** text = icon. */
+    const val ADD_SET_ICON = 52
+    /** n = prio. */
+    const val ADD_SET_PRIORITY = 53
+    const val ADD_PUT_ON_TODO = 54
+    /** day, n = part. */
+    const val ADD_PUT_ON_DAY = 55
+    /** n = minutes after midnight. */
+    const val ADD_SET_START = 56
+    const val ADD_CLEAR_START = 57
+    /** n = the draft step's key. */
+    const val ADD_DELETE_STEP = 58
+    const val ADD_SAVE = 59
+    const val ADD_CANCEL = 60
 }
 
 /**

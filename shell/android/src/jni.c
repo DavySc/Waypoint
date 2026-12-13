@@ -100,6 +100,20 @@ static const wpw_action_kind KINDS[] = {
     WPW_ACT_FOLD_STEPS,
     WPW_ACT_UNFOLD_STEPS,
     WPW_ACT_SET_STEP_ICON,
+    WPW_ACT_PREVIOUS_MONTH,
+    WPW_ACT_NEXT_MONTH,
+    WPW_ACT_THIS_MONTH,
+    WPW_ACT_SHOW_DAY,
+    WPW_ACT_OPEN_ADD,
+    WPW_ACT_ADD_SET_ICON,
+    WPW_ACT_ADD_SET_PRIORITY,
+    WPW_ACT_ADD_PUT_ON_TODO,
+    WPW_ACT_ADD_PUT_ON_DAY,
+    WPW_ACT_ADD_SET_START,
+    WPW_ACT_ADD_CLEAR_START,
+    WPW_ACT_ADD_DELETE_STEP,
+    WPW_ACT_ADD_SAVE,
+    WPW_ACT_ADD_CANCEL,
 };
 
 /* ---- The core thread's side ------------------------------------------------ */

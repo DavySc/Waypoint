@@ -78,6 +78,11 @@ class SmokeTest {
         rule.onNodeWithTag(tag).performImeAction()
     }
 
+    /** Types without Enter. */
+    private fun input(tag: String, text: String) {
+        rule.onNodeWithTag(tag).performClick().performTextInput(text)
+    }
+
     private fun allCards(s: Screen) = s.parts.flatMap { it.cards }
 
     @OptIn(ExperimentalTestApi::class)
@@ -86,15 +91,25 @@ class SmokeTest {
         MainActivity.darkOverride = false
         until("the Day view comes") { it.view == View.DAY }
 
-        // Two tasks through "+" (3.2), so the real core's empty day has cards.
+        // Two tasks through the add sheet (3.12), so the real core's empty day has cards.
         val before = allCards(screen!!).size
         tap("add")
-        type("add:field", "Smoke run")
-        until("the first task is on the day") { allCards(it).size == before + 1 }
-        rule.onNodeWithTag("add:part:1").performClick()
-        type("add:field", "Smoke plan")
-        until("the second task is on the day") { allCards(it).size == before + 2 }
-        tap("addsheet:close")
+        until("the add sheet opens") { it.add != null }
+        input("add:title", "Smoke run")
+        until("the draft can be saved") { it.add?.canSave == true }
+        tap("add:save")
+        until("the first task is on the day") { it.add == null && allCards(it).size == before + 1 }
+        // From Morning's own "+": the sheet starts in Morning; a step and a quick length.
+        tap("add:1")
+        until("the add sheet opens in Morning") { it.add?.part == 1 }
+        input("add:title", "Smoke plan")
+        type("add:new-step", "Stretch")
+        until("the draft step is added") { it.add?.steps?.size == 1 }
+        tap("add:quick:30")
+        until("the quick length is in the draft") { it.add?.length?.content == "30" }
+        shot("13-add-sheet")
+        tap("add:save")
+        until("the second task is on the day") { it.add == null && allCards(it).size == before + 2 }
         rule.waitForIdle()
         shot("01-day")
 
@@ -167,6 +182,15 @@ class SmokeTest {
             tap("panel:close")
             until("the panel closes") { !it.panelOpen }
         }
+
+        // 10.9: the month around the day; a tap on today shows it in the Day view.
+        val shown = screen!!.day
+        rule.onNodeWithTag("weekday").performScrollTo()
+        tap("month")
+        until("the Month view comes") { it.view == View.MONTH && it.monthDays.isNotEmpty() }
+        shot("14-month")
+        tap("place:$shown")
+        until("a tap on a day shows it") { it.view == View.DAY && it.day == shown }
 
         rule.onNodeWithTag("tab:0").performClick()
         until("the To-do view comes") { it.view == View.TODO }
