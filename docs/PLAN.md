@@ -1138,6 +1138,53 @@ under the scopes again: the M4 scope finds it (sequence 525), the M3 corpus
 does not within 1000 sequences, so it is back on the M3 list.  The M4 list
 is unchanged.
 
+## Glance, next task, usual length (edge batch)
+
+Davy: "We need it to be easy to start and finish tasks in waypoint."  SPEC
+changes (commit 8e86e8f): 10.8 (the glance, in every view, for widgets and
+notifications), 10.9 (the next task and its line "Next: <title>" with a
+Start control), 3.2 and 3.11 (a new task takes the usual length of its
+title's key), 8.4 and 8.5 (a task with no length gets the usually note,
+and its Keep reads "Keep no length"), 0.1 (the controls of the glance and
+of the next line).  This changes the frozen `waypoint.h` only by new
+members at the end of `wp_shown_day` and `wp_screen` and two new structs;
+the shells are told (below).
+
+| # | Decision |
+|---|---|
+| D-E-1 | **The glance is in every screen.** `glance[0]` is today, `glance[1]` the day after (`glance_count` 1 on 9999-12-31), whatever the view, the days shown or the open task view; reading it changes nothing and it is rebuilt at every `wp_screen`.  Each day has the weekday and date texts and the day line of 10.2 and 5.2, and the cards of its visible tasks, done ones too, in the order of the Day view (parts 0 to 3, 4.2), each with its `part`, `start` (-1 for none) and `len`. |
+| D-E-2 | **A glance card is the card of 10.7 with two differences:** `fold` is `WP_FOLD_NONE` and `steps` are all the task's visible steps (4.3), folded or not.  Everything else (texts with the note, `timer`, `length_undo`) is what the card shows in a view, so a shell can draw it with its card code; the Undo of `length_undo` and the note's tap are not controls of the glance (10.8 names tick, a step's tick, Start/Stop and open). |
+| D-E-3 | **The day line of the glance is never tappable**: the panel of 5.3 is of the Day view, and opening it from a widget would need a view the widget does not have. |
+| D-E-4 | **Glance controls go through the functions a view uses** (`wp_tick`, `wp_untick`, `wp_tick_step`, `wp_untick_step`, `wp_start_timer`, `wp_stop_timer`, `wp_open_task`).  0.1 finds the control on the glance as on a view: the task is on today or the day after (or is the running card) and its card shows that control at the time of the press.  A step's tick is taken on a folded card of today or tomorrow, since the glance shows the step; on a later day it is refused as before.  Open from the glance opens the task view over any view, Settings included. |
+| D-E-5 | **The running card is on the glance wherever its task is** (10.3: the own run's task, visible and not done), with its run's `start`, so Stop and tick reach it from any view and any day.  The control check reads the own run only when the task is not on today or tomorrow, so a press needs no extra read of the clock. |
+| D-E-6 | **The next task (10.9)** is computed from the glance's today: the first visible task with `done` null through parts 0 to 3, none while a running card exists.  `wp_screen.has_next/next` carry it in every view; the Day view's today (and only today) has `has_next/next/next_text` with "Next: " and the raw title.  Its Start is `wp_start_timer(core, next)`: no new function. |
+| D-E-7 | **Usual length on create (3.2, 3.11).**  Create computes U of the title's key (8.2, 8.3) before the edit, over the tasks as read, and writes `len = U` in the same edit as `created` and `title`; with no U it writes no `len` (0, as before).  The `len` write fills no Undo slot (7.1: a create fills none).  Add of a suggestion writes the U of its key, else the suggestion's own length.  In the core the U is read before the id is drawn (`act_key_usual`), which changes no id: the random bytes are the same. |
+| D-E-8 | **The note of a task with no length (8.4, 8.5).**  With a U and `|U - 0| >= 10` the task gets "usually N" (amber, tappable) like any task; with no U and no length there is no note (no "guess" for a task with nothing to guess).  The note's Keep reads "Keep no length" for `len` 0; keeping writes `kept = U` as before. |
+| D-E-9 | **API.**  `wp_glance_card {wp_card card; int part; int start; int len;}`, `wp_glance_day {wp_day day; const char *weekday; const char *date; wp_text day_line; const wp_glance_card *cards; size_t card_count;}`; at the end of `wp_shown_day`: `bool has_next; wp_id next; const char *next_text;`; at the end of `wp_screen`: `wp_glance_day glance[2]; size_t glance_count; const wp_card *running; int64_t run_start; bool has_next; wp_id next;`.  No new function, event or status. |
+| D-E-10 | **Checks.**  Reference: `Screen._glance`, `glance_card`, `_next_line`, `keep_text`; `Views.glance_days`, `glance_tasks`, `glance_shown`, `next_task` and the glance in `_control`; `Usually.key_samples`, `key_usually`, `note`; `Install.create_task`, `Suggest.add_suggestion`.  `harness/tests/test_glance_next.py` (24 plants) and `test_usual_length.py` (8 plants).  Core: `screen.c` (`glance_make`, `next_find`, `day_make`), `api_ui.c` (`ui_on_glance`, `ui_card_or_glance`, `ui_run_glance`), `ui.c` (`wp_ui_running_card`), `views.c` (`wp_views_glance_days`, `wp_views_on_glance`), `notes.c` (`wp_notes_key_usual`), `usually.c`, `actions.c` (`act_key_usual`).  Vectors (new phases, last in their generators, TEST-11): `api_ui4` scripts of every glance control in Settings and To-do, a step tick from the glance, the running card on a far day, "Folder unavailable" mode, presses that waited, the screen of 9999-12-31, and a create with U, length 0, "Keep no length"; `actions` create_task over timed tasks of the title's key with the faults of 1.12; `api_ui_sug` sequences whose suggested keys have a U.  The M4 projection (`_project4`, `sj_m4`) carries the day's `next` and the glance.  Layer 3: the steps `glance_tick` (weight 4; m 0 tick, 1 a step's tick, 2 Start/Stop, 3 open) and `start_next` (weight 3), in the whole comparison and the M5 scope; the M3 and M4 scopes leave both out and project the glance and the next line away (`scope.GLANCE_STEPS`), so their corpora are unchanged.  `test_usual_length` is a plant file of every scope, `test_glance_next` of M5. |
+| D-E-11 | **Hints and misses.**  The whole and M5 corpora changed (new kinds), and the reference shows and accepts more in every view, so the hints of every scope were measured again (every plant from sequence 0, budget 1000).  Every plant of test_glance_next.py is found by the whole comparison and M5.  Off `plants.KNOWN_MISSES`, now found: `test_fields.SaveWithoutTheCommitBefore` (717) and `test_views.ANoteOfAnyTaskInTheTaskView` (191); under the scopes they count again (`_QUESTION`, `_NOTE` under M3/M4; M5 lists them).  On it (CHECK-CHANGE): `test_values.StartWithAFraction` (now raises before it differs: the glance formats the start of every card of today and tomorrow in every view), `test_sim_plants.MoveActsWithoutAnOffer`, and the two suggestion plants of test_usual_length.py (a suggested key with a U is rare in the corpus; the api_ui_sug vectors reach it).  Scope lists gain `test_card_steps.TickOnAFoldedCard` (the glance takes a step's tick on a folded card of today or tomorrow, D-E-4) and the three no-length note plants (M6); under M5 also `PosThenId`, `DeleteOnTheCard`, `DeleteOnlyInTheTaskView`, `DeleteOnAListedTaskNotShown` and `SaveWithoutTheCommitBefore` (each found by the whole comparison); `test_hand_order.PosOrdersTasksWithAStart` leaves the M5 list, as it is on `plants.KNOWN_MISSES`.  The new M5 corpus found a bug of 3.10 in the core (a `.from-` name taken by an empty copy of the same change), fixed with its regression `copy_after_an_empty_copy.py`. |
+
+What a shell changes: nothing is required (new members at the end of two
+structs, two new structs).  To show the feature: a widget or a
+notification draws `glance[0..glance_count)` (weekday, date, `day_line`,
+and each `cards[i].card` with the shell's card drawing, its `start` and
+`len` if wanted) and `running` with `run_start` for a live timer; its
+controls call `wp_tick`/`wp_untick`, `wp_tick_step`/`wp_untick_step`,
+`wp_start_timer`/`wp_stop_timer` as `card.timer` says, and `wp_open_task`
+(then bring the window forward).  The Day view draws, on the day with
+`has_next`, the line `next_text` below `move_undo` with a Start button
+that calls `wp_start_timer(core, next)`.  The note's Keep button shows
+`note_keep` as before (it now says "Keep no length" for length 0).  A
+shell that copies the screen copies the glance's cards, steps and texts
+as it copies a day's.  The stub core of `shell/windows/stub` needs no new
+function.
+
+Questions for Davy: (1) should the glance's day line open the panel when
+the day is over (now it is plain)? (2) should "Next:" skip a task with a
+start time later than now, or one of a later part, in favour of an
+earlier untimed one (now strictly the order of 4.2)? (3) should a widget
+offer "Undo" of a length it shows (now not a glance control)?
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a
