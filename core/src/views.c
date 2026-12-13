@@ -62,6 +62,19 @@ int wp_views_day_place(const wp_ui *ui, wp_date day)
     return -1;
 }
 
+size_t wp_views_glance_days(wp_date today, wp_date out[2])
+{
+    out[0] = today;
+    return wp_day_next(today, &out[1]) ? 2 : 1;
+}
+
+bool wp_views_on_glance(wp_date today, wp_date day)
+{
+    wp_date days[2] = {{0}};
+    const size_t n = wp_views_glance_days(today, days);
+    return wp_day_compare(days[0], day) == 0 || (n == 2 && wp_day_compare(days[1], day) == 0);
+}
+
 bool wp_views_go(wp_ui *ui, wp_view view, wp_date day)
 {
     if (view == ui->view && wp_day_compare(day, ui->day) == 0)

@@ -52,6 +52,10 @@ typedef struct wp_ui_timer {
 /* On a cache read error 1.9 is applied here and *timer says no timer;
    then look at store.exit. */
 wp_err wp_ui_timer_now(wp_core *core, wp_ui_timer *timer);
+/* 10.3: *task is the index in core->items of the running card's task, or
+   SIZE_MAX when there is none.  Reads this install's run only (no clock);
+   on a cache read error 1.9 is applied here and *task is SIZE_MAX. */
+wp_err wp_ui_running_card(wp_core *core, size_t *task);
 /* wp_ui_timer_now's `question` alone. */
 wp_err wp_ui_question(wp_core *core, bool *shown);
 /* 6.5 "Still working": while the question is shown, the snooze becomes

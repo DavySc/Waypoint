@@ -7,8 +7,10 @@
 #include "entries.h"
 #include "hlc.h"
 #include "json_write.h"
+#include "key.h"
 #include "lists.h"
 #include "newvalue.h"
+#include "notes.h"
 #include "offers.h"
 #include "ownrun.h"
 #include "timer.h"
@@ -36,14 +38,15 @@ typedef struct act_mode {
     bool creating; /* true: wp_actions_create_task */
 } act_mode;
 
-/* The undo field a write is for, or false when it is for none (7.1). */
-static bool act_slot_field(const act_write *w, wp_undo_field *field)
+/* The undo field a write is for, or false when it is for none (7.1; a
+   `len` write made by 3.2 is for none). */
+static bool act_slot_field(const act_write *w, act_mode mode, wp_undo_field *field)
 {
     if (wp_id_kind((const uint8_t *)w->item.text, w->item_len) != WP_KIND_TASK)
         return false;
     if (strcmp(w->field, "place") == 0)
         *field = WP_UNDO_PLACE;
-    else if (strcmp(w->field, "len") == 0)
+    else if (strcmp(w->field, "len") == 0 && !mode.creating)
         *field = WP_UNDO_LENGTH;
     else if (strcmp(w->field, "deleted") == 0)
         *field = WP_UNDO_DELETED;
@@ -90,7 +93,7 @@ static wp_err act_edit(const wp_act *a, const act_write *w, size_t n, const wp_b
             return e;
         for (size_t i = 0; i < n && a->store->cache != NULL; i++) {
             wp_undo_field field;
-            if (!act_slot_field(&w[i], &field))
+            if (!act_slot_field(&w[i], mode, &field))
                 continue;
             e = wp_effective_value(a->store->cache, out[i].item, out[i].item_len, out[i].field,
                                    out[i].field_len, a->arena, &before[i], &before_len[i]);
@@ -127,7 +130,7 @@ static wp_err act_edit(const wp_act *a, const act_write *w, size_t n, const wp_b
             have = wp_hlc_next(big_l, big_c, a->now, a->store->install_id, &stamp);
         for (size_t i = 0; i < n; i++) {
             wp_undo_field field;
-            if (!kept[i] || !act_slot_field(&w[i], &field) || before[i] == NULL)
+            if (!kept[i] || !act_slot_field(&w[i], mode, &field) || before[i] == NULL)
                 continue;
             if (!have) {
                 wp_undo_remove(a->undo, &w[i].item, field);
@@ -182,6 +185,20 @@ static void act_new_id(const wp_act *a, char letter, wp_id *id)
     uint8_t raw[8];
     a->store->host.random.bytes(a->store->host.random.ctx, raw, sizeof raw);
     wp_id_generate(letter, raw, id->text);
+}
+
+/* 8.2, 8.3: the U of the key of `title` for a task that does not exist yet (3.2, 3.11). */
+static wp_err act_key_usual(const wp_act *a, const uint8_t *title, size_t len, int *usual,
+                            bool *has)
+{
+    wp_buf key;
+    wp_buf_init(&key);
+    wp_err e = wp_key(&key, title, len);
+    if (e == WP_ERR_OK)
+        *has = wp_notes_key_usual(a->items->tasks, a->items->task_count, key.data, key.len,
+                                  SIZE_MAX, usual);
+    wp_buf_free(&key);
+    return e;
 }
 
 static wp_err act_put_string(wp_buf *vals, const uint8_t *s, size_t len)
@@ -353,7 +370,7 @@ wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, 
     wp_buf clean, vals;
     wp_buf_init(&clean);
     wp_buf_init(&vals);
-    act_write w[4];
+    act_write w[5];
     size_t n = 0;
     wp_err e = wp_title_clean(&clean, text, len);
     if (e != WP_ERR_OK || clean.len == 0) {
@@ -361,6 +378,15 @@ wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, 
             act_nothing(result);
         goto done;
     }
+    /* 8.2, 8.3: the U of the title's key, computed before the edit. */
+    bool ok = false;
+    e = act_read(a, result, &ok);
+    int usual = 0;
+    bool has_usual = false;
+    if (ok)
+        e = act_key_usual(a, clean.data, clean.len, &usual, &has_usual);
+    if (e != WP_ERR_OK || !ok)
+        goto done;
     wp_id id;
     act_new_id(a, 't', &id);
     w[n] = (act_write){id, 17, "created", {vals.len, 0}};
@@ -387,6 +413,13 @@ wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, 
         w[n].value.len = vals.len - w[n].value.off;
         n++;
     }
+    if (has_usual) { /* 7.1: fills and empties no slot (act_slot_field) */
+        w[n] = (act_write){id, 17, "len", {vals.len, 0}};
+        if ((e = wp_json_write_int(&vals, usual)) != WP_ERR_OK)
+            goto done;
+        w[n].value.len = vals.len - w[n].value.off;
+        n++;
+    }
     e = act_edit(a, w, n, &vals, (act_mode){true, true}, result);
 done:
     wp_buf_free(&clean);
@@ -397,12 +430,20 @@ done:
 wp_err wp_actions_add_suggestion(const wp_act *a, const uint8_t *title, size_t title_len,
                                  const char *icon, int len, wp_id *id, wp_act_result *result)
 {
+    /* 3.11: the U of the key of the title, computed before the edit, else the suggestion's. */
+    int usual = 0;
+    bool has_usual = false;
+    wp_err e = act_key_usual(a, title, title_len, &usual, &has_usual);
+    if (e != WP_ERR_OK)
+        return e;
+    if (has_usual)
+        len = usual;
     wp_buf vals;
     wp_buf_init(&vals);
     act_write w[4];
     act_new_id(a, 't', id);
     w[0] = (act_write){*id, 17, "created", {vals.len, 0}};
-    wp_err e = wp_json_write_int(&vals, a->now);
+    e = wp_json_write_int(&vals, a->now);
     w[0].value.len = vals.len;
     w[1] = (act_write){*id, 17, "title", {vals.len, 0}};
     if (e == WP_ERR_OK)

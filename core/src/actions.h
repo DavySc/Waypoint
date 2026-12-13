@@ -39,7 +39,9 @@ typedef struct wp_act_result {
    and only read. */
 
 /* 3.2.  `part` -1: created in the input of the To-do group with priority
-   `prio` (0..3), no place; else on `day` in `part` (0..3), `prio` 0. */
+   `prio` (0..3), no place; else on `day` in `part` (0..3), `prio` 0.  When
+   the key of the title has a U (8.2, 8.3, read before the edit), `len` = U
+   in the same edit, a write that fills and empties no undo slot (7.1). */
 wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, wp_date day,
                               int part, int prio, wp_act_result *result);
 /* 3.3. */
@@ -115,7 +117,8 @@ wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
 
 /* 3.11: add a suggested task: created, title, icon and len (1.12 step 1 drops the defaults), no
    place; fills and empties no undo slot.  `title` is a cleaned title (3.1), `icon` a name of
-   10.6, `len` 0..1440.  *id is the new task's id. */
+   10.6, `len` 0..1440 the suggestion's, written when the key of `title` has no U (8.2, 8.3,
+   over a->items, which the caller has read); else U is.  *id is the new task's id. */
 wp_err wp_actions_add_suggestion(const wp_act *a, const uint8_t *title, size_t title_len,
                                  const char *icon, int len, wp_id *id, wp_act_result *result);
 /* 3.11 "Take it back": one edit that deletes (3.5) each of tasks[0..n), in that order.  n 0:

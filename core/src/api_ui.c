@@ -12,6 +12,7 @@
 #include "ui.h"
 #include "undoline.h"
 #include "values.h"
+#include "views.h"
 
 typedef bool (*ui_shown_fn)(const wp_core *core, const wp_id *id);
 typedef wp_err (*ui_rule_fn)(const wp_act *a, const wp_id *id, wp_act_result *result);
@@ -104,17 +105,52 @@ static bool ui_card_shown(const wp_core *core, const wp_id *task)
     return ui_open_task_is(core, task) || ui_in_view(core, task);
 }
 
-/* (ui_task is NULL for an open task view whose task the snapshot lacks.) */
-static bool ui_card_undone(const wp_core *core, const wp_id *task)
+/* 10.8: the glance shows the card of `task`: a visible task on today or the day after (the
+   reference views.py glance_shown), or the running card (10.3) wherever its task is.  The run
+   is read only when the first does not hold; 1.9 on a cache read error (then *on is false). */
+static wp_err ui_on_glance(wp_core *core, const wp_id *task, bool *on)
 {
-    const wp_task_rec *t = ui_card_shown(core, task) ? ui_task(core, task) : NULL;
-    return t != NULL && !t->done;
+    *on = false;
+    const size_t x = wp_items_task(&core->items, (const uint8_t *)task->text, strlen(task->text));
+    if (x == SIZE_MAX || !core->items.tasks[x].visible)
+        return WP_ERR_OK;
+    const wp_task_rec *t = &core->items.tasks[x];
+    if (t->place.on_day && wp_views_on_glance(core->today, t->place.day)) {
+        *on = true;
+        return WP_ERR_OK;
+    }
+    size_t running = SIZE_MAX;
+    wp_err e = wp_ui_running_card(core, &running);
+    *on = running == x;
+    return e;
 }
 
-static bool ui_card_done(const wp_core *core, const wp_id *task)
+/* The card of `task` with its controls of a card (tick, timer, its task view): shown (card_shown)
+   or on the glance (10.8). */
+static wp_err ui_card_or_glance(wp_core *core, const wp_id *task, bool *shown)
 {
-    const wp_task_rec *t = ui_card_shown(core, task) ? ui_task(core, task) : NULL;
-    return t != NULL && t->done;
+    *shown = ui_card_shown(core, task);
+    return *shown ? WP_ERR_OK : ui_on_glance(core, task, shown);
+}
+
+/* The tick (`done` false) or un-tick control of a card shown or on the glance.  (ui_task is NULL
+   for an open task view whose task the snapshot lacks.) */
+static wp_err ui_tick_shown(wp_core *core, const wp_id *task, bool done, bool *shown)
+{
+    wp_err e = ui_card_or_glance(core, task, shown);
+    const wp_task_rec *t = *shown ? ui_task(core, task) : NULL;
+    *shown = t != NULL && t->done == done;
+    return e;
+}
+
+static wp_err ui_card_undone(wp_core *core, const wp_id *task, bool *shown)
+{
+    return ui_tick_shown(core, task, false, shown);
+}
+
+static wp_err ui_card_done(wp_core *core, const wp_id *task, bool *shown)
+{
+    return ui_tick_shown(core, task, true, shown);
 }
 
 static bool ui_open_task_on_day(const wp_core *core, const wp_id *task)
@@ -157,16 +193,33 @@ static const wp_step_rec *ui_tickable_step(const wp_core *core, const wp_id *ste
     return ui_rec_in_view(core, t) && wp_folds_unfolded(&core->folds, &t->id) ? rec : NULL;
 }
 
-static bool ui_step_undone(const wp_core *core, const wp_id *step)
+/* The tick (`done` false) or un-tick control of a step: in the task view, on an unfolded card in
+   the view, or on a card of the glance (10.8: every visible step). */
+static wp_err ui_step_tick_shown(wp_core *core, const wp_id *step, bool done, bool *shown)
 {
     const wp_step_rec *rec = ui_tickable_step(core, step);
-    return rec != NULL && !rec->done;
+    wp_err e = WP_ERR_OK;
+    if (rec == NULL) {
+        size_t s = wp_items_step(&core->items, (const uint8_t *)step->text, strlen(step->text));
+        if (s != SIZE_MAX && core->items.steps[s].visible) {
+            const wp_id task = core->items.tasks[core->items.steps[s].task_index].id;
+            bool on = false;
+            e = ui_on_glance(core, &task, &on);
+            rec = on ? &core->items.steps[s] : NULL;
+        }
+    }
+    *shown = rec != NULL && rec->done == done;
+    return e;
 }
 
-static bool ui_step_done(const wp_core *core, const wp_id *step)
+static wp_err ui_step_undone(wp_core *core, const wp_id *step, bool *shown)
 {
-    const wp_step_rec *rec = ui_tickable_step(core, step);
-    return rec != NULL && rec->done;
+    return ui_step_tick_shown(core, step, false, shown);
+}
+
+static wp_err ui_step_done(wp_core *core, const wp_id *step, bool *shown)
+{
+    return ui_step_tick_shown(core, step, true, shown);
 }
 
 /* A control of section 3 that names one id: `shown` is its control test, `rule` its rule. */
@@ -179,6 +232,26 @@ static wp_status ui_run(wp_core *core, const wp_id *id, bool valid, ui_shown_fn 
         return status;
     wp_err e = WP_ERR_OK;
     if (!core->store.unavailable && shown(core, id)) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = rule(&act, id, &result);
+    }
+    return ui_leave(core, e);
+}
+
+/* ui_run for a control of a card that may be on the glance (10.8): its test may read the run. */
+typedef wp_err (*ui_glance_fn)(wp_core *core, const wp_id *id, bool *shown);
+
+static wp_status ui_run_glance(wp_core *core, const wp_id *id, bool valid, ui_glance_fn shown,
+                               ui_rule_fn rule)
+{
+    bool go;
+    wp_status status = ui_start(core, valid, &go);
+    if (!go)
+        return status;
+    bool on = false;
+    wp_err e = core->store.unavailable ? WP_ERR_OK : shown(core, id, &on);
+    if (e == WP_ERR_OK && on) {
         const wp_act act = wp_ui_act(core);
         wp_act_result result;
         e = rule(&act, id, &result);
@@ -267,7 +340,11 @@ wp_status wp_open_task(wp_core *core, wp_id task)
     wp_status status = ui_start(core, wp_api_values_task_id(&task), &go);
     if (!go)
         return status;
-    return ui_leave_views(core, ui_card_shown(core, &task) && wp_views_open_task(&core->ui, &task));
+    bool shown = false;
+    wp_err e = ui_card_or_glance(core, &task, &shown);
+    if (e != WP_ERR_OK)
+        return ui_leave(core, e);
+    return ui_leave_views(core, shown && wp_views_open_task(&core->ui, &task));
 }
 
 /* A close or stop control's task: a task id, or an empty id (text[0] ==
@@ -412,12 +489,14 @@ wp_status wp_set_priority(wp_core *core, wp_id task, int prio)
 
 wp_status wp_tick(wp_core *core, wp_id task)
 {
-    return ui_run(core, &task, wp_api_values_task_id(&task), ui_card_undone, wp_actions_tick);
+    return ui_run_glance(core, &task, wp_api_values_task_id(&task), ui_card_undone,
+                         wp_actions_tick);
 }
 
 wp_status wp_untick(wp_core *core, wp_id task)
 {
-    return ui_run(core, &task, wp_api_values_task_id(&task), ui_card_done, wp_actions_untick);
+    return ui_run_glance(core, &task, wp_api_values_task_id(&task), ui_card_done,
+                         wp_actions_untick);
 }
 
 /* 10.7: the delete control of the task view, and of a card on the To-do list. */
@@ -532,12 +611,14 @@ wp_status wp_clear_start(wp_core *core, wp_id task)
 
 wp_status wp_tick_step(wp_core *core, wp_id step)
 {
-    return ui_run(core, &step, wp_api_values_step_id(&step), ui_step_undone, wp_actions_tick_step);
+    return ui_run_glance(core, &step, wp_api_values_step_id(&step), ui_step_undone,
+                         wp_actions_tick_step);
 }
 
 wp_status wp_untick_step(wp_core *core, wp_id step)
 {
-    return ui_run(core, &step, wp_api_values_step_id(&step), ui_step_done, wp_actions_untick_step);
+    return ui_run_glance(core, &step, wp_api_values_step_id(&step), ui_step_done,
+                         wp_actions_untick_step);
 }
 
 wp_status wp_delete_step(wp_core *core, wp_id step)
@@ -604,15 +685,17 @@ wp_status wp_move_to_next_day(wp_core *core, wp_id task)
 
 /* ---- 6: the timer ---------------------------------------------------------- */
 
-/* 10.3: the timer control of the card of `task`, a card that is shown:
+/* 10.3: the timer control of the card of `task`, a card that is shown or on the glance (10.8):
    Start (`stop` false) or Stop (`stop` true).  A done task has neither. */
 static wp_err ui_timer_control(wp_core *core, const wp_id *task, bool stop, bool *shown)
 {
     *shown = false;
-    if (core->store.unavailable || !ui_card_undone(core, task))
-        return WP_ERR_OK;
+    bool undone = false;
+    wp_err e = core->store.unavailable ? WP_ERR_OK : ui_card_undone(core, task, &undone);
+    if (e != WP_ERR_OK || !undone)
+        return e;
     wp_ui_timer timer;
-    wp_err e = wp_ui_timer_now(core, &timer);
+    e = wp_ui_timer_now(core, &timer);
     if (e != WP_ERR_OK || core->store.exit != WP_OK)
         return e;
     const bool on = timer.running && timer.task_len == strlen(task->text) &&

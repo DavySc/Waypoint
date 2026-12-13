@@ -139,6 +139,23 @@ wp_err wp_ui_timer_now(wp_core *core, wp_ui_timer *timer)
     return WP_ERR_OK;
 }
 
+wp_err wp_ui_running_card(wp_core *core, size_t *task)
+{
+    *task = SIZE_MAX;
+    wp_store *store = &core->store;
+    bool running = false;
+    const uint8_t *run_task = NULL;
+    size_t run_len = 0;
+    int64_t start = 0;
+    wp_err e = wp_ownrun_get(store, store->arena, &running, &run_task, &run_len, &start);
+    if (e != WP_ERR_OK)
+        return ui_cache_error(core, e);
+    const size_t x = running ? wp_items_task(&core->items, run_task, run_len) : SIZE_MAX;
+    if (x != SIZE_MAX && wp_notes_running(&core->items.tasks[x], run_task, run_len))
+        *task = x;
+    return WP_ERR_OK;
+}
+
 wp_err wp_ui_question(wp_core *core, bool *shown)
 {
     wp_ui_timer timer;

@@ -230,6 +230,16 @@ static inline void sj_day(wp_buf *out, const wp_shown_day *d)
         sj_text(out, &d->day_line);
         sj_put(out, ",\"moved\":");
         sj_undo_line(out, &d->move_undo);
+        sj_put(out, ",\"next\":"); /* 10.9 */
+        if (d->has_next) {
+            sj_put(out, "{\"task\":");
+            sj_string(out, d->next.text);
+            sj_put(out, ",\"text\":");
+            sj_string(out, d->next_text);
+            sj_put(out, "}");
+        } else {
+            sj_put(out, "null");
+        }
     }
     sj_put(out, ",\"parts\":[");
     for (int p = 0; p < WP_PART_COUNT; p++) {
@@ -245,6 +255,52 @@ static inline void sj_day(wp_buf *out, const wp_shown_day *d)
     }
     sj_put(out, "],\"weekday\":");
     sj_string(out, d->weekday);
+    sj_put(out, "}");
+}
+
+/* 10.8, 10.9: the glance (M4 projection). */
+static inline void sj_glance(wp_buf *out, const wp_screen *s)
+{
+    sj_put(out, "{\"days\":[");
+    for (size_t k = 0; k < s->glance_count && k < 2; k++) {
+        const wp_glance_day *d = &s->glance[k];
+        sj_put(out, k ? ",{\"cards\":[" : "{\"cards\":[");
+        for (size_t i = 0; i < d->card_count; i++) {
+            sj_put(out, i ? ",{\"card\":" : "{\"card\":");
+            sj_card(out, &d->cards[i].card);
+            sj_put(out, ",\"len\":");
+            sj_int(out, d->cards[i].len);
+            sj_put(out, ",\"part\":");
+            sj_int(out, d->cards[i].part);
+            sj_put(out, ",\"start\":");
+            if (d->cards[i].start < 0)
+                sj_put(out, "null");
+            else
+                sj_int(out, d->cards[i].start);
+            sj_put(out, "}");
+        }
+        sj_put(out, "],\"date\":");
+        sj_string(out, d->date);
+        sj_put(out, ",\"day\":");
+        sj_string(out, d->day.text);
+        sj_put(out, ",\"line\":");
+        sj_text(out, &d->day_line);
+        sj_put(out, ",\"weekday\":");
+        sj_string(out, d->weekday);
+        sj_put(out, "}");
+    }
+    sj_put(out, "],\"next\":");
+    sj_string(out, s->has_next ? s->next.text : NULL);
+    sj_put(out, ",\"run_start\":");
+    if (s->running)
+        sj_int(out, (long long)s->run_start);
+    else
+        sj_put(out, "null");
+    sj_put(out, ",\"running\":");
+    if (s->running)
+        sj_card(out, s->running);
+    else
+        sj_put(out, "null");
     sj_put(out, "}");
 }
 
@@ -289,6 +345,8 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
     if (sj_m4) {
         sj_put(out, ",\"deleted\":");
         sj_undo_line(out, &s->delete_undo);
+        sj_put(out, ",\"glance\":");
+        sj_glance(out, s);
     }
     sj_put(out, ",\"next_change\":");
     if (s->next_change == INT64_MAX)
@@ -579,6 +637,36 @@ static inline const char *screen_unset_mode(const wp_screen *s, int mode)
     }
     if (!day && s->day_count != 0)
         return "day_count outside the Day view";
+    /* 10.9: the next line, on today only, all set or all zero. */
+    for (size_t k = 0; k < WP_DAYS_MAX; k++) {
+        const wp_shown_day *d = &s->days[k];
+        if (d->has_next ? (!day || k >= s->day_count || d->next_text == NULL || !s->has_next ||
+                           strcmp(d->next.text, s->next.text) != 0)
+                        : (d->next_text || !sj_zero_bytes(d->next.text, sizeof d->next.text)))
+            return "a day's next line";
+    }
+    /* 10.8: the glance, in every view. */
+    if (s->glance_count < 1 || s->glance_count > 2)
+        return "glance_count (must be 1 or 2)";
+    for (size_t k = 0; k < 2; k++) {
+        const wp_glance_day *g = &s->glance[k];
+        if (k < s->glance_count) {
+            if (g->weekday == NULL || g->date == NULL || g->day_line.text == NULL ||
+                g->day_line.tappable || (g->card_count > 0 && g->cards == NULL))
+                return "a day of the glance";
+            for (size_t i = 0; i < g->card_count; i++)
+                if (g->cards[i].card.fold != WP_FOLD_NONE ||
+                    !sj_card_later_zero(&g->cards[i].card, mode == 0 ? 1 : mode))
+                    return "a card of the glance";
+        } else if (!sj_zero_bytes((const char *)g, sizeof *g)) {
+            return "the glance's day after 9999-12-31";
+        }
+    }
+    if (s->running ? s->running->timer != WP_TIMER_STOP || s->running->fold != WP_FOLD_NONE
+                   : s->run_start != 0)
+        return "the glance's running card";
+    if (!s->has_next && !sj_zero_bytes(s->next.text, sizeof s->next.text))
+        return "the next task without one";
     if (todo || day) {
         for (size_t g = 0; g < s->group_count; g++)
             for (size_t i = 0; i < s->groups[g].card_count; i++)

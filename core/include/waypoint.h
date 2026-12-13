@@ -545,7 +545,7 @@ typedef struct wp_suggestion {
     const char *title;
     const char *icon;   /* a name of 10.6 */
     const char *reason; /* "Next step of Frames", "Usual on Sundays", ... */
-    bool added; /* true: its control is a check (wp_take_back_suggestion);
+    bool added;         /* true: its control is a check (wp_take_back_suggestion);
                    false: a "+" (wp_add_suggestion) */
 } wp_suggestion;
 
@@ -576,7 +576,40 @@ typedef struct wp_shown_day {
     wp_text day_line;             /* 5.2; tappable: wp_open_panel(day) (5.3) */
     wp_part parts[WP_PART_COUNT]; /* always all four, in order */
     wp_undo_offer move_undo;      /* 7.5, the top of the day */
+    /* 10.9, on today only, below `move_undo`: while there is a next task,
+       `has_next`, its id and the line "Next: <title>", whose Start control
+       is wp_start_timer(core, next).  Otherwise false, zero and NULL. */
+    bool has_next;
+    wp_id next;
+    const char *next_text;
 } wp_shown_day;
+
+/* 10.8: a card of the glance.  `card` is drawn as a card of the view, with
+   two differences: `fold` is WP_FOLD_NONE (no fold control), and `steps`
+   are all the task's visible steps in the order of 4.3.  Its controls are
+   wp_tick or wp_untick, wp_tick_step or wp_untick_step of a step,
+   wp_start_timer or wp_stop_timer as `card.timer` says, and wp_open_task;
+   0.1 finds them while the glance still shows the card with that control.
+   No other control of a card (the "Undo" of `length_undo`, the note's
+   wp_open_note, delete, a drag) is one of the glance. */
+typedef struct wp_glance_card {
+    wp_card card;
+    int part;  /* 0..3: the part of its day */
+    int start; /* `start` (time of day), or -1 for none */
+    int len;   /* `len`, 0..1440 */
+} wp_glance_card;
+
+/* 10.8: a day of the glance: its weekday and date texts (10.2), its day
+   line (5.2; never tappable here) and its cards in the order of the Day
+   view (parts 0 to 3, 4.2), done ones too. */
+typedef struct wp_glance_day {
+    wp_day day;
+    const char *weekday;
+    const char *date;
+    wp_text day_line;
+    const wp_glance_card *cards;
+    size_t card_count;
+} wp_glance_day;
 
 /* 5.3, 5.4. */
 typedef struct wp_offer {
@@ -664,6 +697,20 @@ typedef struct wp_screen {
        wp_time_passed).  The shell calls wp_time_passed when its clock
        reaches this time. */
     int64_t next_change;
+
+    /* 10.8: the glance, in every view, for widgets and notifications;
+       reading it changes nothing.  glance[0] is today, glance[1] the day
+       after (`glance_count` 2; 1 when today is 9999-12-31). */
+    wp_glance_day glance[2];
+    size_t glance_count;
+    /* This install's running card (10.3), wherever its task is, as a card
+       of the glance, and its run's `start`; NULL and 0 when there is none. */
+    const wp_card *running;
+    int64_t run_start;
+    /* 10.9: the next task, while there is one (the Start control of
+       wp_shown_day.next is wp_start_timer on it). */
+    bool has_next;
+    wp_id next;
 } wp_screen;
 
 /* Everything shown, now (the clock is read at this moment, 0.1), after

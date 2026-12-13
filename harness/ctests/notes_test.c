@@ -1,7 +1,7 @@
 /* Checks of core/src/notes.h against harness/vectors notes.tsv: the samples of 8.2 over records,
    U (8.3), the note of a card (8.4, none on the running card of 10.4) and the lines of the
    opened note (8.6). */
-// covers: 8.2, 8.3, 8.4, 8.6, 10.4
+// covers: 8.2, 8.3, 8.4, 8.6, 10.4, 3.2
 #include <stdlib.h>
 #include <string.h>
 
@@ -128,6 +128,12 @@ static void check_case(const vec_file *v, bool every_room)
     long long want_u = vec_int(v, 6);
     vec_check(has == (want_u >= 0) && (!has || usual == want_u), v, "8.3",
               "usually %d (has %d), want %lld", usual, has, want_u);
+    /* 8.2, 8.3: the U of x's key for a task that does not exist yet (3.2, 3.11). */
+    usual = -7;
+    has = wp_notes_key_usual(recs, rec_count, recs[c.x].key, recs[c.x].key_len, SIZE_MAX, &usual);
+    want_u = vec_int(v, 12);
+    vec_check(has == (want_u >= 0) && (!has || usual == want_u), v, "8.2, 3.2",
+              "the key's usually %d (has %d), want %lld", usual, has, want_u);
 
     /* 10.3, 8.4, 10.4: the running card and the card's note. */
     const char *run = vec_str(v, 2);
