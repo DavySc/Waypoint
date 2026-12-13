@@ -12,6 +12,7 @@ object View {
     const val DAY = 0
     const val TODO = 1
     const val SETTINGS = 2
+    const val MONTH = 3
 }
 
 /** wp_status */
@@ -55,6 +56,9 @@ object FieldKind {
     const val CREATE_TODO = 5
     const val CREATE_STEP = 6
     const val MINUTES_SPENT = 7
+    const val ADD_TITLE = 8
+    const val ADD_LENGTH = 9
+    const val ADD_STEP = 10
 }
 
 /** The four parts of a day (WP_PART_*). */
@@ -115,6 +119,41 @@ data class Step(val step: String, val title: Input, val ticked: Boolean, val ico
 
 /** A step on an unfolded card (10.7): only its tick is a control there. */
 data class CardStep(val step: String, val title: String, val ticked: Boolean, val icon: String)
+
+/** A task on a place of the month (10.9). */
+data class Chip(val task: String, val icon: String, val title: String, val ticked: Boolean, val part: Int)
+
+/** A place of the month grid; `day` null for an empty place. */
+data class MonthDay(
+    val day: String?,
+    val number: String,
+    val inMonth: Boolean,
+    val today: Boolean,
+    val chips: List<Chip>,
+)
+
+data class AddStep(val key: Int, val title: String)
+
+/** The add sheet (3.12): a draft the core holds until Save. */
+data class AddSheet(
+    val title: Input,
+    val icon: String,
+    /** 0..3 */
+    val prio: Int,
+    val onDay: Boolean,
+    /** The draft's day when [onDay], else null. */
+    val day: String?,
+    /** "8 December 2026", or null on the To-do list. */
+    val date: String?,
+    /** WP_PART_*, or -1 on the To-do list. */
+    val part: Int,
+    /** Minutes after midnight, or -1. */
+    val start: Int,
+    val length: Input,
+    val steps: List<AddStep>,
+    val createStep: Input,
+    val canSave: Boolean,
+)
 
 /** wp_fold. */
 object Fold {
@@ -179,6 +218,14 @@ data class Screen(
     val question: String?,
     val minutesSpent: Input,
     val nextChange: Long,
+    /** 10.9: the month shown ("2026-12"), or null outside the Month view. */
+    val month: String? = null,
+    /** "December 2026". */
+    val monthTitle: String? = null,
+    /** Monday first, whole weeks (28 to 42 places). */
+    val monthDays: List<MonthDay> = emptyList(),
+    /** 3.12: the add sheet, or null when closed. */
+    val add: AddSheet? = null,
     /** 10.8: today and tomorrow, in every view (the widget and the reminders). */
     val glance: Glance = Glance.EMPTY,
 ) {

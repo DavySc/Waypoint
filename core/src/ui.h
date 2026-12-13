@@ -47,6 +47,15 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped);
    not be carried out: that commit stopped at step 2 or 3, or the app
    ended. */
 wp_err wp_ui_action(wp_core *core, const wp_field *field, bool *go_on);
+/* 3.12 "Save" of the open add sheet (also Enter in its title input): the
+   title input's content cleaned (3.1); empty: nothing.  Otherwise the edit
+   of wp_actions_add_save; when its outcome is WRITTEN the sheet closes and
+   its inputs are discarded.  *stopped true when 1.12 stopped at step 2 or
+   3. */
+wp_err wp_ui_add_save(wp_core *core, bool *stopped);
+/* 3.12: the add sheet closed (ui.add_open false): its inputs are
+   discarded (0.7).  Called by wp_ui_refresh; idempotent. */
+void wp_ui_add_sync(wp_core *core);
 /* Checks of a wp_field (waypoint.h WP_INVALID_ARGUMENT): true when valid. */
 bool wp_ui_field_valid(const wp_field *field);
 

@@ -175,7 +175,9 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
     c->today_start = core->today_start;
     wp_undo_init(&c->undo, core->today);
     wp_suggest_state_init(&c->suggest, core->today);
-    if (wp_undo_copy(&core->undo, &c->undo) != WP_ERR_OK ||
+    wp_addsheet_init(&c->add);
+    if (wp_addsheet_copy(&c->add, &core->add) != WP_ERR_OK ||
+        wp_undo_copy(&core->undo, &c->undo) != WP_ERR_OK ||
         wp_suggest_state_copy(&core->suggest, &c->suggest) != WP_ERR_OK ||
         wp_fields_copy(&c->fields, &core->fields) != WP_ERR_OK ||
         wp_arena_new(&c->act) != WP_ERR_OK || wp_arena_new(&c->shown) != WP_ERR_OK)
@@ -197,6 +199,7 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
 done:
     if (c != NULL) {
         wp_fields_free(&c->fields);
+        wp_addsheet_free(&c->add);
         wp_items_free(&c->items);
         wp_undo_free(&c->undo);
         wp_suggest_state_free(&c->suggest);

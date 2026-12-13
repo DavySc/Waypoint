@@ -27,6 +27,7 @@ typedef struct wp_fields {
     wp_fields_slot create_todo[WP_PRIO_COUNT];               /* by wp_field.index, the priority */
     wp_fields_slot create_step;
     wp_fields_slot minutes_spent;
+    wp_fields_slot add_title, add_length, add_step; /* of the add sheet (3.12) */
 } wp_fields;
 
 void wp_fields_init(wp_fields *fields); /* nothing dirty; allocates nothing */
@@ -36,7 +37,7 @@ void wp_fields_free(wp_fields *fields); /* frees every slot's buffer */
 wp_err wp_fields_copy(wp_fields *copy, const wp_fields *fields);
 
 bool wp_fields_existing(wp_field_kind kind); /* TITLE, LENGTH, STEP_TITLE, BUDGET */
-bool wp_fields_number(wp_field_kind kind);   /* LENGTH, BUDGET, MINUTES_SPENT */
+bool wp_fields_number(wp_field_kind kind);   /* LENGTH, BUDGET, MINUTES_SPENT, ADD_LENGTH */
 /* The field as the core keys it: `item` and `index` zeroed where the kind
    uses none; TITLE, LENGTH and CREATE_STEP named with the task of the
    open task view get an all-zero item.  One named with another task keeps
@@ -50,7 +51,8 @@ bool wp_fields_equal(wp_field a, wp_field b); /* kind, item bytes, index */
    CREATE_STEP with an all-zero item while a task view is open; STEP_TITLE
    when its step is a visible step of the open task's view (visible, and
    its task_index is the open task's index); MINUTES_SPENT when `question`
-   (6.5; M3 passes false). */
+   (6.5; M3 passes false); ADD_TITLE, ADD_LENGTH, ADD_STEP while the add
+   sheet is open (3.12). */
 bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, bool question);
 
 /* Append what the (plain) field shows (0.7): its dirty content; else, for
@@ -96,6 +98,7 @@ void wp_fields_clean(wp_fields *fields, wp_field field);
 /* 0.7 discards. */
 void wp_fields_discard_task_view(wp_fields *fields); /* TITLE, LENGTH, STEP_TITLE, CREATE_STEP */
 void wp_fields_discard_all(wp_fields *fields);       /* entering "Folder unavailable" (1.10) */
+void wp_fields_discard_add(wp_fields *fields);       /* the add sheet closes (3.12) */
 /* A dirty STEP_TITLE whose step is no longer a visible step of the open
    task's view, and MINUTES_SPENT when not `question`. */
 void wp_fields_discard_gone(wp_fields *fields, const wp_ui *ui, const wp_items *items,

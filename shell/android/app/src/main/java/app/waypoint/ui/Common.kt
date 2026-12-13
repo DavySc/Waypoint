@@ -109,6 +109,13 @@ object Labels {
     const val STOP_NOW = "Stop now"
     const val SAVE = "Save"
     const val CLOSE = "Close"
+    /** The add sheet (3.12) and the Month view (10.9), as the Windows shell's. */
+    const val NEW_TASK = "New task"
+    const val SAVE_TASK = "Add task"
+    const val CANCEL = "Cancel"
+    const val TITLE_HINT = "What do you want to do?"
+    const val DAY_VIEW = "Day"
+    const val MONTH_VIEW = "Month"
 }
 
 /** waypoint.h WP_TEXT_SEPARATOR */

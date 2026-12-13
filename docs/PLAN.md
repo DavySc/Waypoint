@@ -1057,6 +1057,46 @@ under the scopes again: the M4 scope finds it (sequence 525), the M3 corpus
 does not within 1000 sequences, so it is back on the M3 list.  The M4 list
 is unchanged.
 
+## Month view and add sheet
+
+Davy, 2026-12-12 (thread "Match Tiimo's add flow and month view"): the
+reference app's add flow on Today and its full month overview are better
+than ours.  Tiimo is the example (its iOS "Add task" sheet on Mobbin: title
+card with icon, time of day, date picked from a month calendar, duration,
+sub-tasks, then a check mark), not copied: no branding.  SPEC changes:
+0.1 (a day of the Month view, a draft step's delete control), 0.7 (the
+three inputs of the add sheet), 3.12 (new: add a task with the add sheet),
+10.2 (the Month view among the views; the "Add task" controls and what
+closes the sheet), 10.9 (new: the Month view).  This changes the frozen
+`waypoint.h` (one view, three field kinds, fourteen functions, four
+structs, one macro, five members at the end of `wp_screen`; comment (D)
+names a draft step key below 1).
+
+| # | Decision |
+|---|---|
+| D-MA-1 | **The add sheet is a draft, written by one edit on Save.**  Nothing is written while it is open (icon, priority, place, start, steps are held in the core, `wp_addsheet`, not in the log); Save writes created, title, icon, prio, len, place and each step (task, title, pos 1..n) as one edit of 1.12, ids drawn task first.  No Undo (a create has none, 3.2).  Cancel, going elsewhere, a change of day count or month, and opening a task view, panel or note discard it.  Up to 100 draft steps; a draft step has a key (1, 2, ...), never reused while the sheet is open, which `wp_add_delete_step` names. |
+| D-MA-2 | **Save in "Folder unavailable" mode is disabled; the rest of the sheet is not.**  Choosing an icon or a day changes no data, so those controls stay enabled; Save is an edit.  `can_save` tells the shell whether Save would write (enabled and the cleaned title not empty). |
+| D-MA-3 | **The Month view is a view (WP_VIEW_MONTH) with the To-do list beside it**, as the Day view has.  It shows whole Monday-first weeks (28 to 42 places, `WP_MONTH_HEADINGS`); places before 1970-01-01 or after 9999-12-31 are empty.  Chips: every visible task on the day, in part order then 4.2's.  "+N more" is the shell's (it knows its space).  The month is kept only while the view is shown; going there shows the month of the Day view's first day. |
+| D-MA-4 | **API.**  `wp_show_previous_month`, `wp_show_next_month`, `wp_show_this_month`, `wp_show_day(day)` (a day of the grid: Day view with that day first, day count kept); `wp_open_add(day or NULL, part)`, `wp_add_set_icon`, `wp_add_set_priority`, `wp_add_put_on_todo`, `wp_add_put_on_day(day, part)`, `wp_add_set_start`, `wp_add_clear_start`, `wp_add_delete_step(key)`, `wp_add_save`, `wp_add_cancel`; fields `WP_FIELD_ADD_TITLE` (Enter = Save), `WP_FIELD_ADD_LENGTH` (number, Enter does nothing), `WP_FIELD_ADD_STEP` (Enter adds a draft step).  Chips use the card controls: `wp_open_task`, `wp_put_on_day` (3.6 without a position), `wp_put_on_todo`. |
+| D-MA-5 | **The compare corpus is unchanged.**  The new controls are not steps of layer 3 (`steps.OUTSIDE_THE_CORPUS`): a new step changes every random sequence, and with it the corpus and the hints (about an hour to measure again), as "Agenda shows two weeks" kept its toggle out.  They are checked on the core by the vectors of `api_ui_ma` (220 sequences: every control, the inputs, Save with steps and with faults, both ends of the calendar), replayed by `api_ui_test.c` with `screen_json_ma`; their plants are in `MONTH_PLANTED` and `ADD_PLANTED` (test_month.py, test_add_sheet.py), caught by those tests.  `core_adapter` maps the new presses, fields and screen members, so a later step can add them to the corpus. |
+
+What a shell changes: nothing is required to keep working (new members at
+the end of `wp_screen`; a shell's switch over `wp_field_kind` gains three
+cases, as the stub core's did).  To show the features: a "Month" entry in
+the view switch drawing `month_days` (number, today, in_month, chips with
+"+N more") under `month_title` with previous, next and "Today"; a tap on a
+place calls `wp_show_day`, on a chip `wp_open_task`, dragging a chip or a
+To-do card onto a place `wp_put_on_day(task, day, part or 3)`.  An "Add
+task" control on Today (first day, Anytime), in the Month view (today), on
+each part ("+": that day and part) and on a Month place calls
+`wp_open_add`; while `screen.add` is set draw the sheet: title input with
+the icon control, a date control (a month calendar), time of day or a
+start, the length input with quick picks, the priority, the draft steps
+with their delete and the step input, × (`wp_add_cancel`) and ✓
+(`wp_add_save`, enabled when `can_save`).  The To-do group inputs stay as
+they are (quick add).  The stub core of `shell/windows/stub` gains the
+functions when a shell draws them.
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a

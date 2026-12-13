@@ -121,6 +121,7 @@ typedef struct wpw_drag_source {
     wpw_rect r;     /* where a press picks it up (cut to what shows) */
     wpw_rect whole; /* the card or the step's row: the ghost's size */
     bool step;      /* a step of the task view (3.8), or a task's card */
+    bool chip;      /* a chip of the Month view (10.9): dropped without a position */
     wp_id id;
     /* For the ghost: texts of the screen the layout was built from. */
     const char *title;
@@ -137,6 +138,7 @@ typedef enum wpw_drop_kind {
     WPW_DROP_TODO = 0, /* the To-do list: place = null */
     WPW_DROP_PART,     /* part `part` of `day` */
     WPW_DROP_STEPS,    /* the steps of the task view: before the step under the cursor */
+    WPW_DROP_MONTH,    /* a day of the Month view (10.9): `day`, the task's own part */
 } wpw_drop_kind;
 
 typedef struct wpw_drop {

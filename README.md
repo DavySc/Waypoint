@@ -138,3 +138,11 @@ cmake -S . -B build -DWAYPOINT_SANITIZE=ON
 ```bash
 cmake --build build
 ```
+
+## Before you push, and how a PR merges
+
+`tools/ci-local` runs the checks a PR's CI runs (`--setup` once, `--only`
+to rerun a step, `--full` for the train lane). When the PR's `all-green`
+passes, label it `train`: the merge train (`.github/workflows/train.yml`)
+runs the full suite once on all queued PRs together and moves main to
+that commit. Details: docs/CI.md.

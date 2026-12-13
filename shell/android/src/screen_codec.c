@@ -228,6 +228,49 @@ static void encode_screen(out *o, const wp_screen *s)
     input(o, &s->minutes_spent);
 
     i64(o, s->next_change);
+
+    /* 10.9: the Month view (no month and no place outside it). */
+    str(o, s->month_title != NULL ? s->month.text : NULL);
+    str(o, s->month_title);
+    i32(o, (int64_t)s->month_day_count);
+    for (size_t i = 0; i < s->month_day_count; i++) {
+        const wp_month_day *d = &s->month_days[i];
+        str(o, d->day.text[0] != '\0' ? d->day.text : NULL);
+        str(o, d->number);
+        boolean(o, d->in_month);
+        boolean(o, d->today);
+        i32(o, (int64_t)d->chip_count);
+        for (size_t k = 0; k < d->chip_count; k++) {
+            const wp_chip *c = &d->chips[k];
+            str(o, c->task.text);
+            str(o, c->icon);
+            str(o, c->title);
+            boolean(o, c->ticked);
+            i32(o, c->part);
+        }
+    }
+
+    /* 3.12: the add sheet, when it is open. */
+    const wp_add_sheet *a = s->add;
+    boolean(o, a != NULL);
+    if (a != NULL) {
+        input(o, &a->title);
+        str(o, a->icon);
+        i32(o, a->prio);
+        boolean(o, a->on_day);
+        str(o, a->on_day ? a->day.text : NULL);
+        str(o, a->date);
+        i32(o, a->part);
+        i32(o, a->start);
+        input(o, &a->length);
+        i32(o, (int64_t)a->step_count);
+        for (size_t i = 0; i < a->step_count; i++) {
+            i32(o, a->steps[i].key);
+            str(o, a->steps[i].title);
+        }
+        input(o, &a->create_step);
+        boolean(o, a->can_save);
+    }
 }
 
 uint8_t *wpa_encode_snapshot(const wpw_snapshot *snapshot, size_t *len)

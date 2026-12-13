@@ -162,7 +162,7 @@ def _work_order_comments():
 
 # Later changes of the architect to a comment of WO-3.01, (old words, new words) of
 # _plain_words: the design views (docs/PLAN.md, "Design views (after M4)", D-V-1, D-V-4) and
-# the hand order (D-O-6).
+# the hand order (D-O-6), the add sheet.
 AMENDED = {
     "D": [(" a part outside 0..3, a `wp_day` ",
            " a part outside 0..3, a number of days other than 1, 3 and 14 (wp_set_day_count),"
@@ -172,7 +172,11 @@ AMENDED = {
            " an `index` outside 0..55 (WP_FIELD_CREATE_TASK) or 0..3 (WP_FIELD_CREATE_TODO), "),
           # The hand order (docs/PLAN.md, "Hand order (after M4)", D-O-6).
           (" `before` of wp_move_step included); ",
-           " `before` of wp_move_step, wp_drop_on_todo and wp_drop_on_day included); ")],
+           " `before` of wp_move_step, wp_drop_on_todo and wp_drop_on_day included); "),
+          # The add sheet (docs/PLAN.md, "Month view and add sheet").
+          (" a NULL text where text is asked for; ",
+           " a NULL text where text is asked for, a draft step `key` below 1"
+           " (wp_add_delete_step); ")],
 }
 
 

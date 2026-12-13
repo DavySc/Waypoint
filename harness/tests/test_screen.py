@@ -359,6 +359,7 @@ def test_the_whole_screen(new=Install):
         "todo": a._todo_view(), "settings": None,
         "deleted": undo_line(a, gone, "Deleted Old idea · Undo"),
         "task": None, "panel_day": None, "panel": None, "note": None, "question": None,
+        "month": None, "add": None,
         # 6.5: the question comes at T = 60 minutes of the running timer.
         "next_change": run + 60 * M}
     if not isinstance(a, App):
