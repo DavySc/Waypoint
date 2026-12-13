@@ -111,6 +111,16 @@ class Install(Screen, Views, Fields, Usually, Suggest, Timer, TaskEdits, Steps, 
 
     def value(self, item, field):
         """The effective value (1.6)."""
+        memo = getattr(self, "_value_memo", None)
+        if memo is not None:
+            # Inside one screen() (screen.py), where nothing is written.
+            key = (item, field)
+            if key not in memo:
+                memo[key] = self._value(item, field)
+            return memo[key]
+        return self._value(item, field)
+
+    def _value(self, item, field):
         entry = self.cache().get((item, field))
         if entry is not None and items.allowed(item, field, entry[1].value):
             return entry[1].value
@@ -223,6 +233,11 @@ class Install(Screen, Views, Fields, Usually, Suggest, Timer, TaskEdits, Steps, 
     # ---- items -----------------------------------------------------------
 
     def task_ids(self):
+        memo = getattr(self, "_value_memo", None)
+        if memo is not None:
+            if "task_ids" not in memo:
+                memo["task_ids"] = sorted({i for i, _ in self.cache() if items.kind_of(i) == "t"})
+            return list(memo["task_ids"])
         return sorted({i for i, _ in self.cache() if items.kind_of(i) == "t"})
 
     def visible(self, task):

@@ -1,5 +1,6 @@
 """Reference for items and their fields: SPEC.md 0.1-0.5, section 2, 3.1."""
 
+import functools
 import datetime
 import re
 
@@ -173,6 +174,7 @@ FIELDS = {
 }
 
 
+@functools.lru_cache(maxsize=65536)
 def kind_of(item):
     """'t', 's', 'g', 'r', 'settings', or None for an item that is never used."""
     if item == "settings":

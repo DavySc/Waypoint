@@ -167,6 +167,15 @@ class Screen:
         """10.7: everything the card of a visible task shows, or None for
         a task that has no card.  `in_view` False: the card of the task
         view, which has no fold control and no steps."""
+        memo = getattr(self, "_card_memo", None)
+        if memo is not None:
+            if (task, in_view) not in memo:
+                memo[task, in_view] = self._shown_card(task, in_view)
+            card = memo[task, in_view]
+            return None if card is None else dict(card)
+        return self._shown_card(task, in_view)
+
+    def _shown_card(self, task, in_view):
         if not self.visible(task):
             return None
         fold = self.fold(task) if in_view else None
@@ -364,6 +373,19 @@ class Screen:
         if self.exit is not None:
             return {"exit": self.exit}
         self.refresh()
+        # Nothing changes while the screen is built: what it asks many
+        # times is computed once (speed only; no result changes).
+        self._value_memo = {}
+        self._sample_index = self.sample_index()
+        self._card_memo = {}
+        try:
+            return self._screen()
+        finally:
+            self._sample_index = None
+            self._card_memo = None
+            self._value_memo = None
+
+    def _screen(self):
         ui = self.ui
         return {"view": ui.view,
                 "banner": self.banner(),
