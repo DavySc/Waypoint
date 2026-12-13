@@ -94,3 +94,9 @@ add_test(NAME sqlite_build COMMAND sqlite_build)
 if(WAYPOINT_FUZZ AND TARGET waypoint_core)
   add_subdirectory(harness/fuzz)
 endif()
+
+# The perf bench (docs/PERF.md), POSIX only: build it in Release, without sanitizers.
+option(WAYPOINT_BENCH "Build the perf bench of tools/bench" OFF)
+if(WAYPOINT_BENCH AND TARGET waypoint_core)
+  add_subdirectory(tools/bench)
+endif()

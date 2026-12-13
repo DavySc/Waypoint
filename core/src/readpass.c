@@ -42,14 +42,15 @@ static wp_err readpass_log(wp_store *store, const char *name, bool counting, int
         head = 0;
     }
     const size_t size = store->bytes.len;
-    if (pos > size || wp_crc32(store->bytes.data, (size_t)pos) != head) {
+    if (pos > size || !wp_store_head_matches(store, name, store->bytes.data, (size_t)pos, head)) {
         pos = 0;
         head = 0;
         e = readpass_set(cache, name, 0, 0);
         if (e != WP_ERR_OK)
             return e;
     }
-    size_t at = (size_t)pos;
+    const size_t from = (size_t)pos;
+    size_t at = from;
     while (at < size) {
         const uint8_t *nl = memchr(store->bytes.data + at, '\n', size - at);
         if (nl == NULL)
@@ -79,6 +80,8 @@ static wp_err readpass_log(wp_store *store, const char *name, bool counting, int
         if (!valid && counting)
             (*n)++;
     }
+    if (strcmp(name, store->own) == 0)
+        wp_store_own_seen(store, from, store->bytes.data + from, at - from);
     return WP_ERR_OK;
 }
 

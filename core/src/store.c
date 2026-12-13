@@ -1,5 +1,7 @@
 #include "store.h"
 
+#include "crc32.h"
+
 #include <string.h>
 
 #include "files.h"
@@ -227,6 +229,7 @@ wp_err wp_store_open(wp_store *store, const wp_host *host)
     wp_buf_init(&value);
     wp_buf_init(&store->folder);
     wp_buf_init(&store->bytes);
+    wp_buf_init(&store->own_known);
     const wp_private *p = &store->host.private_storage;
     wp_err e = wp_store_copy_host(store, host);
     if (e == WP_ERR_OK)
@@ -256,6 +259,37 @@ done:
     return e;
 }
 
+bool wp_store_head_matches(wp_store *store, const char *name, const uint8_t *bytes, size_t pos,
+                           uint32_t head)
+{
+    const bool own = strcmp(name, store->own) == 0;
+    wp_buf *known = &store->own_known;
+    if (own && known->len == pos && store->own_known_head == head &&
+        (pos == 0 || memcmp(known->data, bytes, pos) == 0))
+        return true;
+    if (wp_crc32(bytes, pos) != head)
+        return false;
+    if (own) {
+        wp_buf_clear(known);
+        const bool kept = wp_buf_append(known, bytes, pos) == WP_ERR_OK;
+        if (!kept)
+            wp_buf_clear(known);
+        store->own_known_head = kept ? head : 0;
+    }
+    return true;
+}
+
+void wp_store_own_seen(wp_store *store, size_t from, const uint8_t *bytes, size_t len)
+{
+    wp_buf *known = &store->own_known;
+    if (known->len != from || wp_buf_append(known, bytes, len) != WP_ERR_OK) {
+        wp_buf_clear(known);
+        store->own_known_head = 0;
+        return;
+    }
+    store->own_known_head = wp_crc32_update(store->own_known_head, bytes, len);
+}
+
 void wp_store_close(wp_store *store)
 {
     wp_cache_close(store->cache);
@@ -263,6 +297,7 @@ void wp_store_close(wp_store *store)
     store->cache_serial++;
     wp_buf_free(&store->folder);
     wp_buf_free(&store->bytes);
+    wp_buf_free(&store->own_known);
     wp_arena_free(store->arena);
     store->arena = NULL;
     wp_arena_free(store->keep);

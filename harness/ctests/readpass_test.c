@@ -150,6 +150,7 @@ static void app_free(app *a)
     wp_cache_close(a->store.cache);
     wp_buf_free(&a->store.folder);
     wp_buf_free(&a->store.bytes);
+    wp_buf_free(&a->store.own_known);
     wp_arena_free(a->store.arena);
     memset(&a->store, 0, sizeof a->store);
     a->alive = false;

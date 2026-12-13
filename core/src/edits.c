@@ -17,8 +17,8 @@ static wp_edits_outcome edits_cache_failed(wp_store *store)
     return WP_EDITS_REBUILT;
 }
 
-/* Step 2: *caught on true when the own log is caught up. */
-static wp_err edits_caught_up(wp_store *store, bool *caught)
+/* Step 2: *caught on true when the own log is caught up; *length is then its length. */
+static wp_err edits_caught_up(wp_store *store, bool *caught, size_t *own_length)
 {
     const char *folder = (const char *)store->folder.data;
     *caught = false;
@@ -46,8 +46,10 @@ static wp_err edits_caught_up(wp_store *store, bool *caught)
             return e;
         length = store->bytes.len;
     }
-    if (pos == length && (pos == 0 || wp_crc32(store->bytes.data, (size_t)pos) == head))
+    if (pos == length && (pos == 0 || wp_store_head_matches(store, store->own, store->bytes.data,
+                                                            (size_t)pos, head)))
         *caught = true;
+    *own_length = length;
     return WP_ERR_OK;
 }
 
@@ -116,7 +118,8 @@ static wp_err edits_run(wp_store *store, int64_t now, const wp_out_write *writes
     }
     /* Step 2. */
     bool caught = false;
-    wp_err e = edits_caught_up(store, &caught);
+    size_t length = 0;
+    wp_err e = edits_caught_up(store, &caught, &length);
     if (e != WP_ERR_OK)
         return e;
     if (!caught) {
@@ -166,6 +169,7 @@ static wp_err edits_run(wp_store *store, int64_t now, const wp_out_write *writes
         *outcome = WP_EDITS_FAILED;
         return WP_ERR_OK;
     }
+    wp_store_own_seen(store, length, line.data, line.len);
     /* Step 6. */
     e = edits_apply(store, &line, valid, &edit);
     wp_buf_free(&line);
