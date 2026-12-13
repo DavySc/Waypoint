@@ -67,9 +67,12 @@ So, for every thread:
 after the `harness` workflow has finished on `main`, never on a PR, so it
 takes no runner a PR waits for: after every merge the C checks' coverage
 (clang 18, line, branch and MC/DC), two minutes of fuzzing per target and
-the report; after the nightly run, or by hand (Run workflow, `full`), also
-the Python layers' coverage, 20 minutes of fuzzing and Mull, at most three
-runners at a time. Its artifact `evidence-<commit>` holds
+the report; nightly also the Python layers' coverage; on Saturday's
+scheduled run, or by hand (Run workflow, `full`), also the replays' coverage,
+20 minutes of fuzzing and Mull, one Mull shard and at most two other
+runners at a time. This account runs only a few jobs at once and GitHub
+starts scheduled runs here up to 16 hours late: do not start a full run by
+hand while PRs wait for CI (on 2026-12-12 one queued every PR for hours). Its artifact `evidence-<commit>` holds
 `evidence/<commit>/report.html` and `report.json` and the raw outputs they
 were built from.
 
