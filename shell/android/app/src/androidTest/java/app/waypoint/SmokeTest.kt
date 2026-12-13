@@ -8,6 +8,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -113,13 +114,16 @@ class SmokeTest {
         rule.waitForIdle()
         shot("01-day")
 
-        // 10.7: a card with steps unfolds to show them, and folds again.
-        allCards(screen!!).firstOrNull { it.fold == Fold.FOLDED }?.let { folded ->
-            rule.onNodeWithTag("fold:${folded.task}").performScrollTo().performClick()
-            until("the card unfolds") { scr -> allCards(scr).any { it.task == folded.task && it.fold == Fold.UNFOLDED } }
-            shot("12-unfolded")
-            rule.onNodeWithTag("fold:${folded.task}").performScrollTo().performClick()
-            until("the card folds") { scr -> allCards(scr).any { it.task == folded.task && it.fold == Fold.FOLDED } }
+        // 10.7: a card with steps folds and unfolds (a new task's card starts either way).
+        allCards(screen!!).firstOrNull { it.fold != Fold.NONE }?.let { c ->
+            val first = c.fold
+            val other = if (first == Fold.FOLDED) Fold.UNFOLDED else Fold.FOLDED
+            rule.onNodeWithTag("fold:${c.task}").performScrollTo().performClick()
+            until("the card's steps fold or unfold") { scr -> allCards(scr).any { it.task == c.task && it.fold == other } }
+            if (other == Fold.UNFOLDED) shot("12-unfolded")
+            rule.onNodeWithTag("fold:${c.task}").performScrollTo().performClick()
+            until("the card's steps go back") { scr -> allCards(scr).any { it.task == c.task && it.fold == first } }
+            if (first == Fold.UNFOLDED) shot("12-unfolded")
         }
 
         // Swiped sideways, the Day view goes to the next day, and back.
@@ -133,7 +137,8 @@ class SmokeTest {
         // The first task with steps (a "k/n" text), else the first card.
         val cards = allCards(screen!!)
         val card = cards.firstOrNull { c -> c.texts.any { '/' in it.text } } ?: cards.first()
-        tap("card:${card.task}")
+        // On the title row: the middle of a card with steps is its fold bar.
+        rule.onNodeWithTag("card:${card.task}").performScrollTo().performTouchInput { click(Offset(width / 2f, 20f)) }
         until("the task view opens") { it.task?.card?.task == card.task }
         type("field:step", "Warm up")
         until("the step is added") { s -> s.task?.steps?.any { it.title.content == "Warm up" } == true }
@@ -159,9 +164,10 @@ class SmokeTest {
         val to = rule.onNodeWithTag("card:${run.task}").fetchSemanticsNode().boundsInRoot
         assertTrue("both cards are in sight", to.height > 0f && from.height > 0f)
         rule.onNodeWithTag("card:${plan.task}").performTouchInput {
-            down(center)
+            // On the title row: the middle of a card with steps is its fold bar.
+            down(Offset(centerX, 20f))
             advanceEventTime(viewConfiguration.longPressTimeoutMillis + 200)
-            moveBy(Offset(0f, (to.top + 4f) - from.center.y), delayMillis = 100)
+            moveBy(Offset(0f, (to.top + 4f) - (from.top + 20f)), delayMillis = 100)
             moveBy(Offset(0f, -2f), delayMillis = 100)
         }
         rule.waitForIdle()
