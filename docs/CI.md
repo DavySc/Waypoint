@@ -14,7 +14,11 @@ organization).  So:
    only when everything ran and passed.  `--only core,drift` reruns what failed; `--full` adds
    the train lane (hours: only to reproduce a train failure); `--pr-body FILE` gives check-drift
    your PR description (it otherwise reads the open PR of the branch).  MSVC and the Android app
-   (Gradle, emulator) run in CI only.
+   (Gradle, emulator) run in CI only, and so does Wine where it cannot start (it reports CI ONLY).
+   Measured in a 4-core cloud container on 2026-12-13: `core` 29 min for both compilers
+   (`actions_test` under ASan is 13 min of each), `coverage` 5.5 min, `check-drift` 2 min,
+   `core-python` 1 min; the whole run about 40 min.  While iterating, `--cc gcc` and `--only`
+   what you touched; run it all once before the push that asks for the train.
 2. **Push and open the PR.**  Its CI is the PR lane (below): minutes, not hours.
 3. **When `all-green` is green, add the label `train`** (`gh api repos/DavySc/Waypoint/issues/<n>/labels
    -f "labels[]=train"`).  That is the merge: do not merge PRs by hand any more.  (If auto mode

@@ -4,17 +4,20 @@
 #     tools/ci-local                 # the PR lane: what CI runs on every push of a PR
 #     tools/ci-local --full          # also the train lane: slow self-test and replays (hours)
 #     tools/ci-local --only core,drift
+#     tools/ci-local --cc gcc        # one compiler for `core` (actions_test under ASan takes ~13 min
+#                                    # per compiler in a 4-core container); CI still runs both
 #     tools/ci-local --list
 #
 # Every step runs even when an earlier one failed; the summary at the end names each step, its
 # time and its log (build/ci-local/<step>.log).  Exit 0 only when every step that ran passed.  A
 # step whose tools are missing here is reported as NOT RUN and counts as a failure unless you name
-# it in --skip: CI is the confirmation, not the place to find out.
+# it in --skip: CI is the confirmation, not the place to find out.  CI ONLY: the machine cannot run
+# it at all (Wine in some sandboxes); that does not fail the run.
 #
 # Setup (once per container; Ubuntu 24.04 package names, the same as CI's):
 #     pip install pytest==9.1.1 hypothesis==6.170.33 pytest-xdist==3.8.0
 #     apt-get install -y clang-format clang-18 llvm-18 libclang-rt-18-dev openjdk-21-jre-headless \
-#         gcc-mingw-w64-x86-64-win32 g++-mingw-w64-x86-64-win32 wine64
+#         gcc-mingw-w64-x86-64-win32 g++-mingw-w64-x86-64-win32 wine wine64
 # or: tools/ci-local --setup
 set -u
 cd "$(dirname "$0")/.."
@@ -26,11 +29,12 @@ FULL=0
 ONLY=""
 SKIP=""
 PR_BODY=""
+CCS="gcc clang"
 
 ALL_STEPS="rules format core drift coverage core-python selftest wine shell-windows shell-android"
 FULL_STEPS="selftest-slow replays"
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -38,6 +42,7 @@ while [ $# -gt 0 ]; do
         --only) ONLY=",$2,"; shift ;;
         --skip) SKIP=",$2,"; shift ;;
         --base) BASE_REF=$2; shift ;;
+        --cc) CCS=$(echo "$2" | tr , ' '); shift ;;
         --pr-body) PR_BODY=$2; shift ;;
         --list) echo "PR lane:    $ALL_STEPS"; echo "train lane: $FULL_STEPS (with --full)"; exit 0 ;;
         --setup)
@@ -45,7 +50,7 @@ while [ $# -gt 0 ]; do
             sudo=""; [ "$(id -u)" = 0 ] || sudo=sudo
             $sudo apt-get update -q && $sudo apt-get install -y -q clang-format clang-18 llvm-18 \
                 libclang-rt-18-dev openjdk-21-jre-headless gcc-mingw-w64-x86-64-win32 \
-                g++-mingw-w64-x86-64-win32 wine64
+                g++-mingw-w64-x86-64-win32 wine wine64
             exit $? ;;
         -h|--help) usage 0 ;;
         *) echo "unknown argument: $1" >&2; usage 2 ;;
@@ -60,10 +65,6 @@ BASE=$(git merge-base "$BASE_REF" HEAD 2>/dev/null || git rev-parse "$BASE_REF")
 CHANGED=$( { git diff --name-only "$BASE"; git ls-files --others --exclude-standard; } | sort -u)
 changed() { echo "$CHANGED" | grep -Eq "$1"; }
 
-# Wine is `wine64` on Ubuntu 24.04 without the 32-bit loader; the toolchain file calls `wine`.
-if ! command -v wine >/dev/null && [ -x /usr/lib/wine/wine64 ]; then
-    mkdir -p "$OUT/bin" && ln -sf /usr/lib/wine/wine64 "$OUT/bin/wine" && PATH=$OUT/bin:$PATH
-fi
 
 tla_jar() {
     cp third_party/tla/tla2tools.jar "$OUT/tla2tools.jar"
@@ -86,9 +87,9 @@ step_format() {
 }
 
 step_core() {  # harness.yml `core`, both compilers
-    need gcc clang cmake || return
+    need $CCS cmake || return
     rc=0
-    for cc in gcc clang; do
+    for cc in $CCS; do
         echo "== $cc"
         cmake -S . -B build/$cc -DCMAKE_C_COMPILER=$cc -DWAYPOINT_SANITIZE=ON >/dev/null &&
         cmake --build build/$cc -j "$JOBS" >/dev/null &&
@@ -154,8 +155,14 @@ step_selftest-slow() {
 
 step_wine() {  # harness.yml `windows-wine` (MSVC runs in CI only)
     need x86_64-w64-mingw32-gcc wine cmake || return
+    # In some sandboxes (gVisor-like cloud containers, 2026-12-13) Wine 9 dies at start with
+    # "free(): invalid pointer": then this step is CI's alone.
+    if ! WINEDEBUG=-all timeout 120 wine cmd /c exit >/dev/null 2>&1; then
+        echo "Wine does not start on this machine: harness.yml windows-wine checks this in CI"; return 4
+    fi
     cmake -S . -B build/mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake >/dev/null &&
         cmake --build build/mingw -j "$JOBS" >/dev/null &&
+        { WINEDEBUG=-all wineboot -i >/dev/null 2>&1; wineserver -w; true; } &&
         WINEDEBUG=-all ctest --test-dir build/mingw --output-on-failure -j "$JOBS"
 }
 
@@ -202,12 +209,13 @@ for s in $steps; do
     case $rc in
         0) word=ok ;;
         3) word="NOT RUN"; fail=1 ;;
+        4) word="CI ONLY" ;;
         *) word=FAILED; fail=1 ;;
     esac
     line=$(printf '%-14s %-8s %4ss  %s' "$s" "$word" "$dt" "${log#$REPO/}")
     echo "$word (${dt}s)"
     summary="$summary$line\n"
-    if [ $rc != 0 ]; then tail -n 15 "$log" | sed 's/^/    | /'; fi
+    if [ $rc != 0 ] && [ $rc != 4 ]; then tail -n 15 "$log" | sed 's/^/    | /'; fi
 done
 echo
 printf "$summary"
