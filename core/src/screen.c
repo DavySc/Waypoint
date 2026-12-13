@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "fmt.h"
+#include "title.h"
 #include "hlc.h"
 #include "entries.h"
 #include "labels.h"
@@ -512,6 +513,117 @@ static wp_err task_view_make(sctx *c, wp_screen *out)
     return WP_ERR_OK;
 }
 
+/* 10.9: the chips of `date`, every visible task on it in the order of the parts and 4.2. */
+static wp_err chips_make(sctx *c, wp_date date, wp_month_day *out)
+{
+    const wp_items *items = c->in->items;
+    wp_lists_part parts[WP_PART_COUNT];
+    wp_err e = wp_lists_day(items->tasks, items->task_count, date, c->arena, parts);
+    if (e != WP_ERR_OK)
+        return e;
+    size_t n = 0;
+    for (int p = 0; p < WP_PART_COUNT; p++)
+        n += parts[p].count;
+    wp_chip *chips = wp_arena_alloc(c->arena, n * sizeof *chips);
+    if (!chips)
+        return WP_ERR_NO_MEMORY;
+    size_t k = 0;
+    for (int p = 0; e == WP_ERR_OK && p < WP_PART_COUNT; p++) {
+        for (size_t i = 0; e == WP_ERR_OK && i < parts[p].count; i++) {
+            const wp_task_rec *t = &items->tasks[parts[p].task[i]];
+            wp_chip *chip = &chips[k++];
+            chip->task = t->id;
+            chip->icon = t->icon;
+            chip->ticked = t->done;
+            chip->part = p;
+            e = copy_text(c, t->title, t->title_len, &chip->title);
+        }
+    }
+    out->chips = n == 0 ? NULL : chips;
+    out->chip_count = n;
+    return e;
+}
+
+/* 10.9: the Month view. */
+static wp_err month_make(sctx *c, wp_screen *out)
+{
+    const wp_date month = c->in->ui->month;
+    wp_date grid[42];
+    const size_t n = wp_views_month_grid(month, grid);
+    wp_month_day *days = wp_arena_alloc(c->arena, n * sizeof *days);
+    if (!days)
+        return WP_ERR_NO_MEMORY;
+    wp_day_format(month, out->month.text);
+    wp_buf_clear(&c->scratch);
+    wp_err e = wp_day_long_text(&c->scratch, month); /* "1 December 2026": drop "1 " */
+    if (e == WP_ERR_OK)
+        e = copy_text(c, c->scratch.data + 2, c->scratch.len - 2, &out->month_title);
+    for (size_t i = 0; e == WP_ERR_OK && i < n; i++) {
+        wp_month_day *d = &days[i];
+        memset(d, 0, sizeof *d);
+        d->in_month = grid[i].year == month.year && grid[i].month == month.month;
+        if (!wp_views_in_range(grid[i]))
+            continue;
+        wp_day_format(grid[i], d->day.text);
+        d->today = wp_day_compare(grid[i], c->in->today) == 0;
+        char number[3] = {0};
+        number[0] = (char)(grid[i].day >= 10 ? '0' + grid[i].day / 10 : '0' + grid[i].day);
+        number[1] = (char)(grid[i].day >= 10 ? '0' + grid[i].day % 10 : '\0');
+        e = copy_text(c, number, strlen(number), &d->number);
+        if (e == WP_ERR_OK)
+            e = chips_make(c, grid[i], d);
+    }
+    out->month_days = days;
+    out->month_day_count = n;
+    return e;
+}
+
+/* 3.12: the open add sheet. */
+static wp_err add_make(sctx *c, wp_screen *out)
+{
+    const wp_addsheet *d = c->in->add;
+    wp_add_sheet *a = wp_arena_alloc(c->arena, sizeof *a);
+    wp_add_step *steps = wp_arena_alloc(c->arena, d->step_count * sizeof *steps);
+    if (!a || !steps)
+        return WP_ERR_NO_MEMORY;
+    memset(a, 0, sizeof *a);
+    a->icon = d->icon;
+    a->prio = d->prio;
+    a->on_day = d->on_day;
+    a->part = d->part;
+    a->start = d->start;
+    const wp_field title = {WP_FIELD_ADD_TITLE, {{0}}, 0};
+    const wp_field length = {WP_FIELD_ADD_LENGTH, {{0}}, 0};
+    const wp_field step = {WP_FIELD_ADD_STEP, {{0}}, 0};
+    wp_err e = input_make(c, title, &a->title);
+    if (e == WP_ERR_OK) { /* "Save" would write: the title cleaned is not empty */
+        wp_buf clean;
+        wp_buf_init(&clean);
+        e = wp_title_clean(&clean, (const uint8_t *)a->title.content, strlen(a->title.content));
+        a->can_save = e == WP_ERR_OK && clean.len > 0 && !c->in->store->unavailable;
+        wp_buf_free(&clean);
+    }
+    if (e == WP_ERR_OK)
+        e = input_make(c, length, &a->length);
+    if (e == WP_ERR_OK)
+        e = input_make(c, step, &a->create_step);
+    if (e == WP_ERR_OK && d->on_day) {
+        wp_day_format(d->day, a->day.text);
+        wp_buf_clear(&c->scratch);
+        e = wp_day_long_text(&c->scratch, d->day);
+        if (e == WP_ERR_OK)
+            e = scratch_text(c, &a->date);
+    }
+    for (size_t i = 0; e == WP_ERR_OK && i < d->step_count; i++) {
+        steps[i].key = d->steps[i].key;
+        e = copy_text(c, d->steps[i].title.data, d->steps[i].title.len, &steps[i].title);
+    }
+    a->steps = d->step_count == 0 ? NULL : steps;
+    a->step_count = d->step_count;
+    out->add = a;
+    return e;
+}
+
 wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
 {
     sctx c = {in, arena, {0}, false, NULL, 0};
@@ -529,6 +641,8 @@ wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
     }
     if (in->ui->view == WP_VIEW_DAY)
         e = days_make(&c, out);
+    if (e == WP_ERR_OK && in->ui->view == WP_VIEW_MONTH)
+        e = month_make(&c, out);
     if (e == WP_ERR_OK && in->ui->view == WP_VIEW_SETTINGS)
         e = settings_make(&c, out);
     else if (e == WP_ERR_OK) /* 10.2: beside the days in the Day view */
@@ -539,6 +653,8 @@ wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
         e = task_view_make(&c, out);
     if (e == WP_ERR_OK && in->ui->note_open)
         e = note_make(&c, out);
+    if (e == WP_ERR_OK && in->ui->add_open)
+        e = add_make(&c, out);
     if (e == WP_ERR_OK) {
         wp_undoline deleted;
         e = wp_undoline_deleted(in->undo, in->store->cache, in->items, arena, &deleted);

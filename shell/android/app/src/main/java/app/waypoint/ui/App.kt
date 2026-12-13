@@ -59,7 +59,6 @@ private const val TAB_FOCUS = 2
 fun App(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
     val p = Theme.colours
     var focus by remember { mutableStateOf(false) }
-    var adding by remember { mutableStateOf(false) }
     // The running card (10.3) of the Day view, for Focus.
     val running = s.parts.flatMap { it.cards }.firstOrNull { it.timer == Timer.STOP }
     if (s.view != View.DAY && focus) focus = false
@@ -85,7 +84,7 @@ fun App(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
     val tab = when {
         focus -> TAB_FOCUS
         s.view == View.TODO -> TAB_TODO
-        s.view == View.DAY -> TAB_TODAY
+        s.view == View.DAY || s.view == View.MONTH -> TAB_TODAY
         else -> -1
     }
     CompositionLocalProvider(LocalDrag provides drag) {
@@ -117,7 +116,8 @@ fun App(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
                             focus -> FocusView(s, focusTask)
                             s.view == View.TODO -> TodoView(s)
                             s.view == View.SETTINGS -> SettingsView(s, onChangeFolder, onExport)
-                            else -> DayView(s) { adding = true }
+                            s.view == View.MONTH -> MonthView(s)
+                            else -> DayView(s)
                         }
                     }
                     Toast(s.deleteUndo, Modifier.padding(horizontal = Size.pad).align(Alignment.CenterHorizontally), tag = "undo:delete")
@@ -125,7 +125,7 @@ fun App(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
                     ViewBar(tab, { pick ->
                         val wasFocus = focus
                         focus = pick == TAB_FOCUS
-                        adding = false
+                        if (s.add != null) CoreBridge.post(Act.ADD_CANCEL)
                         if (wasFocus && !focus) s.task?.let { CoreBridge.post(Act.CLOSE_TASK, it.card.task) }
                         when (pick) {
                             TAB_TODO -> CoreBridge.post(Action(Act.SHOW_VIEW, n = View.TODO))
@@ -139,7 +139,7 @@ fun App(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
                 }
                 val task = s.task
                 if (task != null && focusTask == null) TaskSheet(s, task)
-                if (adding && s.view == View.DAY && !focus) AddSheet(s) { adding = false }
+                s.add?.let { AddSheet(s, it) }
                 if (s.question != null) QuestionSheet(s)
             }
             DragOverlay(drag)
@@ -147,12 +147,17 @@ fun App(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
     }
     // Back closes what is on top, as its close control would.
     val task = s.task
-    BackHandler(enabled = adding || s.noteUse != null || s.panelOpen || (task != null && focusTask == null)) {
+    BackHandler(
+        enabled = s.add != null || s.noteUse != null || s.panelOpen || (task != null && focusTask == null) ||
+            (s.view == View.MONTH && !focus),
+    ) {
         when {
-            adding -> adding = false
+            s.add != null -> CoreBridge.post(Act.ADD_CANCEL)
             s.noteUse != null -> CoreBridge.post(Act.CLOSE_NOTE, s.noteTask)
             task != null -> CoreBridge.post(Act.CLOSE_TASK, task.card.task)
             s.panelOpen -> CoreBridge.post(Act.CLOSE_PANEL)
+            // Back from the Month view goes to the Day view it came from.
+            else -> CoreBridge.post(Action(Act.SHOW_VIEW, n = View.DAY))
         }
     }
 }

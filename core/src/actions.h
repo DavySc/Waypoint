@@ -6,6 +6,7 @@
 #include "edits.h"
 #include "items.h"
 #include "undo.h"
+#include "addsheet.h"
 
 /* What an action works with.  Owned by the caller (core.h); the action
    reads and writes through the pointers during the call only. */
@@ -99,6 +100,12 @@ wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
    10.6, `len` 0..1440.  *id is the new task's id. */
 wp_err wp_actions_add_suggestion(const wp_act *a, const uint8_t *title, size_t title_len,
                                  const char *icon, int len, wp_id *id, wp_act_result *result);
+/* 3.12 "Save": one edit that makes a task from the draft `d` with the cleaned, not empty
+   title `title` and length `len` (0..1440): created, title, icon, prio, len and, on a day,
+   place (1.12 step 1 drops the defaults); then for each draft step task, title and pos 1, 2,
+   ...  The ids are drawn in that order, the task's first.  Fills and empties no undo slot. */
+wp_err wp_actions_add_save(const wp_act *a, const wp_addsheet *d, const uint8_t *title,
+                           size_t title_len, int len, wp_act_result *result);
 /* 3.11 "Take it back": one edit that deletes (3.5) each of tasks[0..n), in that order.  n 0:
    nothing. */
 wp_err wp_actions_delete_tasks(const wp_act *a, const wp_id *tasks, size_t n,

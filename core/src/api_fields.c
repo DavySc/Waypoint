@@ -52,7 +52,8 @@ wp_status wp_field_enter(wp_core *core, wp_field field)
         return wp_ui_status(core, e);
     if (store->unavailable || !wp_fields_shown(plain, &core->ui, &core->items, false))
         return wp_ui_status(core, e);
-    if (plain.kind != WP_FIELD_MINUTES_SPENT) {
+    /* 0.7: Enter in the field of 6.5 and in the add sheet's length input does nothing. */
+    if (plain.kind != WP_FIELD_MINUTES_SPENT && plain.kind != WP_FIELD_ADD_LENGTH) {
         bool stopped;
         e = wp_ui_commit(core, plain, &stopped);
     }

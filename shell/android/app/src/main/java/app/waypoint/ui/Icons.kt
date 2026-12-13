@@ -54,6 +54,7 @@ private val PATHS = mapOf(
     "focus" to "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 11.5v1",
     "list" to "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
     "day" to "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+    "month" to "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01",
 )
 
 /** The 12 names of spec 10.6, in its order. */

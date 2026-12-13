@@ -35,6 +35,7 @@
 #include <inttypes.h>
 #include <sqlite3.h>
 
+#include "addsheet.h"
 #include "buf.h"
 #include "cache.h"
 #include "crc32.h"
@@ -57,7 +58,8 @@
 #define ID "0123456789abcdef"
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
-                                  "create_task", "create_todo", "create_step", "minutes_spent"};
+                                  "create_task", "create_todo", "create_step", "minutes_spent",
+                                  "add_title",   "add_length",  "add_step"};
 
 static char *dup_text(const char *s)
 {
@@ -249,6 +251,12 @@ static wp_fields_slot *slot_of(wp_fields *f, wp_field field)
         return &f->create_step;
     case WP_FIELD_MINUTES_SPENT:
         return &f->minutes_spent;
+    case WP_FIELD_ADD_TITLE:
+        return &f->add_title;
+    case WP_FIELD_ADD_LENGTH:
+        return &f->add_length;
+    case WP_FIELD_ADD_STEP:
+        return &f->add_step;
     }
     vec_die("bad field kind");
 }
@@ -267,7 +275,7 @@ static wp_field parse_field(const char *text)
     wp_field f;
     memset(&f, 0, sizeof f);
     bool found = false;
-    for (int k = 0; k < 8; k++)
+    for (int k = 0; k < 11; k++)
         if (strcmp(kind, kind_name[k]) == 0) {
             f.kind = (wp_field_kind)k;
             found = true;
@@ -884,6 +892,118 @@ static void test_assert(const char *ui)
 }
 #endif
 
+/* ---- 10.9, 3.12: the Month view and the add sheet with every allocation failing in turn -------- */
+
+static void test_month_add_sweep(void)
+{
+#ifdef WP_HAS_M4_SCREEN
+    static char lines[16384];
+    lines[0] = '\0';
+    /* Chips on two days of December 2026 (in three parts, one ticked) and on 9999-12-31 at the end
+       of the range; a To-do task beside the month. */
+    add_line(lines, sizeof lines, 1,
+             "[\"t0000000000000001\",\"title\",\"Run\"],[\"t0000000000000001\",\"icon\",\"run\"],"
+             "[\"t0000000000000001\",\"place\",{\"day\":\"2026-12-08\",\"part\":1,\"start\":null,"
+             "\"at\":1}],"
+             "[\"t0000000000000002\",\"title\",\"Read\"],[\"t0000000000000002\",\"done\",5],"
+             "[\"t0000000000000002\",\"place\",{\"day\":\"2026-12-08\",\"part\":0,\"start\":null,"
+             "\"at\":1}],"
+             "[\"t0000000000000003\",\"title\",\"Cook\"],"
+             "[\"t0000000000000003\",\"place\",{\"day\":\"2026-12-30\",\"part\":3,\"start\":1140,"
+             "\"at\":1}],"
+             "[\"t0000000000000004\",\"title\",\"Later\"]");
+    static const struct {
+        const char *ui;
+        wp_date month;
+        bool add, unavailable;
+    } cases[] = {
+        {"day,2026-12-08,-", {2026, 12, 1}, false, false},
+        {"day,2026-12-08,-", {2026, 12, 1}, true, false},
+        {"day,2026-12-08,-", {2026, 12, 1}, true, true},
+        {"day,9999-12-31,-", {9999, 12, 1}, false, false},
+        /* The add sheet over the To-do view: little is built before it, so the arena's own
+           allocations of the sheet are among those the tight sweep fails. */
+        {"todo,2026-12-08,-", {0, 0, 0}, true, false},
+    };
+    for (size_t n = 0; n < sizeof cases / sizeof cases[0]; n++) {
+        static state s;
+        wp_screen_in in;
+        direct_state(&s, &in, lines, cases[n].ui);
+        if (cases[n].month.year != 0) {
+            s.ui.view = WP_VIEW_MONTH;
+            s.ui.month = cases[n].month;
+        }
+        s.store.unavailable = cases[n].unavailable;
+        static wp_addsheet draft;
+        wp_addsheet_init(&draft);
+        if (cases[n].add) {
+            s.ui.add_open = true;
+            wp_addsheet_put_on_day(&draft, (wp_date){2026, 12, 9}, 2);
+            wp_addsheet_set_start(&draft, 840);
+            for (int i = 0; i < 3; i++)
+                if (wp_addsheet_add_step(&draft, (const uint8_t *)"A step", 6) != WP_ERR_OK)
+                    vec_die("out of memory");
+            fields_load(&s.fields, "add_title:-:0:506c616e"); /* "Plan" */
+        }
+        in.add = &draft;
+        wp_arena *arena;
+        if (wp_arena_new(&arena) != WP_ERR_OK)
+            vec_die("out of memory");
+        wp_screen out;
+        wp_err e = wp_screen_build(&in, arena, &out);
+        vec_check(e == WP_ERR_OK && (out.month_day_count >= 28) == (cases[n].month.year != 0) &&
+                      (out.add != NULL) == cases[n].add,
+                  NULL, "10.9", "the month state %zu: error %d", n, (int)e);
+        if (cases[n].add)
+            vec_check(out.add != NULL && out.add->step_count == 3 &&
+                          out.add->can_save == !cases[n].unavailable,
+                      NULL, "3.12", "the month state %zu: the add sheet", n);
+        wp_buf json;
+        wp_buf_init(&json);
+        screen_json_ma(&json, &out);
+        wp_arena_free(arena);
+        /* The arena's own allocations failing (tight_sweep compares the M4 projection) and every
+           allocation failing in turn: an error, or this screen. */
+        if (e == WP_ERR_OK) {
+            wp_buf m4;
+            wp_buf_init(&m4);
+            if (wp_arena_new(&arena) != WP_ERR_OK)
+                vec_die("out of memory");
+            if (wp_screen_build(&in, arena, &out) != WP_ERR_OK)
+                vec_die("the second build failed");
+            screen_json_m4(&m4, &out);
+            wp_arena_free(arena);
+            tight_sweep(NULL, &in, (const char *)m4.data, true, true);
+            wp_buf_free(&m4);
+            bool done = false;
+            for (long k = 0; k < 5000 && !done; k++) {
+                if (wp_arena_new(&arena) != WP_ERR_OK)
+                    vec_die("out of memory");
+                wp_buf_fail_after(k);
+                e = wp_screen_build(&in, arena, &out);
+                wp_buf_fail_after(-1);
+                vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "10.9",
+                          "the month state %zu, allocation %ld failing: error %d", n, k, (int)e);
+                if (e == WP_ERR_OK) {
+                    wp_buf got;
+                    wp_buf_init(&got);
+                    screen_json_ma(&got, &out);
+                    vec_check(strcmp((const char *)got.data, (const char *)json.data) == 0, NULL,
+                              "10.9", "the month state %zu, allocation %ld failing: differs", n, k);
+                    wp_buf_free(&got);
+                    done = true;
+                }
+                wp_arena_free(arena);
+            }
+            vec_check(done, NULL, "10.9", "the month state %zu still fails", n);
+        }
+        wp_buf_free(&json);
+        wp_addsheet_free(&draft);
+        state_close(&s);
+    }
+#endif
+}
+
 int main(int argc, char **argv)
 {
     db_dir = argc > 2 ? argv[2] : argv[1];
@@ -907,6 +1027,7 @@ int main(int argc, char **argv)
     vec_check(m4_rows > 400, NULL, "5.4", "%ld screen4 rows", m4_rows);
     test_cache_error();
     test_note_sweep();
+    test_month_add_sweep();
     test_newest_out_of_range();
 #ifndef _WIN32
     test_assert("day,2026-12-08,t00000000000000aa");

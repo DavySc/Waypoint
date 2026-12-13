@@ -9,7 +9,7 @@ import java.nio.ByteOrder
  * tests/golden/screen.bin pins them (test_codec.c, ScreenCodecTest).
  */
 object ScreenCodec {
-    const val VERSION = 6
+    const val VERSION = 7
 
     class FormatException(message: String) : Exception(message)
 
@@ -120,11 +120,38 @@ object ScreenCodec {
             val question = strOrNull()
             val minutesSpent = input()
             val nextChange = i64()
+            val month = strOrNull()
+            val monthTitle = strOrNull()
+            val monthDays = list {
+                MonthDay(
+                    day = strOrNull(),
+                    number = str(),
+                    inMonth = bool(),
+                    today = bool(),
+                    chips = list { Chip(str(), str(), str(), bool(), i32()) },
+                )
+            }
+            val add = if (bool()) {
+                AddSheet(
+                    title = input(),
+                    icon = str(),
+                    prio = i32(),
+                    onDay = bool(),
+                    day = strOrNull(),
+                    date = strOrNull(),
+                    part = i32(),
+                    start = i32(),
+                    length = input(),
+                    steps = list { AddStep(i32(), str()) },
+                    createStep = input(),
+                    canSave = bool(),
+                )
+            } else null
             if (b.remaining() != 0) throw FormatException("${b.remaining()} bytes left over")
             return Screen(
                 view, banner, canEdit, days, groups, moveUndo, suggestions, budgets, folder, damaged,
                 clockWarning, folderError, deleteUndo, task, panelOpen, panelDay, offers, noteUse, noteKeep, noteTask, noteMinutes, noteLines, question,
-                minutesSpent, nextChange,
+                minutesSpent, nextChange, month, monthTitle, monthDays, add,
             )
         }
     }
