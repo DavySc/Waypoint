@@ -299,7 +299,9 @@ class Views:
         if view != "month":
             month = None
         elif month is None:
-            month = month_of(day)
+            # 10.2: showing the view already shown does nothing; in the
+            # Month view that keeps the month it shows.
+            month = ui.month if ui.view == "month" else month_of(day)
         if (view, day, days, month) == (ui.view, ui.day, ui.days, ui.month):
             return
         self._close_task()
@@ -597,8 +599,6 @@ class Views:
     def _perform(self, name, args):
         ui = self.ui
         if name == "show_view":
-            if args[0] == ui.view:
-                return None             # 10.2: the view already shown
             return self._go(args[0], ui.day)
         if name in ("show_previous_month", "show_next_month"):
             step = month_before if name == "show_previous_month" else month_after
