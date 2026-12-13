@@ -954,10 +954,8 @@ def gen_usually(rows):
 
     def note(length, kept, u):
         # The branches of Usually.note for a visible task with done null.
-        if length == 0:
-            return "none", "-"
         if u is None:
-            return "guess", "guess"
+            return ("guess", "guess") if length > 0 else ("none", "-")
         if abs(u - length) < 10:
             return "none", "-"
         return ("grey" if kept == u else "amber"), "usually " + mt(u)
@@ -1025,10 +1023,10 @@ def gen_notes(rows):
                          r["day"] or "-"))
         xr = recs[x]
         running = run == xr["id"] and xr["visible"] and not xr["done"]
-        if running or not xr["visible"] or xr["done"] or xr["len"] == 0:
+        if running or not xr["visible"] or xr["done"]:
             kind = "none"
         elif usual is None:
-            kind = "guess"
+            kind = "guess" if xr["len"] > 0 else "none"
         elif abs(usual - xr["len"]) < 10:
             kind = "none"
         else:
@@ -1045,10 +1043,17 @@ def gen_notes(rows):
                      "%s would fit exactly" % name if rest == 0 else
                      "%s would be %s over" % (name, mt(-rest)))
             amber = rest < 0
+        # 8.2 for a task with x's key that does not exist yet (3.2, 3.11): x may be a sample.
+        new = sorted((i for i, r in enumerate(recs)
+                      if r["visible"] and r["done"] and r["measured"] >= 1
+                      and r["key"] == xr["key"]),
+                     key=lambda i: (-recs[i]["done_at"], recs[i]["id"].encode()))[:3]
+        new_usual = usually.round_usual(sorted(recs[i]["measured"] for i in new)[1]) \
+            if len(new) == 3 else -1
         rows.append(("case", str(x), run or "-", ",".join(map(str, budget)), str(minutes),
                      ",".join(map(str, samples)) or "-", str(-1 if usual is None else usual),
                      kind, str(usual if kind in ("amber", "grey") else 0), last, after,
-                     flag(amber)))
+                     flag(amber), str(new_usual)))
 
 
 # ---- logname (WO-2.03): 1.1, 1.7, 3.10 -------------------------------------
@@ -2580,6 +2585,41 @@ def gen_actions(rows):
     # The timer (M5, docs/PLAN.md D-M5-10): 6.1, 6.2, the timer rule of 3.4 and 3.5, 6.3 at the
     # read passes, "Save" of 6.5.
     _t_rows(rows, random.Random(506))
+    # The usual length of a new task (3.2, 7.1; docs/PLAN.md "Glance, next task, usual length"):
+    # last (TEST-11).
+    _l_rows(rows, random.Random(4066))
+
+
+L_TITLES = ["Report", "  report ", "REPORT", "Report", "report", "Reports", "re port", "x"]
+
+
+def _l_rows(rows, rng):
+    """3.2 with the U of the title's key (8.2, 8.3): states with zero to four timed tasks like
+    "Report" (done or not, visible or not, timed or not), created on a day or the To-do list,
+    with the faults of 1.12; the `len` write fills no undo slot (7.1)."""
+    for n in range(220):
+        writes = []
+        for k in range(rng.choice([0, 2, 3, 4, 4, 4, 4])):
+            t, g = "t%016x" % (0x51 + k), "g%016x" % (0x61 + k)
+            writes += [(t, "title", rng.choice(["Report", "report", "REPORT", "Report", "Other"]))]
+            if rng.random() < 0.95:
+                writes.append((t, "done", rng.choice([10, 20, 30])))
+            if rng.random() < 0.05:
+                writes.append((t, "deleted", True))
+            if rng.random() < 0.95:
+                start = 1000 + 100_000_000 * k
+                writes.append((g, "seg", {"task": t, "by": "00000000000000bb", "start": start,
+                                          "end": start + rng.choice([30_000, 60_000, 1_800_000,
+                                                                     1_800_000, 2_400_000,
+                                                                     90_000_000])}))
+        lines, inst = _w3_lines(writes) if writes else ([], None)
+        text = rng.choice(L_TITLES)
+        part = rng.choice([-1, -1, 0, 1, 2, 3])
+        day = rng.choice(W3_DAYS)
+        fault = rng.choice([None] * 6 + W3_FAULTS[:-1])
+        _a_row(rows, "create_task", [text, day if part >= 0 else None, part if part >= 0 else None],
+               [_a_text_token(text), day if part >= 0 else "-", str(part)], lines, None, W3_NOW,
+               fault, rng.randbytes(8))
 
 
 T_MINUTES = [0, 0, 1, 2, 30, 31, 45, 119, 120, 121, 500]
@@ -4881,10 +4921,17 @@ def _project4(s):
 
     def day(d):
         return {"day": d["day"], "weekday": d["weekday"], "date": d["date"],
-                "line": d["line"], "moved": d["moved"],
+                "line": d["line"], "moved": d["moved"], "next": d["next"],
                 "parts": [{"heading": p["heading"], "create": p["create"],
                            "cards": [_s4_card(c) for c in p["cards"]]}
                           for p in d["parts"]]}
+    g = s["glance"]                             # 10.8, 10.9: in every view
+    out["glance"] = {
+        "days": [{"day": d["day"], "weekday": d["weekday"], "date": d["date"], "line": d["line"],
+                  "cards": [dict(c, card=_s4_card(c["card"])) for c in d["cards"]]}
+                 for d in g["days"]],
+        "running": None if g["running"] is None else _s4_card(g["running"]),
+        "run_start": g["run_start"], "next": g["next"]}
     if s["day"] is not None:
         out["day"] = day(s["day"])
         out["next_days"] = [day(d) for d in s["next_days"]]
@@ -5925,7 +5972,126 @@ def gen_api_ui4(rows):
         _a4_one(rows, number, random.Random(4000 + number))
     assert _a4_note_scripts(rows, _a4_scripts(rows, 1000)) < 2000
     _a5_scripts(rows, 2000)     # steps on cards (docs/PLAN.md D-S-5): after them (TEST-11)
-    _a6_scripts(rows, 2100)     # step icons (docs/PLAN.md "Step icons"): last (TEST-11)
+    _a6_scripts(rows, 2100)     # step icons (docs/PLAN.md "Step icons")
+    _a7_scripts(rows, 2200)     # glance, next task, usual length (edge batch): last (TEST-11)
+
+
+def _a7_scripts(rows, number):
+    """The glance and the next task (10.8, 10.9, 0.1, 1.10), the usual length of a new task
+    (3.2, 7.1) and the note of a task with no length (8.4, 8.5); docs/PLAN.md "Glance, next
+    task, usual length (edge batch)"."""
+    today, tomorrow, far = "2027-01-15", "2027-01-16", "2027-01-18"
+    a1, a2, a3, a4, a5 = M4_IDS[:5]
+    s1, s2, s3, s4 = ["s%016x" % n for n in (0xf1, 0xf2, 0xf3, 0xf4)]
+
+    def place(day, part, start=None):
+        return {"day": day, "part": part, "start": start, "at": 1}
+    writes = [(a1, "title", "Frames"), (a1, "place", place(today, 1)), (a1, "len", 30),
+              (a2, "title", "Run"), (a2, "place", place(tomorrow, 2)),
+              (a3, "title", "Far"), (a3, "place", place(far, 1)),
+              (a4, "title", "Listed"),
+              (a5, "title", "Early"), (a5, "place", place(today, 0, 480)), (a5, "done", 5)]
+    for st, t, title in ((s1, a1, "outline"), (s2, a1, "draft"), (s3, a2, "shoes"),
+                         (s4, a3, "far step")):
+        writes += [(st, "task", t), (st, "title", title)]
+    q = _Api4Seq(rows, number + 1, _m4_lines(writes), None, "settings", today, None)
+    q.stamps = []
+    t0 = W3_NOW
+    k = [0]
+
+    def press(name, *args):
+        k[0] += 1
+        q.press(name, list(args), list(args), t0 + k[0], bytes([k[0]]) * 8)
+
+    q.screen(t0)
+    press("tick", a2)                       # on the glance, in Settings
+    press("tick", a2)                       # an un-tick control now: nothing
+    press("untick", a2)
+    press("tick", a3)                       # not on the glance
+    press("tick_step", s3)                  # a step of a folded card of the glance
+    press("untick_step", s3)
+    press("tick_step", s4)                  # not on the glance
+    press("delete_task", a2)                # no other control of a card
+    press("put_on_todo", a2)
+    press("unfold_steps", a1)
+    q.screen(t0 + k[0])
+    press("start_timer", a1)                # the next task's Start
+    q.screen(t0 + k[0])
+    press("stop_timer", a1)
+    press("start_timer", a3)                # not on the glance
+    press("open_task", a2)
+    q.screen(t0 + k[0])
+    press("close_task", a2)
+    press("open_task", a3)                  # not on the glance
+    press("open_task", a4)                  # nor on a list in Settings
+    press("show_view", "todo")
+    press("tick", a1)
+    press("untick", a1)
+    q.screen(t0 + k[0])
+    press("show_view", "day")
+    press("set_day_count", 3)
+    q.screen(t0 + k[0])                     # the next line on today only
+    for _ in range(3):
+        press("show_next_day")
+    press("start_timer", a3)                # on the day shown
+    press("show_view", "settings")
+    q.screen(t0 + k[0])                     # the running card, wherever its task is
+    press("tick_step", s4)
+    press("open_task", a3)
+    press("close_task", a3)
+    press("stop_timer", a3)
+    press("start_timer", a3)                # its card is no longer shown
+    q.screen(t0 + k[0])
+    # 1.10: what edits is disabled, the task view opens.
+    q.fault("unavail")
+    q.pass_(t0 + k[0])
+    press("tick", a2)
+    press("start_timer", a1)
+    press("open_task", a2)
+    q.screen(t0 + k[0])
+    q.fault("unavail")
+    q.pass_(t0 + k[0])
+    press("close_task", a2)
+    # 0.1: a press that waited while its card left the glance.
+    q.deliver(ref_line.write_line(t0 + k[0], 0, W3_OTHER, [(a2, "place", place(far, 0))]))
+    q.pass_(t0 + k[0])
+    press("tick", a2)
+    press("tick_step", s3)
+    press("open_task", a2)
+    q.deliver(ref_line.write_line(t0 + k[0], 1, W3_OTHER, [(a1, "done", t0)]))
+    q.pass_(t0 + k[0])
+    press("start_timer", a1)                # the next task was done meanwhile
+    q.screen(t0 + k[0])
+    # The last day of the calendar: today alone.
+    end = (items.to_date("9999-12-31") - items.FIRST_DAY).days * 86_400_000 + 36_000_000
+    q.screen(end)
+    q.end()
+
+    # 3.2, 7.1, 8.4, 8.5: three timed "Report"s, then new tasks with their key.
+    q = _Api4Seq(rows, number + 2, _m4_lines(_a4_note_writes(480, today)), None, "day", today,
+                 None)
+    q.stamps = []
+    k[0] = 0
+    q.chg(("create_task", 2), "  report ", None, t0 + 1, b"\x31" * 8)
+    q.ent(("create_task", 2), t0 + 2, b"\x32" * 8)
+    q.chg(("create_task", "todo2"), "Report", None, t0 + 3, b"\x33" * 8)
+    q.ent(("create_task", "todo2"), t0 + 4, b"\x34" * 8)
+    q.chg(("create_task", 0), "Reports", None, t0 + 5, b"\x35" * 8)
+    q.ent(("create_task", 0), t0 + 6, b"\x36" * 8)
+    k[0] = 10
+    q.screen(t0 + k[0])
+    press("open_task", a1)
+    q.chg(("length", None), "0", None, t0 + k[0], b"\x41" * 8)
+    q.ent(("length", None), t0 + k[0], b"\x41" * 8)
+    press("close_task", a1)
+    press("open_note", a1, False)           # "Keep no length"
+    q.screen(t0 + k[0])
+    press("keep_length", a1)
+    q.screen(t0 + k[0])
+    press("open_note", a1, False)
+    press("use_usual", a1, 30)
+    q.screen(t0 + k[0])
+    q.end()
 
 
 def _a6_scripts(rows, number):
@@ -6255,7 +6421,7 @@ class _SugSeq(_Api4Seq):
         self.rows.append(("screen", str(now), *self.outputs(), _canon(shown)))
 
 
-def _sug_writes(rng, today):
+def _sug_writes(rng, today, timed=False):
     """A history around `today` (4.5): tasks done on recent days, some on the same weekdays or
     parts, tasks with steps half done, tasks on the To-do list or ahead that take a key."""
     writes = [("settings", "budget", [1440] * 7)]
@@ -6282,6 +6448,11 @@ def _sug_writes(rng, today):
                                         "start": None, "at": 1}))
             if rng.random() < 0.85:
                 writes.append((t, "done", rng.randrange(1, 2 ** 40)))
+                if timed and rng.random() < 0.9:    # 3.11: a U for the key (8.2)
+                    start = 1000 + 100_000_000 * len(writes)
+                    writes.append(("g" + t[1:], "seg", {
+                        "task": t, "by": "00000000000000bb", "start": start,
+                        "end": start + rng.choice([60_000, 1_200_000, 1_800_000, 3_000_000])}))
         elif r < 0.45:          # the To-do list, ticked or not
             if rng.random() < 0.3:
                 writes.append((t, "done", rng.choice([W3_NOW - 1000, W3_NOW - 200_000_000])))
@@ -6329,9 +6500,9 @@ SUG_PRESSES = (["add_suggestion"] * 14 + ["take_back_suggestion"] * 8 +
                ["put_on_todo"] * 2 + ["undo"] * 3 + ["open_task"] * 2)
 
 
-def _sug_one(rows, number, rng):
+def _sug_one(rows, number, rng, timed=False):
     today = "2027-01-15"                # W3_NOW, a Friday
-    lines = _m4_lines(_sug_writes(rng, today))
+    lines = _m4_lines(_sug_writes(rng, today, timed))
     q = _SugSeq(rows, number, lines, None, rng.choice(["todo", "day", "day", "todo", "settings"]),
                 today, None)
     q.stamps = []
@@ -6381,6 +6552,8 @@ def _sug_one(rows, number, rng):
 def gen_api_ui_sug(rows):
     for number in range(160):
         _sug_one(rows, number, random.Random(11000 + number))
+    for number in range(160, 220):      # 3.11: suggestions whose key has a U (8.2)
+        _sug_one(rows, number, random.Random(11000 + number), timed=True)
 
 def main(argv):
     if len(argv) < 2:
