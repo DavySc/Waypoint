@@ -70,6 +70,32 @@ int main(int argc, char **argv)
         vec_check(e == WP_ERR_OK ? eq : e == WP_ERR_NO_MEMORY, NULL, "CONV-4",
                   "out of memory at allocation %ld gave error %d", k, (int)e);
     }
+    /* Larger values, every allocation failing in turn: the stack and the name lists grow past
+       their first blocks, and each growth can fail.  The first run that succeeds says "equal". */
+    static const uint8_t big_a[] =
+        "{\"a\":[1,2,3,4,5,6,7,8,9,10,11,12],\"b\":2,\"c\":3,\"d\":4,\"e\":5,"
+        "\"f\":6,\"g\":7,\"h\":8,\"i\":9,\"j\":10,\"k\":11,\"l\":12}";
+    static const uint8_t big_b[] =
+        "{\"l\":12,\"k\":11,\"j\":10,\"i\":9,\"h\":8,\"g\":7,\"f\":6,\"e\":5,"
+        "\"d\":4,\"c\":3,\"b\":2,\"a\":[1,2,3,4,5,6,7,8,9,10,11,12]}";
+    wp_json_doc ba, bb;
+    wp_arena_reset(arena);
+    parse(big_a, sizeof big_a - 1, arena, &ba);
+    parse(big_b, sizeof big_b - 1, arena, &bb);
+    bool finished = false;
+    for (long k = 0; k < 100 && !finished; k++) {
+        bool eq = false;
+        wp_buf_fail_after(k);
+        wp_err e = wp_json_equal(&ba, 0, &bb, 0, &eq);
+        wp_buf_fail_after(-1);
+        if (e == WP_ERR_OK) {
+            finished = true;
+            vec_check(eq, NULL, "0.6", "member order matters after %ld allocations", k);
+        } else {
+            vec_check(e == WP_ERR_NO_MEMORY, NULL, "CONV-4", "allocation %ld: error %d", k, (int)e);
+        }
+    }
+    vec_check(finished, NULL, "CONV-4", "the comparison never finished");
     wp_arena_free(arena);
     return vec_done("json_equal");
 }

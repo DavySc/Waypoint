@@ -116,7 +116,8 @@ static size_t group_end(entry *const *sorted, size_t count, size_t i)
     return j;
 }
 
-/* Parse one value in `scratch`; *ok is true when it is JSON and allowed. */
+/* Parse one value in `scratch`; *ok is true when it is allowed.  A stored value that is not JSON
+   is a cache that was altered outside the core: WP_ERR_CACHE (1.9). */
 static wp_err parse_allowed(wp_items *items, wp_kind kind, const entry *e, wp_json_doc *doc,
                             bool *ok)
 {
@@ -125,7 +126,9 @@ static wp_err parse_allowed(wp_items *items, wp_kind kind, const entry *e, wp_js
     wp_err err = wp_json_parse(e->value, e->value_len, items->scratch, &valid, doc);
     if (err != WP_ERR_OK)
         return err;
-    *ok = valid && wp_values_allowed(kind, e->field, e->field_len, doc, 0);
+    if (!valid)
+        return WP_ERR_CACHE;
+    *ok = wp_values_allowed(kind, e->field, e->field_len, doc, 0);
     return WP_ERR_OK;
 }
 

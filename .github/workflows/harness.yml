@@ -352,11 +352,34 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  coverage:
+    # docs/PLAN.md H19 (Davy, 2026-12-09): 100% branch and MC/DC of core/src with reviewed
+    # exceptions.  The core built with clang coverage; the C checks and the golden, comparison and
+    # simulator checks run on it; every outcome no check reaches must have an entry in
+    # harness/coverage/uncovered.tsv, and every entry must still match one.  The same as
+    # `harness/coverage/local.sh` on your machine (it writes the list of what is missing).  About
+    # 4 minutes, beside `core`.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-18 llvm-18 libclang-rt-18-dev
+          pip install pytest==9.1.1 hypothesis==6.170.33 pytest-xdist==3.8.0
+      - name: Coverage of core/src and the gate
+        run: |
+          CC=clang-18 harness/coverage/local.sh
+          python3 tools/evidence/evidence.py uncovered --unlisted --gate build/cov/all.json.gz
+
   all-green:
     # One status to merge on: every job passed, and the self-test either
     # passed or could not have changed (it was skipped by `changes`).
     if: always()
-    needs: [changes, core, selftest, windows-wine, windows-msvc, android, core-python, check-drift]
+    needs: [changes, core, selftest, windows-wine, windows-msvc, android, core-python, check-drift, coverage]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

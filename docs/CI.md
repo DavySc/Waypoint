@@ -18,6 +18,7 @@ replays, the comparison).  It does not load the C core: nothing sets
 | `selftest` (fast, slow 0/8 to 7/8) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`, `fakes/c/`), `spec/`, `core/include/` or `harness.yml`, and a push to main that does; every night | `pytest harness/tests`, split over nine runners, each with pytest-xdist |
 | `android` | every run | the core and every C check built with NDK r27c for x86_64 and run on an API 34 emulator (`harness/build_checks/android_ctest.py`) |
 | `core-python` (checks, replay 0/6 to 5/6) | every run | the core as a shared library; the Python checks listed in `harness/build_checks/core_pytests.txt` against it (`WAYPOINT_CORE_LIB`). The `test_replay.py` ids run split over six runners (`WAYPOINT_REPLAY_SPLIT=i/6`): the model's states are dealt out as whole subtrees of a breadth-first spanning tree, balanced by step count, and each part takes the steps out of its own states, so together they take every step once and each about a sixth; the others run in part `checks` |
+| `coverage` | every run | `harness/coverage/local.sh`: the core with clang coverage under the C checks and the golden, comparison and simulator checks; fails if an outcome of `core/src` that no check reaches has no entry in `harness/coverage/uncovered.tsv`, or an entry matches nothing (docs/PLAN.md H19); about four minutes, beside `core` |
 | `check-drift` | every run | `tools/evidence/check_drift.py`: fails a PR that removes or weakens a check unless its description has `CHECK-CHANGE: <why>` (docs/PLAN.md H20); about two minutes, beside `core` |
 | `all-green` | always | fails unless every job passed or the self-test was skipped by that rule |
 
@@ -66,9 +67,12 @@ So, for every thread:
 after the `harness` workflow has finished on `main`, never on a PR, so it
 takes no runner a PR waits for: after every merge the C checks' coverage
 (clang 18, line, branch and MC/DC), two minutes of fuzzing per target and
-the report; after the nightly run, or by hand (Run workflow, `full`), also
-the Python layers' coverage, 20 minutes of fuzzing and Mull, at most three
-runners at a time. Its artifact `evidence-<commit>` holds
+the report; nightly also the Python layers' coverage; on Saturday's
+scheduled run, or by hand (Run workflow, `full`), also the replays' coverage,
+20 minutes of fuzzing and Mull, one Mull shard and at most two other
+runners at a time. This account runs only a few jobs at once and GitHub
+starts scheduled runs here up to 16 hours late: do not start a full run by
+hand while PRs wait for CI (on 2026-12-12 one queued every PR for hours). Its artifact `evidence-<commit>` holds
 `evidence/<commit>/report.html` and `report.json` and the raw outputs they
 were built from.
 

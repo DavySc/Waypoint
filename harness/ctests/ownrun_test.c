@@ -7,10 +7,12 @@
    own (NULL): the module may use only the arena it is given.  Row:
      ownrun LINES WANT       (LINES hex joined by ';' or "-"; WANT "null" or "run:HEXTASK:START") */
 // covers: 2.4, 1.6
+#include <inttypes.h>
 #include <sqlite3.h>
 
 #include "buf.h"
 #include "cache.h"
+#include "crc32.h"
 #include "entries.h"
 #include "line.h"
 #include "ownrun.h"
@@ -192,6 +194,71 @@ static void run_row(const vec_file *v, long row)
     wp_arena_free(arena);
 }
 
+/* A task id of 60000 bytes does not fit in the block the effective value left in the arena, so the
+   copy of the task asks the arena for a new block: with every allocation failing in turn the call
+   is WP_ERR_NO_MEMORY with the out-parameters untouched, then it succeeds with the whole task. */
+static void big_task(void)
+{
+    enum { TASK = 60000 };
+    static char json[TASK + 200];
+    static char line[TASK + 300];
+    int n = snprintf(json, sizeof json,
+                     "{\"l\":1,\"c\":1,\"d\":\"0123456789abcdef\",\"w\":[[\"r" ID
+                     "\",\"run\",{\"task\":\"");
+    memset(json + n, 'x', TASK);
+    n += TASK;
+    n += snprintf(json + n, sizeof json - (size_t)n, "\",\"start\":5}]]}");
+    uint32_t crc = wp_crc32((const uint8_t *)json, (size_t)n);
+    int m = snprintf(line, sizeof line, "%08" PRIx32 " %s\n", crc, json);
+    wp_cache *cache = NULL;
+    if (wp_cache_create(MEMORY, ID, NULL, &cache) != WP_ERR_OK || !cache)
+        vec_die("cannot make the cache");
+    wp_arena *la = NULL;
+    wp_edit edit;
+    bool valid = false;
+    if (wp_arena_new(&la) != WP_ERR_OK)
+        vec_die("out of memory");
+    if (wp_line_parse((const uint8_t *)line, (size_t)m, la, &valid, &edit) != WP_ERR_OK || !valid)
+        vec_die("the big line is not valid");
+    if (wp_cache_begin(cache) != WP_ERR_OK || wp_entries_apply(cache, &edit) != WP_ERR_OK ||
+        wp_cache_commit(cache) != WP_ERR_OK)
+        vec_die("cannot apply the big line");
+    wp_arena_free(la);
+    wp_store store = make_store(cache);
+    int failed = 0;
+    for (long k = 0;; k++) {
+        if (k > 400)
+            vec_die("the big task still fails with allocation %ld failing", k);
+        wp_arena *a = NULL;
+        if (wp_arena_new(&a) != WP_ERR_OK)
+            vec_die("out of memory");
+        wp_buf_fail_after(k);
+        got f = call(&store, a);
+        wp_buf_fail_after(-1);
+        if (f.e == WP_ERR_NO_MEMORY) {
+            vec_check(untouched(&f), NULL, "CONV-4", "allocation %ld failing changed an output", k);
+            failed++;
+            wp_arena_free(a);
+            continue;
+        }
+        vec_check(f.e == WP_ERR_OK && f.running && f.task_len == TASK && f.start == 5 &&
+                      f.task[0] == 'x' && f.task[TASK - 1] == 'x',
+                  NULL, "2.4", "the big run: error %d, %zu bytes", (int)f.e, f.task_len);
+        wp_arena_free(a);
+        break;
+    }
+    vec_check(failed > 2, NULL, "CONV-4", "only %d allocations failed", failed);
+    /* No cache at all: WP_ERR_CACHE, nothing touched. */
+    wp_store none = make_store(NULL);
+    wp_arena *a = NULL;
+    if (wp_arena_new(&a) != WP_ERR_OK)
+        vec_die("out of memory");
+    got f = call(&none, a);
+    vec_check(f.e == WP_ERR_CACHE && untouched(&f), NULL, "1.9", "no cache: error %d", (int)f.e);
+    wp_arena_free(a);
+    wp_cache_close(cache);
+}
+
 int main(int argc, char **argv)
 {
     vec_file v;
@@ -203,5 +270,6 @@ int main(int argc, char **argv)
         run_row(&v, ++rows);
     }
     vec_check(rows > 200, NULL, "2.4", "%ld rows", rows);
+    big_task();
     return vec_done("ownrun");
 }
