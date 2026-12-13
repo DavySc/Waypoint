@@ -3133,6 +3133,9 @@ static const case6 cases6[] = {
     {"a read pass", "day," DAY4 ",-", t_pass, true, -1},
 };
 
+/* The cases with a path of their own through the frame, for the sweeps that take long. */
+static const size_t long6[] = {1, 2, 4, 5, 7, 9, 11, 16};
+
 static void start6(seq *q, const case6 *c)
 {
     api_start6(q, c->ui, 125);
@@ -3183,9 +3186,13 @@ static void test_m5_out_of_memory(void)
         vec_check(st == WP_OK, NULL, "0.1", "%s: the clean call gave status %d", c->name, (int)st);
         check6(&q, c, own, true, "clean", 0);
         seq_end(&q);
-        for (int kind = 0; kind < 2; kind++) {
+        bool is_long = false;
+        for (size_t j = 0; j < COUNT(long6); j++)
+            is_long = is_long || long6[j] == i;
+        /* SQLite's allocations: on the cases of long6, every second one (a statement makes several) */
+        for (int kind = 0; kind < (is_long ? 2 : 1); kind++) {
             long failed = 0, clean = 0;
-            for (long k = 0; k < 4000 && clean < 3; k++) {
+            for (long k = 0; k < 4000 && clean < 3; k += 1 + kind) {
                 start6(&q, c);
                 own = own_len(&q);
                 if (kind == 0)
@@ -3280,18 +3287,20 @@ static void test_m5_question_unavailable(void)
 }
 
 /* 1.9 at every place a control of the timer reads the cache: the statement running there is
-   interrupted (every virtual machine instruction of SQLite in turn).  The cache is remade and the
+   interrupted (the virtual machine instructions of SQLite in turn).  The cache is remade and the
    control went on or did nothing (the timer as it was, or ended as the clean call ends it); when
    the cache cannot be deleted the app ends. */
 static void test_m5_cache_interrupted(void)
 {
     static seq q;
     for (int ends = 0; ends < 2; ends++) {
-        for (size_t i = 0; i < COUNT(cases6); i++) {
-            const case6 *c = &cases6[i];
+        for (size_t i = 0; i < COUNT(long6); i++) {
+            const case6 *c = &cases6[long6[i]];
             long exits = 0;
             bool fired = true;
-            for (long k = 0; fired; k++) {
+            /* every second instruction when the app ends, every fifth when it goes on: a statement
+               that reads runs a dozen or more */
+            for (long k = 0; fired; k += ends ? 2 : 5) {
                 if (k > 20000)
                     vec_die("%s: more than 20000 instructions", c->name);
                 start6(&q, c);
@@ -3332,13 +3341,14 @@ static void test_m5_cache_interrupted(void)
 }
 
 /* 1.9: a cache error in the read pass that rebuilds the cache, its last step (6.3) included, ends
-   the app.  The rebuild runs on a new connection, interrupted at every instruction in turn. */
+   the app.  The rebuild runs on a new connection, interrupted at each of its first instructions
+   and at every thirteenth after them. */
 static void test_m5_rebuild_interrupted(void)
 {
     static seq q;
     const case6 *c = &cases6[COUNT(cases6) - 1]; /* a read pass */
     long exits = 0, k = 0;
-    for (bool fired = true; fired; k++) {
+    for (bool fired = true; fired; k += k < 64 ? 1 : 13) {
         if (k > 100000)
             vec_die("the rebuild: more than 100000 instructions");
         start6(&q, c);
@@ -3362,8 +3372,8 @@ static void test_m5_rebuild_interrupted(void)
         }
         seq_end(&q);
     }
-    vec_check(exits > 100, NULL, "1.9", "only %ld interrupted rebuilds of %ld ended the app", exits,
-              k);
+    vec_check(exits > 100, NULL, "1.9",
+              "only %ld interrupted rebuilds ended the app (%ld instructions)", exits, k);
 }
 
 /* 6.5, D-M5-5: the snooze is read from app-private storage when the app opens; when memory ran

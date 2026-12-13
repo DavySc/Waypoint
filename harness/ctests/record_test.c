@@ -424,6 +424,38 @@ static void run_seg(void)
     wp_arena_free(arena);
 }
 
+/* wp_record_member: the value node of the member of that name, or WP_JSON_NONE: also for a name
+   that is the beginning of a key, or as long as one, and in an empty object. */
+static void run_member(void)
+{
+    static const uint8_t json[] = "{\"task\":\"t\",\"start\":30,\"end\":90,\"by\":null}";
+    wp_arena *arena = NULL;
+    if (wp_arena_new(&arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_json_doc doc;
+    bool valid = false;
+    if (wp_json_parse(json, sizeof json - 1, arena, &valid, &doc) != WP_ERR_OK || !valid)
+        vec_die("not JSON");
+    const size_t task = wp_record_member(&doc, 0, "task"),
+                 start = wp_record_member(&doc, 0, "start"), end = wp_record_member(&doc, 0, "end"),
+                 by = wp_record_member(&doc, 0, "by");
+    vec_check(task != WP_JSON_NONE && doc.nodes[task].kind == WP_JSON_STRING &&
+                  start != WP_JSON_NONE && doc.nodes[start].kind == WP_JSON_NUMBER &&
+                  end != WP_JSON_NONE && doc.nodes[end].kind == WP_JSON_NUMBER && end != start &&
+                  by != WP_JSON_NONE && doc.nodes[by].kind == WP_JSON_NULL,
+              NULL, "2.3", "a member that is there is not found");
+    static const char *const absent[] = {"",    "t",   "tas", "tasks", "TASK", "tusk", "stark",
+                                         "ent", "bye", "b",   "at",    "day",  "30",   "null"};
+    for (size_t i = 0; i < sizeof absent / sizeof absent[0]; i++)
+        vec_check(wp_record_member(&doc, 0, absent[i]) == WP_JSON_NONE, NULL, "2.3",
+                  "the member \"%s\" is found in an object without it", absent[i]);
+    if (wp_json_parse((const uint8_t *)"{}", 2, arena, &valid, &doc) != WP_ERR_OK || !valid)
+        vec_die("not JSON");
+    vec_check(wp_record_member(&doc, 0, "task") == WP_JSON_NONE, NULL, "2.3",
+              "a member is found in an empty object");
+    wp_arena_free(arena);
+}
+
 int main(int argc, char **argv)
 {
     vec_file v;
@@ -444,6 +476,7 @@ int main(int argc, char **argv)
     }
     run_near_names();
     run_seg();
+    run_member();
     vec_check(WP_ICON_COUNT == 12, NULL, "10.6", "WP_ICON_COUNT is %d", WP_ICON_COUNT);
     vec_check(wp_values_icon_name(0) != NULL && strcmp(wp_values_icon_name(0), "task") == 0 &&
                   strcmp(wp_values_icon_name(WP_ICON_COUNT - 1), "people") == 0,
