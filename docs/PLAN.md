@@ -1221,6 +1221,13 @@ shell that copies the screen copies the glance's cards, steps and texts
 as it copies a day's.  The stub core of `shell/windows/stub` needs no new
 function.
 
+After merging main (#75 Month view and add sheet, which adds no step to
+the corpus, D-MA-5) the hints of every scope were measured again (every
+plant from sequence 0, budget 1000): the whole comparison and the M3, M4
+and M5 scopes find every plant at the sequence they did, and every plant of
+`plants.KNOWN_MISSES` and of the scope lists is still missed, so
+hints*.json and the lists are unchanged.
+
 Questions for Davy: (1) should the glance's day line open the panel when
 the day is over (now it is plain)? (2) should "Next:" skip a task with a
 start time later than now, or one of a later part, in favour of an
