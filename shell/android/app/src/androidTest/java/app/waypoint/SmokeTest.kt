@@ -169,20 +169,15 @@ class SmokeTest {
             // On the title row: the middle of a card with steps is its fold bar.
             down(Offset(centerX, 20f))
             advanceEventTime(viewConfiguration.longPressTimeoutMillis + 200)
-        }
-        // The lift may move the cards (a card's steps go with it): where
-        // Smoke run is now, not before.
-        rule.waitForIdle()
-        val now = rule.onNodeWithTag("card:${run.task}").fetchSemanticsNode().boundsInRoot
-        rule.onNodeWithTag("card:${plan.task}").performTouchInput {
-            moveBy(Offset(0f, (now.top + 4f) - (from.top + 20f)), delayMillis = 100)
+            moveBy(Offset(0f, (to.top + 4f) - (from.top + 20f)), delayMillis = 100)
             moveBy(Offset(0f, -2f), delayMillis = 100)
         }
         rule.waitForIdle()
         rule.onNodeWithTag("drag:card").assertExists()
         shot("08-drag")
+        val ghost = rule.onNodeWithTag("drag:card").fetchSemanticsNode().boundsInRoot
         rule.onNodeWithTag("card:${plan.task}").performTouchInput { up() }
-        until("the dropped task is just before Smoke run in Anytime (from $from, to $to, then $now)") { scr ->
+        until("the dropped task is just before Smoke run in Anytime (from $from, to $to, ghost $ghost)") { scr ->
             val ids = scr.parts[0].cards.map { it.task }
             val i = ids.indexOf(plan.task)
             i >= 0 && ids.getOrNull(i + 1) == run.task
