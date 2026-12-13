@@ -1235,3 +1235,53 @@ with the end that was asked for; T2b's second half is checked on that
 record. `WaypointTimer`, `_skewB` and `_noskew` have the same number of states
 because, with every end recorded, the clock offset changes the times in a
 state and not which actions are possible.
+
+## 12. Export
+
+12.1 Settings has an **"Export…"** control. Using it, the interface asks
+the user where to save a file, offering the name
+`Waypoint <today>.csv` (`<today>` as in 0.1), and writes there the export
+text of 12.2, computed when the user has chosen the place. Export is not a
+user action: it makes no edit, commits no field (a dirty field stays
+dirty, 0.7) and changes nothing that is shown. It reads the cache as it is
+at that moment (1.5), also in "Folder unavailable" mode (1.10). After
+writing, the interface says "Exported" when the whole text was written,
+and "Could not export" otherwise; a file it could not finish may be left
+behind. When the user cancels the choice nothing happens.
+
+12.2 The **export text** is UTF-8: the byte order mark (U+FEFF) followed
+by lines, each ending in CR LF (U+000D U+000A). The first line is the
+header
+
+`type,id,task,title,icon,priority,day,part,start,length_min,measured_min,done,done_utc,created_utc`
+
+Then one line per visible task (2.6), each directly followed by one line
+per visible step of that task, in the order of 4.3. The tasks are in this
+order: first the tasks with a `place`, by `place.day` ascending, inside a
+day in the order of 4.2; then the tasks with `place = null`, by `created`
+ascending, then id. Each line holds the fourteen fields of 12.3, in the
+order of the header, joined by `,`, each written by 12.4.
+
+12.3 **Fields.** Of a task line, from its effective values (1.6): `type`
+is `task`; `id` its id; `task` empty; `title` its title; `icon` its icon;
+`priority` `none`, `low`, `medium` or `high` for `prio` 0, 1, 2, 3; `day`
+`place.day`, empty when `place` is null; `part` `Anytime`, `Morning`,
+`Afternoon` or `Evening` for `place.part` 0 to 3, empty when `place` is
+null; `start` the start as `HH:MM` (two digits each, `"09:05"` for 545),
+empty when `place` or `place.start` is null; `length_min` `len` in
+decimal, empty when `len` is 0; `measured_min` its measured minutes (6.4)
+in decimal (`0` when it has none); `done` `yes` when `done` is not null,
+otherwise empty; `done_utc` the time `done` as UTC
+`YYYY-MM-DD HH:MM:SS` (seconds rounded down; the year of the Gregorian
+calendar, with more than four digits after 9999), empty when `done` is null;
+`created_utc` the time `created` the same way (`1970-01-01 00:00:00` for
+0). Of a step line: `type` is `step`; `id` its id; `task` the id of its
+task; `title` its title; `icon` its icon; `done` `yes` when its `done` is
+true, otherwise empty; every other field empty. Decimal numbers are as
+in 0.4 (no sign, no leading zero).
+
+12.4 **Quoting.** A field that contains none of `,`, `"`, CR and LF is
+written as it is (an empty field is written as nothing). Any other field
+is written as `"`, then the field with every `"` doubled, then `"` (RFC
+4180). Nothing else is changed: titles are written as stored, also one
+that starts with `=`, `+`, `-` or `@`.

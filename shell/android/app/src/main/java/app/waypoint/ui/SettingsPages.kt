@@ -44,7 +44,8 @@ import app.waypoint.Screen
  * headings, each opening a page with a back button and its title in the
  * middle; switches and choices in rounded groups.  The content is the
  * rule book's (the seven budgets of 3.9, the folder of 3.10, the lines
- * of 1.9 and 1.14) plus the shell's own: the theme and the reminders.
+ * of 1.9 and 1.14, "Your data" of 12.1) plus the shell's own: the theme
+ * and the reminders.
  * Which page is open is the shell's state; leaving Settings closes it.
  */
 
@@ -54,6 +55,7 @@ private object Page {
     const val REMINDERS = 2
     const val THEME = 3
     const val FOLDER = 4
+    const val DATA = 5
 }
 
 private var page by mutableIntStateOf(Page.MAIN)
@@ -66,6 +68,7 @@ private object Words {
     const val LOOK = "Look"
     const val SYNC = "Files and sync"
     const val FOLDER = "Folder"
+    const val DATA = "Your data"
     const val FOLDER_LINE = "Where Waypoint keeps its files. Share this folder with Syncthing to use Waypoint on more devices."
     const val ON = "On"
     const val OFF = "Off"
@@ -87,7 +90,7 @@ private object Words {
 
 /** Settings (10.2): the list, or the page opened from it. */
 @Composable
-fun SettingsView(s: Screen, onChangeFolder: () -> Unit) {
+fun SettingsView(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
     DisposableEffect(Unit) { onDispose { page = Page.MAIN } }
     BackHandler(enabled = page != Page.MAIN) { page = Page.MAIN }
     when (page) {
@@ -95,6 +98,10 @@ fun SettingsView(s: Screen, onChangeFolder: () -> Unit) {
         Page.REMINDERS -> RemindersPage()
         Page.THEME -> ThemePage()
         Page.FOLDER -> FolderPage(s, onChangeFolder)
+        Page.DATA -> {
+            PageHeader(Words.DATA)
+            DataSection(onExport)
+        }
         else -> MainPage(s)
     }
 }
@@ -124,6 +131,8 @@ private fun MainPage(s: Screen) {
     Heading(Words.SYNC)
     Group {
         NavRow("folder", Words.FOLDER, s.folder?.substringAfterLast('/') ?: "", "settings:folder") { page = Page.FOLDER }
+        Divider()
+        NavRow("book", Words.DATA, "", "settings:data") { page = Page.DATA }
     }
     Lines(s)
 }

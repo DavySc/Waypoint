@@ -6147,6 +6147,88 @@ def gen_api_ui_sug(rows):
     for number in range(160):
         _sug_one(rows, number, random.Random(11000 + number))
 
+
+# ---- export (section 12): the export text of a cache --------------------------------------
+
+EXP_TASKS = ["t%016x" % n for n in range(0x300, 0x318)]
+EXP_STEPS = ["s%016x" % n for n in range(0x400, 0x420)]
+EXP_TITLES = ["Walk", "Buy milk, eggs", 'Say "hi"', '"', ",", "a\nb", "a\rb", "=SUM(A1)",
+              "-5 min", "\u00e9t\u00e9 \U0001f600", "x" * 200, "Plan tomorrow", "a\u0000b"]
+EXP_TIMES = [0, 1, 999, 1000, 59_999, 86_399_999, 86_400_000, 951_782_400_000, 1_797_116_709_234,
+             253_402_300_799_999, 253_402_300_800_000, 2 ** 53 - 1]
+EXP_DAYS = ["1970-01-01", "2026-12-12", "2026-12-13", "2027-01-15", "2028-02-29", "9999-12-31"]
+
+
+def _exp_writes(rng):
+    """A random state: tasks on days, on the To-do list, done, deleted or without a title; steps,
+    some of a missing or invisible task; segments, some of other ids."""
+    writes = []
+    tasks = rng.sample(EXP_TASKS, rng.randrange(0, 12))
+    for t in tasks:
+        if rng.random() < 0.9:
+            writes.append((t, "title", "" if rng.random() < 0.08 else rng.choice(EXP_TITLES)))
+        if rng.random() < 0.8:
+            writes.append((t, "created", rng.choice(EXP_TIMES + [rng.randrange(0, 2 ** 53)])))
+        if rng.random() < 0.5:
+            writes.append((t, "icon", rng.choice(items.ICONS)))
+        if rng.random() < 0.6:
+            writes.append((t, "prio", rng.randrange(0, 4)))
+        if rng.random() < 0.7:
+            start = rng.choice([None, None, 0, 545, 719, 720, 1080, 1439])
+            part = items.part_of(start) if start is not None else rng.randrange(0, 4)
+            writes.append((t, "place", {"day": rng.choice(EXP_DAYS[:4] if rng.random() < 0.8
+                                                            else EXP_DAYS),
+                                        "part": part, "start": start,
+                                        "at": rng.choice([0, 1, 2, 5, 2 ** 53 - 1])}))
+        if rng.random() < 0.5:
+            writes.append((t, "pos", rng.choice([0, 0, 1, 2, 7, 2 ** 53 - 1])))
+        if rng.random() < 0.6:
+            writes.append((t, "len", rng.choice([0, 1, 5, 60, 90, 1440])))
+        if rng.random() < 0.4:
+            writes.append((t, "done", rng.choice(EXP_TIMES)))
+        if rng.random() < 0.08:
+            writes.append((t, "deleted", True))
+    others = tasks + ["t%016x" % 0x3ff, "x", ""]
+    for st in rng.sample(EXP_STEPS, rng.randrange(0, 10)):
+        writes.append((st, "task", rng.choice(others) if others else "x"))
+        writes.append((st, "title", "" if rng.random() < 0.08 else rng.choice(EXP_TITLES)))
+        if rng.random() < 0.5:
+            writes.append((st, "icon", rng.choice(items.ICONS)))
+        if rng.random() < 0.6:
+            writes.append((st, "pos", rng.choice([0, 0, 1, 2, 3])))
+        if rng.random() < 0.4:
+            writes.append((st, "done", True))
+        if rng.random() < 0.05:
+            writes.append((st, "deleted", True))
+    for k in range(rng.randrange(0, 6)):
+        start = rng.choice([0, 1000, 60_000, 3_600_000, 1_797_116_709_234])
+        writes.append(("g%016x" % (0x500 + k), "seg",
+                       {"task": rng.choice(others) if others else "x", "by": "0123456789abcdef",
+                        "start": start, "end": start + rng.choice([1, 59_999, 60_000, 5_400_000])}))
+    return writes
+
+
+@generator("export")
+def gen_export(rows):
+    """export LINES TEXT: LINES (hex joined by ';', "-" none) are the lines of one log in the
+    folder; TEXT the export text of 12.2 (reference/export.py) once they are read."""
+    for number in range(300):
+        rng = random.Random(12000 + number)
+        lines = _m4_lines(_exp_writes(rng))
+        inst = Install(EFF_ID, FakeClock(W3_NOW), FakeRandom(number))
+        for ln in lines:
+            assert inst.apply_line(ln)
+        rows.append(("export", ";".join(ln.hex() for ln in lines) or "-",
+                     inst.export_text().encode("utf-8").hex()))
+    for t in EXP_TIMES:
+        from harness.reference.export import utc_text
+        rows.append(("utc", str(t), utc_text(t).encode().hex()))
+    for f in ["", "a", ",", '"', '""', "a,b", 'x"y', "\r", "\n", "a\r\nb", " lead", "=1+2",
+              "\u00e9,\"\U0001f600\""]:
+        from harness.reference.export import quote
+        b = f.encode("utf-8")
+        rows.append(("field", hx(b), quote(f).encode("utf-8").hex() or "-"))
+
 def main(argv):
     if len(argv) < 2:
         raise SystemExit(__doc__)

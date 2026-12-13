@@ -61,6 +61,8 @@ object Act {
     const val UNFOLD_STEPS = 45
     /** id = step, text = icon (3.8). */
     const val SET_STEP_ICON = 46
+    /** text = the file to write the export text to (12.1, Exporter). */
+    const val EXPORT = 47
 }
 
 /**
@@ -133,6 +135,7 @@ object CoreBridge {
         snapshot = snap
         FolderWatch.follow(nativeWatchFolder())
         onScreen?.invoke(snap)
+        Exporter.onResult(nativeExportResult())
     }
 
     /** Called on the core thread after it put a screen. */
@@ -150,6 +153,9 @@ object CoreBridge {
     ): Long
 
     @JvmStatic private external fun nativeTakeScreen(): ByteArray?
+
+    /** The last export (12.1) as of the last screen taken: its action's number when written, minus it when not, 0 none. */
+    @JvmStatic private external fun nativeExportResult(): Long
 
     /** The folder of the last screen taken, to watch (1.8); null when none. */
     @JvmStatic private external fun nativeWatchFolder(): String?

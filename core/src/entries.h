@@ -6,7 +6,8 @@
 
 /* 1.5: apply every write of `edit`, inside the transaction the caller
    began.  An entry is stored when the cache has none for its (item,
-   field) or the new (stamp, value) is greater by wp_stamp_entry_cmp. */
+   field) or the new (stamp, value) is greater by wp_stamp_entry_cmp; its
+   item is noted in the cache's change journal (wp_cache_note) first. */
 wp_err wp_entries_apply(wp_cache *cache, const wp_edit *edit);
 
 /* The entry of (item, field): its stamp and the bytes of its value, copied
@@ -25,5 +26,13 @@ wp_err wp_entries_each(wp_cache *cache,
                                     const uint8_t *field, size_t field_len, const wp_stamp *stamp,
                                     const uint8_t *value, size_t value_len),
                        void *arg);
+
+/* The entries of one item, in no particular order. */
+wp_err wp_entries_of_item(wp_cache *cache, const uint8_t *item, size_t item_len,
+                          void (*each)(void *arg, const uint8_t *item, size_t item_len,
+                                       const uint8_t *field, size_t field_len,
+                                       const wp_stamp *stamp, const uint8_t *value,
+                                       size_t value_len),
+                          void *arg);
 
 #endif /* WP_ENTRIES_H */

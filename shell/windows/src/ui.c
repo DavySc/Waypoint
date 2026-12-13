@@ -23,6 +23,12 @@ static const char *const S_BUDGETS = "Minutes per day";
 static const char *const S_WEEKDAYS[7] = {"Monday", "Tuesday",  "Wednesday", "Thursday",
                                           "Friday", "Saturday", "Sunday"};
 static const char *const S_FOLDER = "Folder";
+static const char *const S_YOUR_DATA = "Your data";
+/* 12.1; docs/PRIVACY.md says what the line says. */
+static const char *const S_DATA_LINE =
+    "Your plans are plain files in the folder above, on your devices only. Waypoint sends "
+    "nothing about them anywhere.";
+static const char *const S_EXPORT = "Export\xE2\x80\xA6";
 static const char *const S_CHANGE = "Change";
 static const char *const S_LENGTH = "Duration (min)";
 static const char *const S_PART = "Time of day";
@@ -1288,6 +1294,23 @@ static float settings_view(ctx *c, float x, float y, float w)
                  i == 0 ? WPW_C_WARN : WPW_C_MUTED, WPW_TEXT_WRAP);
             y += lh + 8;
         }
+    }
+    /* 12.1: export works in "Folder unavailable" mode too (it reads the
+       cache), so it is not tied to can_edit. */
+    y += 16;
+    text(c, (wpw_rect){x, y, w, 28}, S_YOUR_DATA, WPW_F_HEADING, WPW_C_TEXT, 0);
+    y += 38;
+    float dh = height(c, WPW_F_BODY, S_DATA_LINE, w);
+    text(c, (wpw_rect){x, y, w, dh}, S_DATA_LINE, WPW_F_BODY, WPW_C_MUTED, WPW_TEXT_WRAP);
+    y += dh + 10;
+    float ew = pill(c, x, y, WPW_BUTTON, S_EXPORT, false, false);
+    hit(c, WPW_HIT_EXPORT, (wpw_rect){x, y, ew, WPW_BUTTON});
+    y += WPW_BUTTON + 8;
+    if (c->st->export_note != NULL) {
+        float nh = height(c, WPW_F_BODY, c->st->export_note, w);
+        text(c, (wpw_rect){x, y, w, nh}, c->st->export_note, WPW_F_BODY, WPW_C_MUTED,
+             WPW_TEXT_WRAP);
+        y += nh + 8;
     }
     return y;
 }
