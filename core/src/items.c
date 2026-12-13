@@ -310,9 +310,8 @@ static wp_err build(wp_items *items, const char *install_id, entry *const *sorte
     items->steps = step_recs;
     items->step_count = steps;
     link_steps(items, task_recs, step_recs, steps);
-    for (size_t k = 0; k < g; k++) /* E of 6.1 */
-        if (seg_recs[k].by_len == 16 && memcmp(seg_recs[k].by, install_id, 16) == 0 &&
-            seg_recs[k].end > items->own_last_end)
+    for (size_t k = 0; k < g; k++) /* E of 6.1; the `by` of a segment is 16 characters (2.3) */
+        if (memcmp(seg_recs[k].by, install_id, 16) == 0 && seg_recs[k].end > items->own_last_end)
             items->own_last_end = seg_recs[k].end;
     if (g > 1)
         qsort(seg_recs, g, sizeof *seg_recs, compare_segs);
