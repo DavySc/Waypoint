@@ -48,10 +48,9 @@ static wp_err sg_key_of(wp_arena *arena, wp_buf *tmp, const uint8_t *text, size_
     return WP_ERR_OK;
 }
 
-/* The index of the task with id `id` in `tasks` (by id ascending), or n. */
-static size_t sg_find(const wp_task_rec *tasks, size_t n, const char *id)
+/* The index of the task with id `id` among tasks[lo..hi) (by id ascending), or n. */
+static size_t sg_find_run(const wp_task_rec *tasks, size_t lo, size_t hi, size_t n, const char *id)
 {
-    size_t lo = 0, hi = n;
     while (lo < hi) {
         const size_t mid = lo + (hi - lo) / 2;
         const int c = strcmp(tasks[mid].id.text, id);
@@ -63,6 +62,22 @@ static size_t sg_find(const wp_task_rec *tasks, size_t n, const char *id)
             hi = mid;
     }
     return n;
+}
+
+/* The index of the task with id `id` in `tasks`, or n.  `tasks` is items.h's: the records of the
+   cache by id, then the occurrences with no entry (`unwritten`, 2.7) by id. */
+static size_t sg_find(const wp_task_rec *tasks, size_t n, const char *id)
+{
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (tasks[mid].unwritten)
+            hi = mid;
+        else
+            lo = mid + 1;
+    }
+    const size_t i = sg_find_run(tasks, 0, lo, n, id);
+    return i != n ? i : sg_find_run(tasks, lo, n, n, id);
 }
 
 /* The keys of the visible tasks (keys[i].k NULL for the others): the key (8.1) each record

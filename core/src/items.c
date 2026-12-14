@@ -122,6 +122,7 @@ static void make_empty(wp_items *items)
     wp_record_budget_init(items->budget);
     items->own_last_end = 0;
     items->raw_count = 0;
+    items->series_count = 0;
     items->loaded = false;
 }
 
@@ -368,6 +369,7 @@ static wp_err add_window(wp_items *items)
     for (size_t i = 0; i < n; i++)
         if (items->tasks[i].series)
             count++;
+    items->series_count = count;
     if (count == 0)
         return WP_ERR_OK;
     wp_arena_reset(items->rows);
@@ -1229,8 +1231,13 @@ static wp_err patch(wp_items *items, wp_cache *cache, const char *install_id, ui
 wp_err wp_items_get(wp_items *items, wp_store *store)
 {
     wp_store_token now = wp_store_token_now(store);
-    if (items->loaded && !items->window_changed && wp_store_token_equal(now, items->token))
-        return WP_ERR_OK;
+    if (items->loaded && wp_store_token_equal(now, items->token)) {
+        /* With no series the window has no occurrence: nothing to work out again. */
+        if (items->window_changed && items->series_count == 0)
+            items->window_changed = false;
+        if (!items->window_changed)
+            return WP_ERR_OK;
+    }
     WP_ASSERT(store->cache != NULL);
     uint64_t upto = wp_cache_changes(store->cache);
     /* The same cache (its serial), every note since still in the journal,

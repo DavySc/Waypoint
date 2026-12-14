@@ -48,6 +48,7 @@ typedef struct wp_items {
     wp_json_work json;   /* the parser's buffers, reused per value */
     size_t raw_count;    /* the first records of task_buf: those of the cache's items */
     bool window_changed; /* since the occurrences were last worked out */
+    size_t series_count; /* the series (2.7) when the occurrences were last worked out */
     bool loaded;
     wp_store_token token; /* the store's token when loaded or patched */
     uint64_t seen;        /* wp_cache_changes when loaded or patched */
