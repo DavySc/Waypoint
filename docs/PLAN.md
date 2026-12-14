@@ -1268,7 +1268,11 @@ draws `typed_undo` like `length_undo`, its Undo calling `wp_undo(core,
 typed_undo.task, WP_UNDO_SEGMENT, typed_undo.stamp)`.  The Android codec
 (the JNI copy of `wp_screen`) and the Windows snapshot (`shell/windows`)
 need no change now and lose nothing they show; to offer the feature they
-copy `typed_undo` of a card and the three task-view members.
+copy `typed_undo` of a card and the three task-view members.  The stub
+core of the shells' own checks (`shell/windows/stub/stub_core.c`, also
+built by `shell/android`) names `WP_FIELD_TYPED_MINUTES` in its two
+switches over the field kinds (`-Werror=switch`) and has a
+`wp_save_typed_minutes` that does nothing, as its `wp_save_minutes_spent`.
 
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
