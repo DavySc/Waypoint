@@ -156,7 +156,9 @@ export". What leaves the device at all is in `docs/PRIVACY.md`.
   has a dark stop and its tick becomes a primary "Done" (3.4 ends the run).
   Focus draws the running task as Tiimo's timer: title and texts centred, a
   wide accent ring around the task's icon, the time large below, then Done
-  (primary) and a dark Stop pill.
+  (primary) and a dark Stop pill. Focus finds the running task wherever it is (the
+  glance's running card, 10.8); today shows "Next: <title>" with a one-tap
+  Start (10.10), and so does an idle Focus.
 - Davy (2026-12-12): a sideways swipe over the Day view goes to the next
   (left) or previous (right) day, as the week strip's arrows-free swipe goes a
   week. Cards come first: a lifted card and the week strip consume their own

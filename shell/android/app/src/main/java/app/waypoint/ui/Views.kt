@@ -108,6 +108,12 @@ fun DayView(s: Screen) {
     Gap(16.dp)
     WeekStrip(s)
     Gap(16.dp)
+    // 10.10, on today: "Next: <title>" with one-tap Start (Tiimo's "Start now").
+    val today = s.days.firstOrNull()
+    if (today?.next != null && today.nextText != null) {
+        NextLine(today.nextText, today.next, s.canEdit)
+        Gap()
+    }
     if (s.panelOpen) {
         Panel(s)
         Gap()
@@ -154,6 +160,38 @@ fun DayView(s: Screen) {
             }
         }
         Gap()
+    }
+}
+
+/** The next task's line (10.10) and its Start: one tap starts its timer. */
+@Composable
+fun NextLine(text: String, task: String, enabled: Boolean) {
+    val p = Theme.colours
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Size.cardRadius))
+            .background(p.card)
+            .border(1.dp, p.edge, RoundedCornerShape(Size.cardRadius))
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+            .testTag("next"),
+    ) {
+        T(text, Theme.type.bodyBold, p.text, Modifier.weight(1f), maxLines = 1)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .heightIn(min = 36.dp)
+                .clip(RoundedCornerShape(Size.pillRadius))
+                .background(p.well)
+                .clickable(enabled = enabled) { CoreBridge.post(Act.START_TIMER, task) }
+                .testTag("next:start")
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            T(Labels.START_TIMER, Theme.type.bodyBold, p.text)
+            Spacer(Modifier.width(6.dp))
+            Icon("play", p.text, size = 14.dp)
+        }
     }
 }
 
@@ -487,6 +525,11 @@ fun FocusView(s: Screen, t: TaskView?) {
         T(Labels.NOTHING_RUNNING, Theme.type.heading, p.text, Modifier.fillMaxWidth(), align = TextAlign.Center)
         Gap(8.dp)
         T(Labels.START_ONE, Theme.type.body, p.muted, Modifier.fillMaxWidth(), align = TextAlign.Center)
+        val today = s.days.firstOrNull()
+        if (today?.next != null && today.nextText != null && s.day == today.day) {
+            Gap(24.dp)
+            NextLine(today.nextText, today.next, s.canEdit)
+        }
         return
     }
     val card = t.card

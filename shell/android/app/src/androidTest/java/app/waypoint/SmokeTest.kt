@@ -314,6 +314,10 @@ class SmokeTest {
             rule.onNodeWithTag("tab:1").performClick()
             tap("taskview:close")
             until("the task view closes after the timer") { it.task == null }
+            // 10.10: with no timer running, today's next task has its Start line.
+            if (screen!!.days.firstOrNull()?.nextText != null) {
+                rule.onNodeWithTag("next").performScrollTo().assertIsDisplayed()
+            }
         }
 
         rule.onNodeWithTag("tab:2").performClick()
