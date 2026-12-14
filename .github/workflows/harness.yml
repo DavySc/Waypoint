@@ -11,7 +11,11 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "17 2 * * *"
+    # Weekly, Sunday: every commit on main already ran both lanes (in its train, or on its push),
+    # and every Hypothesis test is derandomized, so a nightly run of an unchanged main repeated the
+    # same ~400 runner minutes and queued PRs behind it (2026-12-13).  The weekly run still catches
+    # a change of the runner image or of the tools it installs.
+    - cron: "17 2 * * 0"
   workflow_dispatch:
     inputs:
       light:
@@ -229,7 +233,7 @@ jobs:
           cmake -S . -B build/mingw -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64.cmake
           cmake --build build/mingw -j 4
           mkdir -p results/windows-wine
-          ctest --test-dir build/mingw --output-on-failure \
+          ctest --test-dir build/mingw --output-on-failure -j 4 \
             --output-junit $GITHUB_WORKSPACE/results/windows-wine/ctest.xml
       - name: Keep the test results for the gate report (docs/PLAN.md H17)
         if: always()
@@ -256,6 +260,8 @@ jobs:
           cmake -S . -B build/msvc
           cmake --build build/msvc --config Debug
           New-Item -ItemType Directory -Force results/windows-msvc | Out-Null
+          # One check at a time: with -j 4 on this runner the SQLite-heavy checks ran ten times
+          # slower each (api_ui 111 s alone, 1,515 s beside others; PR 82, 2026-12-14).
           ctest --test-dir build/msvc -C Debug --output-on-failure --output-junit "$env:GITHUB_WORKSPACE/results/windows-msvc/ctest.xml"
       - name: Keep the test results for the gate report (docs/PLAN.md H17)
         if: always()

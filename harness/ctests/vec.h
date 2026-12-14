@@ -179,6 +179,38 @@ static inline int vec_done(const char *name)
     return vec_failures ? 1 : 0;
 }
 
+/* Parts of one long check (docs/CI.md): a check whose rows take minutes runs as several ctest
+   entries, each with a last argument "--part=I/N", so that `ctest -j` spreads it over cores.  Part 0
+   runs everything of the check but its rows (its direct cases); parts 1 to N-1 deal out the rows
+   (vec_mine).  vec_parts() takes the argument away and returns the new argc; without it there is
+   one part, which runs everything. */
+static long vec_part = 0;
+static long vec_nparts = 1;
+
+static inline int vec_parts(int argc, char **argv)
+{
+    if (argc < 2 || strncmp(argv[argc - 1], "--part=", 7) != 0)
+        return argc;
+    char *end = NULL;
+    long i = strtol(argv[argc - 1] + 7, &end, 10);
+    long n = end && *end == '/' ? strtol(end + 1, &end, 10) : 0;
+    if (!end || *end != '\0' || n < 1 || i < 0 || i >= n)
+        vec_die("bad argument %s (want --part=I/N, 0 <= I < N)", argv[argc - 1]);
+    vec_part = i;
+    vec_nparts = n;
+    argv[argc - 1] = NULL;
+    return argc - 1;
+}
+
+/* Whether row `number` (counted from 1) is this part's: blocks of four rows are dealt out in turn
+   to parts 1 to N-1, so that rows a check treats by number modulo 4 or 20 spread over them too. */
+static inline bool vec_mine(long number)
+{
+    if (vec_nparts == 1)
+        return true;
+    return vec_part > 0 && ((number - 1) / 4) % (vec_nparts - 1) == vec_part - 1;
+}
+
 /* Path of the vector file `name` given the directory in argv[1]. */
 static inline const char *vec_path(int argc, char **argv, const char *name)
 {

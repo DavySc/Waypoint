@@ -50,6 +50,7 @@
 #define OTHER_ID "00000000000000bb" /* the install of OTHER_LOG */
 
 static const char *cache_dir;
+static char cache_tag[24] = ""; /* "-p1": the cache files of part 1 (vec_parts) */
 static long cache_serial;
 
 static uint8_t *unhex(const char *s, size_t *len)
@@ -203,7 +204,8 @@ static wp_date local_today(const run *r)
 static void run_start(run *r, const vec_file *v)
 {
     memset(r, 0, sizeof *r);
-    snprintf(r->path, sizeof r->path, "%s/actions_test-%ld.sqlite", cache_dir, cache_serial++);
+    snprintf(r->path, sizeof r->path, "%s/actions_test%s-%ld.sqlite", cache_dir, cache_tag,
+             cache_serial++);
     wp_fake_init(&r->dev, r->path, 1);
     r->dev.now_ms = vec_int(v, 4);
     wp_fake_put(&r->dev, WP_KEY_INSTALL_ID, (const uint8_t *)INSTALL, 16);
@@ -1142,7 +1144,8 @@ static size_t make_line(uint8_t *out, size_t cap, int64_t l, const char *writes)
 static void direct_start(run *r, const char *now)
 {
     memset(r, 0, sizeof *r);
-    snprintf(r->path, sizeof r->path, "%s/actions_test-d%ld.sqlite", cache_dir, cache_serial++);
+    snprintf(r->path, sizeof r->path, "%s/actions_test%s-d%ld.sqlite", cache_dir, cache_tag,
+             cache_serial++);
     wp_fake_init(&r->dev, r->path, 1);
     r->dev.now_ms = strtoll(now, NULL, 10);
     wp_fake_put(&r->dev, WP_KEY_INSTALL_ID, (const uint8_t *)INSTALL, 16);
@@ -1281,7 +1284,8 @@ static const char *S3 = "s0000000000000003";
 static void rich_start_with(run *r, const char *extra)
 {
     memset(r, 0, sizeof *r);
-    snprintf(r->path, sizeof r->path, "%s/actions_test-r%ld.sqlite", cache_dir, cache_serial++);
+    snprintf(r->path, sizeof r->path, "%s/actions_test%s-r%ld.sqlite", cache_dir, cache_tag,
+             cache_serial++);
     wp_fake_init(&r->dev, r->path, 1);
     r->dev.now_ms = strtoll(NOW_TUE, NULL, 10);
     wp_fake_put(&r->dev, WP_KEY_INSTALL_ID, (const uint8_t *)INSTALL, 16);
@@ -2160,6 +2164,11 @@ int main(int argc, char **argv)
     sq_install();
     sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0,
                    0); /* small allocations go to the hooked allocator too */
+    /* Five parts in ctest (CMakeLists.txt): the direct cases, and the rows in four (under the
+       sanitizers all of it took 12 minutes in one process). */
+    argc = vec_parts(argc, argv);
+    if (vec_part > 0)
+        snprintf(cache_tag, sizeof cache_tag, "-p%ld", vec_part);
     cache_dir = argc > 2 ? argv[2] : argv[1];
     vec_file v;
     vec_open(&v, vec_path(argc, argv, "actions.tsv"));
@@ -2167,9 +2176,15 @@ int main(int argc, char **argv)
     while (vec_next(&v)) {
         if (strcmp(vec_str(&v, 0), "act") != 0)
             vec_die("%s:%ld: unknown row kind %s", v.path, v.number, vec_str(&v, 0));
-        run_row(&v, ++rows);
+        if (vec_mine(++rows))
+            run_row(&v, rows);
     }
-    vec_check(rows > 800, NULL, "3.2", "%ld rows", rows);
+    if (vec_part > 0) {
+        vec_check(rows > 800, NULL, "3.2", "%ld rows", rows);
+        return vec_done("actions");
+    }
+    if (vec_nparts == 1)
+        vec_check(rows > 800, NULL, "3.2", "%ld rows", rows);
     test_read_error();
     test_unknown_items();
 #ifdef WP_HAS_UNDO_SLOTS

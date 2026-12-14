@@ -4,8 +4,8 @@
 #     tools/ci-local                 # the PR lane: what CI runs on every push of a PR
 #     tools/ci-local --full          # also the train lane: slow self-test and replays (hours)
 #     tools/ci-local --only core,drift
-#     tools/ci-local --cc gcc        # one compiler for `core` (actions_test under ASan takes ~13 min
-#                                    # per compiler in a 4-core container); CI still runs both
+#     tools/ci-local --cc gcc        # one compiler for `core` (~5 min per compiler in a 4-core
+#                                    # container since actions_test runs in 4 parts); CI runs both
 #     tools/ci-local --list
 #
 # Every step runs even when an earlier one failed; the summary at the end names each step, its
