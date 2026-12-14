@@ -680,6 +680,7 @@ fun CardRow(card: Card, s: Screen, from: DragFrom, zone: Zone, order: List<Strin
         CardSteps(card, s.canEdit, Modifier.padding(start = 54.dp, end = 2.dp, bottom = 4.dp))
         if (s.noteUse != null && s.noteTask == card.task && s.task == null) NoteButtons(s, inset)
         UndoLine(card.lengthUndo, inset, tag = "undo:${card.task}")
+        UndoLine(card.typedUndo, inset, tag = "typed-undo:${card.task}")
     }
 }
 

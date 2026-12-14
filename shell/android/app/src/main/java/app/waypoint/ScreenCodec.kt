@@ -9,7 +9,7 @@ import java.nio.ByteOrder
  * tests/golden/screen.bin pins them (test_codec.c, ScreenCodecTest).
  */
 object ScreenCodec {
-    const val VERSION = 8
+    const val VERSION = 9
 
     class FormatException(message: String) : Exception(message)
 
@@ -62,6 +62,7 @@ object ScreenCodec {
             lengthUndo = undo(),
             fold = i32(),
             steps = list { CardStep(str(), str(), bool(), str()) },
+            typedUndo = undo(),
         )
 
         /** A card of the glance (10.8): the card, all its steps, then its part, start and length when [place]. */
@@ -125,6 +126,9 @@ object ScreenCodec {
                     createStep = input(),
                     hasStartControl = bool(),
                     start = i32(),
+                    typedLabel = strOrNull(),
+                    typedMinutes = input(),
+                    typedDone = i64(),
                     steps = list { Step(str(), input(), bool(), str()) },
                 )
             } else null

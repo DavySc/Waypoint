@@ -179,6 +179,8 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
         return wp_add_save(core);
     case WPW_ACT_ADD_CANCEL:
         return wp_add_cancel(core);
+    case WPW_ACT_SAVE_TYPED_MINUTES:
+        return wp_save_typed_minutes(core, a->id, a->stamp.l);
     case WPW_ACT_PUT_ON_TODAY: /* made a PUT_ON_DAY by the core thread (on_today) */
     case WPW_ACT_EXPORT:       /* carried out by the core thread (export_to) */
         break;

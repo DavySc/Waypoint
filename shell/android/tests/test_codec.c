@@ -81,6 +81,8 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
         {{"s00000000000000c2"}, "Intervals", false, "task"},
     };
     morning[0].fold = WP_FOLD_UNFOLDED;
+    morning[0].typed_undo = (wp_undo_offer){"Saved 25 \xC2\xB7 Undo", {"g00000000000000b7"},
+                                            WP_UNDO_SEGMENT, {1765100000000LL, 4, "0123456789abcdef"}};
     morning[0].steps = run_steps;
     morning[0].step_count = 2;
     morning[1] = card("t00000000000000a2", "task", "Day job");
@@ -115,6 +117,9 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
     s->create_step = in("", true);
     s->task_has_start_control = true;
     s->task_start = 540;
+    s->typed_label = "How long did it take?";
+    s->typed_minutes = (wp_input){"25", true};
+    s->typed_done = 1765100000000LL;
     steps[0] = (wp_step){id("s00000000000000c1"), in("Warm up", true), true, "run"};
     steps[1] = (wp_step){id("s00000000000000c2"), in("Intervals", true), false, "task"};
     s->steps = steps;

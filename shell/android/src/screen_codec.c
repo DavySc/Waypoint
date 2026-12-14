@@ -124,6 +124,7 @@ static void card(out *o, const wp_card *c)
         boolean(o, c->steps[i].ticked);
         str(o, c->steps[i].icon);
     }
+    undo(o, &c->typed_undo);
 }
 
 /* A card of the glance (10.8) or the running card: the card, then all its
@@ -206,6 +207,9 @@ static void encode_screen(out *o, const wp_screen *s)
         input(o, &s->create_step);
         boolean(o, s->task_has_start_control);
         i32(o, s->task_start);
+        str(o, s->typed_label);
+        input(o, &s->typed_minutes);
+        i64(o, s->typed_done);
         i32(o, (int64_t)s->step_count);
         for (size_t i = 0; i < s->step_count; i++) {
             str(o, s->steps[i].step.text);
