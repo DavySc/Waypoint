@@ -73,6 +73,13 @@ wp_err wp_actions_stop_timer(const wp_act *a, wp_act_result *result);
    elapsed minutes at a->now; then x = run.start + minutes * 60000.  The
    caller has tested that the question is shown. */
 wp_err wp_actions_save_minutes(const wp_act *a, int64_t minutes, wp_act_result *result);
+/* 6.6 "Save" with the value `minutes` of "How long did it take?": only when 1 <= minutes <=
+   1440 and the task is untimed today (notes.h, a->today_start); then one edit writes a new
+   segment (its id drawn first) {task, by: install id, start: max(0, done - minutes * 60000),
+   end: done, typed: true}, `done` the task's effective `done`, which fills the slot of its
+   `seg` (7.1, before null); when that start equals done, nothing. */
+wp_err wp_actions_save_typed(const wp_act *a, const wp_id *task, int64_t minutes,
+                             wp_act_result *result);
 /* 6.3, the last step of a read pass whose "now" is a->now: the three
    tests in order; the timer ends at the first that holds, in an edit
    that fills no undo slot.  Reloads the snapshot.  Unlike the user

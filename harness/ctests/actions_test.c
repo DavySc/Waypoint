@@ -490,6 +490,7 @@ static wp_err call_action(run *r, const vec_file *v, const char *name, const cha
         wp_id id = id_of(g.part[0]);
         wp_undo_field field = strcmp(g.part[1], "place") == 0 ? WP_UNDO_PLACE
                               : strcmp(g.part[1], "len") == 0 ? WP_UNDO_LENGTH
+                              : strcmp(g.part[1], "seg") == 0 ? WP_UNDO_SEGMENT
                                                               : WP_UNDO_DELETED;
         if (field == WP_UNDO_DELETED && strcmp(g.part[1], "deleted") != 0)
             vec_die("%s:%ld: bad undo field %s", v->path, v->number, g.part[1]);
@@ -699,6 +700,8 @@ static wp_undo_field field_of(const char *name)
         return WP_UNDO_LENGTH;
     if (strcmp(name, "deleted") == 0)
         return WP_UNDO_DELETED;
+    if (strcmp(name, "seg") == 0)
+        return WP_UNDO_SEGMENT;
     vec_die("bad undo field %s", name);
 }
 

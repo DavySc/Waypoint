@@ -109,6 +109,7 @@ void wp_record_task_init(wp_task_rec *task, const char id[18])
     task->key = (const uint8_t *)"";
     task->key_len = 0;
     task->measured = 0;
+    task->timed = false;
     task->samples = NULL;
     task->sample_count = 0;
     task->key_rank = 0;
@@ -137,6 +138,7 @@ wp_err wp_record_seg_set(wp_seg_rec *seg, bool *present, const wp_json_doc *doc,
         return WP_ERR_OK;
     seg->start = int_of(doc, wp_record_member(doc, node, "start"));
     seg->end = int_of(doc, wp_record_member(doc, node, "end"));
+    seg->typed = wp_record_member(doc, node, "typed") != WP_JSON_NONE;
     wp_err err =
         copy_text(doc, wp_record_member(doc, node, "task"), arena, &seg->task, &seg->task_len);
     if (err == WP_ERR_OK)

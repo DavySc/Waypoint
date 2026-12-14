@@ -85,7 +85,10 @@ typedef enum wp_status {
        outside 0..6 (WP_FIELD_BUDGET), an `index` outside 0..55
        (WP_FIELD_CREATE_TASK) or 0..3 (WP_FIELD_CREATE_TODO), an `item` that is not a step id
        (WP_FIELD_STEP_TITLE), or neither all zero nor a task id
-       (WP_FIELD_TITLE, WP_FIELD_LENGTH, WP_FIELD_CREATE_STEP).  A
+       (WP_FIELD_TITLE, WP_FIELD_LENGTH, WP_FIELD_CREATE_STEP,
+       WP_FIELD_TYPED_MINUTES); for wp_undo, a `task` that is not a
+       segment id (`g` and 16 lowercase hex digits) with WP_UNDO_SEGMENT,
+       or not a task id with another field.  A
        field's `item` and `index` are not looked at where its kind uses
        none.  Nothing was done, not even the commit of 0.7.  (A task,
        step or stamp the screen does not show is not invalid: see "Every
@@ -130,7 +133,9 @@ typedef struct wp_random {
            title is not empty, before the edit is made (also when the
            edit then stops, 1.12);
          - a segment id for each segment 6.2 writes, in the order of the
-           writes, and none for an end that writes no segment. */
+           writes, and none for an end that writes no segment;
+         - a segment id when "Save" of 6.6 writes its segment, before the
+           edit is made, and none when it writes none. */
     void (*bytes)(void *ctx, uint8_t *out, size_t len);
 } wp_random;
 
@@ -280,10 +285,16 @@ typedef enum wp_field_kind {
        are not looked at. */
     WP_FIELD_ADD_TITLE,
     WP_FIELD_ADD_LENGTH,
-    WP_FIELD_ADD_STEP
+    WP_FIELD_ADD_STEP,
+    /* 6.6: "How long did it take?" of the open task view of a task that is
+       untimed today (wp_screen.typed_label), a number field committed only
+       by wp_save_typed_minutes (Enter in it does nothing).  `item` as for
+       the task view's length field. */
+    WP_FIELD_TYPED_MINUTES
 } wp_field_kind;
 
-/* WP_FIELD_TITLE, WP_FIELD_LENGTH and WP_FIELD_CREATE_STEP name the task
+/* WP_FIELD_TITLE, WP_FIELD_LENGTH, WP_FIELD_CREATE_STEP and
+   WP_FIELD_TYPED_MINUTES name the task
    of the task view they were shown in as `item` (all zero: the task view
    open now), so that input that had to wait (0.1) is not taken for the
    field of another task. */
@@ -442,10 +453,22 @@ wp_status wp_stop_timer(wp_core *core, wp_id task);
 wp_status wp_still_working(wp_core *core);
 wp_status wp_stop_now(wp_core *core);
 wp_status wp_save_minutes_spent(wp_core *core);
+/* 6.6: "Save" of "How long did it take?" in the open task view of `task`
+   (wp_screen.typed_label).  `done` is the wp_screen.typed_done the
+   screen showed: 0.1, only while that task's task view is open and its
+   `done` is still that one. */
+wp_status wp_save_typed_minutes(wp_core *core, wp_id task, int64_t done);
 /* 7.3.  `stamp` is the one of the offer the user tapped (wp_undo_offer);
    an empty stamp (d[0] == '\0') is an Undo pressed while none was
-   shown: as wp_close_task, only the commit of 0.7. */
-typedef enum wp_undo_field { WP_UNDO_PLACE = 0, WP_UNDO_LENGTH, WP_UNDO_DELETED } wp_undo_field;
+   shown: as wp_close_task, only the commit of 0.7.  WP_UNDO_SEGMENT is
+   the `seg` of a segment written by 6.6 (wp_card.typed_undo): `task` is
+   then that segment's id. */
+typedef enum wp_undo_field {
+    WP_UNDO_PLACE = 0,
+    WP_UNDO_LENGTH,
+    WP_UNDO_DELETED,
+    WP_UNDO_SEGMENT
+} wp_undo_field;
 /* The stamp of a slot (7.1): `l`, `c` and the install id `d`. */
 typedef struct wp_stamp {
     int64_t l;
@@ -562,6 +585,10 @@ typedef struct wp_card {
     wp_fold fold;
     const wp_card_step *steps;
     size_t step_count;
+    /* 7.5: "Saved N · Undo" for a typed segment of the task (6.6), field
+       WP_UNDO_SEGMENT, `task` the segment's id; `text` NULL when none.
+       Not a control of the glance (10.8). */
+    wp_undo_offer typed_undo;
 } wp_card;
 
 /* A group of the To-do list (4.1): "High", "Medium", "Low", "To-do",
@@ -778,7 +805,11 @@ typedef struct wp_screen {
        "Folder unavailable" mode; and, in Settings, the moment the line
        of 1.14 goes (`L` - 600000), while it is shown; and the moment
        the next undo slot is emptied (7.4: the least `l` of a slot's
-       stamp + 10000), while there is a slot.  INT64_MAX while
+       stamp + 10000), while there is a slot; and, while there is no
+       running card, the first moment the current time of day (10.10:
+       the minutes since the start of today) reaches the `start` of a
+       visible task on today whose `done` is null, of the starts after
+       it, while today is not a replaced date (0.1).  INT64_MAX while
        the clock reads out of range (0.1: time stands at 0).  Not in it: the
        seconds of `timer_display` (above) and the local date (see
        wp_time_passed).  The shell calls wp_time_passed when its clock
@@ -811,6 +842,15 @@ typedef struct wp_screen {
        wp_shown_day.next is wp_start_timer on it). */
     bool has_next;
     wp_id next;
+
+    /* 6.6, in the open task view of a task that is untimed today: the
+       label "How long did it take?", its number field
+       (WP_FIELD_TYPED_MINUTES) and the task's `done`, which "Save"
+       reports back (wp_save_typed_minutes; not drawn).  NULL, empty and 0
+       otherwise. */
+    const char *typed_label;
+    wp_input typed_minutes;
+    int64_t typed_done;
 } wp_screen;
 
 /* Everything shown, now (the clock is read at this moment, 0.1), after

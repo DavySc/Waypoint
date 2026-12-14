@@ -10,7 +10,7 @@
 enum {
     ID_LEN = 17,
     CREATE_TASKS = WP_DAYS_MAX * WP_PART_COUNT,
-    SLOTS = CREATE_TASKS + WP_PRIO_COUNT + 6
+    SLOTS = CREATE_TASKS + WP_PRIO_COUNT + 7
 };
 
 /* An empty id (text[0] == '\0', whatever follows): "the task view open
@@ -55,6 +55,7 @@ void wp_fields_init(wp_fields *fields)
     slot_init(&fields->add_title);
     slot_init(&fields->add_length);
     slot_init(&fields->add_step);
+    slot_init(&fields->typed_minutes);
 }
 
 /* Every slot, for the loops below. */
@@ -71,6 +72,7 @@ static size_t slots_of(wp_fields *fields, wp_fields_slot *all[SLOTS])
     all[n++] = &fields->add_title;
     all[n++] = &fields->add_length;
     all[n++] = &fields->add_step;
+    all[n++] = &fields->typed_minutes;
     return n;
 }
 
@@ -111,12 +113,13 @@ bool wp_fields_existing(wp_field_kind kind)
 bool wp_fields_number(wp_field_kind kind)
 {
     return kind == WP_FIELD_LENGTH || kind == WP_FIELD_BUDGET || kind == WP_FIELD_MINUTES_SPENT ||
-           kind == WP_FIELD_ADD_LENGTH;
+           kind == WP_FIELD_ADD_LENGTH || kind == WP_FIELD_TYPED_MINUTES;
 }
 
 static bool of_the_task_view(wp_field_kind kind)
 {
-    return kind == WP_FIELD_TITLE || kind == WP_FIELD_LENGTH || kind == WP_FIELD_CREATE_STEP;
+    return kind == WP_FIELD_TITLE || kind == WP_FIELD_LENGTH || kind == WP_FIELD_CREATE_STEP ||
+           kind == WP_FIELD_TYPED_MINUTES;
 }
 
 wp_field wp_fields_plain(wp_field field, const wp_ui *ui)
@@ -159,7 +162,8 @@ static bool step_shown(const wp_id *step, const wp_ui *ui, const wp_items *items
            items->steps[s].task_index == task;
 }
 
-bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, bool question)
+bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, bool question,
+                     bool typed)
 {
     switch (field.kind) {
     case WP_FIELD_CREATE_TASK: {
@@ -179,6 +183,8 @@ bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, boo
     case WP_FIELD_ADD_LENGTH:
     case WP_FIELD_ADD_STEP:
         return ui->add_open;
+    case WP_FIELD_TYPED_MINUTES:
+        return typed && ui->task_open && id_is_zero(&field.item);
     case WP_FIELD_TITLE:
     case WP_FIELD_LENGTH:
     case WP_FIELD_CREATE_STEP:
@@ -206,6 +212,8 @@ static wp_fields_slot *slot_of(wp_fields *fields, wp_field field)
         return &fields->add_length;
     case WP_FIELD_ADD_STEP:
         return &fields->add_step;
+    case WP_FIELD_TYPED_MINUTES:
+        return &fields->typed_minutes;
     default:
         return &fields->minutes_spent;
     }
@@ -365,6 +373,7 @@ void wp_fields_discard_task_view(wp_fields *fields)
     if (fields->existing.dirty && fields->existing.field.kind != WP_FIELD_BUDGET)
         slot_clean(&fields->existing);
     slot_clean(&fields->create_step);
+    slot_clean(&fields->typed_minutes);
 }
 
 void wp_fields_discard_all(wp_fields *fields)
@@ -383,11 +392,13 @@ void wp_fields_discard_add(wp_fields *fields)
 }
 
 void wp_fields_discard_gone(wp_fields *fields, const wp_ui *ui, const wp_items *items,
-                            bool question)
+                            bool question, bool typed)
 {
     if (fields->existing.dirty && fields->existing.field.kind == WP_FIELD_STEP_TITLE &&
         !step_shown(&fields->existing.field.item, ui, items))
         slot_clean(&fields->existing);
     if (!question)
         slot_clean(&fields->minutes_spent);
+    if (!typed)
+        slot_clean(&fields->typed_minutes);
 }

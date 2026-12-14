@@ -45,9 +45,10 @@ wp_err wp_timer_snooze_store(wp_snooze *snooze, const wp_private *storage, int64
 
 /* 2.3, 2.4: the values of a segment and of a run in the form of 1.12
    step 4, appended.  `task` is any string (valid UTF-8, `task_len`
-   bytes); `by` the install id (16 characters). */
+   bytes); `by` the install id (16 characters); `typed`: with the fifth
+   member `"typed": true` (6.6). */
 wp_err wp_timer_seg_json(wp_buf *out, const uint8_t *task, size_t task_len, const char *by,
-                         int64_t start, int64_t end);
+                         int64_t start, int64_t end, bool typed);
 wp_err wp_timer_run_json(wp_buf *out, const uint8_t *task, size_t task_len, int64_t start);
 
 /* 6.3 rule 3: among the `run` entries of other installs whose effective

@@ -1,4 +1,4 @@
-// covers: 0.1, 0.7, 2.6, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7, 3.12, 10.8, 10.9, 10.10
+// covers: 0.1, 0.7, 2.6, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7, 3.12, 10.8, 10.9, 10.10, 6.6, 7.5
 /* Checks of WO-3.12 (core/src/api_ui.c, and the control tests of api_store.c) on the C fakes of H11:
    every control of waypoint.h, wp_time_passed and wp_screen_now of the real core (wp_open), with
    harness/vectors api_ui.tsv from reference/views.py and reference/storage.py App under the M3
@@ -90,7 +90,7 @@ static bool ma_file;
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
                                   "create_task", "create_todo", "create_step", "minutes_spent",
-                                  "add_title",   "add_length",  "add_step"};
+                                  "add_title",   "add_length",  "add_step",    "typed_minutes"};
 
 static char *dup_text(const char *s)
 {
@@ -146,7 +146,7 @@ static wp_field parse_field(const char *text)
     wp_field f;
     memset(&f, 0, sizeof f);
     bool found = false;
-    for (int k = 0; k < 11; k++)
+    for (int k = 0; k < 12; k++)
         if (strcmp(kind, kind_name[k]) == 0) {
             f.kind = (wp_field_kind)k;
             found = true;
@@ -177,7 +177,7 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 6 };
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 7 };
     const wp_fields_slot *slots[SLOTS];
     size_t count = 0;
     slots[count++] = &f->existing;
@@ -190,6 +190,7 @@ static char *dump(const wp_fields *f)
     slots[count++] = &f->add_title;
     slots[count++] = &f->add_length;
     slots[count++] = &f->add_step;
+    slots[count++] = &f->typed_minutes;
     char *rows[SLOTS];
     size_t n = 0, total = 2;
     for (size_t i = 0; i < count; i++) {
@@ -486,6 +487,7 @@ static int undo_field_of(const char *s)
 {
     return strcmp(s, "place") == 0 ? WP_UNDO_PLACE
            : strcmp(s, "len") == 0 ? WP_UNDO_LENGTH
+           : strcmp(s, "seg") == 0 ? WP_UNDO_SEGMENT
                                    : WP_UNDO_DELETED;
 }
 
@@ -578,6 +580,8 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
         st = wp_stop_now(core);
     else if (IS("save_minutes_spent"))
         st = wp_save_minutes_spent(core);
+    else if (IS("save_typed_minutes")) /* 6.6 */
+        st = wp_save_typed_minutes(core, id_of(a[0]), (int64_t)strtoll(a[1], NULL, 10));
     else if (IS("undo")) {
         wp_stamp stamp;
         memset(&stamp, 0, sizeof stamp);

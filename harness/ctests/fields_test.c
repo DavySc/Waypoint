@@ -34,7 +34,7 @@
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
                                   "create_task", "create_todo", "create_step", "minutes_spent",
-                                  "add_title",   "add_length",  "add_step"};
+                                  "add_title",   "add_length",  "add_step",    "typed_minutes"};
 
 static char *dup_text(const char *s)
 {
@@ -99,7 +99,7 @@ static wp_field parse_field(const char *text)
     wp_field f;
     memset(&f, 0, sizeof f);
     bool found = false;
-    for (int k = 0; k < 11; k++)
+    for (int k = 0; k < 12; k++)
         if (strcmp(kind, kind_name[k]) == 0) {
             f.kind = (wp_field_kind)k;
             found = true;
@@ -240,6 +240,8 @@ static wp_fields_slot *slot_of(wp_fields *f, wp_field field)
         return &f->add_length;
     case WP_FIELD_ADD_STEP:
         return &f->add_step;
+    case WP_FIELD_TYPED_MINUTES:
+        return &f->typed_minutes;
     }
     vec_die("bad field kind");
 }
@@ -283,7 +285,7 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 6 };
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 7 };
     const wp_fields_slot *slots[SLOTS];
     size_t count = 0;
     slots[count++] = &f->existing;
@@ -296,6 +298,7 @@ static char *dump(const wp_fields *f)
     slots[count++] = &f->add_title;
     slots[count++] = &f->add_length;
     slots[count++] = &f->add_step;
+    slots[count++] = &f->typed_minutes;
     char *rows[SLOTS];
     size_t n = 0, total = 2;
     for (size_t i = 0; i < count; i++) {
@@ -364,12 +367,12 @@ static wp_field mk(wp_field_kind kind, const char *item, int index);
 static bool number_kind(wp_field_kind k)
 {
     return k == WP_FIELD_LENGTH || k == WP_FIELD_BUDGET || k == WP_FIELD_MINUTES_SPENT ||
-           k == WP_FIELD_ADD_LENGTH;
+           k == WP_FIELD_ADD_LENGTH || k == WP_FIELD_TYPED_MINUTES;
 }
 
 static wp_field_kind kind_of_name(const char *name, const vec_file *v)
 {
-    for (int k = 0; k < 11; k++)
+    for (int k = 0; k < 12; k++)
         if (strcmp(name, kind_name[k]) == 0)
             return (wp_field_kind)k;
     vec_die("%s:%ld: bad kind %s", v->path, v->number, name);
@@ -434,7 +437,7 @@ static void check_dirty_queries(const vec_file *v, wp_fields *f, const char *wan
                       "wp_fields_dirty of a neighbour of %s", entry[i]);
         }
     }
-    for (int k = 0; k < 11; k++) {
+    for (int k = 0; k < 12; k++) {
         wp_field plain = mk((wp_field_kind)k, NULL, 0);
         bool listed = false;
         for (size_t j = 0; j < n; j++)
@@ -450,7 +453,7 @@ static void check_dirty_queries(const vec_file *v, wp_fields *f, const char *wan
         vec_check(wp_fields_equal(e, f->existing.field), v, "0.7",
                   "wp_fields_existing_dirty gave another field");
     /* Clean each dirty field: it is no longer dirty, and its buffer keeps its memory (MEM-7). */
-    enum { ALL = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 6 };
+    enum { ALL = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 7 };
     wp_fields_slot *all[ALL];
     size_t count = 0;
     all[count++] = &f->existing;
@@ -463,6 +466,7 @@ static void check_dirty_queries(const vec_file *v, wp_fields *f, const char *wan
     all[count++] = &f->add_title;
     all[count++] = &f->add_length;
     all[count++] = &f->add_step;
+    all[count++] = &f->typed_minutes;
     for (size_t i = 0; i < count; i++) {
         if (!all[i]->dirty)
             continue;
@@ -513,7 +517,7 @@ static void check_copy(const vec_file *v, const wp_fields *f, const char *want)
 
 static void expect_shown(const vec_file *v, const state *s, wp_field field, bool want)
 {
-    vec_check(wp_fields_shown(field, &s->ui, &s->items, false) == want, v, "0.7",
+    vec_check(wp_fields_shown(field, &s->ui, &s->items, false, false) == want, v, "0.7",
               "shown(%s) is not %d", vec_str(v, 1), (int)want);
 }
 
@@ -627,7 +631,7 @@ static void run_row(const vec_file *v, state *s, long number)
         uint8_t *before = has_before ? unhex(vec_str(v, 3), &before_len) : NULL;
         const uint8_t *cp = content ? content : (const uint8_t *)"";
         const uint8_t *bp = before ? before : (const uint8_t *)"";
-        bool shown = wp_fields_shown(field, &s->ui, &s->items, false);
+        bool shown = wp_fields_shown(field, &s->ui, &s->items, false, false);
         if (strcmp(row, "is_input") == 0) {
             for (long k = 0; k <= SWEEP_MAX; k++) {
                 if (k == SWEEP_MAX)
@@ -678,7 +682,7 @@ static void run_row(const vec_file *v, state *s, long number)
         if (strcmp(op, "task_view") == 0)
             wp_fields_discard_task_view(&f);
         else if (strcmp(op, "gone") == 0)
-            wp_fields_discard_gone(&f, &s->ui, &s->items, false);
+            wp_fields_discard_gone(&f, &s->ui, &s->items, false, false);
         else
             wp_fields_discard_all(&f);
         vec_check(dump_is(&f, vec_str(v, 2)), v, "0.7", "after discard %s: %s, want %s", op,
@@ -715,11 +719,11 @@ static void make_dirty(wp_fields *f, wp_field field, const char *content)
 
 static void test_kinds(void)
 {
-    static const bool existing[11] = {true,  true,  true,  true,  false, false,
-                                      false, false, false, false, false};
-    static const bool number[11] = {false, true, false, true, false, false,
-                                    false, true, false, true, false};
-    for (int k = 0; k < 11; k++) {
+    static const bool existing[12] = {true,  true,  true,  true,  false, false,
+                                      false, false, false, false, false, false};
+    static const bool number[12] = {false, true, false, true, false, false,
+                                    false, true, false, true, false, true};
+    for (int k = 0; k < 12; k++) {
         vec_check(wp_fields_existing((wp_field_kind)k) == existing[k], NULL, "0.7",
                   "wp_fields_existing(%s)", kind_name[k]);
         vec_check(wp_fields_number((wp_field_kind)k) == number[k] &&
@@ -743,26 +747,27 @@ static void test_question(state *s, const vec_file *v)
     state_load(s, "-", v);
     set_ui(&s->ui, "day,2026-12-08,-");
     wp_field m = mk(WP_FIELD_MINUTES_SPENT, NULL, 0);
-    vec_check(!wp_fields_shown(m, &s->ui, &s->items, false), NULL, "0.7",
+    vec_check(!wp_fields_shown(m, &s->ui, &s->items, false, false), NULL, "0.7",
               "minutes_spent shown without the question");
-    vec_check(wp_fields_shown(m, &s->ui, &s->items, true), NULL, "0.7",
+    vec_check(wp_fields_shown(m, &s->ui, &s->items, true, false), NULL, "0.7",
               "minutes_spent not shown with the question");
     wp_fields f;
     wp_fields_init(&f);
     make_dirty(&f, m, "12");
     make_dirty(&f, mk(WP_FIELD_CREATE_STEP, NULL, 0), "x");
-    wp_fields_discard_gone(&f, &s->ui, &s->items, true);
+    wp_fields_discard_gone(&f, &s->ui, &s->items, true, false);
     vec_check(dump_is(&f, "create_step:-:0:78;minutes_spent:-:0:3132"), NULL, "0.7",
               "discard_gone with the question dropped a field");
-    wp_fields_discard_gone(&f, &s->ui, &s->items, false);
+    wp_fields_discard_gone(&f, &s->ui, &s->items, false, false);
     vec_check(dump_is(&f, "create_step:-:0:78"), NULL, "0.7",
               "discard_gone without the question kept the field of 6.5");
     /* The question itself does not change what the other fields are. */
     set_ui(&s->ui, "settings,2026-12-08,-");
-    vec_check(wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 6), &s->ui, &s->items, true) &&
-                  !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 0), &s->ui, &s->items, true) &&
-                  !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, 2), &s->ui, &s->items, true),
-              NULL, "0.7", "shown in Settings");
+    vec_check(
+        wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 6), &s->ui, &s->items, true, false) &&
+            !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 0), &s->ui, &s->items, true, false) &&
+            !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, 2), &s->ui, &s->items, true, false),
+        NULL, "0.7", "shown in Settings");
     wp_fields_free(&f);
 }
 
@@ -831,27 +836,32 @@ static void test_indexes(state *s, const vec_file *v)
         set_ui(&s->ui, name[view]);
         s->ui.day_count = 2;
         const bool day = view == 0, todo = view <= 1, settings = view == 2;
+        vec_check(wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, 0), &s->ui, &s->items, false,
+                                  false) == day &&
+                      wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n - 1), &s->ui, &s->items,
+                                      false, false) == day &&
+                      !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, -1), &s->ui, &s->items, false,
+                                       false) &&
+                      !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n), &s->ui, &s->items, false,
+                                       false),
+                  NULL, "10.2", "create_task shown, view %d", view);
+        vec_check(wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 0), &s->ui, &s->items, false,
+                                  false) == todo &&
+                      wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 3), &s->ui, &s->items, false,
+                                      false) == todo &&
+                      !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, -1), &s->ui, &s->items, false,
+                                       false) &&
+                      !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 4), &s->ui, &s->items, false,
+                                       false),
+                  NULL, "4.1", "create_todo shown, view %d", view);
         vec_check(
-            wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, 0), &s->ui, &s->items, false) == day &&
-                wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n - 1), &s->ui, &s->items, false) ==
-                    day &&
-                !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, -1), &s->ui, &s->items, false) &&
-                !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n), &s->ui, &s->items, false),
-            NULL, "10.2", "create_task shown, view %d", view);
-        vec_check(
-            wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 0), &s->ui, &s->items, false) == todo &&
-                wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 3), &s->ui, &s->items, false) ==
-                    todo &&
-                !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, -1), &s->ui, &s->items, false) &&
-                !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 4), &s->ui, &s->items, false),
-            NULL, "4.1", "create_todo shown, view %d", view);
-        vec_check(wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 0), &s->ui, &s->items, false) ==
-                          settings &&
-                      wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 6), &s->ui, &s->items, false) ==
-                          settings &&
-                      !wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, -1), &s->ui, &s->items, false) &&
-                      !wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 7), &s->ui, &s->items, false),
-                  NULL, "3.9", "budget shown, view %d", view);
+            wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 0), &s->ui, &s->items, false, false) ==
+                    settings &&
+                wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 6), &s->ui, &s->items, false, false) ==
+                    settings &&
+                !wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, -1), &s->ui, &s->items, false, false) &&
+                !wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 7), &s->ui, &s->items, false, false),
+            NULL, "3.9", "budget shown, view %d", view);
     }
 
     /* Dirty queries with an index outside the range: never dirty, whatever else is dirty. */

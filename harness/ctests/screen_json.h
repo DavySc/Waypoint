@@ -21,6 +21,8 @@
  *   len_undo and len_undo_stamp, and "note":null|{"keep","lines":[text],"minutes","task","use"}
  *   (8.5, 8.6); from M5 on (D-M5-10) also, in every card, "timer":"start"|"stop"|null and
  *   "timer_display":S|null, and at the top level "question":null|{"minutes_spent":input,"text"}.
+   Edge batch 2 (docs/PLAN.md D-L-6): in M4, a card gains "typed_undo":undo line|null (its "task"
+   the segment's id) and the task view "typed":null|{"done":N,"minutes":input,"text"} (6.6).
  *   undo line {"stamp":[l,c,"d"],"task","text"}, text {"colour","tappable","text"}, panel offer
  *   {"length","lines":[text],"primary","task","title"}; a card gains "len_undo":S|null and
  *   "len_undo_stamp":[l,c,"d"]|null; day gains "line":text and "moved":undo line|null; todo gains
@@ -297,6 +299,10 @@ static inline void sj_card(wp_buf *b, const wp_card *c)
     }
     sj_put(b, ",\"title\":");
     sj_string(b, c->title);
+    if (sj_m4) {
+        sj_put(b, ",\"typed_undo\":"); /* 6.6, 7.5 (docs/PLAN.md D-L-6) */
+        sj_undo_line(b, &c->typed_undo);
+    }
     sj_put(b, "}");
 }
 
@@ -562,6 +568,20 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         }
         sj_put(out, "],\"title\":");
         sj_input(out, &s->task_title);
+        if (sj_m4) { /* 6.6 */
+            sj_put(out, ",\"typed\":");
+            if (s->typed_label) {
+                sj_put(out, "{\"done\":");
+                sj_int(out, (long long)s->typed_done);
+                sj_put(out, ",\"minutes\":");
+                sj_input(out, &s->typed_minutes);
+                sj_put(out, ",\"text\":");
+                sj_string(out, s->typed_label);
+                sj_put(out, "}");
+            } else {
+                sj_put(out, "null");
+            }
+        }
         sj_put(out, "}");
     } else {
         sj_put(out, "null");
@@ -673,9 +693,11 @@ static inline bool sj_card_later_zero(const wp_card *c, int mode)
         (c->ticked && c->timer != WP_TIMER_NONE))
         return false;
     if (mode == 0)
-        return sj_zero_undo(&c->length_undo);
-    if (mode == 2 && c->length_undo.text == NULL)
-        return sj_zero_undo(&c->length_undo);
+        return sj_zero_undo(&c->length_undo) && sj_zero_undo(&c->typed_undo);
+    if (mode == 2 && c->length_undo.text == NULL && !sj_zero_undo(&c->length_undo))
+        return false;
+    if (mode == 2 && c->typed_undo.text == NULL)
+        return sj_zero_undo(&c->typed_undo);
     return true;
 }
 
@@ -804,6 +826,12 @@ static inline const char *screen_unset_mode(const wp_screen *s, int mode)
     if (s->task) {
         if (!sj_card_later_zero(s->task, mode))
             return "the task card's timer or undo";
+        if (s->typed_label == NULL && (!sj_zero_input(&s->typed_minutes) || s->typed_done != 0))
+            return "the typed field without its label (6.6)";
+        if (s->typed_label != NULL && s->typed_minutes.content == NULL)
+            return "the typed field's content (6.6)";
+    } else if (s->typed_label || !sj_zero_input(&s->typed_minutes) || s->typed_done != 0) {
+        return "the typed field while the task view is closed (6.6)";
     } else if (!sj_zero_input(&s->task_title) || !sj_zero_input(&s->task_length) ||
                !sj_zero_input(&s->create_step) || s->task_has_start_control || s->task_start != 0 ||
                s->steps || s->step_count) {

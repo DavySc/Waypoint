@@ -6,9 +6,10 @@
 
 #include "buf.h"
 
-/* 8.3: U from the measured minutes (each >= 1) of the three samples of
-   8.2, in any order: the middle one, rounded as 8.3 says. */
-int wp_usually_round(const int64_t samples[3]);
+/* 8.3: U from the measured minutes (each >= 1) of the `count` (2 or 3)
+   samples of 8.2, in any order: m is the middle one of three, the greater
+   of two, rounded as 8.3 says. */
+int wp_usually_round(const int64_t samples[3], size_t count);
 
 typedef enum wp_usually_note_kind {
     WP_USUALLY_NOTE_NONE = 0, /* no note */
@@ -19,7 +20,7 @@ typedef enum wp_usually_note_kind {
 
 /* 8.4 for a visible task whose done is null, with length `len` and kept
    value `kept` (both 0..1440).  `has_usual` is false when the task has no
-   "usually" (fewer than three samples); then `usual` is not read. */
+   "usually" (fewer than two samples); then `usual` is not read. */
 wp_usually_note_kind wp_usually_note(int len, int kept, bool has_usual, int usual);
 
 /* 8.4: append the note's text without its leading "· ": "guess" or

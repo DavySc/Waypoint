@@ -1,7 +1,7 @@
 #ifndef WP_UNDOLINE_H
 #define WP_UNDOLINE_H
 
-/* core/src/undoline.h: the three undo lines of 7.5. */
+/* core/src/undoline.h: the undo lines of 7.5. */
 #include "items.h"
 #include "undo.h"
 
@@ -23,6 +23,16 @@ wp_err wp_undoline_moved(const wp_undo_slots *undo, wp_cache *cache, const wp_it
 /* 7.5 `deleted`: the line at the bottom of the screen. */
 wp_err wp_undoline_deleted(const wp_undo_slots *undo, wp_cache *cache, const wp_items *items,
                            wp_arena *arena, wp_undoline *out);
+/* 7.5 `seg`: "Saved N · Undo" on the card of items->tasks[t] (visible) for the typed
+   segment (6.6) of that task on offer with the greatest slot stamp; `task` of the line is
+   the segment's id. */
+wp_err wp_undoline_typed(const wp_undo_slots *undo, wp_cache *cache, const wp_items *items,
+                         size_t t, wp_arena *arena, wp_undoline *out);
+/* *t = the index in items->tasks of the task of the typed segment `segment` whose slot
+   (WP_UNDO_SEGMENT) is filled, or SIZE_MAX (no slot, or the snapshot has no such task).
+   WP_ERR_NO_MEMORY. */
+wp_err wp_undoline_typed_task(const wp_undo_slots *undo, const wp_id *segment,
+                              const wp_items *items, wp_arena *arena, size_t *t);
 /* Every function: WP_ERR_CACHE or WP_ERR_NO_MEMORY leave *out untouched. */
 
 #endif /* WP_UNDOLINE_H */

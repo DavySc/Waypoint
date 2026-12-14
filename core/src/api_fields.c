@@ -60,8 +60,10 @@ wp_status wp_field_enter(wp_core *core, wp_field field)
     e = wp_ui_field_shown(core, plain, &shown);
     if (e != WP_ERR_OK || store->unavailable || !shown)
         return wp_ui_status(core, e);
-    /* 0.7: Enter in the field of 6.5 and in the add sheet's length input does nothing. */
-    if (plain.kind != WP_FIELD_MINUTES_SPENT && plain.kind != WP_FIELD_ADD_LENGTH) {
+    /* 0.7: Enter in the fields of 6.5 and 6.6 and in the add sheet's length input does
+       nothing. */
+    if (plain.kind != WP_FIELD_MINUTES_SPENT && plain.kind != WP_FIELD_ADD_LENGTH &&
+        plain.kind != WP_FIELD_TYPED_MINUTES) {
         bool stopped;
         e = wp_ui_commit(core, plain, &stopped);
     }

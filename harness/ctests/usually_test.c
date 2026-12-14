@@ -27,10 +27,15 @@ int main(int argc, char **argv)
         const char *kind = vec_str(&v, 0);
         if (strcmp(kind, "round") == 0) {
             const int64_t s[3] = {vec_int(&v, 1), vec_int(&v, 2), vec_int(&v, 3)};
-            int got = wp_usually_round(s);
+            int got = wp_usually_round(s, 3);
             vec_check(got == vec_int(&v, 4), &v, "8.3",
                       "round(%lld, %lld, %lld) gave %d, want %lld", vec_int(&v, 1), vec_int(&v, 2),
                       vec_int(&v, 3), got, vec_int(&v, 4));
+        } else if (strcmp(kind, "round2") == 0) { /* 8.3: m the greater of two */
+            const int64_t s[3] = {vec_int(&v, 1), vec_int(&v, 2), 0};
+            int got = wp_usually_round(s, 2);
+            vec_check(got == vec_int(&v, 3), &v, "8.3", "round(%lld, %lld) gave %d, want %lld",
+                      vec_int(&v, 1), vec_int(&v, 2), got, vec_int(&v, 3));
         } else if (strcmp(kind, "note") == 0) {
             int len = (int)vec_int(&v, 1), kept = (int)vec_int(&v, 2), u = (int)vec_int(&v, 4);
             bool has = vec_int(&v, 3) != 0;
@@ -76,9 +81,13 @@ int main(int argc, char **argv)
         const int64_t down[3] = {130, 60, 100};
         const int64_t low[3] = {60, 130, 100};
         const int64_t mid[3] = {100, 60, 130};
-        vec_check(wp_usually_round(up) == 100 && wp_usually_round(down) == 100 &&
-                      wp_usually_round(low) == 100 && wp_usually_round(mid) == 100,
+        vec_check(wp_usually_round(up, 3) == 100 && wp_usually_round(down, 3) == 100 &&
+                      wp_usually_round(low, 3) == 100 && wp_usually_round(mid, 3) == 100,
                   NULL, "8.3", "the median of three samples is wrong");
+        /* Two samples (8.3): the greater, in either order; neither the lesser nor the mean. */
+        const int64_t two[3] = {30, 100, 0}, owt[3] = {100, 30, 0};
+        vec_check(wp_usually_round(two, 2) == 100 && wp_usually_round(owt, 2) == 100, NULL, "8.3",
+                  "the usual of two samples is not the greater");
     }
     return vec_done("usually");
 }

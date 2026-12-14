@@ -1,4 +1,4 @@
-// covers: 1.14, 4.1, 4.2, 4.4, 6.5, 10.2, 10.6, 10.7, 10.8, 10.9, 10.10
+// covers: 1.14, 4.1, 4.2, 4.4, 6.5, 10.2, 10.6, 10.7, 10.8, 10.9, 10.10, 6.6
 /* Checks of WO-3.10 (core/src/screen.h) against harness/vectors screen.tsv: wp_screen_build on a
    state the reference's Install.screen() (reference/screen.py) shows, serialised with
    screen_json.h and compared as text with the reference's screen() under the M3 projection of
@@ -39,6 +39,7 @@
 #include "buf.h"
 #include "cache.h"
 #include "crc32.h"
+#include "day.h"
 #include "entries.h"
 #include "fields.h"
 #include "hlc.h"
@@ -59,7 +60,7 @@
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
                                   "create_task", "create_todo", "create_step", "minutes_spent",
-                                  "add_title",   "add_length",  "add_step"};
+                                  "add_title",   "add_length",  "add_step",    "typed_minutes"};
 
 static char *dup_text(const char *s)
 {
@@ -257,6 +258,8 @@ static wp_fields_slot *slot_of(wp_fields *f, wp_field field)
         return &f->add_length;
     case WP_FIELD_ADD_STEP:
         return &f->add_step;
+    case WP_FIELD_TYPED_MINUTES:
+        return &f->typed_minutes;
     }
     vec_die("bad field kind");
 }
@@ -275,7 +278,7 @@ static wp_field parse_field(const char *text)
     wp_field f;
     memset(&f, 0, sizeof f);
     bool found = false;
-    for (int k = 0; k < 11; k++)
+    for (int k = 0; k < 12; k++)
         if (strcmp(kind, kind_name[k]) == 0) {
             f.kind = (wp_field_kind)k;
             found = true;
@@ -373,6 +376,7 @@ static wp_undo_field field_of(const char *name)
 {
     return strcmp(name, "place") == 0 ? WP_UNDO_PLACE
            : strcmp(name, "len") == 0 ? WP_UNDO_LENGTH
+           : strcmp(name, "seg") == 0 ? WP_UNDO_SEGMENT
                                       : WP_UNDO_DELETED;
 }
 
@@ -433,6 +437,38 @@ static int64_t today_start_of(long long reading)
     if (day > INT64_MAX / 86400000 || day < INT64_MIN / 86400000)
         return 0;
     return wp_hlc_now(day * 86400000);
+}
+
+/* The local date of `reading` with the generator's clock (offset 0), replaced by 1970-01-01 or
+   9999-12-31 outside them as the host's clock is (0.1): the "today" of the M3 rows, whose next
+   task (10.10) is on today and whose next_change holds its later starts. */
+static wp_date date_of_reading(long long reading)
+{
+    long long z = reading / 86400000 - (reading % 86400000 != 0 && reading < 0);
+    if (z < 0 || z > 2932896)
+        return wp_day_today(z < 0 ? 1969 : 10000, 1, 1);
+    z += 719468; /* days from 0000-03-01 (H. Hinnant's civil_from_days) */
+    const long long era = z / 146097, doe = z - era * 146097;
+    const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+    const int day = (int)(doy - (153 * mp + 2) / 5 + 1), month = (int)(mp < 10 ? mp + 3 : mp - 9);
+    return wp_day_today((int)(yoe + era * 400 + (month <= 2)), month, day);
+}
+
+/* 10.10: the time of day wp_screen_now gives for `reading` with the generator's clock (offset 0):
+   0 when the local date is before 1970-01-01, 1439 when after 9999-12-31 (today replaced, 0.1),
+   else the minutes from today_start_of(reading) to wp_hlc_now(reading), 0..1439. */
+static int time_of_day_of(long long reading)
+{
+    long long day = reading / 86400000;
+    if (reading % 86400000 != 0 && reading < 0)
+        day--;
+    if (day < 0)
+        return 0;
+    if (day > 2932896) /* 9999-12-31 */
+        return 1439;
+    const int64_t minutes = (wp_hlc_now(reading) - today_start_of(reading)) / 60000;
+    return minutes < 0 ? 0 : minutes > 1439 ? 1439 : (int)minutes;
 }
 
 /* Every allocation of the screen's arena failing in turn: the arena already holds all but `room`
@@ -512,10 +548,15 @@ static void row(const vec_file *v, long number)
     in.now = wp_hlc_now(reading);
     in.clock_in_range = reading >= 0 && reading < ((long long)1 << 53);
     in.today_start = today_start_of(reading);
+    in.time_of_day = time_of_day_of(reading);
+    {
+        long long rday = reading / 86400000 - (reading % 86400000 != 0 && reading < 0);
+        in.today_replaced = rday < 0 || rday > 2932896;
+    }
 #ifdef WP_HAS_M4_SCREEN
     /* The M3 rows: no slot, a local date (the day line is not part of their projection). */
     wp_undo_slots undo;
-    wp_undo_init(&undo, m4 ? date_of(v, vec_str(v, 9)) : (wp_date){2027, 1, 15});
+    wp_undo_init(&undo, m4 ? date_of(v, vec_str(v, 9)) : date_of_reading(reading));
     if (m4)
         slots_load(v, &undo, vec_str(v, 10));
     in.undo = &undo;
@@ -639,6 +680,7 @@ static void direct_state(state *s, wp_screen_in *in, const char *lines_hex, cons
     in->now = 1800000000000;
     in->clock_in_range = true;
     in->today_start = today_start_of(1800000000000);
+    in->time_of_day = time_of_day_of(1800000000000);
 #ifdef WP_HAS_M4_SCREEN
     wp_undo_free(&direct_undo);
     wp_undo_init(&direct_undo, (wp_date){2026, 12, 8});

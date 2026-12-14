@@ -9,11 +9,14 @@
 
 enum { WP_USUALLY_DAY = 1440, WP_USUALLY_MIN = 5, WP_USUALLY_NEAR = 10 };
 
-int wp_usually_round(const int64_t samples[3])
+int wp_usually_round(const int64_t samples[3], size_t count)
 {
-    int64_t a = samples[0], b = samples[1], c = samples[2];
-    int64_t m;
-    if ((a <= b && b <= c) || (c <= b && b <= a))
+    WP_ASSERT(count == 2 || count == 3);
+    int64_t a = samples[0], b = samples[1], c = count == 3 ? samples[2] : 0;
+    int64_t m = 0;
+    if (count == 2) /* the greater of two */
+        m = a > b ? a : b;
+    else if ((a <= b && b <= c) || (c <= b && b <= a))
         m = b;
     else if ((b <= a && a <= c) || (c <= a && a <= b))
         m = a;

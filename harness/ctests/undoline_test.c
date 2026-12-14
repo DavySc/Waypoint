@@ -102,6 +102,8 @@ static wp_undo_field field_of(const char *name)
         return WP_UNDO_LENGTH;
     if (strcmp(name, "deleted") == 0)
         return WP_UNDO_DELETED;
+    if (strcmp(name, "seg") == 0)
+        return WP_UNDO_SEGMENT;
     vec_die("bad field %s", name);
 }
 
