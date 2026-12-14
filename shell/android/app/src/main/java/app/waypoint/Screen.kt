@@ -44,6 +44,7 @@ object UndoField {
     const val PLACE = 0
     const val LENGTH = 1
     const val DELETED = 2
+    const val SEGMENT = 3
 }
 
 /** wp_field_kind */
@@ -59,6 +60,8 @@ object FieldKind {
     const val ADD_TITLE = 8
     const val ADD_LENGTH = 9
     const val ADD_STEP = 10
+    /** 6.6: "How long did it take?" of the open task view. */
+    const val TYPED_MINUTES = 11
 }
 
 /** The four parts of a day (WP_PART_*). */
@@ -97,6 +100,8 @@ data class Card(
     val fold: Int = Fold.NONE,
     /** The visible steps while unfolded, else empty. */
     val steps: List<CardStep> = emptyList(),
+    /** 7.5: "Saved N · Undo" of a typed segment (6.6); its `task` is the segment. */
+    val typedUndo: UndoOffer = UndoOffer(null, "", UndoField.SEGMENT, Stamp(0, 0, "")),
 )
 
 /** A To-do group (SPEC 4.1): prio 3..0, or -1 for "Done", which has no input. */
@@ -182,6 +187,11 @@ data class TaskView(
     val hasStartControl: Boolean,
     /** Time of day in minutes, or -1. */
     val start: Int,
+    /** 6.6: "How long did it take?" while the task is untimed today, else null. */
+    val typedLabel: String? = null,
+    val typedMinutes: Input = Input("", false),
+    /** The task's done (ms) the screen showed; Save passes it back (0.1). */
+    val typedDone: Long = 0,
     val steps: List<Step>,
 )
 

@@ -72,6 +72,9 @@ class ScreenCodecTest {
         assertEquals("Changed from 30 min · Undo", run.lengthUndo.text)
         assertEquals(UndoField.LENGTH, run.lengthUndo.field)
         assertEquals(Stamp(1765100000000L, 3, "0123456789abcdef"), run.lengthUndo.stamp)
+        assertEquals("Saved 25 · Undo", run.typedUndo.text)
+        assertEquals("g00000000000000b7", run.typedUndo.task)
+        assertEquals(UndoField.SEGMENT, run.typedUndo.field)
         val job = s.parts[1].cards[1]
         assertNull(job.priority)
         assertEquals(Timer.START, job.timer)
@@ -107,6 +110,9 @@ class ScreenCodecTest {
         assertEquals(Input("45", true), t.length)
         assertTrue(t.hasStartControl)
         assertEquals(540, t.start)
+        assertEquals("How long did it take?", t.typedLabel)
+        assertEquals("25", t.typedMinutes.content)
+        assertEquals(1765100000000L, t.typedDone)
         assertEquals(
             listOf(
                 Step("s00000000000000c1", Input("Warm up", true), true, "run"),

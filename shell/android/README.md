@@ -159,6 +159,10 @@ export". What leaves the device at all is in `docs/PRIVACY.md`.
   (primary) and a dark Stop pill. Focus finds the running task wherever it is (the
   glance's running card, 10.8); today shows "Next: <title>" with a one-tap
   Start (10.10), and so does an idle Focus.
+- "How long did it take?" (6.6, PR 85): the task view of a task done today
+  with no timer shows the core's label, a minutes field and Save (posts
+  SAVE_TYPED_MINUTES with the screen's typed_done in stamp.l); a card draws
+  "Saved N · Undo" (typed_undo) under its length Undo.
 - Davy (2026-12-12): a sideways swipe over the Day view goes to the next
   (left) or previous (right) day, as the week strip's arrows-free swipe goes a
   week. Cards come first: a lifted card and the week strip consume their own

@@ -75,6 +75,7 @@ static void card(cursor *c, wp_card *k)
     }
     k->timer_display = text(c, k->timer_display);
     offer(c, &k->length_undo);
+    offer(c, &k->typed_undo); /* 6.6: "Saved N · Undo" */
     /* 10.7: the steps of an unfolded card. */
     const wp_card_step *steps = k->steps;
     wp_card_step *sdst = array(c, steps, k->step_count, sizeof *steps);
@@ -195,6 +196,9 @@ static void walk(cursor *c, wp_screen *s)
     winput(c, &s->task_title);
     winput(c, &s->task_length);
     winput(c, &s->create_step);
+    /* 6.6: "How long did it take?" (typed_done is copied with the screen). */
+    s->typed_label = text(c, s->typed_label);
+    winput(c, &s->typed_minutes);
     const wp_step *steps = s->steps;
     wp_step *sdst = array(c, steps, s->step_count, sizeof *steps);
     for (size_t i = 0; i < s->step_count; i++) {

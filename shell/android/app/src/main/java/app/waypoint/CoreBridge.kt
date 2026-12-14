@@ -85,6 +85,9 @@ object Act {
     const val ADD_DELETE_STEP = 59
     const val ADD_SAVE = 60
     const val ADD_CANCEL = 61
+
+    /** 6.6: Save of "How long did it take?": id = task, stamp.l = typed_done. */
+    const val SAVE_TYPED_MINUTES = 62
 }
 
 /**
