@@ -1274,6 +1274,39 @@ built by `shell/android`) names `WP_FIELD_TYPED_MINUTES` in its two
 switches over the field kinds (`-Werror=switch`) and has a
 `wp_save_typed_minutes` that does nothing, as its `wp_save_minutes_spent`.
 
+## Devices in Settings (sync health)
+
+SPEC changes (commits 05dabd5 and 510bc73): 1.15 (the device's name,
+given by the interface after a start; "This device", a line per other
+device with its last change, the conflict copies of the folder), 2.5a
+(the device item `d` + install id, field `name`), 10.2 (Settings shows
+them), section 2's intro (the kind `d`).  `waypoint.h` changes only
+additively; `wp_host` is unchanged.
+
+| # | Decision |
+|---|---|
+| D-D-1 | **The item.**  `d` + 16 lowercase hex is a device (`id.c` `WP_KIND_DEVICE`, at the end of the enum), field `name` a clean title, default `""` (`values.c`).  No list, card or rule reads it but the Settings lines. |
+| D-D-2 | **The name edit** is `wp_set_device_name(core, name)`: 0.3 (`wp_input_clean`) and 3.1 cleaning, then one edit of `name` on `d` + own id with its own "now" (`actions.c wp_actions_device_name`, mode: no undo slot, no field commit).  It is not a user action (`wp_ui_action` is not called): nothing closes, no dirty field is committed, the folder error stays.  An empty name writes nothing; a name equal to the effective value is dropped by 1.12 step 1, which is the spec's "differs" (the effective value of an equal name is the raw one); "Folder unavailable" mode makes no edit (`edits.c`, outcome `disabled`).  A name not written (out of memory, 1.12 stops or fails) is given again at the next start: no retry. |
+| D-D-3 | **Other devices** are read in one query over every entry (`entries.c wp_entries_devices`: `d`, `max(l)` grouped by `d`, by last change descending, then id), only to build Settings (one scan per Settings screen; M7 measures it with the rest, PERF-2).  The own install is skipped after its row is checked; a `d` that is not 16 bytes or an `l` outside 0..2^53 is a cache error (MEM-4), as for every reader.  A name that is not a clean title reads as its default (1.6), and the empty name shows the first 8 characters of the id. |
+| D-D-4 | **Days from the start of today.**  The clock interface has `local_date` and `today_start_ms` only, so R is counted from S = the start of today: "today" when l ≥ S (also when l is after now), else N = ceil((S − l) / 86400000), "yesterday" for N = 1, "N days ago" otherwise (`fmt.c wp_fmt_last_change`).  The days shown change when the date does, which every shell already reports (`wp_time_passed`). |
+| D-D-5 | **Conflict copies** are the logs listed by the most recent read pass that could list the folder whose name is not exactly `<16 hex>.log` (length 20, `logname.h WP_LOGNAME_OWN_LEN`): sync-tool copies and the copies of 3.10.  `readpass.c` counts them right after the listing into `store.conflict_copies`; a pass that cannot list changes nothing; 0 before the first.  "1 conflict copy in the folder" or "N conflict copies in the folder"; none when 0. |
+| D-D-6 | **Interfaces.**  `set_device_name(text)` is an event of the comparison (`adapter.py` PRESSES: 59), not a control of `views.py`: the reference refreshes, sets the name and refreshes, with no commit and no change to the folder error.  The shells call it once after each `wp_open`, never from a user's input. |
+| D-D-7 | **API** (additive): `wp_set_device_name`, `wp_device_line`, `WP_DEVICES_HEADING`, and at the end of `wp_screen` `this_device`, `devices`, `device_count`, `conflict_copies` (NULL and 0 outside Settings; `devices` NULL when there are none).  `waypoint_h.frozen` rewritten. |
+| D-D-8 | **Checks.**  Reference: `items.py`, `install.py` (`set_device_name`, `device_name`, `other_devices`, `last_change_text`, `device_lines`), `storage.py` (`conflicts`, `conflict_text`), `screen.py`, `views.py`; `harness/tests/test_devices.py` (26 plants, every one found by its tests and by the whole comparison).  Core: `id.c`, `values.c`, `entries.c`, `fmt.c`, `readpass.c`, `actions.c`, `api_store.c`, `screen.c`.  Vectors (new phases last, TEST-11): `id`, `values`, `effective` (the device item; the older phases skip the kind `d`), `fmt` (`conflicts`, `last_change`), `api_ui4` `_a9_scripts` (names typed, other devices around the start of today, the next day, conflict files, the mode, a dirty field with a folder error).  ctests: `id`, `fmt`, `screen_json`, `api_ui` (the name with no cache, every allocation failing, NULL, after an exit), `entries` (SQLite failing in turn, broken rows, UTF-16).  Coverage: two reviewed rows in `devices_make` (appends of at most 50 bytes to a scratch buffer that holds its first 64-byte block).  Layer 3: the step `device_name` (weight 3, last in VOCABULARY): the name after a restart, twice, in Settings, and in "Folder unavailable" mode after a conflict copy was read; an install that only names itself (`00000000000000dc`) writes its name now or exactly two days before the start of today.  The whole corpus changed, so `hints.json` was measured again (every plant from sequence 0, budget 1000).  The "disabled" outcome of an edit is now reached (the name in the mode).  Off `plants.KNOWN_MISSES`, now found: `test_storage_unavailable.EditsInTheMode` and `test_sim_plants.EditsInFolderUnavailableMode` (23: the name in the mode), `test_steps.RenameCutNotCleanedAgain` (553; under M3, M4, M5 at 79, 40, 154).  On it (CHECK-CHANGE): `test_storage_edit.UndoEmptiesItsSlotWhateverHappened` (was 581, now after 1000; test_storage_edit.py finds it). |
+| D-D-9 | **Scopes.**  1.15 is of no milestone's scope: the M3, M4 and M5 vocabularies leave the step and the press out (`scope.DEVICE_STEPS`; their corpora and hints are unchanged) and their projections drop the three Settings members, which both sides show. |
+
+What a shell changes: nothing is required (new members at the end of
+`wp_screen`, a new function).  To show the feature: after each `wp_open`
+call `wp_set_device_name` with the system's name for the device (Windows:
+`GetComputerNameExW(ComputerNamePhysicalDnsHostname)` in WTF-8, given by
+`core_thread.c` from `wpw_core_thread.device_name`; Android:
+`Settings.Global.DEVICE_NAME`, else `Build.MODEL`, passed to
+`nativeStart`); in Settings draw `WP_DEVICES_HEADING`, `this_device`,
+each `devices[i].text` and `conflict_copies` like the lines of 1.9 and
+1.14.  A copy of the screen must copy the new members (the Windows
+snapshot does; the Android codec is version 9 and carries them after the
+glance).  The stub core takes the name and shows sample lines.
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a
