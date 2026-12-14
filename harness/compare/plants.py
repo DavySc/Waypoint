@@ -1039,13 +1039,6 @@ KNOWN_MISSES = {
     "test_fields.TodoInputOfAnyName": _NO_SUCH_EVENT
         + " (the corpus names the four inputs of the To-do groups, \"todo0\" to \"todo3\", "
         "only; a core refuses any other index with WP_INVALID_ARGUMENT)",
-    # The steps on cards and the step icons with the note's lines of 8.6 (#62)
-    # in one corpus: found at sequence 629 without the steps of PR 57.
-    "test_usually.LinesSayNoneFree":
-        "reachable, rare (not within the first 1000 sequences of the corpus with the "
-        "steps on cards and the step icons): an open note with a line of a day that the "
-        "usual length would fill exactly (0 min free); test_usually.py and the vectors "
-        "of api_ui4 (budget 170) find it",
     # Suggested tasks (4.5, #61) with repeating tasks (docs/PLAN.md D-R-17).
     "test_repeat.RepeatingTaskSuggested":
         "reachable, rare (not within the first 1000 sequences): a series that still "
@@ -1092,25 +1085,21 @@ KNOWN_MISSES = {
         "reachable, rare (not within the first 1000 sequences of the corpus with the "
         "steps of 6.6; found before it): a note opened from a task view for another "
         "task's card; test_views.py finds it",
-    "test_steps.RenameCutNotCleanedAgain":
-        "reachable, rare (not within the first 1000 sequences of the corpus with the "
-        "steps of 6.6; found before it): a step renamed to a text whose first 200 "
-        "characters end in white space; test_steps.py finds it",
-    "test_learning.EIncludesTypedSegments":
-        "reachable, rare: a typed segment of this install that ends after the clock "
-        "(a task ticked, then the clock set back, then its time typed and a timer "
-        "started); test_learning.py finds it",
     "test_learning.NextSkipsTheCurrentMinute":
         "reachable, rare: the next line read in the very minute a task's start names "
         "(the starts of the corpus are fixed times, its clock moves by fixed steps); "
         "test_learning.py and the api_ui4 vectors find it",
-    "test_learning.NextAtTheEndsByTheClock":
-        "reachable, rare: a later start on 1970-01-01 or 9999-12-31 with the next line "
-        "shown, where the time of day stays at 0 or 1439; test_learning.py finds it",
     "test_learning.SecondSaveWritesADuplicate": _NO_SUCH_EVENT
         + " (the control of 0.1 refuses Save once the task is timed, so the check of "
         "6.6 inside Save is never reached by a press; test_learning.py calls it)",
     "test_learning.TypedFalseAccepted":
         "no step writes a segment with \"typed\": false (2.3 allows only true); the "
         "`odd` step's values do not include it; test_learning.py finds it",
+    # Edge batch 2 with repeating tasks in one corpus (docs/PLAN.md "Repeating
+    # tasks", merge with edge batch 2): found at sequence 43 on main.
+    "test_fields.InputTestedBeforeCleaning":
+        "reachable, rare (not within the first 1000 sequences of the corpus with both "
+        "the steps of 6.6 and those of repeating tasks; found at 43 before): input that "
+        "differs from the field's content only by what 0.3 cleans away; "
+        "test_fields.py finds it",
 }
