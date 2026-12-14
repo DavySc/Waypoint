@@ -377,6 +377,9 @@ _TIMER_RULE = ("differs only in the timer rule of 3.4 and 3.5 (ending the own ru
 _SUGGESTED = ("differs only in the suggested tasks of 4.5 (which candidates the To-do list "
               "offers): they came after M4, their controls are not pressed and the "
               "suggestions are projected away; the whole comparison finds it")
+_TYPED = ("differs only in time entered after the fact (6.6): M5 (docs/PLAN.md D-L-9); "
+          "the scope's reference has no task untimed today, so its field and Save are "
+          "never shown or taken")
 # test_card_steps.TickOnAFoldedCard, test_views.ANoteOfAnyTaskInTheTaskView,
 # DeleteOnAListedTaskNotShown and DeleteOnlyInTheTaskView were on these lists
 # from PR 77; with repeating tasks the whole comparison misses them too
@@ -562,6 +565,9 @@ KNOWN_MISSES = {
     "test_usual_length.NoNoteWithoutALength": _NOTE,
     "test_usual_length.GuessWithoutALength": _NOTE,
     "test_usual_length.KeepZeroMinutes": _NOTE,
+    # Edge batch 2 with repeating tasks (docs/PLAN.md "Repeating tasks", merge
+    # with edge batch 2): 6.6 on an occurrence.
+    "test_repeat.TypedOnTheSeries": _TYPED,
 }
 
 
@@ -576,7 +582,7 @@ _PLAIN = ("differs only in the Python type of a part of the screen (a dict subcl
           "plain data, as screen_from_c gives the core's; the whole comparison finds it")
 M4_KNOWN_MISSES = dict(
     {name: why for name, why in KNOWN_MISSES.items()
-     if why in (_QUESTION, _NOTE, _TIMER, _TIMER_RULE, _SUGGESTED) and name not in _M4_FOUND},
+     if why in (_QUESTION, _NOTE, _TIMER, _TIMER_RULE, _SUGGESTED, _TYPED) and name not in _M4_FOUND},
     **{
         "test_views.OpeningANoteKeepsThePanel": _NOTE,
         "test_screen.TextsAsObjects": _PLAIN,
