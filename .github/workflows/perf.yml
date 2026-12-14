@@ -1,0 +1,38 @@
+name: perf
+
+# The perf bench (docs/PERF.md) on a PR that changes the core or the bench: the numbers in the
+# job summary, against tools/bench/budgets.json.  Measured, not gated: not in all-green (a
+# shared runner's speed varies by tens of percent).  On main the evidence workflow runs it for
+# the gate report.
+on:
+  pull_request:
+    paths:
+      - "core/**"
+      - "tools/bench/**"
+      - ".github/workflows/perf.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  perf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Bench
+        run: tools/bench/run.sh perf 9 3 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf
+          path: perf/
+          retention-days: 14

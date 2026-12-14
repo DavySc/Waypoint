@@ -1,6 +1,18 @@
 package app.waypoint.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import app.waypoint.Updater
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.border
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -44,10 +56,9 @@ private const val TAB_FOCUS = 2
  * whole-screen.
  */
 @Composable
-fun App(s: Screen, onChangeFolder: () -> Unit) {
+fun App(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
     val p = Theme.colours
     var focus by remember { mutableStateOf(false) }
-    var adding by remember { mutableStateOf(false) }
     // The running card (10.3) of the Day view, for Focus.
     val running = s.parts.flatMap { it.cards }.firstOrNull { it.timer == Timer.STOP }
     if (s.view != View.DAY && focus) focus = false
@@ -73,7 +84,7 @@ fun App(s: Screen, onChangeFolder: () -> Unit) {
     val tab = when {
         focus -> TAB_FOCUS
         s.view == View.TODO -> TAB_TODO
-        s.view == View.DAY -> TAB_TODAY
+        s.view == View.DAY || s.view == View.MONTH -> TAB_TODAY
         else -> -1
     }
     CompositionLocalProvider(LocalDrag provides drag) {
@@ -94,21 +105,27 @@ fun App(s: Screen, onChangeFolder: () -> Unit) {
                             .fillMaxWidth()
                             .onGloballyPositioned { drag.viewport = it.boundsInRoot() }
                             .verticalScroll(scroll, enabled = !drag.active)
+                            // Swiped sideways, the Day view goes to the next or the previous day.
+                            // Children come first: a lifted card or the week strip consumes
+                            // its own moves, so this sees only a swipe of the day itself.
+                            .let { if (!focus && s.view == View.DAY && s.task == null) it.daySwipe(s.day) else it }
                             .padding(start = Size.pad, end = Size.pad, top = 28.dp, bottom = 8.dp)
                             .testTag("view"),
                     ) {
                         when {
                             focus -> FocusView(s, focusTask)
                             s.view == View.TODO -> TodoView(s)
-                            s.view == View.SETTINGS -> SettingsView(s, onChangeFolder)
-                            else -> DayView(s) { adding = true }
+                            s.view == View.SETTINGS -> SettingsView(s, onChangeFolder, onExport)
+                            s.view == View.MONTH -> MonthView(s)
+                            else -> DayView(s)
                         }
                     }
                     Toast(s.deleteUndo, Modifier.padding(horizontal = Size.pad).align(Alignment.CenterHorizontally), tag = "undo:delete")
+                    UpdateToast(Modifier.padding(horizontal = Size.pad).align(Alignment.CenterHorizontally))
                     ViewBar(tab, { pick ->
                         val wasFocus = focus
                         focus = pick == TAB_FOCUS
-                        adding = false
+                        if (s.add != null) CoreBridge.post(Act.ADD_CANCEL)
                         if (wasFocus && !focus) s.task?.let { CoreBridge.post(Act.CLOSE_TASK, it.card.task) }
                         when (pick) {
                             TAB_TODO -> CoreBridge.post(Action(Act.SHOW_VIEW, n = View.TODO))
@@ -122,7 +139,7 @@ fun App(s: Screen, onChangeFolder: () -> Unit) {
                 }
                 val task = s.task
                 if (task != null && focusTask == null) TaskSheet(s, task)
-                if (adding && s.view == View.DAY && !focus) AddSheet(s) { adding = false }
+                s.add?.let { AddSheet(s, it) }
                 if (s.question != null) QuestionSheet(s)
             }
             DragOverlay(drag)
@@ -130,12 +147,17 @@ fun App(s: Screen, onChangeFolder: () -> Unit) {
     }
     // Back closes what is on top, as its close control would.
     val task = s.task
-    BackHandler(enabled = adding || s.noteUse != null || s.panelOpen || (task != null && focusTask == null)) {
+    BackHandler(
+        enabled = s.add != null || s.noteUse != null || s.panelOpen || (task != null && focusTask == null) ||
+            (s.view == View.MONTH && !focus),
+    ) {
         when {
-            adding -> adding = false
+            s.add != null -> CoreBridge.post(Act.ADD_CANCEL)
             s.noteUse != null -> CoreBridge.post(Act.CLOSE_NOTE, s.noteTask)
             task != null -> CoreBridge.post(Act.CLOSE_TASK, task.card.task)
             s.panelOpen -> CoreBridge.post(Act.CLOSE_PANEL)
+            // Back from the Month view goes to the Day view it came from.
+            else -> CoreBridge.post(Action(Act.SHOW_VIEW, n = View.DAY))
         }
     }
 }
@@ -152,5 +174,44 @@ fun Message(text: String?, button: String? = null, onButton: () -> Unit = {}) {
                 Button(button, onButton, tag = "message:button")
             }
         }
+    }
+}
+
+/** "A new version of Waypoint is ready" with Install and Later (README.md "Updates"). */
+@Composable
+private fun UpdateToast(modifier: Modifier) {
+    if (Updater.ready == null || Updater.later) return
+    val activity = LocalContext.current as? Activity ?: return
+    val p = Theme.colours
+    val shape = RoundedCornerShape(Size.cardRadius)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .padding(top = 6.dp)
+            .shadow(6.dp, shape)
+            .clip(shape)
+            .background(p.card)
+            .border(1.dp, p.edge, shape)
+            .testTag("update")
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+    ) {
+        T(Labels.UPDATE_READY, Theme.type.body, p.text, Modifier.weight(1f, fill = false), maxLines = 2)
+        Spacer(Modifier.width(10.dp))
+        Button(Labels.LATER, { Updater.later = true }, tag = "update:later")
+        Spacer(Modifier.width(6.dp))
+        Button(Labels.INSTALL, { Updater.install(activity) }, filled = true, tag = "update:install")
+    }
+}
+
+/** A sideways swipe over the Day view: left is the next day, right the previous one. */
+private fun Modifier.daySwipe(day: String): Modifier = pointerInput(day) {
+    val far = 64.dp.toPx()
+    var swiped = 0f
+    detectHorizontalDragGestures(
+        onDragStart = { swiped = 0f },
+        onDragEnd = { if (swiped <= -far) stepDays(1) else if (swiped >= far) stepDays(-1) },
+    ) { change, dx ->
+        change.consume()
+        swiped += dx
     }
 }

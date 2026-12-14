@@ -22,7 +22,7 @@ from harness.reference.screen import MONTHS, PART_HEADINGS, date_text
 from harness.reference.storage import App
 from harness.reference.views import day_before
 from harness.tests.lists_kit import (
-    MONDAY, SUNDAY, TUESDAY, WEDNESDAY, count, install, last, later, raw, step, task, tid)
+    MONDAY, SUNDAY, TUESDAY, WEDNESDAY, THURSDAY, count, install, last, later, raw, step, task, tid)
 from harness.tests.screen_kit import DAY, M, bare, sample, undo_line
 from harness.reference.fields import TITLE as TITLE_FIELD
 from harness.tests.storage_kit import ID
@@ -393,7 +393,7 @@ def test_the_four_parts_and_the_todo_groups(new=Install):
 def test_open_and_close_a_task_view(new=Install):
     # covers: 10.2, 10.7
     a, t1, t2, x = over(new)
-    elsewhere = task(a, 9, "On Tuesday", TUESDAY, 1)
+    elsewhere = task(a, 9, "On Thursday", THURSDAY, 1)     # not on the glance (10.8)
     listed = task(a, 8, "On the list")
     assert on_top(a) == (None, False, None)
     # A tap on a card that is not on the screen cannot happen.
@@ -423,7 +423,7 @@ def test_open_and_close_a_task_view(new=Install):
     assert on_top(a) == (t1, False, None)
     # From the To-do view too.
     later(a, a.press, "show_view", "todo")
-    later(a, a.press, "open_task", t1)          # not on the list: nothing
+    later(a, a.press, "open_task", elsewhere)   # not on the list nor the glance: nothing
     assert on_top(a) == (None, False, None)
     later(a, a.press, "open_task", listed)
     assert on_top(a) == (listed, False, None)
@@ -616,16 +616,19 @@ def test_controls_of_a_card(new=Install):
     # covers: 10.7, 10.3, 3.4, 3.6
     a = install(new)
     here = task(a, 1, "Here", MONDAY, 1)
-    there = task(a, 2, "There", TUESDAY, 1)
+    # Not on the glance either (10.8: today and tomorrow).
+    there = task(a, 2, "There", THURSDAY, 1)
     listed = task(a, 3, "Listed")
     before = count(a)
     # The card of a task that is not on the screen has no controls (the
-    # To-do list is beside the day, 10.2: `listed` is on the screen).
+    # To-do list is beside the day, 10.2: `listed` is on the screen).  The
+    # glance shows today's: their tick and timer are there (10.8).
     later(a, a.press, "show_view", "todo")
     for t in (here, there, tid(77)):
-        later(a, a.press, "tick", t)
-        later(a, a.press, "untick", t)
-        later(a, a.press, "start_timer", t)
+        if t != here:
+            later(a, a.press, "tick", t)
+            later(a, a.press, "untick", t)
+            later(a, a.press, "start_timer", t)
         later(a, a.press, "put_on_todo", t)
         later(a, a.press, "put_on_day", t, WEDNESDAY, 0)
     later(a, a.press, "show_view", "day")
@@ -673,20 +676,28 @@ def test_the_stop_control_is_on_the_running_card(new=Install):
     t = task(a, 1, "Here", MONDAY, 1)
     later(a, a.press, "start_timer", t)
     before = count(a)
-    # The running card is not on the screen: no Stop control.
+    # The running card is on the glance in every view (10.8), with its Stop
+    # control; no question is shown, so "Stop now" and "Still working"
+    # cannot be tapped.
     for go in (("show_next_day",), ("show_view", "todo"), ("show_view", "settings")):
         later(a, a.press, *go)
-        later(a, a.press, "stop_timer")
-        assert a.own_run() is not None and count(a) == before
-        # No question is shown either: "Stop now" and "Still working"
-        # cannot be tapped.
         later(a, a.press, "stop_now")
         later(a, a.press, "still_working")
-        assert count(a) == before and a.snooze() is None
-    later(a, a.press, "show_view", "day")
-    later(a, a.press, "show_today")
+        assert a.own_run() is not None and count(a) == before and a.snooze() is None
     later(a, a.press, "stop_timer")
     assert a.own_run() is None and count(a) == before + 1
+    later(a, a.press, "show_view", "day")
+    later(a, a.press, "show_today")
+    # A run whose task is done (another device ticked it, no read pass
+    # yet: 6.3 has not ended it) has no running card and no Stop control.
+    later(a, a.press, "start_timer", t)
+    raw(a, t, "done", a.now())
+    before = count(a)
+    later(a, a.press, "stop_timer", t)
+    assert count(a) == before
+    later(a, a.press, "untick", t)
+    later(a, a.press, "stop_timer")
+    assert a.own_run() is None
     # In the task view, which shows everything the card shows.
     later(a, a.press, "open_task", t)
     later(a, a.press, "start_timer", t)
@@ -862,6 +873,11 @@ def test_controls_of_the_task_view(new=Install):
     other = task(a, 2, "Other", MONDAY, 1)
     listed = task(a, 3, "Listed")
     s1, s2, s3 = (step(a, n, t, "step %d" % n) for n in (1, 2, 3))
+    # The steps of a card of the glance (10.8: today and tomorrow) can be
+    # ticked from it; those of a task on Thursday cannot.
+    far = task(a, 4, "Far", THURSDAY, 1)
+    f1, f2 = step(a, 4, far, "far 1"), step(a, 5, far, "far 2")
+    raw(a, f2, "done", True)
     before = count(a)
 
     def all_of_them(of, steps):
@@ -869,8 +885,8 @@ def test_controls_of_the_task_view(new=Install):
         later(a, a.press, "set_priority", of, 2)
         later(a, a.press, "set_start", of, 600)
         later(a, a.press, "clear_start", of)
-        later(a, a.press, "tick_step", steps[0])
-        later(a, a.press, "untick_step", steps[0])
+        later(a, a.press, "tick_step", f1)
+        later(a, a.press, "untick_step", f2)
         later(a, a.press, "move_step", steps[2], steps[0])
         later(a, a.press, "delete_step", steps[1])
         later(a, a.press, "delete_task", of)

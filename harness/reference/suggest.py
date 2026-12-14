@@ -212,8 +212,12 @@ class Suggest:
                  if s["key"] == key and s["reason"] == reason)
         now = self.now()
         task = "t" + self.rng.bytes(8).hex()
+        # 3.11: the U of the key, computed before the edit, else the
+        # suggestion's own length.
+        usual = self.key_usually(title_key(s["title"]))
         writes = [(task, "created", now), (task, "title", s["title"]),
-                  (task, "icon", s["icon"]), (task, "len", s["len"])]
+                  (task, "icon", s["icon"]),
+                  (task, "len", s["len"] if usual is None else usual)]
         outcome = self._act(now, writes, creating=True, fill_slots=False)
         if outcome == "written":
             self._suggest_state().suggest_added.append((task, key))

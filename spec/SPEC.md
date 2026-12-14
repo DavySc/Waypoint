@@ -30,10 +30,15 @@ before, if it was not dropped at the end, are still visible steps of the task;
 a drop of a task at a position (3.6) only if the task it was dropped
 before, if it was not dropped at the end, is still a visible task on the
 target, in that part of that day or on the To-do list;
-a "Use N" control (8.5) only with the same N; the control of a
+a "Use N" control (8.5) only with the same N; the Start control of the
+next line (10.10) only while the next task is the same task; a control
+of a glance card (10.8) only while the glance still shows that task's
+card with that control; the control of a
 suggested task (4.5, 3.11) only for a suggestion with the same key and
 reason that is still shown on the page, added or not as it was; a day total (5.3) only
-of the same day; a control that closes a
+of the same day; a day of the Month view (10.9) only while that day is
+shown in it; the delete control of a step of the add sheet (3.12) only
+for the same step; a control that closes a
 task view or a note only if it would close the same task's view or note); otherwise it is not carried
 out at all. The commit of 0.7
 before such an action is made first, when the action's turn comes, and
@@ -141,7 +146,13 @@ list, 4.1) belong to their
 place on the screen, not to the day shown: each keeps its content while
 another day, number of days or view is shown, and Enter creates the task
 on the day shown in its place at that moment. The create-step input belongs
-to the open task view.
+to the open task view. The three inputs of the add sheet (3.12: its title,
+a text field; its length, a number field; its step input, a text field)
+belong to the open add sheet; they are not inputs that edit an existing
+value, and are empty whenever they are not dirty. Enter in its title
+input is its "Save" control, Enter in its step input adds a step (3.12),
+and Enter in its length input does nothing; "Save" reads its title and
+length inputs whether or not they are dirty.
 
 Committing a field that is not dirty does nothing. Committing a dirty
 field makes its action (3.2, 3.3, 3.8, 3.9, 6.5) once, with its content.
@@ -151,7 +162,8 @@ at step 2 or 3, the field stays dirty with its content.
 A dirty field is **discarded** (its content is dropped and it is not
 committed) when what it belongs to stops being shown: the task view closes, by the app (10.7) or, for the
 create-step input, by the user; its step is no longer a visible step of
-that task; the question of 6.5 stops being shown. All dirty fields are
+that task; the question of 6.5 stops being shown; the add sheet closes,
+for its three inputs. All dirty fields are
 discarded when the app enters "Folder unavailable" mode (1.10) and when
 the app closes. The app going to the background changes nothing.
 
@@ -562,7 +574,7 @@ before its first write that names the occurrence (or before the `run`
 write); this write is not repeated below.
 
 **This one or all.** On an occurrence, 3.3, 3.8 (other than tick and
-un-tick), 3.12 and 8.5 write S's fields, and 3.6 and 3.7 write S's
+un-tick), 3.13 and 8.5 write S's fields, and 3.6 and 3.7 write S's
 `place` where they say so; every other action writes the occurrence's
 own fields. Two installs that act on the same occurrence write to the
 same item, so there is never a second task for one day of a series.
@@ -589,7 +601,8 @@ characters keep the first 200 and remove white space at the end again.
 Otherwise generate an id and write `created = now`, `title`; and, if it was
 created inside a part of a day shown, `place = {day, part, start: null,
 at: now}`; if it was created in the input of a To-do group with priority
-`q` > 0 (4.1), `prio = q`.
+`q` > 0 (4.1), `prio = q`; if the key of the title has a `U` (8.3),
+computed before the edit, `len = U`.
 
 3.3 **Edit** title (clean it; empty: do nothing), icon, priority, or length
 (integer minutes; values below 0 become 0, above 1440 become 1440): write
@@ -711,16 +724,61 @@ applied is the case of the known limit on lost own lines in section 1.
 
 3.11 **Add a suggested task** (4.5), with the "+" control of a
 suggestion that is not added: generate an id and write `created = now`,
-`title`, `icon` and `len` of the suggestion (so the task goes on the
-To-do list, with no priority; 1.12 step 1 drops an `icon` of `"task"`
-and a `len` of 0). When steps 5 and 6 of 1.12 succeeded, the new task,
+`title` and `icon` of the suggestion, and `len`: the `U` (8.3) of the
+key of the suggestion's title, computed before the edit, if it has one,
+otherwise the `len` of the suggestion (so the task goes on the To-do
+list, with no priority; 1.12 step 1 drops an `icon` of `"task"` and a
+`len` of 0). When steps 5 and 6 of 1.12 succeeded, the new task,
 with the key of its title, becomes an added task (4.5). **Take it
 back**, with the control of a suggestion that is added: one edit that
 deletes (3.5) every added task that counts and has the suggestion's
 key, in order of id (so the line "Deleted <title> · Undo" of 7.5 is
 offered).
 
-3.12 **Set the repeat**, a control of the task view (10.7) shown for a task
+3.12 **Add a task with the add sheet.** The add sheet (10.2) holds a
+**draft**, in memory only: its title input, an icon (a name of 10.6), a
+priority 0–3, a place (the To-do list, or a day 1970-01-01 to 9999-12-31
+and a part 0–3), a start time (null or a time of day; only on a day, and
+then the part is `partOf(start)`), its length input, and a list of
+**draft steps**, each a cleaned title (3.1) and a key, an integer that is
+1 for the first draft step the sheet gets, 2 for the next and so on, never
+reused while the sheet is open. Opening the add sheet from a control that
+names a day and part gives the draft that day and part, from one that
+names the To-do list the To-do list; it starts with icon `task`, priority
+0, no start time, empty inputs and no draft steps. Its controls make no
+edit, except "Save":
+
+- the icon control offers the icons of 10.6 and sets the icon; the
+  priority control offers 0–3 and sets the priority;
+- the "To-do" control puts the draft on the To-do list (no start time);
+  the day control puts it on a chosen day and part: the start time stays
+  only if it is not null and `partOf(start)` is that part, else it is null;
+- the start-time control, only while the draft is on a day, sets the start
+  time `s` and the part `partOf(s)`; its clear control sets it to null;
+- Enter in the step input: clean its content (3.1); if empty, or the draft
+  has 100 draft steps, do nothing; otherwise add a draft step with that
+  title and the next key at the end of the list, and the step input is
+  empty again (not dirty);
+- the delete control of a draft step takes it out of the list;
+- **"Cancel"** closes the add sheet; nothing is written;
+- **"Save"**: clean the title input's content (3.1); if empty do nothing.
+  Otherwise one edit writes, for a new task with a generated id: `created
+  = now`, `title`, `icon`, `prio`, `len` = the value of the length input
+  (above 1440 becomes 1440; no value: 0), and on a day `place = {day,
+  part, start, at: now}` (1.12 step 1 drops an `icon` of `"task"`, a
+  `prio` of 0 and a `len` of 0); then, for each draft step in the order of
+  the list, for a new step with a generated id, `task`, `title` and `pos`
+  = 1, 2, 3, … in that order. The ids are generated in that order, the
+  task's first. When steps 5 and 6 of 1.12 succeeded the add sheet
+  closes. "Save" is disabled in "Folder unavailable" mode (1.10), as every
+  control that makes an edit; the other controls of the add sheet stay
+  enabled, its inputs do not (1.10).
+
+A task made with the add sheet has no Undo (U3, as 3.2), and comes after
+the tasks of its part or To-do group that were put in order by hand (4.1,
+4.2: `pos` 0).
+
+3.13 **Set the repeat**, a control of the task view (10.7) shown for a task
 on a day and for an occurrence. It offers Never, Every day, Every
 weekday, Every week and Every month (`every` `"day"`, `"weekday"`,
 `"week"`, `"month"`). On a task that is not an occurrence, with a rule:
@@ -738,6 +796,7 @@ for an occurrence, S's `every`, or Never when `until` is not null and is
 not after R; for any other task, Never. No Undo (U3).
 
 ## 4. Lists
+
 
 4.1 To-do list: visible tasks with `place = null` and `done = null`, in
 groups under the headings "High", "Medium", "Low", "To-do" (`prio`
@@ -1023,7 +1082,8 @@ one of these fields (the write survived 1.12 step 1), the slot is set to
 `before` = the field's effective value just before the edit, `after` = the
 value written, `stamp` = the edit's stamp. One exception: a `place` write
 that does not change the task's day (both `null`, or both the same `day`)
-empties the slot instead; so does a `place` write made by 3.2. The
+empties the slot instead; so does a `place` write made by 3.2. A `len`
+write made by 3.2 fills and empties no slot. The
 edit of 3.11 that adds a suggested task fills and empties no slot. If the
 edit wrote nothing for the field, the slot is left as it is. Undo itself
 does not fill a slot.
@@ -1078,18 +1138,23 @@ synced.
 8.2 Samples for a task X: visible tasks other than X with the same key,
 `done` not null, and measured minutes ≥ 1; ordered by `done` descending,
 then id; the first three. With fewer than three, X has no "usually".
+The samples and the `U` of a key K are those of a task with key K that
+is not one of its own samples (so of a task that does not exist yet:
+3.2, 3.11).
 
 8.3 Otherwise sort the three samples' measured minutes; `m` is the middle
 one. "Usually" `U = min(1440, max(5, floor((m + 2) / 5) × 5))`.
 
-8.4 Note on a card, only for a visible task with `done` null and `len > 0`:
+8.4 Note on a card, only for a visible task with `done` null:
 
-- no `U`: "· guess" in grey;
+- no `U`, `len > 0`: "· guess" in grey;
+- no `U`, `len = 0`: no note;
 - `U` exists and `|U − len| < 10`: no note;
 - `U` exists, `|U − len| ≥ 10`, `kept ≠ U`: "· usually N" in amber, tappable;
 - `U` exists, `|U − len| ≥ 10`, `kept = U`: "· usually N" in grey, tappable.
 
-8.5 Tapping the note opens it with "Use N" and "Keep N'" (N' = `len`). N is
+8.5 Tapping the note opens it with "Use N" and "Keep N'" (N' = `len`;
+when `len` is 0 the control reads "Keep no length"). N is
 the `U` shown when the note was opened. "Use N" writes `len = N`. "Keep"
 writes `kept = N`. N' is the task's `len` at each moment. The opened note
 closes after either tap, also when 1.12 step 1 drops the write, and
@@ -1145,9 +1210,11 @@ shown, in order, under the headings "Anytime", "Morning", "Afternoon",
 "Evening", also when a part has no task. Settings shows the folder as its
 absolute path with a "Change" control. There are controls to go to the
 Day view, the To-do view and Settings, and to close the task view, the
-panel (5.3) and an opened note (8.5). The **views** are the Day view, the
-To-do view and Settings; the task view, the panel and an opened note are
-shown on top of a view. The Day view keeps its first day and its number
+panel (5.3) and an opened note (8.5). The **views** are the Day view,
+the Month view (10.9), the To-do view and Settings; the task view, the
+panel, an opened note and the add sheet (3.12) are shown on top of a view.
+There is a control to go to the Month view; going there shows the month
+that holds the Day view's first day. The Day view keeps its first day and its number
 of days while another view is shown, and shows them again when the user
 comes back. A control that would go to the view or day already shown, or
 set the number of days already set, does nothing, as
@@ -1157,8 +1224,23 @@ open, a tap on the day total of the day whose panel is open, and a tap on the te
 (its N stays). A task has one note; it is open or not, and is the same
 note whether its text is tapped on the card or in the task view.
 
+**Add sheet.** In the Day view, the Month view and the To-do view an
+"Add task" control opens the add sheet (3.12): in the Day view on the
+first day shown, part "Anytime"; in the Month view on today, part
+"Anytime"; in the To-do view on the To-do list. In the Day view each part
+of each day shown also has an "Add task" control that opens the add sheet
+on that day and part, and in the Month view each day shown has one that
+opens it on that day, part "Anytime". Opening the add sheet closes the
+task view, the panel and an opened note; while it is open, an "Add task"
+control does nothing (the draft stays as it is). The add sheet closes by
+"Cancel", by "Save" (3.12), by going to another day or view, by changing
+the number of days shown or the month of the Month view, and by opening a
+task view, the panel or a note. When it closes its draft is forgotten and
+its inputs are discarded (0.7).
+
 Going to another day or another view, or changing the number of days
-shown, closes the task view, the panel and an opened note. Opening a task view
+shown or the month of the Month view, closes the task view, the panel
+and an opened note. Opening a task view
 closes the panel, an opened note and any other open task view, so at
 most one task view is open. Opening the panel of a day closes the task
 view, an opened note and the panel of another day, so at most one panel
@@ -1168,8 +1250,9 @@ unless the note was tapped in that task view. Closing the task view
 closes a note opened in it. Whatever closes the task view, the panel or
 a note in this paragraph closes it as if the user had. Each part of each day shown and
 each priority group of the To-do list have an input for creating a task
-(3.2); one created in a To-do group's input gets no `place`. Under the
-To-do list, in both views, the suggested tasks of 4.5. To-do view: 4.1. Settings:
+(3.2); one created in a To-do group's input gets no `place`. Under the To-do list, in both views, the suggested tasks of 4.5. The
+Month view has the To-do list beside it too, with its inputs and its
+suggested tasks, as the Day view has. To-do view: 4.1. Settings:
 the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
 
 10.3 **Timer control.** The **running card** is the card of the task this
@@ -1243,7 +1326,7 @@ the `len` line of 7.5), except the fold controls and the steps of an
 unfolded card, and in addition controls for 3.3 (title, icon,
 priority, length), 3.6 (the two controls named there; no "To-do" control
 for an occurrence), 3.7 (start time,
-only when the task is on a day), 3.12 (repeat), 3.5 (delete), and the task's steps (4.3), each with its icon, with the controls of 3.8. Nothing
+only when the task is on a day), 3.13 (repeat), 3.5 (delete), and the task's steps (4.3), each with its icon, with the controls of 3.8. Nothing
 else but an unfolded card shows steps, except the title a suggestion of 4.5 takes from one. A card on the To-do list (4.1) also has a delete
 control (3.5), so a task is handled from the list without opening it. If the task stops being visible while its task view is
 open, the task view closes after that edit or read pass. A tap on a card
@@ -1251,6 +1334,56 @@ anywhere but on one of its controls (the tick control, the timer control,
 the "Undo" control of 7.5, the fold controls, the tick control of a step)
 or on the text of a tappable note (8.4) opens
 the task's task view.
+
+10.8 **Glance.** In every view, the screen also carries the **glance**,
+for widgets and notifications of the interface; reading it changes
+nothing. It holds: today and the day after today (today alone when today
+is 9999-12-31), each with its weekday and date texts (10.2), its day
+line (5.2) and the cards of its visible tasks in the order of the Day
+view (parts 0 to 3, 4.2), each with its part, its `start` and its `len`,
+and with its visible steps in the order of 4.3 whether its card is
+folded or not; this install's running card (10.3), wherever its task
+is, with its run's `start`; and the next task (10.10). A card of the
+glance has the controls of a card: tick (3.4), the tick of a visible
+step (3.8), Start or Stop (10.3), and a tap that opens its task view
+(10.7). Folding (10.7) does not apply to it.
+
+10.9 **Month view.** The Month view shows one **month**, from January
+1970 to December 9999; its title is `<Month> <YYYY>` with the English
+month name ("December 2026"). It is a grid of whole weeks, Monday to
+Sunday, under the headings "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+"Sun": from the week that holds the month's first day to the week that
+holds its last, four to six weeks. Each place of the grid is one day; a
+place whose day is before 1970-01-01 or after 9999-12-31 is empty and
+shows nothing. Each day shown shows: the day of the month without a
+leading zero ("7"); whether it is in the month shown (the days of the
+weeks before and after it are shown too); whether it is today; and every
+visible task on that day, in the order of the parts (Anytime, Morning,
+Afternoon, Evening) and inside a part in the order of 4.2, each as a
+**chip**: its icon, its title, its part, and ticked when `done` is not
+null. An
+interface that cannot show all of a day's chips shows the first ones and
+"+N more", N the number not shown. Controls: "previous month" and "next
+month" move the month by one (on January 1970 and December 9999
+"previous" and "next" do nothing); "Today" shows the month that holds
+today (on that month it does nothing); a tap on a day shown, outside its
+chips and its "Add task" control, goes to the Day view with that day as
+its first day (the number of days shown stays); a tap on a chip opens the
+task's task view (10.7). A chip can be dragged onto a day shown, which
+puts the task on that day in its own part (3.6 with no position), or onto
+the To-do list beside the month (3.6, the To-do list with no position); a
+card of that To-do list can be dragged onto a day shown, which puts it on
+that day in part "Anytime". So the chips of a day shown count as cards
+shown (10.7) for opening a task view and for 3.6 with no position, and
+for nothing else. While another view is shown the Month view keeps no
+month (10.2: going there shows the month of the Day view's first day).
+
+10.10 **Next task.** While there is no running card (10.3), the **next
+task** is the first visible task on today with `done` null, in the order
+of 4.2 through parts 0 to 3; otherwise there is none. Wherever the Day
+view shows today, that day has, when there is a next task, the line
+"Next: <title>" with a Start control (6.1 on that task), below the line
+of 7.5 if any. It is recomputed at every refresh and nothing is kept.
 
 ## 11. What was run
 
@@ -1336,3 +1469,59 @@ with the end that was asked for; T2b's second half is checked on that
 record. `WaypointTimer`, `_skewB` and `_noskew` have the same number of states
 because, with every end recorded, the clock offset changes the times in a
 state and not which actions are possible.
+
+## 12. Export
+
+12.1 Settings has an **"Export…"** control. Using it, the interface asks
+the user where to save a file, offering the name
+`Waypoint <today>.csv` (`<today>` as in 0.1), and writes there the export
+text of 12.2, computed when the user has chosen the place. Export is not a
+user action: it makes no edit, commits no field (a dirty field stays
+dirty, 0.7) and changes nothing that is shown. It reads the cache as it is
+at that moment (1.5), also in "Folder unavailable" mode (1.10). After
+writing, the interface says "Exported" when the whole text was written,
+and "Could not export" otherwise; a file it could not finish may be left
+behind. When the user cancels the choice nothing happens.
+
+12.2 The **export text** is UTF-8: the byte order mark (U+FEFF) followed
+by lines, each ending in CR LF (U+000D U+000A). The first line is the
+header
+
+`type,id,task,title,icon,priority,day,part,start,length_min,measured_min,done,done_utc,created_utc`
+
+Then one line per visible task (2.6), each directly followed by one line
+per visible step of that task, in the order of 4.3. Of the occurrences
+of a series (2.7) the export has those the cache has an entry for (an
+edit named them: ticked, moved, timed and so on); an occurrence no edit
+has named has no line, and a series has none of its own. The tasks are in this
+order: first the tasks with a `place`, by `place.day` ascending, inside a
+day in the order of 4.2; then the tasks with `place = null`, by `created`
+ascending, then id. Each line holds the fourteen fields of 12.3, in the
+order of the header, joined by `,`, each written by 12.4.
+
+12.3 **Fields.** Of a task line, from its effective values (1.6): `type`
+is `task`; `id` its id; `task` empty; `title` its title; `icon` its icon;
+`priority` `none`, `low`, `medium` or `high` for `prio` 0, 1, 2, 3; `day`
+`place.day`, empty when `place` is null; `part` `Anytime`, `Morning`,
+`Afternoon` or `Evening` for `place.part` 0 to 3, empty when `place` is
+null; `start` the start as `HH:MM` (two digits each, `"09:05"` for 545),
+empty when `place` or `place.start` is null; `length_min` `len` in
+decimal, empty when `len` is 0; `measured_min` its measured minutes (6.4)
+in decimal (`0` when it has none); `done` `yes` when `done` is not null,
+otherwise empty; `done_utc` the time `done` as UTC
+`YYYY-MM-DD HH:MM:SS` (seconds rounded down; the year of the Gregorian
+calendar, with more than four digits after 9999), empty when `done` is null;
+`created_utc` the time `created` the same way (`1970-01-01 00:00:00` for
+0). Of a step line: `type` is `step`; `id` its id; `task` the id of its
+task; `title` its title; `icon` its icon; `done` `yes` when its `done` is
+true, otherwise empty; every other field empty. Under an occurrence
+(2.7) the step lines are those of its series' steps (4.3): `task` is the
+occurrence's id, and `done` is `yes` when the step is ticked on that
+occurrence. Decimal numbers are as
+in 0.4 (no sign, no leading zero).
+
+12.4 **Quoting.** A field that contains none of `,`, `"`, CR and LF is
+written as it is (an empty field is written as nothing). Any other field
+is written as `"`, then the field with every `"` doubled, then `"` (RFC
+4180). Nothing else is changed: titles are written as stored, also one
+that starts with `=`, `+`, `-` or `@`.

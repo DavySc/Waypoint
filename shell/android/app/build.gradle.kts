@@ -104,6 +104,8 @@ dependencies {
     implementation("androidx.compose.ui:ui")
 
     testImplementation("junit:junit:4.13.2")
+    // org.json is Android's; the unit tests on the JVM need a real one (Updates.kt).
+    testImplementation("org.json:json:20240303")
 
     androidTestImplementation(bom)
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

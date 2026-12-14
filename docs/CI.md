@@ -1,5 +1,56 @@
 # CI: what runs, and why it is fast
 
+## The workflow for every thread (2026-12-13)
+
+CI is the confirmation, not the debugging loop.  On 2026-12-12/13 about twenty runs from parallel
+threads queued for up to 7 hours: every push of every PR ran ~25 jobs, and the slow self-test
+(8 shards, ~40-60 min each) and the replays on the core (6 shards, ~15 min each) were about 70% of
+all runner minutes.  The repository is public and owned by a user account: Actions minutes are
+free, the plan allows 20 jobs at once, and GitHub's merge queue is not offered (it needs an
+organization).  So:
+
+1. **Test locally before every push**: `tools/ci-local` runs the PR lane on your machine (setup
+   once: `tools/ci-local --setup`).  It prints one line per step and the logs' paths, and exits 0
+   only when everything ran and passed.  `--only core,drift` reruns what failed; `--full` adds
+   the train lane (hours: only to reproduce a train failure); `--pr-body FILE` gives check-drift
+   your PR description (it otherwise reads the open PR of the branch).  MSVC and the Android app
+   (Gradle, emulator) run in CI only, and so does Wine where it cannot start (it reports CI ONLY).
+   Measured in a 4-core cloud container on 2026-12-13: `core` 29 min for both compilers
+   (`actions_test` under ASan is 13 min of each), `coverage` 5.5 min, `check-drift` 2 min,
+   `core-python` 1 min; the whole run about 40 min.  While iterating, `--cc gcc` and `--only`
+   what you touched; run it all once before the push that asks for the train.
+2. **Push and open the PR.**  Its CI is the PR lane (below): minutes, not hours.
+3. **When `all-green` is green, add the label `train`** (`gh api repos/DavySc/Waypoint/issues/<n>/labels
+   -f "labels[]=train"`).  That is the merge: do not merge PRs by hand any more.  (If auto mode
+   refuses the label, post the merge card as before, worded "Put PR n on the train".)
+4. **The train** (`.github/workflows/train.yml`, `tools/train.py`) takes every ready PR with that
+   label (up to 8, oldest first), merges them onto main as branch `train`, runs the whole harness
+   workflow once on that merge, and when it passes fast-forwards main to exactly that commit.  The
+   PRs then show as merged, each with a comment, and the Windows and Android pre-releases are built
+   from main as before.  Subscribe to your PR as before: its merge is your "done".
+5. **If the train fails**: a train of several PRs splits; each rides a train alone (label
+   `train-solo`, set by the train, nothing to do).  A PR that fails alone, or does not merge
+   cleanly, gets `train-failed` and a comment naming the failed jobs.  Fix it (`tools/ci-local
+   --full --only <step>` reproduces the train lane), push, wait for green, remove `train-failed`
+   and add `train` again.
+
+Nothing reaches main without every check: the train lane runs on the exact commit main becomes.
+A merge outside the train still works (a push to main runs both lanes, as before), but it makes
+the running train miss its fast-forward and start over.
+
+## The two lanes
+
+| lane | where | jobs |
+|---|---|---|
+| PR lane | every push of a PR; main after a train landed (dispatched with `light`) | `changes`, `core` (gcc, clang), `windows-wine`, `windows-msvc`, `android`, `coverage`, `check-drift`, `core-python` (checks), `selftest` (fast, when its inputs changed), `all-green`; and `windows-shell`, `android-shell` when their paths changed |
+| train lane | the train; a push to main from outside a train; nightly; by hand | the PR lane plus `selftest` slow 0/8 to 7/8 (when its inputs changed) and `core-python` replay 0/6 to 5/6 |
+
+The job `changes` decides the lane and hands the matrices to `selftest` and `core-python`.  The
+gate report (evidence.yml) reads a landed commit's train-lane results from the train's run: the
+train marks the commit with a status `train` that links it.
+
+## Before the trains
+
 Measured 2026-12-08 on PR 4: the C core (gcc and clang with sanitizers,
 its checks, the symbol check), the format check, rule coverage and both
 Windows builds take a few minutes together.  Nearly all of the old 80
@@ -18,10 +69,11 @@ replays, the comparison).  It does not load the C core: nothing sets
 | `selftest` (fast, slow 0/8 to 7/8) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`, `fakes/c/`), `spec/`, `core/include/` or `harness.yml`, and a push to main that does; every night | `pytest harness/tests`, split over nine runners, each with pytest-xdist |
 | `android` | every run | the core and every C check built with NDK r27c for x86_64 and run on an API 34 emulator (`harness/build_checks/android_ctest.py`) |
 | `core-python` (checks, replay 0/6 to 5/6) | every run | the core as a shared library; the Python checks listed in `harness/build_checks/core_pytests.txt` against it (`WAYPOINT_CORE_LIB`). The `test_replay.py` ids run split over six runners (`WAYPOINT_REPLAY_SPLIT=i/6`): the model's states are dealt out as whole subtrees of a breadth-first spanning tree, balanced by step count, and each part takes the steps out of its own states, so together they take every step once and each about a sixth; the others run in part `checks` |
+| `coverage` | every run | `harness/coverage/local.sh`: the core with clang coverage under the C checks and the golden, comparison and simulator checks; fails if an outcome of `core/src` that no check reaches has no entry in `harness/coverage/uncovered.tsv`, or an entry matches nothing (docs/PLAN.md H19); about four minutes, beside `core` |
 | `check-drift` | every run | `tools/evidence/check_drift.py`: fails a PR that removes or weakens a check unless its description has `CHECK-CHANGE: <why>` (docs/PLAN.md H20); about two minutes, beside `core` |
 | `all-green` | always | fails unless every job passed or the self-test was skipped by that rule |
 
-Merge on `all-green`.
+Merge on `all-green` (since 2026-12-13: label `train` on `all-green`; see the top).
 
 Nothing is checked less than before: each test still runs before a
 change to its inputs reaches main, and every night, and the slow tests now take one test per plant
@@ -66,9 +118,12 @@ So, for every thread:
 after the `harness` workflow has finished on `main`, never on a PR, so it
 takes no runner a PR waits for: after every merge the C checks' coverage
 (clang 18, line, branch and MC/DC), two minutes of fuzzing per target and
-the report; after the nightly run, or by hand (Run workflow, `full`), also
-the Python layers' coverage, 20 minutes of fuzzing and Mull, at most three
-runners at a time. Its artifact `evidence-<commit>` holds
+the report; nightly also the Python layers' coverage; on Saturday's
+scheduled run, or by hand (Run workflow, `full`), also the replays' coverage,
+20 minutes of fuzzing and Mull, one Mull shard and at most two other
+runners at a time. This account runs only a few jobs at once and GitHub
+starts scheduled runs here up to 16 hours late: do not start a full run by
+hand while PRs wait for CI (on 2026-12-12 one queued every PR for hours). Its artifact `evidence-<commit>` holds
 `evidence/<commit>/report.html` and `report.json` and the raw outputs they
 were built from.
 

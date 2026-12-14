@@ -58,7 +58,8 @@ typedef enum wpw_hit_kind {
     WPW_HIT_ACTION = 0,  /* post `action` (texts: `arg` is copied into action.text) */
     WPW_HIT_FIELD,       /* a field of the core: focus it */
     WPW_HIT_START,       /* the start-time field of the task view (shell-side text) */
-    WPW_HIT_MENU,        /* a menu of the task view: open `delta` (wpw_menu), or close it
+    WPW_HIT_MENU,        /* a menu of the task view: open `delta` (wpw_menu; for a
+                            step's icon, of the step action.id), or close it
                             when it is open; -1 (the menu's own box) does nothing */
     WPW_HIT_MONTH,       /* the date menu's month: `delta` months on */
     WPW_HIT_INSERT,      /* the "+" between two cards of a part: add a task there
@@ -71,6 +72,7 @@ typedef enum wpw_hit_kind {
     WPW_HIT_RESTART,     /* the update toast: close, put the new build in, start it */
     WPW_HIT_LATER,       /* the update toast goes; the new build goes in at the next start */
     WPW_HIT_ADD_TODO,    /* a To-do group's "+": type in its input, `delta` its priority */
+    WPW_HIT_EXPORT,      /* Settings "Export…" (12.1): ask where, then post WPW_ACT_EXPORT */
 } wpw_hit_kind;
 
 typedef struct wpw_hit {
@@ -95,10 +97,11 @@ typedef struct wpw_hit {
 /* The menus of the task view. */
 typedef enum wpw_menu {
     WPW_MENU_NONE = 0,
-    WPW_MENU_ICON, /* 10.6 */
-    WPW_MENU_PART, /* Time of day: To-do or a part (3.6) */
-    WPW_MENU_DATE, /* a month of days (3.6) */
-    WPW_MENU_PRIO, /* 3.3 */
+    WPW_MENU_ICON,      /* 10.6 */
+    WPW_MENU_PART,      /* Time of day: To-do or a part (3.6) */
+    WPW_MENU_DATE,      /* a month of days (3.6) */
+    WPW_MENU_PRIO,      /* 3.3 */
+    WPW_MENU_STEP_ICON, /* 3.8: the icon of the step `menu_step` */
 } wpw_menu;
 
 /* How the Day screen's days are laid out (Desktop.dc.html's view switch). */
@@ -118,6 +121,7 @@ typedef struct wpw_drag_source {
     wpw_rect r;     /* where a press picks it up (cut to what shows) */
     wpw_rect whole; /* the card or the step's row: the ghost's size */
     bool step;      /* a step of the task view (3.8), or a task's card */
+    bool chip;      /* a chip of the Month view (10.9): dropped without a position */
     wp_id id;
     /* For the ghost: texts of the screen the layout was built from. */
     const char *title;
@@ -134,6 +138,7 @@ typedef enum wpw_drop_kind {
     WPW_DROP_TODO = 0, /* the To-do list: place = null */
     WPW_DROP_PART,     /* part `part` of `day` */
     WPW_DROP_STEPS,    /* the steps of the task view: before the step under the cursor */
+    WPW_DROP_MONTH,    /* a day of the Month view (10.9): `day`, the task's own part */
 } wpw_drop_kind;
 
 typedef struct wpw_drop {
@@ -166,6 +171,7 @@ typedef struct wpw_ui_state {
        menu shows, as months from the task's day. */
     int menu;
     int menu_month;
+    wp_id menu_step; /* WPW_MENU_STEP_ICON: whose icon */
     /* Where the task view last put its task (main.c), for its Date and
        Time of day rows while no day shown holds the task. */
     wp_id placed_task;
@@ -205,6 +211,9 @@ typedef struct wpw_ui_state {
     /* A newer build is downloaded and checked (main.c, updater.c): the
        update toast shows. */
     bool update_ready;
+    /* 12.1: "Exported" or "Could not export" under "Export…" in
+       Settings after an export (main.c), or NULL. */
+    const char *export_note;
 } wpw_ui_state;
 
 /* The bit of a To-do group (by its heading) in wpw_ui_state.todo_folded. */

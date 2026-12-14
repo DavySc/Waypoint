@@ -23,12 +23,13 @@
    its edit and the own log holds the same line), and the direct checks: a cache read error during
    wp_items_get (1.9), and one action for each rule that must not touch what it need not.
    actions_test VECTOR_DIR [CACHE_DIR] */
-// covers: 1.12, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 5.6, 7.1, 7.3
+// covers: 1.12, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 5.6, 6.1, 6.2, 6.3, 6.5, 7.1, 7.3
 #include <inttypes.h>
 #include <sqlite3.h>
 
 #include "scenario.h"
 #include "sqfail.h"
+#include "sqhook.h"
 
 #include "app_model.h"
 #include "actions.h"
@@ -36,6 +37,8 @@
 #include "hlc.h"
 #include "json.h"
 #include "json_equal.h"
+#include "ownrun.h"
+#include "timer.h"
 #include "values.h"
 #ifdef WP_HAS_UNDO_SLOTS
 #include "undo.h"
@@ -44,6 +47,7 @@
 #define OWN_LOG "00000000000000aa.log"
 #define OTHER_LOG "00000000000000bb.log"
 #define INSTALL "00000000000000aa"
+#define OTHER_ID "00000000000000bb" /* the install of OTHER_LOG */
 
 static const char *cache_dir;
 static long cache_serial;
@@ -83,6 +87,7 @@ typedef struct run {
     app a;
     wp_items items;
     wp_arena *arena;
+    wp_arena *pass; /* the last step of a read pass (6.3) */
     char path[4096];
     bool open;
     uint8_t *force;
@@ -91,6 +96,8 @@ typedef struct run {
     wp_undo_slots undo;
 #endif
 } run;
+
+static void pass_step(void *ctx, int64_t now);
 
 static const char *outcome_word(wp_edits_outcome o)
 {
@@ -212,15 +219,18 @@ static void run_start(run *r, const vec_file *v)
     r->a.store.faults.good = BIG;
     r->a.good0 = BIG;
     app_set_faults(&r->a, 0, 0);
+    /* 6.3 is the last step of every read pass, the startup's included (ui.c wp_ui_last_step). */
+    if (wp_arena_new(&r->arena) != WP_ERR_OK || wp_arena_new(&r->pass) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_items_init(&r->items);
+    r->a.store.last_step = pass_step;
+    r->a.store.last_step_ctx = r;
     wp_err e = wp_store_open(&r->a.store, wp_fake_host(&r->dev));
     r->a.alive = true;
     app_rearm(&r->a);
     if (e != WP_ERR_OK || r->a.store.exit != WP_OK)
         vec_die("%s:%ld: wp_store_open gave error %d, exit %d", v->path, v->number, (int)e,
                 (int)r->a.store.exit);
-    if (wp_arena_new(&r->arena) != WP_ERR_OK)
-        vec_die("out of memory");
-    wp_items_init(&r->items);
     r->open = true;
 #ifdef WP_HAS_UNDO_SLOTS
     wp_undo_init(&r->undo, local_today(r));
@@ -263,6 +273,8 @@ static void run_end(run *r)
         return;
     wp_items_free(&r->items);
     wp_arena_free(r->arena);
+    wp_arena_free(r->pass);
+    r->pass = NULL;
 #ifdef WP_HAS_UNDO_SLOTS
     wp_undo_free(&r->undo);
 #endif
@@ -333,6 +345,52 @@ static wp_act mk_act(run *r)
     a.today = local_today(r);
 #endif
     return a;
+}
+
+/* 6.3 as the core runs it (ui.c wp_ui_last_step): the last step of a read pass, in an arena of
+   its own, at the pass's "now". */
+static void pass_step(void *ctx, int64_t now)
+{
+    run *r = ctx;
+    wp_store *store = &r->a.store;
+    wp_act a = mk_act(r);
+    wp_arena_reset(r->pass);
+    a.arena = r->pass;
+    a.now = now;
+    wp_act_result res = {false, WP_EDITS_DROPPED};
+    wp_err e = wp_actions_after_read_pass(&a, &res);
+    if (e == WP_ERR_NO_MEMORY) {
+        store->last_step_no_memory = true;
+    } else if (e == WP_ERR_CACHE) {
+        if (store->rebuilding)
+            store->exit = WP_EXIT_NO_LOCAL_DATA;
+        else
+            store->due = WP_DUE_REBUILD;
+    }
+}
+
+/* 6.5 "Save" as the reference's save_minutes: only while the question is shown (no snooze in
+   these rows; not in "Folder unavailable" mode, 1.10). */
+static wp_err save_minutes(run *r, const wp_act *a, int64_t m, wp_act_result *res)
+{
+    static const wp_snooze none = {true, false, 0, 0};
+    bool running = false;
+    const uint8_t *task = NULL;
+    size_t task_len = 0;
+    int64_t start = 0;
+    wp_err e = wp_items_get(&r->items, &r->a.store);
+    if (e == WP_ERR_OK)
+        e = wp_ownrun_get(&r->a.store, r->arena, &running, &task, &task_len, &start);
+    if (e != WP_ERR_OK)
+        return e;
+    res->edited = false;
+    res->outcome = WP_EDITS_DROPPED;
+    if (!running || r->a.store.unavailable)
+        return WP_ERR_OK;
+    const size_t t = wp_items_task(&r->items, task, task_len);
+    if (!wp_timer_question(start, t == SIZE_MAX ? 0 : r->items.tasks[t].len, &none, a->now))
+        return WP_ERR_OK;
+    return wp_actions_save_minutes(a, m, res);
 }
 
 /* One action of a row, or of one of its first operations: NAME and ARGS as the columns hold them. */
@@ -416,6 +474,12 @@ static wp_err call_action(run *r, const vec_file *v, const char *name, const cha
     } else if (strcmp(name, "change_budget") == 0) {
         NEED(2);
         e = wp_actions_change_budget(&a, atoi(g.part[0]), strtoll(g.part[1], NULL, 10), res);
+    } else if (strcmp(name, "stop_timer") == 0) {
+        NEED(1); /* "-" */
+        e = wp_actions_stop_timer(&a, res);
+    } else if (strcmp(name, "save_minutes") == 0) {
+        NEED(1);
+        e = save_minutes(r, &a, strtoll(g.part[0], NULL, 10), res);
 #ifdef WP_HAS_UNDO_SLOTS
     } else if (strcmp(name, "move") == 0) {
         NEED(2);
@@ -449,6 +513,8 @@ static wp_err call_action(run *r, const vec_file *v, const char *name, const cha
             fn = wp_actions_untick_step;
         else if (strcmp(name, "delete_step") == 0)
             fn = wp_actions_delete_step;
+        else if (strcmp(name, "start_timer") == 0)
+            fn = wp_actions_start_timer;
         else
             vec_die("%s:%ld: unknown action %s", v->path, v->number, name);
         e = fn(&a, &id, res);
@@ -843,6 +909,9 @@ static void run_pre(run *r, const vec_file *v)
             wp_arena_reset(r->arena);
             wp_act_result res = {false, NOT_SET};
             wp_err e = call_action(r, v, name, argtext, &res);
+            /* Bytes the operation did not draw are not the next one's. */
+            while (r->dev.forced_count > 0)
+                free(r->dev.forced[--r->dev.forced_count].data);
             app_rearm(&r->a);
             if (e != WP_ERR_OK || r->a.store.exit != WP_OK)
                 vec_die("%s:%ld: the first operation %s gave error %d", v->path, v->number, name,
@@ -861,6 +930,13 @@ static void run_pre(run *r, const vec_file *v)
             wp_fake_deliver(d, OTHER_LOG, all, have + n);
             free(all);
             free(line);
+        } else if (strncmp(p, "clock/", 6) == 0) {
+            r->dev.now_ms = strtoll(p + 6, NULL, 10);
+#ifdef WP_HAS_UNDO_SLOTS
+            /* 7.4 as the core does it before anything is shown (ui.c). */
+            wp_undo_expire(&r->undo, local_today(r));
+            wp_undo_expire_old(&r->undo, wp_hlc_now(r->dev.now_ms));
+#endif
         } else if (strcmp(p, "pass") == 0) {
             wp_err e = wp_store_folder_changed(&r->a.store);
             if (e == WP_ERR_OK)
@@ -1029,14 +1105,14 @@ static void run_row(const vec_file *v, long number)
 
     /* Every allocation failing in turn, one row in four (one in two of the rows with operations
        first), and only for a row that makes no fault; and SQLite's allocations in turn, where the
-       slots are (one row in five). */
+       slots are (one row in twenty: with SQLite's lookaside off every row has some 400 allocations). */
     if (strcmp(vec_str(v, 5), "-") != 0 || e != WP_ERR_OK)
         return;
     bool pre = strcmp(vec_str(v, 16), "-") != 0;
     if (number % (pre ? 2 : 4) == 0)
         sweep_row(v, false);
 #ifdef WP_HAS_UNDO_SLOTS
-    if (number % 5 == 0)
+    if (number % 20 == 0)
         sweep_row(v, true);
 #endif
 }
@@ -1106,8 +1182,9 @@ static void direct_start(run *r, const char *now)
    made no edit, the cache is rebuilt from the logs as after an edit, and nothing is left due. */
 static void test_read_error(void)
 {
-    static const char *names[] = {"put_on_day", "set_start", "create_step", "move_step",
-                                  "change_budget"};
+    static const char *names[] = {"put_on_day",  "set_start",       "create_step",
+                                  "move_step",   "change_budget",   "create_task",
+                                  "start_timer", "move_to_next_day"};
     for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
         static run r;
         direct_start(&r, "1800000000000");
@@ -1131,8 +1208,15 @@ static void test_read_error(void)
             e = wp_actions_create_step(&a, &t, (const uint8_t *)"new", 3, &res);
         else if (k == 3)
             e = wp_actions_move_step(&a, &s, NULL, &res);
-        else
+        else if (k == 4)
             e = wp_actions_change_budget(&a, 2, 60, &res);
+        else if (k == 5) /* 3.2: the read is the snapshot's, for the U of the title's key */
+            e = wp_actions_create_task(&a, (const uint8_t *)"new", 3, (wp_date){2026, 12, 9}, -1, 0,
+                                       &res);
+        else if (k == 6)
+            e = wp_actions_start_timer(&a, &t, &res);
+        else
+            e = wp_actions_move_to_next_day(&a, &t, (wp_date){2026, 12, 9}, &res);
         vec_check(e == WP_ERR_OK && !res.edited, NULL, "1.9", "%s with a cache read error: %d %d",
                   names[k], (int)e, (int)res.edited);
         vec_check(own_len(&r) == before, NULL, "1.9", "%s with a cache read error wrote", names[k]);
@@ -1181,9 +1265,901 @@ static void test_unknown_items(void)
     run_end(&r);
 }
 
+#ifdef WP_HAS_UNDO_SLOTS
+/* ---- Direct checks of the failure paths ------------------------------------------------------ */
+
+static const char *T2 = "t0000000000000002";
+static const char *T3 = "t0000000000000003";
+static const char *T4 = "t0000000000000004";
+static const char *T5 = "t0000000000000005";
+static const char *S3 = "s0000000000000003";
+#define NOW_TUE "1796731200000" /* 2026-12-08 12:00 UTC, a Tuesday */
+
+/* A device whose Tuesday 2026-12-08 is over budget (T1, T2 of 30 minutes, budget 40), the To-do
+   list holding T3 and T4 (priority 2, hand positions 1 and 0) and T5 (priority 1), T1 having three
+   steps. Today is that Tuesday. */
+static void rich_start_with(run *r, const char *extra)
+{
+    memset(r, 0, sizeof *r);
+    snprintf(r->path, sizeof r->path, "%s/actions_test-r%ld.sqlite", cache_dir, cache_serial++);
+    wp_fake_init(&r->dev, r->path, 1);
+    r->dev.now_ms = strtoll(NOW_TUE, NULL, 10);
+    wp_fake_put(&r->dev, WP_KEY_INSTALL_ID, (const uint8_t *)INSTALL, 16);
+    wp_fake_folder *d = wp_fake_mkdir(&r->dev, ROOT);
+    uint8_t buf[8192];
+    size_t len = 0;
+    char w[3072];
+    snprintf(w, sizeof w,
+             "[\"settings\",\"budget\",[480,40,480,480,480,480,480]],"
+             "[\"%s\",\"title\",\"One\"],[\"%s\",\"len\",30],"
+             "[\"%s\",\"place\",{\"day\":\"2026-12-08\",\"part\":1,\"start\":null,\"at\":5}],"
+             "[\"%s\",\"title\",\"Two\"],[\"%s\",\"len\",30],"
+             "[\"%s\",\"place\",{\"day\":\"2026-12-08\",\"part\":1,\"start\":null,\"at\":6}],"
+             "[\"%s\",\"title\",\"Three\"],[\"%s\",\"prio\",2],[\"%s\",\"pos\",1],"
+             "[\"%s\",\"title\",\"Four\"],[\"%s\",\"prio\",2],"
+             "[\"%s\",\"title\",\"Five\"],[\"%s\",\"prio\",1]",
+             T1, T1, T1, T2, T2, T2, T3, T3, T3, T4, T4, T5, T5);
+    len += make_line(buf + len, sizeof buf - len, 10, w);
+    snprintf(w, sizeof w,
+             "[\"%s\",\"task\",\"%s\"],[\"%s\",\"title\",\"a\"],[\"%s\",\"pos\",1],"
+             "[\"%s\",\"task\",\"%s\"],[\"%s\",\"title\",\"b\"],[\"%s\",\"pos\",2],"
+             "[\"%s\",\"task\",\"%s\"],[\"%s\",\"title\",\"c\"],[\"%s\",\"pos\",3]",
+             S1, T1, S1, S1, S2, T1, S2, S2, S3, T1, S3, S3);
+    len += make_line(buf + len, sizeof buf - len, 11, w);
+    if (extra)
+        len += make_line(buf + len, sizeof buf - len, 12, extra);
+    wp_fake_deliver(d, OTHER_LOG, buf, len);
+    r->a.device = &r->dev;
+    r->a.store.faults.good = BIG;
+    r->a.good0 = BIG;
+    app_set_faults(&r->a, 0, 0);
+    if (wp_store_open(&r->a.store, wp_fake_host(&r->dev)) != WP_ERR_OK || r->a.store.exit != WP_OK)
+        vec_die("rich start failed");
+    r->a.alive = true;
+    app_rearm(&r->a);
+    if (wp_arena_new(&r->arena) != WP_ERR_OK)
+        vec_die("out of memory");
+    wp_items_init(&r->items);
+    r->open = true;
+    wp_undo_init(&r->undo, local_today(r));
+    if (wp_items_get(&r->items, &r->a.store) != WP_ERR_OK)
+        vec_die("the snapshot of the rich start");
+}
+
+static void rich_start(run *r)
+{
+    rich_start_with(r, NULL);
+}
+
+typedef wp_err (*thunk)(const wp_act *a, wp_act_result *res);
+
+static wp_err th_set_length(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T3);
+    return wp_actions_set_length(a, &t, 45, res);
+}
+
+static wp_err th_create_todo(const wp_act *a, wp_act_result *res)
+{
+    return wp_actions_create_task(a, (const uint8_t *)"A new task", 10, (wp_date){2026, 12, 8}, -1,
+                                  3, res);
+}
+
+static wp_err th_create_day(const wp_act *a, wp_act_result *res)
+{
+    return wp_actions_create_task(a, (const uint8_t *)"A new task", 10, (wp_date){2026, 12, 8}, 2,
+                                  0, res);
+}
+
+static wp_err th_suggestion(const wp_act *a, wp_act_result *res)
+{
+    wp_id id;
+    return wp_actions_add_suggestion(a, (const uint8_t *)"Suggested", 9, "task", 25, &id, res);
+}
+
+static wp_err th_delete_tasks(const wp_act *a, wp_act_result *res)
+{
+    wp_id t[3] = {id_of(T3), id_of(T4), id_of(T5)};
+    return wp_actions_delete_tasks(a, t, 3, res);
+}
+
+static wp_err th_put_todo_end(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T1);
+    wp_actions_target to = {false, {0, 0, 0}, 0};
+    return wp_actions_put(a, &t, &to, true, NULL, res);
+}
+
+static wp_err th_put_day_before(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T3), before = id_of(T2);
+    wp_actions_target to = {true, {2026, 12, 8}, 1};
+    return wp_actions_put(a, &t, &to, true, &before, res);
+}
+
+static wp_err th_put_todo_before(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T5), before = id_of(T3);
+    wp_actions_target to = {false, {0, 0, 0}, 0};
+    return wp_actions_put(a, &t, &to, true, &before, res);
+}
+
+static wp_err th_create_step(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T1);
+    return wp_actions_create_step(a, &t, (const uint8_t *)"a step", 6, res);
+}
+
+static wp_err th_move_step(const wp_act *a, wp_act_result *res)
+{
+    wp_id s = id_of(S3), before = id_of(S1);
+    return wp_actions_move_step(a, &s, &before, res);
+}
+
+static wp_err th_move_next(const wp_act *a, wp_act_result *res)
+{
+    wp_id t = id_of(T1);
+    return wp_actions_move_to_next_day(a, &t, (wp_date){2026, 12, 8}, res);
+}
+
+/* Each action with the arena of the action holding only `room` bytes (the first block of the arena
+   is nearly full), and the failing allocation in turn: every allocation of the actions that comes
+   from the arena, the buffers of their values, and the lists they ask for, runs out of memory
+   alone; the action then did nothing, or its edit stands as the own log holds it (1.12). */
+static void sweep_arena_rooms(void)
+{
+    static const struct {
+        const char *name;
+        thunk call;
+        long rooms;
+    } cases[] = {
+        {"set_length", th_set_length, 400},
+        {"create_task (To-do)", th_create_todo, 600},
+        {"create_task (day)", th_create_day, 600},
+        {"add_suggestion", th_suggestion, 600},
+        {"delete_tasks", th_delete_tasks, 600},
+        {"put at the end of the To-do list", th_put_todo_end, 1500},
+        {"put before a card of a day", th_put_day_before, 1500},
+        {"put before a card of the To-do list", th_put_todo_before, 1500},
+        {"create_step", th_create_step, 800},
+        {"move_step", th_move_step, 800},
+        {"move_to_next_day", th_move_next, 1500},
+    };
+    for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++) {
+        static run r;
+        rich_start(&r);
+        size_t before = own_len(&r);
+        long edits = 0, fails = 0;
+        for (long room = 0; room <= cases[c].rooms; room += 8) {
+            for (long k = 0; k < 14; k++) {
+                wp_arena_free(r.arena); /* a new one: reset keeps its later blocks, with room */
+                if (wp_arena_new(&r.arena) != WP_ERR_OK)
+                    vec_die("out of memory");
+                if (wp_arena_alloc(r.arena, (size_t)(65536 - room)) == NULL)
+                    vec_die("out of memory");
+                uint8_t id8[8] = {1, 2, 3, 4, 5, 6, 7, (uint8_t)k};
+                wp_fake_force(&r.dev, id8, 8);
+                wp_act a = mk_act(&r);
+                wp_act_result res = {false, NOT_SET};
+                wp_buf_fail_after(k);
+                wp_err e = cases[c].call(&a, &res);
+                wp_buf_fail_after(-1);
+                const bool grown = own_len(&r) != before;
+                vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                          "%s, room %ld, allocation %ld failing: error %d", cases[c].name, room, k,
+                          (int)e);
+                if (e == WP_ERR_NO_MEMORY) {
+                    fails++;
+                    vec_check(grown ? res.edited : !res.edited || res.outcome == NOT_SET, NULL,
+                              "1.12",
+                              "%s, room %ld, allocation %ld failing: edited %d, log grown %d",
+                              cases[c].name, room, k, (int)res.edited, (int)grown);
+                }
+                if (grown) { /* the edit stands: the next try is on a fresh device */
+                    edits++;
+                    run_end(&r);
+                    rich_start(&r);
+                    before = own_len(&r);
+                }
+                if (e == WP_ERR_OK)
+                    break;
+            }
+        }
+        vec_check(fails > 20, NULL, "1.12", "%s: only %ld failing runs", cases[c].name, fails);
+        (void)edits;
+        run_end(&r);
+    }
+}
+/* The buffers of the values: a title of every length from 1 to 100 bytes puts the end of the 64 byte
+   buffer at each of the writes of the value (the created time, the title, the priority, the step's
+   task, title and position), and the failing allocation runs over the first dozen. */
+static void sweep_value_buffers(void)
+{
+    for (int which = 0; which < 3; which++) {
+        long fails = 0;
+        for (int l = 1; l <= 100; l++) {
+            char text[128];
+            memset(text, 'x', sizeof text);
+            for (long k = 0; k < 12; k++) {
+                static run r;
+                rich_start(&r);
+                size_t before = own_len(&r);
+                uint8_t id8[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+                wp_fake_force(&r.dev, id8, 8);
+                wp_act a = mk_act(&r);
+                wp_act_result res = {false, NOT_SET};
+                wp_id t = id_of(T1), sg;
+                wp_buf_fail_after(k);
+                wp_err e;
+                if (which == 0)
+                    e = wp_actions_create_task(&a, (const uint8_t *)text, (size_t)l,
+                                               (wp_date){2026, 12, 8}, -1, 3, &res);
+                else if (which == 1)
+                    e = wp_actions_add_suggestion(&a, (const uint8_t *)text, (size_t)l, "task", 25,
+                                                  &sg, &res);
+                else
+                    e = wp_actions_create_step(&a, &t, (const uint8_t *)text, (size_t)l, &res);
+                wp_buf_fail_after(-1);
+                const bool grown = own_len(&r) != before;
+                vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                          "value buffers %d, title of %d, allocation %ld failing: error %d", which,
+                          l, k, (int)e);
+                if (e == WP_ERR_NO_MEMORY) {
+                    fails++;
+                    vec_check(grown ? res.edited : !res.edited || res.outcome == NOT_SET, NULL,
+                              "1.12", "value buffers %d, title of %d, allocation %ld failing",
+                              which, l, k);
+                }
+                run_end(&r);
+                if (e == WP_ERR_OK)
+                    break;
+            }
+        }
+        vec_check(fails > 100, NULL, "1.12", "value buffers %d: only %ld failing runs", which,
+                  fails);
+    }
+}
+
+/* delete_tasks of no task does nothing (3.5). */
+static void test_delete_none(void)
+{
+    static run r;
+    rich_start(&r);
+    wp_act a = mk_act(&r);
+    wp_act_result res = {true, WP_EDITS_WRITTEN};
+    size_t before = own_len(&r);
+    wp_id none = id_of(T1);
+    wp_err e = wp_actions_delete_tasks(&a, &none, 0, &res);
+    vec_check(e == WP_ERR_OK && !res.edited && own_len(&r) == before, NULL, "3.5",
+              "delete_tasks of none: %d, edited %d", (int)e, (int)res.edited);
+    run_end(&r);
+}
+
+static void raw_value(run *r, const char *item, const char *field, const char *value_hex)
+{
+    char hi[64], hf[64], sql[512];
+    size_t n = 0;
+    for (const char *p = item; *p; p++)
+        n += (size_t)snprintf(hi + n, sizeof hi - n, "%02x", (unsigned)(uint8_t)*p);
+    n = 0;
+    for (const char *p = field; *p; p++)
+        n += (size_t)snprintf(hf + n, sizeof hf - n, "%02x", (unsigned)(uint8_t)*p);
+    snprintf(sql, sizeof sql,
+             "INSERT OR REPLACE INTO entries VALUES(X'%s', X'%s', 1, 1, '0123456789abcdef', X'%s')",
+             hi, hf, value_hex);
+    char *msg = NULL;
+    if (sqlite3_exec(wp_cache_db(r->a.store.cache), sql, NULL, NULL, &msg) != SQLITE_OK)
+        vec_die("cannot store a raw value: %s", msg ? msg : "?");
+}
+
+/* 1.9 at the reads an action makes after its snapshot: a stored value that is not JSON text when
+   the old value of a field is read (7.1), and the cache entries gone when the run of this install
+   is read (5.6) or an Undo is checked (7.2): no edit, the cache rebuilt from the logs. */
+static void test_cache_errors(void)
+{
+    static run r;
+    for (int which = 0; which < 3; which++) {
+        rich_start(&r);
+        wp_act a = mk_act(&r);
+        wp_id t3 = id_of(T3);
+        wp_act_result res = {true, WP_EDITS_WRITTEN};
+        wp_err e;
+        size_t before;
+        if (which == 0) {
+            raw_value(&r, T3, "len", "7b");
+            before = own_len(&r);
+            e = wp_actions_set_length(&a, &t3, 45, &res);
+        } else if (which == 1) {
+            char *msg = NULL;
+            before = own_len(&r);
+            if (sqlite3_exec(wp_cache_db(r.a.store.cache), "DROP TABLE entries", NULL, NULL,
+                             &msg) != SQLITE_OK)
+                vec_die("cannot drop the entries: %s", msg ? msg : "?");
+            wp_id t1 = id_of(T1);
+            e = wp_actions_move_to_next_day(&a, &t1, (wp_date){2026, 12, 8}, &res);
+        } else {
+            wp_act_result first = {false, NOT_SET};
+            vec_check(wp_actions_set_length(&a, &t3, 45, &first) == WP_ERR_OK && first.edited, NULL,
+                      "7.1", "setup: a length with a slot");
+            before = own_len(&r);
+            char *msg = NULL;
+            if (sqlite3_exec(wp_cache_db(r.a.store.cache), "DROP TABLE entries", NULL, NULL,
+                             &msg) != SQLITE_OK)
+                vec_die("cannot drop the entries: %s", msg ? msg : "?");
+            e = wp_actions_undo(&a, &t3, WP_UNDO_LENGTH, &res);
+        }
+        vec_check(e == WP_ERR_OK && !res.edited && own_len(&r) == before, NULL, "1.9",
+                  "cache error %d: error %d, edited %d", which, (int)e, (int)res.edited);
+        vec_check(r.a.store.exit == WP_OK && r.a.store.cache != NULL &&
+                      r.a.store.due == WP_DUE_NONE,
+                  NULL, "1.9", "cache error %d: the cache was not rebuilt (exit %d, due %d)", which,
+                  (int)r.a.store.exit, (int)r.a.store.due);
+        run_end(&r);
+    }
+}
+
+/* One run of test_lost_stamp: a length set to 45 (a slot), then to 60 with SQLite's allocation
+   number `k1` failing and the `k2`-th statement preparation after it denied (k2 < 0: none). */
+typedef struct lost_run {
+    wp_err e;
+    bool grown, fired, slot, edited, cache_ok, len60;
+} lost_run;
+
+static lost_run lost_once(long k1, long k2)
+{
+    static run r;
+    rich_start(&r);
+    wp_act a = mk_act(&r);
+    wp_id t3 = id_of(T3);
+    wp_act_result first = {false, NOT_SET};
+    vec_check(wp_actions_set_length(&a, &t3, 45, &first) == WP_ERR_OK && first.edited &&
+                  wp_undo_find(&r.undo, &t3, WP_UNDO_LENGTH) != NULL,
+              NULL, "7.1", "setup: a length with a slot");
+    const size_t before = own_len(&r);
+    sqlite3 *db = wp_cache_db(r.a.store.cache);
+    const uint64_t serial = r.a.store.cache_serial;
+    wp_act_result res = {false, NOT_SET};
+    sq_fail_after(k1);
+    if (k2 >= 0)
+        sqh_arm(db, SQH_DENY, k2);
+    lost_run out = {.e = wp_actions_set_length(&a, &t3, 60, &res)};
+    sq_fail_after(-1);
+    out.fired = k2 >= 0 && sqh_fired();
+    if (r.a.store.cache_serial == serial) /* else the cache was made again: db is closed */
+        sqh_unarm(db);
+    out.grown = own_len(&r) > before;
+    out.edited = res.edited && res.outcome == WP_EDITS_WRITTEN;
+    out.slot = wp_undo_find(&r.undo, &t3, WP_UNDO_LENGTH) != NULL;
+    out.cache_ok =
+        r.a.store.exit == WP_OK && r.a.store.cache != NULL && r.a.store.due == WP_DUE_NONE;
+    /* the next read of the cache: what the catch-up of 1.12 step 2 made of the line */
+    wp_items_free(&r.items);
+    wp_items_init(&r.items);
+    size_t t = SIZE_MAX;
+    if (out.cache_ok && wp_items_get(&r.items, &r.a.store) == WP_ERR_OK)
+        t = wp_items_task(&r.items, (const uint8_t *)t3.text, 17);
+    out.len60 = t != SIZE_MAX && r.items.tasks[t].len == 60;
+    run_end(&r);
+    return out;
+}
+
+/* 1.12 step 6 ran out of memory after the line was in the log, and the stamp is then read back
+   from the cache (7.1): when that read fails too the stamp is not known, so no slot may stand for
+   the field and the line stays; the catch-up (1.12 step 2) brings the cache to len 60. */
+static void test_lost_stamp(void)
+{
+    long lost = 0, kept = 0;
+    for (long k1 = 0; k1 < 800; k1++) {
+        lost_run once = lost_once(k1, -1);
+        if (once.e != WP_ERR_NO_MEMORY || !once.grown)
+            continue;
+        vec_check(once.edited && once.slot && once.cache_ok && once.len60, NULL, "1.12",
+                  "allocation %ld failing in step 6: edited %d, slot %d, caught up %d, len 60 %d",
+                  k1, (int)once.edited, (int)once.slot, (int)once.cache_ok, (int)once.len60);
+        kept++;
+        for (long k2 = 0; k2 < 400; k2++) {
+            lost_run run2 = lost_once(k1, k2);
+            if (!run2.fired)
+                break;
+            if (run2.e != WP_ERR_NO_MEMORY || !run2.grown || run2.slot)
+                continue;
+            vec_check(run2.edited && run2.cache_ok && run2.len60, NULL, "1.12",
+                      "failures %ld, %ld: edited %d, caught up %d, len 60 %d", k1, k2,
+                      (int)run2.edited, (int)run2.cache_ok, (int)run2.len60);
+            lost++;
+        }
+        if (lost > 0)
+            break; /* the first allocation that reaches the second failure is enough */
+    }
+    vec_check(kept > 0 && lost > 0, NULL, "7.1",
+              "no run kept the slot (%ld), none lost the stamp (%ld)", kept, lost);
+}
+
+/* After 1.9's rebuild ran out of memory there is no cache (store.c): an Undo or an edit then makes
+   it again (wp_store_ensure_cache); when that runs out of memory too the action did nothing and
+   says so; with the core given up (exit) it does nothing at all. */
+static void test_no_cache(void)
+{
+    for (int which = 0; which < 4; which++) {
+        long fails = 0;
+        for (long k = 0; k < 400; k++) {
+            static run r;
+            rich_start(&r);
+            wp_act a = mk_act(&r);
+            wp_id t3 = id_of(T3);
+            wp_act_result first = {false, NOT_SET};
+            if (which != 3)
+                vec_check(wp_actions_set_length(&a, &t3, 45, &first) == WP_ERR_OK && first.edited,
+                          NULL, "7.1", "setup: a length with a slot");
+            size_t before = own_len(&r);
+            wp_cache_close(r.a.store.cache);
+            r.a.store.cache = NULL;
+            r.a.store.cache_serial++;
+            if (which >= 2)
+                r.a.store.exit = WP_EXIT_NO_LOCAL_DATA;
+            wp_act_result res = {true, WP_EDITS_WRITTEN};
+            if (k % 2)
+                sq_fail_after(k / 2);
+            else
+                wp_buf_fail_after(k / 2);
+            wp_err e = which % 2 == 0 ? wp_actions_undo(&a, &t3, WP_UNDO_LENGTH, &res)
+                                      : wp_actions_set_length(&a, &t3, 60, &res);
+            wp_buf_fail_after(-1);
+            sq_fail_after(-1);
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                      "no cache %d, failure %ld: error %d", which, k, (int)e);
+            if (which == 2)
+                vec_check(e == WP_ERR_OK && !res.edited && own_len(&r) == before, NULL, "1.9",
+                          "undo after the exit: error %d, edited %d", (int)e, (int)res.edited);
+            else if (which == 3 && e == WP_ERR_OK)
+                vec_check(res.outcome == WP_EDITS_DISABLED && own_len(&r) == before, NULL, "1.9",
+                          "an edit after the exit: outcome %d", (int)res.outcome);
+            else if (e == WP_ERR_NO_MEMORY && own_len(&r) == before)
+                fails++;
+            r.a.store.exit = WP_OK; /* run_end closes the store the way it was opened */
+            run_end(&r);
+        }
+        if (which < 2)
+            vec_check(fails > 0, NULL, "1.12", "no cache %d: no failing run", which);
+    }
+}
+
+/* ---- The timer, directly (section 6) ----------------------------------------------------- */
+
+#define MIN INT64_C(60000)
+
+typedef struct timer_now {
+    bool running;
+    char task[64];
+    size_t task_len;
+    int64_t start;
+} timer_now;
+
+/* This install's run as the cache holds it (2.4). */
+static timer_now timer_of(run *r)
+{
+    timer_now t;
+    memset(&t, 0, sizeof t);
+    const uint8_t *task = NULL;
+    if (wp_ownrun_get(&r->a.store, r->arena, &t.running, &task, &t.task_len, &t.start) != WP_ERR_OK)
+        vec_die("cannot read the run");
+    if (t.running && t.task_len < sizeof t.task)
+        memcpy(t.task, task, t.task_len);
+    return t;
+}
+
+static bool timer_on(run *r, const char *task, int64_t start)
+{
+    timer_now t = timer_of(r);
+    return t.running && t.task_len == strlen(task) && memcmp(t.task, task, t.task_len) == 0 &&
+           t.start == start;
+}
+
+/* How often `text` is in the own log from `from` on. */
+static int tail_count(const run *r, size_t from, const char *text)
+{
+    const wp_fake_file *f = own_file(r);
+    const size_t n = strlen(text);
+    int count = 0;
+    for (size_t i = from; f && f->exists && i + n <= f->len; i++)
+        count += memcmp(f->data + i, text, n) == 0;
+    return count;
+}
+
+/* The segment write of 6.2 as 1.12 step 4 writes it. */
+static int tail_segs(const run *r, size_t from, const char *task, int64_t start, int64_t end)
+{
+    char text[256];
+    snprintf(text, sizeof text,
+             "\"seg\",{\"task\":\"%s\",\"by\":\"" INSTALL "\",\"start\":%" PRId64
+             ",\"end\":%" PRId64 "}]",
+             task, start, end);
+    return tail_count(r, from, text);
+}
+
+#define RUN_NULL "[\"r" INSTALL "\",\"run\",null]"
+
+static void timer_begin(run *r, const char *task)
+{
+    wp_act a = mk_act(r);
+    wp_id t = id_of(task);
+    wp_act_result res = {false, NOT_SET};
+    if (wp_actions_start_timer(&a, &t, &res) != WP_ERR_OK || !res.edited ||
+        !timer_on(r, task, a.now))
+        vec_die("cannot start the timer on %s", task);
+}
+
+/* 6.5 "Save": only a value m with 0 <= m <= the elapsed minutes at that moment ends the timer, at
+   run.start + m minutes; without a timer nothing is done. */
+static void test_timer_save_minutes(void)
+{
+    static run r;
+    const int64_t t0 = strtoll(NOW_TUE, NULL, 10);
+    rich_start(&r);
+    wp_act a = mk_act(&r);
+    wp_act_result res = {true, WP_EDITS_WRITTEN};
+    size_t before = own_len(&r);
+    wp_err e = wp_actions_save_minutes(&a, 0, &res);
+    vec_check(e == WP_ERR_OK && !res.edited && own_len(&r) == before && !timer_of(&r).running, NULL,
+              "6.5", "save with no timer: error %d, edited %d", (int)e, (int)res.edited);
+
+    timer_begin(&r, T1);
+    r.dev.now_ms = t0 + 10 * MIN + 59999; /* 10 elapsed minutes */
+    a = mk_act(&r);
+    before = own_len(&r);
+    static const int64_t refused[] = {
+        -1, 11, 12, -1000000, 1000000, INT64_MIN, INT64_MAX, -INT64_MAX, INT64_C(153722867280912)};
+    for (size_t i = 0; i < sizeof refused / sizeof refused[0]; i++) {
+        res = (wp_act_result){true, WP_EDITS_WRITTEN};
+        e = wp_actions_save_minutes(&a, refused[i], &res);
+        vec_check(e == WP_ERR_OK && !res.edited && own_len(&r) == before && timer_on(&r, T1, t0),
+                  NULL, "6.5", "save of %lld at 10 elapsed minutes: error %d, edited %d",
+                  (long long)refused[i], (int)e, (int)res.edited);
+    }
+    res = (wp_act_result){false, NOT_SET};
+    e = wp_actions_save_minutes(&a, 10, &res);
+    vec_check(e == WP_ERR_OK && res.edited && res.outcome == WP_EDITS_WRITTEN &&
+                  !timer_of(&r).running && tail_segs(&r, before, T1, t0, t0 + 10 * MIN) == 1 &&
+                  tail_count(&r, before, "\"seg\"") == 1 && tail_count(&r, before, RUN_NULL) == 1,
+              NULL, "6.5", "save of 10 at 10 elapsed minutes: error %d, edited %d, %d segments",
+              (int)e, (int)res.edited, tail_count(&r, before, "\"seg\""));
+    run_end(&r);
+
+    /* m = 0: e = run.start, so no segment (6.2), and the run is null */
+    rich_start(&r);
+    timer_begin(&r, T1);
+    r.dev.now_ms = t0 + 3 * MIN;
+    a = mk_act(&r);
+    before = own_len(&r);
+    res = (wp_act_result){false, NOT_SET};
+    e = wp_actions_save_minutes(&a, 0, &res);
+    vec_check(e == WP_ERR_OK && res.edited && !timer_of(&r).running &&
+                  tail_count(&r, before, "\"seg\"") == 0 && tail_count(&r, before, RUN_NULL) == 1,
+              NULL, "6.5", "save of 0: error %d, edited %d, %d segments", (int)e, (int)res.edited,
+              tail_count(&r, before, "\"seg\""));
+    run_end(&r);
+
+    /* 1.9: the run cannot be read: no edit, the cache rebuilt from the logs, the timer still on */
+    rich_start(&r);
+    timer_begin(&r, T1);
+    r.dev.now_ms = t0 + 3 * MIN;
+    a = mk_act(&r);
+    before = own_len(&r);
+    char *msg = NULL;
+    if (sqlite3_exec(wp_cache_db(r.a.store.cache), "DROP TABLE entries", NULL, NULL, &msg) !=
+        SQLITE_OK)
+        vec_die("cannot drop the entries: %s", msg ? msg : "?");
+    res = (wp_act_result){true, WP_EDITS_WRITTEN};
+    e = wp_actions_save_minutes(&a, 2, &res);
+    vec_check(e == WP_ERR_OK && !res.edited && own_len(&r) == before && r.a.store.exit == WP_OK &&
+                  r.a.store.cache != NULL && r.a.store.due == WP_DUE_NONE && timer_on(&r, T1, t0),
+              NULL, "1.9", "save with a cache that cannot be read: error %d, edited %d, exit %d",
+              (int)e, (int)res.edited, (int)r.a.store.exit);
+    run_end(&r);
+
+    /* every allocation failing in turn: nothing, or the edit as the own log holds it */
+    long fails = 0;
+    bool reached_end = false;
+    for (long k = 0; k < 200 && !reached_end; k++) {
+        rich_start(&r);
+        timer_begin(&r, T1);
+        r.dev.now_ms = t0 + 3 * MIN;
+        a = mk_act(&r);
+        before = own_len(&r);
+        res = (wp_act_result){false, NOT_SET};
+        wp_buf_fail_after(k);
+        e = wp_actions_save_minutes(&a, 2, &res);
+        wp_buf_fail_after(-1);
+        const bool grown = own_len(&r) != before;
+        vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                  "save, allocation %ld failing: error %d", k, (int)e);
+        if (e == WP_ERR_NO_MEMORY) {
+            fails++;
+            vec_check(grown ? res.edited && tail_segs(&r, before, T1, t0, t0 + 2 * MIN) == 1
+                            : !res.edited || res.outcome == NOT_SET,
+                      NULL, "1.12", "save, allocation %ld failing: edited %d, log grown %d", k,
+                      (int)res.edited, (int)grown);
+        } else {
+            reached_end = true;
+            vec_check(res.edited && tail_segs(&r, before, T1, t0, t0 + 2 * MIN) == 1 &&
+                          !timer_of(&r).running,
+                      NULL, "6.5", "save after %ld failing allocations", k);
+        }
+        run_end(&r);
+    }
+    vec_check(reached_end && fails > 3, NULL, "1.12", "save: %ld failing runs", fails);
+}
+
+/* 3.5 with several tasks (3.11 "Take it back"): the timer rule ends the timer on one of them in the
+   same edit: after the task's write, the segment, then run = null.  A timer on another task,
+   or on a string that is no task id (2.4, D-M5-8), is left alone. */
+static void test_timer_delete_tasks(void)
+{
+    static run r;
+    const int64_t t0 = strtoll(NOW_TUE, NULL, 10);
+    for (int which = 0; which < 4; which++) {
+        char extra[256];
+        /* a run of this install on a string of 1 byte, and on one of 17 bytes that is no id */
+        snprintf(extra, sizeof extra,
+                 "[\"r" INSTALL "\",\"run\",{\"task\":\"%s\",\"start\":%" PRId64 "}]",
+                 which == 2 ? "x" : "t000000000000000x", t0 - MIN);
+        rich_start_with(&r, which >= 2 ? extra : NULL);
+        if (which < 2)
+            timer_begin(&r, which == 1 ? T1 : T4);
+        r.dev.now_ms = t0 + 5 * MIN;
+        wp_act a = mk_act(&r);
+        const size_t before = own_len(&r);
+        wp_id three[3] = {id_of(T3), id_of(T4), id_of(T5)};
+        wp_act_result res = {false, NOT_SET};
+        wp_err e = wp_actions_delete_tasks(&a, three, 3, &res);
+        vec_check(e == WP_ERR_OK && res.edited && res.outcome == WP_EDITS_WRITTEN &&
+                      tail_count(&r, before, "\"deleted\",true]") == 3,
+                  NULL, "3.5", "delete_tasks %d: error %d, edited %d", which, (int)e,
+                  (int)res.edited);
+        if (which == 0) {
+            char order[256];
+            snprintf(order, sizeof order, "[\"%s\",\"deleted\",true],[\"g", T4);
+            vec_check(!timer_of(&r).running && tail_segs(&r, before, T4, t0, t0 + 5 * MIN) == 1 &&
+                          tail_count(&r, before, "\"seg\"") == 1 &&
+                          tail_count(&r, before, RUN_NULL) == 1 &&
+                          tail_count(&r, before, order) == 1 &&
+                          tail_count(&r, before, "}]," RUN_NULL) == 1,
+                      NULL, "3.5", "delete_tasks %d with the timer on one: %d segments, %d run",
+                      which, tail_count(&r, before, "\"seg\""), tail_count(&r, before, RUN_NULL));
+        } else {
+            vec_check(timer_of(&r).running && tail_count(&r, before, "\"seg\"") == 0 &&
+                          tail_count(&r, before, "\"run\"") == 0,
+                      NULL, "3.5", "delete_tasks %d ended a timer that is on none of the tasks",
+                      which);
+        }
+        run_end(&r);
+    }
+}
+
+/* 6.1 with this install's run on a string that is no task (2.4, D-M5-8): a start on a task ends
+   it in the same edit (its segment, no run = null) and the new run starts now. */
+static void test_timer_start_over_a_string(void)
+{
+    static run r;
+    const int64_t t0 = strtoll(NOW_TUE, NULL, 10);
+    static const char *const names[] = {"x", "t000000000000000x", ""};
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        char extra[256];
+        snprintf(extra, sizeof extra,
+                 "[\"r" INSTALL "\",\"run\",{\"task\":\"%s\",\"start\":%" PRId64 "}]", names[i],
+                 t0 - MIN);
+        rich_start_with(&r, extra);
+        vec_check(timer_on(&r, names[i], t0 - MIN), NULL, "2.4", "setup: a run on \"%s\"",
+                  names[i]);
+        r.dev.now_ms = t0 + 5 * MIN;
+        wp_act a = mk_act(&r);
+        const size_t before = own_len(&r);
+        wp_id t1 = id_of(T1);
+        wp_act_result res = {false, NOT_SET};
+        wp_err e = wp_actions_start_timer(&a, &t1, &res);
+        vec_check(e == WP_ERR_OK && res.edited && timer_on(&r, T1, t0 + 5 * MIN) &&
+                      tail_segs(&r, before, names[i], t0 - MIN, t0 + 5 * MIN) == 1 &&
+                      tail_count(&r, before, "\"seg\"") == 1 &&
+                      tail_count(&r, before, "\"run\"") == 1 &&
+                      tail_count(&r, before, RUN_NULL) == 0,
+                  NULL, "6.1", "a start over a run on \"%s\": error %d, edited %d, %d segments",
+                  names[i], (int)e, (int)res.edited, tail_count(&r, before, "\"seg\""));
+        run_end(&r);
+    }
+}
+
+/* A device whose install has a timer on T1 since `t0` and another install a run with a greater
+   stamp that started 2 minutes later: rule 3 of 6.3 holds at the next pass. */
+static void rule3_start(run *r, int64_t t0)
+{
+    char extra[512];
+    snprintf(extra, sizeof extra,
+             "[\"r" INSTALL "\",\"run\",{\"task\":\"%s\",\"start\":%" PRId64 "}]", T1, t0);
+    rich_start_with(r, extra);
+    wp_fake_folder *d = wp_fake_folder_find(&r->dev, ROOT);
+    uint8_t line[1024];
+    snprintf(extra, sizeof extra,
+             "[\"r00000000000000cc\",\"run\",{\"task\":\"%s\",\"start\":%" PRId64 "}]", T2,
+             t0 + 2 * MIN);
+    size_t len = make_line(line, sizeof line, 13, extra);
+    wp_fake_deliver(d, "00000000000000cc.log", line, len);
+    r->dev.now_ms = t0 + 5 * MIN;
+    if (wp_store_read_pass(&r->a.store) != WP_ERR_OK || r->a.store.exit != WP_OK ||
+        !timer_on(r, T1, t0))
+        vec_die("the pass of the rule 3 start");
+}
+
+/* 6.3 rule 3 as the last step of a pass, and what fails in it: out of memory and a cache that
+   cannot be read are returned with no edit made (the caller applies 1.9); else the timer ended at
+   the other run's start. */
+static void test_timer_rule3_errors(void)
+{
+    static run r;
+    const int64_t t0 = strtoll(NOW_TUE, NULL, 10);
+    for (int kind = 0; kind < 2; kind++) {
+        long fails = 0, ends = 0;
+        for (long k = 0; k < 20000; k++) {
+            rule3_start(&r, t0);
+            wp_act a = mk_act(&r);
+            const size_t before = own_len(&r);
+            sqlite3 *db = wp_cache_db(r.a.store.cache);
+            const uint64_t serial = r.a.store.cache_serial;
+            wp_act_result res = {false, NOT_SET};
+            /* A whole load of the snapshot: a patch that fails is followed by one (items.h), which
+               would meet the failure's one shot. */
+            r.items.loaded = false;
+            if (kind == 0)
+                wp_buf_fail_after(k);
+            else
+                sqh_arm(db, SQH_INTERRUPT, k);
+            wp_err e = wp_actions_after_read_pass(&a, &res);
+            wp_buf_fail_after(-1);
+            const bool fired = kind == 1 && sqh_fired();
+            if (kind == 1 && r.a.store.cache_serial == serial)
+                sqh_unarm(db);
+            const bool grown = own_len(&r) != before;
+            vec_check(e == WP_ERR_OK || e == (kind == 0 ? WP_ERR_NO_MEMORY : WP_ERR_CACHE), NULL,
+                      "6.3", "rule 3, failure %d.%ld: error %d", kind, k, (int)e);
+            if (e != WP_ERR_OK && !grown) {
+                fails++;
+                vec_check(!res.edited, NULL, "6.3", "rule 3, failure %d.%ld: no edit, but edited",
+                          kind, k);
+            }
+            if (grown) {
+                ends++;
+                vec_check(tail_segs(&r, before, T1, t0, t0 + 2 * MIN) == 1 &&
+                              tail_count(&r, before, RUN_NULL) == 1,
+                          NULL, "6.3",
+                          "rule 3, failure %d.%ld: the edit is not the end at the "
+                          "other run's start",
+                          kind, k);
+            }
+            const bool done = grown || (kind == 0 ? e == WP_ERR_OK : !fired);
+            run_end(&r);
+            if (done)
+                break;
+        }
+        vec_check(fails > 2 && ends == 1, NULL, "6.3",
+                  "rule 3, failures of kind %d: %ld runs failed, %ld ended the timer", kind, fails,
+                  ends);
+    }
+}
+
+/* With no cache (1.9's rebuild ran out of memory) "stop" and "Save" make it again first (a start
+   reads the snapshot, so its caller has made it); when that
+   runs out of memory the action did nothing; with the core given up (exit) no timer runs and
+   nothing is written. */
+static void test_timer_no_cache(void)
+{
+    const int64_t t0 = strtoll(NOW_TUE, NULL, 10);
+    for (int which = 0; which < 4; which++) {
+        long fails = 0, ends = 0;
+        for (long k = 0; k < 400; k++) {
+            static run r;
+            rich_start(&r);
+            timer_begin(&r, T1);
+            r.dev.now_ms = t0 + 5 * MIN;
+            wp_act a = mk_act(&r);
+            const size_t before = own_len(&r);
+            wp_cache_close(r.a.store.cache);
+            r.a.store.cache = NULL;
+            r.a.store.cache_serial++;
+            if (which >= 2)
+                r.a.store.exit = WP_EXIT_NO_LOCAL_DATA;
+            wp_act_result res = {false, NOT_SET};
+            if (k % 2)
+                sq_fail_after(k / 2);
+            else
+                wp_buf_fail_after(k / 2);
+            wp_err e = which % 2 == 0 ? wp_actions_stop_timer(&a, &res)
+                                      : wp_actions_save_minutes(&a, 4, &res);
+            wp_buf_fail_after(-1);
+            sq_fail_after(-1);
+            const bool grown = own_len(&r) != before;
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                      "timer with no cache %d, failure %ld: error %d", which, k, (int)e);
+            if (which >= 2)
+                vec_check(e == WP_ERR_OK && !grown && r.a.store.cache == NULL &&
+                              (!res.edited || res.outcome == WP_EDITS_DISABLED),
+                          NULL, "1.9", "timer action %d after the exit: error %d, edited %d", which,
+                          (int)e, (int)res.edited);
+            else if (e == WP_ERR_NO_MEMORY && !grown)
+                fails++;
+            else if (e == WP_ERR_OK && grown) {
+                ends++;
+                const int64_t end = which == 1 ? t0 + 4 * MIN : t0 + 5 * MIN;
+                vec_check(res.edited && tail_segs(&r, before, T1, t0, end) == 1, NULL, "6.2",
+                          "timer with no cache %d, failure %ld: the segment", which, k);
+            }
+            r.a.store.exit = WP_OK; /* run_end closes the store the way it was opened */
+            run_end(&r);
+        }
+        if (which < 2)
+            vec_check(fails > 0 && ends > 0, NULL, "1.12",
+                      "timer with no cache %d: %ld failing runs, %ld ends", which, fails, ends);
+    }
+}
+
+/* 3.2, 8.2, 8.3: a task created with a title whose key has a "usually" gets its length U, also
+   with every allocation failing in turn: nothing, or the whole edit.  Three done tasks of the
+   title (30, 30 and 31 minutes measured, 8.2), titles of 40 to 50 bytes, so that some write of
+   the length is the one that needs more room for the values (1.12 step 4). */
+static void test_create_usual_memory(void)
+{
+    static run r;
+    const int64_t t0 = strtoll(NOW_TUE, NULL, 10);
+    long fails = 0;
+    for (int l = 40; l <= 50; l++) {
+        char title[64];
+        memset(title, 'Y', (size_t)l);
+        title[l] = '\0';
+        char extra[3072];
+        size_t n = 0;
+        static const int took[3] = {30, 30, 31};
+        for (int i = 0; i < 3; i++) {
+            const int64_t start = t0 - (int64_t)(10 - 2 * i) * 60 * MIN;
+            n += (size_t)snprintf(
+                extra + n, sizeof extra - n,
+                "%s[\"t00000000000000e%d\",\"title\",\"%s\"],[\"t00000000000000e%d\",\"done\","
+                "%" PRId64 "],[\"g00000000000000e%d\",\"seg\",{\"task\":\"t00000000000000e%d\","
+                "\"by\":\"" OTHER_ID "\",\"start\":%" PRId64 ",\"end\":%" PRId64 "}]",
+                i ? "," : "", i, title, i, start + took[i] * MIN, i, i, start,
+                start + took[i] * MIN);
+        }
+        bool reached_end = false;
+        for (long k = 0; k < 200 && !reached_end; k++) {
+            rich_start_with(&r, extra);
+            wp_act a = mk_act(&r);
+            const size_t before = own_len(&r);
+            wp_act_result res = {false, NOT_SET};
+            wp_buf_fail_after(k);
+            wp_err e = wp_actions_create_task(&a, (const uint8_t *)title, (size_t)l,
+                                              (wp_date){2026, 12, 8}, -1, 0, &res);
+            wp_buf_fail_after(-1);
+            const bool grown = own_len(&r) != before;
+            vec_check(e == WP_ERR_OK || e == WP_ERR_NO_MEMORY, NULL, "1.12",
+                      "create with a usual, title of %d, allocation %ld failing: error %d", l, k,
+                      (int)e);
+            if (e == WP_ERR_NO_MEMORY && !grown)
+                fails++;
+            if (e == WP_ERR_OK) {
+                reached_end = true;
+                vec_check(res.edited && tail_count(&r, before, "\"len\",30]") == 1, NULL, "3.2",
+                          "create with a usual, title of %d: the length U is not written", l);
+            }
+            run_end(&r);
+        }
+        vec_check(reached_end, NULL, "1.12", "create with a usual, title of %d: still failing", l);
+    }
+    vec_check(fails > 11, NULL, "1.12", "create with a usual: only %ld failing runs", fails);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     sq_install();
+    sqlite3_config(SQLITE_CONFIG_LOOKASIDE, 0,
+                   0); /* small allocations go to the hooked allocator too */
     cache_dir = argc > 2 ? argv[2] : argv[1];
     vec_file v;
     vec_open(&v, vec_path(argc, argv, "actions.tsv"));
@@ -1196,5 +2172,19 @@ int main(int argc, char **argv)
     vec_check(rows > 800, NULL, "3.2", "%ld rows", rows);
     test_read_error();
     test_unknown_items();
+#ifdef WP_HAS_UNDO_SLOTS
+    sweep_arena_rooms();
+    sweep_value_buffers();
+    test_delete_none();
+    test_cache_errors();
+    test_no_cache();
+    test_lost_stamp();
+    test_timer_save_minutes();
+    test_timer_delete_tasks();
+    test_timer_start_over_a_string();
+    test_timer_rule3_errors();
+    test_timer_no_cache();
+    test_create_usual_memory();
+#endif
     return vec_done("actions");
 }

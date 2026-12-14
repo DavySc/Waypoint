@@ -106,7 +106,9 @@ int main(void)
     const wp_folder *f = &host.folder;
     char folder[512];
     snprintf(folder, sizeof folder, "%s/a/b/logs", dir);
+    CHECK(wpa_host_watch_folder(h) == NULL);
     CHECK(!f->list(f->ctx, folder, each, NULL));
+    CHECK(wpa_host_watch_folder(h) == NULL); /* a failed list names no folder to watch */
     CHECK(f->create(f->ctx, folder));
     CHECK(f->create(f->ctx, folder));
     CHECK(f->can_write(f->ctx, folder));
@@ -130,7 +132,26 @@ int main(void)
     name_count = 0;
     CHECK(f->list(f->ctx, folder, each, NULL));
     CHECK(name_count == 1 && strcmp(names[0], "x.log") == 0);
+    /* 1.8: the folder listed whole is the one to watch. */
+    CHECK(wpa_host_watch_folder(h) != NULL && strcmp(wpa_host_watch_folder(h), folder) == 0);
     CHECK(!f->can_write(f->ctx, "/proc"));
+
+    /* 12.1: the export file, made and then replaced whole. */
+    snprintf(p, sizeof p, "%s/export.csv", dir);
+    CHECK(wpa_host_write_file(h, p, "a,b\r\nlonger text\r\n", 18));
+    CHECK(wpa_host_write_file(h, p, "x\r\n", 3));
+    {
+        FILE *e = fopen(p, "rb");
+        char back[32] = {0};
+        CHECK(e != NULL && fread(back, 1, sizeof back, e) == 3 && memcmp(back, "x\r\n", 3) == 0);
+        if (e != NULL) {
+            fclose(e);
+        }
+    }
+    snprintf(p, sizeof p, "%s/export.csv.new", dir);
+    CHECK(!exists(p));
+    snprintf(p, sizeof p, "%s/no/such/folder/export.csv", dir);
+    CHECK(!wpa_host_write_file(h, p, "x", 1));
 
     wpa_host_free(h);
     char cmd[600];

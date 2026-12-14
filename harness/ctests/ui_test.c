@@ -69,7 +69,8 @@ static const char *cache_dir;
 static long cache_serial;
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
-                                  "create_task", "create_todo", "create_step", "minutes_spent"};
+                                  "create_task", "create_todo", "create_step", "minutes_spent",
+                                  "add_title",   "add_length",  "add_step"};
 
 static char *dup_text(const char *s)
 {
@@ -125,7 +126,7 @@ static wp_field parse_field(const char *text)
     wp_field f;
     memset(&f, 0, sizeof f);
     bool found = false;
-    for (int k = 0; k < 8; k++)
+    for (int k = 0; k < 11; k++)
         if (strcmp(kind, kind_name[k]) == 0) {
             f.kind = (wp_field_kind)k;
             found = true;
@@ -156,7 +157,7 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 3 };
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 6 };
     const wp_fields_slot *slots[SLOTS];
     size_t count = 0;
     slots[count++] = &f->existing;
@@ -166,6 +167,9 @@ static char *dump(const wp_fields *f)
         slots[count++] = &f->create_todo[i];
     slots[count++] = &f->create_step;
     slots[count++] = &f->minutes_spent;
+    slots[count++] = &f->add_title;
+    slots[count++] = &f->add_length;
+    slots[count++] = &f->add_step;
     char *rows[SLOTS];
     size_t n = 0, total = 2;
     for (size_t i = 0; i < count; i++) {
@@ -356,8 +360,16 @@ static void event_begin(seq *q, int64_t now, const uint8_t *force, size_t force_
     q->draws_before = q->dev.calls[WP_FAKE_CALL_BYTES];
     q->dev.now_ms = now;
     clear_forced(&q->dev);
-    if (force)
+    if (force) {
         wp_fake_force(&q->dev, force, force_len);
+    } else {
+        /* An event that gives no bytes draws the clock's (6.3: a read pass may write a segment,
+           whose id is drawn), as the generator does. */
+        uint8_t clock[8];
+        for (int i = 0; i < 8; i++)
+            clock[i] = (uint8_t)((uint64_t)now >> (56 - 8 * i));
+        wp_fake_force(&q->dev, clock, sizeof clock);
+    }
 }
 
 /* After an event: six columns from `at` on, the status and the exit. */
@@ -599,7 +611,7 @@ static void test_invalid_arguments(void)
     wp_field bad[32];
     size_t nb = 0;
     bad[nb++] = mk((wp_field_kind)-1, NULL, 0);
-    bad[nb++] = mk((wp_field_kind)8, NULL, 0);
+    bad[nb++] = mk((wp_field_kind)11, NULL, 0); /* one past WP_FIELD_ADD_STEP */
     bad[nb++] = mk((wp_field_kind)99, NULL, 0);
     bad[nb++] = mk(WP_FIELD_BUDGET, NULL, -1);
     bad[nb++] = mk(WP_FIELD_BUDGET, NULL, 7);
@@ -639,7 +651,7 @@ static void test_invalid_arguments(void)
                   NULL, "0.7", "bad field %zu: statuses %d %d %d", i, (int)a, (int)b, (int)c);
     }
     /* A NULL content, with a good field of every kind. */
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < 11; k++) {
         wp_field f = mk((wp_field_kind)k, k == WP_FIELD_STEP_TITLE ? S1 : NULL, k == 3 ? 2 : 1);
         vec_check(wp_field_changed(core, f, NULL, NULL) == WP_INVALID_ARGUMENT, NULL, "0.7",
                   "a NULL content in a %s field", kind_name[k]);
@@ -1118,6 +1130,53 @@ static void test_clone_slots(void)
 }
 #endif
 
+/* wp_test_clone copies the open add sheet's draft (3.12): its steps are the copy's own. */
+static void test_clone_add(void)
+{
+    static seq q;
+    direct_start(&q, "day,2026-12-08,-");
+    wp_core *core = q.core;
+    const wp_field step = {WP_FIELD_ADD_STEP, {{0}}, 0};
+    vec_check(wp_open_add(core, NULL, 0) == WP_OK, NULL, "3.12", "setup: open");
+    for (int i = 0; i < 3; i++) {
+        wp_field_changed(core, step, i == 0 ? "One" : i == 1 ? "Two" : "Three", NULL);
+        wp_field_enter(core, step);
+    }
+    vec_check(core->add.step_count == 3, NULL, "3.12", "setup: three draft steps");
+    bool cloned = false, failed = false;
+    for (long k = 0; k < 400 && !cloned; k++) {
+        wp_fake dev2;
+        char path[4096];
+        snprintf(path, sizeof path, "%s/ui_test-a%ld.sqlite", cache_dir, cache_serial++);
+        wp_fake_init(&dev2, path, 1);
+        copy_folder(&q.dev, &dev2);
+        wp_core *copy = NULL;
+        wp_buf_fail_after(k);
+        wp_status s = wp_test_clone(core, wp_fake_host(&dev2), &copy);
+        wp_buf_fail_after(-1);
+        if (s != WP_OK) {
+            vec_check(s == WP_NO_MEMORY && copy == NULL, NULL, "3.12",
+                      "wp_test_clone with allocation %ld failing: status %d", k, (int)s);
+            failed = true;
+            wp_fake_cache_delete(&dev2);
+            wp_fake_free(&dev2);
+            continue;
+        }
+        vec_check(copy->ui.add_open && copy->add.step_count == 3 && copy->add.steps[2].key == 3 &&
+                      copy->add.steps[1].title.len == 3 &&
+                      memcmp(copy->add.steps[1].title.data, "Two", 3) == 0 &&
+                      copy->add.steps[1].title.data != core->add.steps[1].title.data,
+                  NULL, "3.12", "the copy's draft is not the original's, or shares its memory");
+        wp_close(copy);
+        wp_fake_cache_delete(&dev2);
+        wp_fake_free(&dev2);
+        cloned = true;
+    }
+    vec_check(cloned && failed, NULL, "3.12", "wp_test_clone of the draft: cloned %d, failed %d",
+              (int)cloned, (int)failed);
+    seq_end(&q);
+}
+
 #ifdef WP_HAS_M4_CONTROLS
 /* One row of ui4.tsv. */
 static void panel_row(const vec_file *v)
@@ -1224,6 +1283,7 @@ int main(int argc, char **argv)
     test_date_change();
     test_clone_slots();
 #endif
+    test_clone_add();
     test_close_with_dirty_fields();
     return vec_done("ui");
 }

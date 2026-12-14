@@ -11,7 +11,7 @@
    STATE: view day task panel note note_minutes panel_day day_count ("-": no id, no day).
    open_panel has the panel's day as A1, or "-" for the first day shown (ui.day); set_day_count
    the number as A1 (docs/PLAN.md D-V-1, D-V-3). */
-// covers: 10.1, 10.2
+// covers: 10.1, 10.2, 10.9, 3.12
 #include "day.h"
 #include "views.h"
 #include "vec.h"
@@ -127,6 +127,58 @@ int main(int argc, char **argv)
         check_state(&v, 7, &ui, op);
         steps++;
     }
+    /* The days shown are WP_DAYS_MAX at most whatever day_count says (views.h wp_views_days: 1 to
+       WP_DAYS_MAX), and stop at 9999-12-31. */
+    wp_views_init(&ui, day_of("2026-12-08"));
+    ui.day_count = WP_DAYS_MAX + 6;
+    wp_date days[WP_DAYS_MAX];
+    size_t shown = wp_views_days(&ui, days);
+    vec_check(shown == WP_DAYS_MAX &&
+                  wp_day_compare(days[WP_DAYS_MAX - 1], day_of("2026-12-21")) == 0,
+              NULL, "10.2", "a day_count above %d showed %zu days", (int)WP_DAYS_MAX, shown);
+    ui.day = day_of("9999-12-29");
+    ui.day_count = 14;
+    shown = wp_views_days(&ui, days);
+    vec_check(shown == 3 && wp_day_compare(days[2], day_of("9999-12-31")) == 0, NULL, "10.2",
+              "14 days from 9999-12-29 showed %zu", shown);
+    /* 10.9: the month before and after, at the ends of the range and of a year. */
+    static const struct {
+        const char *month, *before, *after;
+    } months[] = {{"1970-01-01", NULL, "1970-02-01"},
+                  {"1970-02-01", "1970-01-01", "1970-03-01"},
+                  {"2027-01-01", "2026-12-01", "2027-02-01"},
+                  {"2026-12-01", "2026-11-01", "2027-01-01"},
+                  {"9999-12-01", "9999-11-01", NULL}};
+    for (size_t i = 0; i < sizeof months / sizeof months[0]; i++) {
+        wp_date m = day_of(months[i].month), got = {0, 0, 0};
+        bool ok = wp_views_month_before(m, &got);
+        vec_check(months[i].before == NULL
+                      ? !ok
+                      : ok && wp_day_compare(got, day_of(months[i].before)) == 0,
+                  NULL, "10.9", "the month before %s", months[i].month);
+        ok = wp_views_month_after(m, &got);
+        vec_check(months[i].after == NULL ? !ok
+                                          : ok && wp_day_compare(got, day_of(months[i].after)) == 0,
+                  NULL, "10.9", "the month after %s", months[i].month);
+    }
+    /* 10.9: whole weeks from Monday; February of a leap year by 4, by 400, and of 2100 (not; it starts on a Monday). */
+    static const struct {
+        const char *month, *last;
+        size_t n;
+    } grids[] = {{"2024-02-01", "2024-03-03", 35},
+                 {"2000-02-01", "2000-03-05", 35},
+                 {"2100-02-01", "2100-02-28", 28},
+                 {"2026-02-01", "2026-03-01", 35}};
+    for (size_t i = 0; i < sizeof grids / sizeof grids[0]; i++) {
+        wp_date g[42];
+        size_t n = wp_views_month_grid(day_of(grids[i].month), g);
+        vec_check(n == grids[i].n && wp_day_compare(g[n - 1], day_of(grids[i].last)) == 0, NULL,
+                  "10.9", "the grid of %s: %zu places", grids[i].month, n);
+    }
+    /* 3.12: "Add task" while the sheet is open does nothing. */
+    wp_views_init(&ui, day_of("2026-12-08"));
+    vec_check(!wp_views_open_add(&ui) && ui.add_open && !wp_views_open_add(&ui) && ui.add_open,
+              NULL, "3.12", "a second open of the add sheet");
     vec_check(inits > 2000 && steps > 80000, NULL, "10.2", "%ld sequences, %ld transitions", inits,
               steps);
     return vec_done("views");

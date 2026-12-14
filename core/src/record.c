@@ -49,7 +49,7 @@ static bool bool_of(const wp_json_doc *doc, size_t node)
 }
 
 /* The member `name` of the allowed object `node`, or WP_JSON_NONE. */
-static size_t member(const wp_json_doc *doc, size_t node, const char *name)
+size_t wp_record_member(const wp_json_doc *doc, size_t node, const char *name)
 {
     size_t key = doc->nodes[node].first;
     while (key != WP_JSON_NONE) {
@@ -74,14 +74,14 @@ static void place_set(wp_place *place, const wp_json_doc *doc, size_t node)
         return;
     }
     size_t len;
-    const uint8_t *s = node_text(doc, member(doc, node, "day"), &len);
+    const uint8_t *s = node_text(doc, wp_record_member(doc, node, "day"), &len);
     place->on_day = true;
     const bool parsed = wp_day_parse(s, len, &place->day);
     WP_ASSERT(parsed);
-    place->part = (int)int_of(doc, member(doc, node, "part"));
-    size_t start = member(doc, node, "start");
+    place->part = (int)int_of(doc, wp_record_member(doc, node, "part"));
+    size_t start = wp_record_member(doc, node, "start");
     place->start = doc->nodes[start].kind == WP_JSON_NULL ? -1 : (int)int_of(doc, start);
-    place->at = int_of(doc, member(doc, node, "at"));
+    place->at = int_of(doc, wp_record_member(doc, node, "at"));
 }
 
 /* `repeat` (2.1), allowed: null or {"every", "until"}. */
@@ -93,10 +93,10 @@ static void repeat_set(wp_repeat_rule *rule, const wp_json_doc *doc, size_t node
     if (doc->nodes[node].kind == WP_JSON_NULL)
         return;
     size_t len;
-    const uint8_t *s = node_text(doc, member(doc, node, "every"), &len);
+    const uint8_t *s = node_text(doc, wp_record_member(doc, node, "every"), &len);
     rule->every = wp_repeat_every_of(s, len);
     WP_ASSERT(rule->every != WP_REPEAT_NEVER);
-    size_t until = member(doc, node, "until");
+    size_t until = wp_record_member(doc, node, "until");
     if (doc->nodes[until].kind != WP_JSON_NULL) {
         s = node_text(doc, until, &len);
         rule->has_until = wp_day_parse(s, len, &rule->until);
@@ -134,6 +134,7 @@ void wp_record_task_init(wp_task_rec *task, const char id[18])
     task->steps_visible = 0;
     task->steps_done = 0;
     task->occurrence = false;
+    task->unwritten = false;
     task->series = false;
     task->series_index = SIZE_MAX;
     task->rule_day = (wp_date){0, 0, 0};
@@ -143,6 +144,9 @@ void wp_record_task_init(wp_task_rec *task, const char id[18])
     task->key = (const uint8_t *)"";
     task->key_len = 0;
     task->measured = 0;
+    task->samples = NULL;
+    task->sample_count = 0;
+    task->key_rank = 0;
 }
 
 void wp_record_step_init(wp_step_rec *step, const char id[18])
@@ -166,9 +170,13 @@ wp_err wp_record_seg_set(wp_seg_rec *seg, bool *present, const wp_json_doc *doc,
     *present = doc->nodes[node].kind != WP_JSON_NULL;
     if (!*present)
         return WP_ERR_OK;
-    seg->start = int_of(doc, member(doc, node, "start"));
-    seg->end = int_of(doc, member(doc, node, "end"));
-    return copy_text(doc, member(doc, node, "task"), arena, &seg->task, &seg->task_len);
+    seg->start = int_of(doc, wp_record_member(doc, node, "start"));
+    seg->end = int_of(doc, wp_record_member(doc, node, "end"));
+    wp_err err =
+        copy_text(doc, wp_record_member(doc, node, "task"), arena, &seg->task, &seg->task_len);
+    if (err == WP_ERR_OK)
+        err = copy_text(doc, wp_record_member(doc, node, "by"), arena, &seg->by, &seg->by_len);
+    return err;
 }
 
 void wp_record_budget_init(int budget[7])
@@ -219,11 +227,11 @@ wp_err wp_record_task_set(wp_task_rec *task, const uint8_t *field, size_t field_
         task->has_occ = n->kind != WP_JSON_NULL;
         if (task->has_occ) {
             size_t len;
-            const uint8_t *s = node_text(doc, member(doc, node, "task"), &len);
+            const uint8_t *s = node_text(doc, wp_record_member(doc, node, "task"), &len);
             WP_ASSERT(len == 17);
             memcpy(task->occ_task.text, s, 17);
             task->occ_task.text[17] = '\0';
-            s = node_text(doc, member(doc, node, "day"), &len);
+            s = node_text(doc, wp_record_member(doc, node, "day"), &len);
             const bool parsed = wp_day_parse(s, len, &task->occ_day);
             WP_ASSERT(parsed);
         }

@@ -17,6 +17,10 @@ struct wpa_host {
     char default_folder[PATH_MAX];
     char cache_path[PATH_MAX];
     int lock; /* -1: not taken */
+    /* The folder last listed whole: the core lists only the shared folder
+       (1.8) and, in 3.10, the new one, so after a list it is the folder
+       to watch.  "" before the first list. */
+    char last_listed[PATH_MAX];
 };
 
 /* `a` + "/" + `b` into `out`; false when it does not fit. */
@@ -106,7 +110,7 @@ static void random_bytes(void *ctx, uint8_t *out, size_t len)
 static bool folder_list(void *ctx, const char *folder, void (*each)(void *arg, const char *name),
                         void *arg)
 {
-    (void)ctx;
+    wpa_host *h = ctx;
     DIR *d = opendir(folder);
     if (d == NULL) {
         return false;
@@ -132,6 +136,46 @@ static bool folder_list(void *ctx, const char *folder, void (*each)(void *arg, c
         each(arg, e->d_name);
     }
     closedir(d);
+    size_t n = strlen(folder);
+    if (ok && n < sizeof h->last_listed) {
+        memcpy(h->last_listed, folder, n + 1);
+    }
+    return ok;
+}
+
+const char *wpa_host_watch_folder(void *ctx)
+{
+    const wpa_host *h = ctx;
+    return h->last_listed[0] != '\0' ? h->last_listed : NULL;
+}
+
+bool wpa_host_write_file(void *ctx, const char *where, const char *data, size_t len)
+{
+    (void)ctx;
+    char tmp[PATH_MAX];
+    if (snprintf(tmp, sizeof tmp, "%s.new", where) >= (int)sizeof tmp) {
+        return false;
+    }
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return false;
+    }
+    bool ok = true;
+    size_t at = 0;
+    while (ok && at < len) {
+        ssize_t w = write(fd, data + at, len - at);
+        if (w < 0 && errno == EINTR) {
+            continue;
+        }
+        ok = w > 0;
+        at += ok ? (size_t)w : 0;
+    }
+    ok = ok && fsync(fd) == 0;
+    close(fd);
+    ok = ok && rename(tmp, where) == 0;
+    if (!ok) {
+        unlink(tmp);
+    }
     return ok;
 }
 

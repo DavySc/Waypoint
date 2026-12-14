@@ -145,7 +145,42 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
                                        a->text2 != NULL ? a->text2 : "");
     case WPW_ACT_SHOW_OTHER_SUGGESTIONS:
         return wp_show_other_suggestions(core);
+    case WPW_ACT_FOLD_STEPS:
+        return wp_fold_steps(core, a->id);
+    case WPW_ACT_UNFOLD_STEPS:
+        return wp_unfold_steps(core, a->id);
+    case WPW_ACT_SET_STEP_ICON:
+        return wp_set_step_icon(core, a->id, a->text != NULL ? a->text : "");
+    case WPW_ACT_PREVIOUS_MONTH:
+        return wp_show_previous_month(core);
+    case WPW_ACT_NEXT_MONTH:
+        return wp_show_next_month(core);
+    case WPW_ACT_THIS_MONTH:
+        return wp_show_this_month(core);
+    case WPW_ACT_SHOW_DAY:
+        return wp_show_day(core, a->day);
+    case WPW_ACT_OPEN_ADD:
+        return wp_open_add(core, a->flag ? &a->day : NULL, a->n);
+    case WPW_ACT_ADD_SET_ICON:
+        return wp_add_set_icon(core, a->text != NULL ? a->text : "");
+    case WPW_ACT_ADD_SET_PRIORITY:
+        return wp_add_set_priority(core, a->n);
+    case WPW_ACT_ADD_PUT_ON_TODO:
+        return wp_add_put_on_todo(core);
+    case WPW_ACT_ADD_PUT_ON_DAY:
+        return wp_add_put_on_day(core, a->day, a->n);
+    case WPW_ACT_ADD_SET_START:
+        return wp_add_set_start(core, a->n);
+    case WPW_ACT_ADD_CLEAR_START:
+        return wp_add_clear_start(core);
+    case WPW_ACT_ADD_DELETE_STEP:
+        return wp_add_delete_step(core, a->n);
+    case WPW_ACT_ADD_SAVE:
+        return wp_add_save(core);
+    case WPW_ACT_ADD_CANCEL:
+        return wp_add_cancel(core);
     case WPW_ACT_PUT_ON_TODAY: /* made a PUT_ON_DAY by the core thread (on_today) */
+    case WPW_ACT_EXPORT:       /* carried out by the core thread (export_to) */
         break;
     case WPW_ACT_FOLDER_CHANGED:
         return wp_folder_changed(core);
@@ -171,6 +206,8 @@ typedef struct state {
     int64_t next_change; /* of the last screen, core clock */
     bool ticking;        /* the last screen shows seconds (10.4) */
     int date[3];         /* local date at the last look */
+    uint64_t export_seq; /* the last export (snapshot.h) */
+    bool export_ok;
 } state;
 
 static int64_t min_timeout(int64_t a, int64_t b)
@@ -206,7 +243,25 @@ static void publish(state *st)
         }
     }
     const char *watch = st->t->watch_folder != NULL ? st->t->watch_folder(st->t->ctx) : NULL;
-    wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_copy_watch(s, st->seq, watch));
+    wpw_snapshot *snap = wpw_snapshot_copy_watch(s, st->seq, watch);
+    if (snap != NULL) {
+        snap->export_seq = st->export_seq;
+        snap->export_ok = st->export_ok;
+    }
+    wpw_bridge_put_screen(st->t->bridge, snap);
+}
+
+/* 12.1: the export text, written where the user chose. */
+static void export_to(state *st, const wpw_action *a, uint64_t seq)
+{
+    if (a->kind != WPW_ACT_EXPORT) {
+        return;
+    }
+    size_t len = 0;
+    const char *text = wp_export_text(st->core, &len);
+    st->export_seq = seq;
+    st->export_ok = text != NULL && a->text != NULL && st->t->write_file != NULL &&
+                    st->t->write_file(st->t->ctx, a->text, text, len);
 }
 
 static void read_date(state *st, int out[3])
@@ -219,15 +274,21 @@ static void read_date(state *st, int out[3])
    today as the host's clock reads it now. */
 static void on_today(state *st, wpw_action *a)
 {
-    if (a->kind != WPW_ACT_PUT_ON_TODAY) {
+    /* 3.12: "Add task" of the Month view opens the sheet on today (a day left empty). */
+    bool add = a->kind == WPW_ACT_OPEN_ADD && a->flag && a->day.text[0] == '\0';
+    if (a->kind != WPW_ACT_PUT_ON_TODAY && !add) {
         return;
     }
     int d[3];
     read_date(st, d);
     if (d[0] < 1970 || d[0] > 9999 || d[1] < 1 || d[1] > 12 || d[2] < 1 || d[2] > 31) {
-        return; /* left as it is: applying it does nothing */
+        a->flag = false; /* the sheet: on the To-do list; a put: left as it is, does nothing */
+        return;
     }
     snprintf(a->day.text, sizeof a->day.text, "%04d-%02d-%02d", d[0], d[1], d[2]);
+    if (add) {
+        return;
+    }
     a->n = WP_PART_ANYTIME;
     a->kind = WPW_ACT_PUT_ON_DAY;
 }
@@ -317,6 +378,7 @@ static void run(void *arg)
                 return;
             }
             on_today(&st, &a);
+            export_to(&st, &a, seq);
             wp_status s = wpw_core_apply(st.core, &a);
             st.seq = seq;
             if (a.kind == WPW_ACT_FOLDER_CHANGED) {

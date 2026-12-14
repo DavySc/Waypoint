@@ -37,6 +37,7 @@ private val PATHS = mapOf(
     // The shell's marks
     "check" to "M5 12l5 5 9-10",
     "plus" to "M12 5v14M5 12h14",
+    "refresh" to "M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4",
     "clock" to "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
     "sunrise" to "M3 18h18M7 18a5 5 0 0 1 10 0M12 6v3M5 10l2 2M19 10l-2 2",
     "sun" to "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19",
@@ -50,8 +51,10 @@ private val PATHS = mapOf(
     "stop" to "M7 7h10v10H7z",
     "trash" to "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
     "settings" to "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2",
+    "timer" to "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2M12 3v2M21 12h-2M12 21v-2M3 12h2", // the Focus tab: an analog clock (same glyph as Windows)
     "list" to "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
     "day" to "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+    "month" to "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01",
 )
 
 /** The 12 names of spec 10.6, in its order. */

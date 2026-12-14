@@ -14,7 +14,9 @@ harness/tests/test_replay.py::test_move_zero_on_the_core
 harness/tests/test_replay.py::test_undo_on_the_core
 harness/tests/test_replay.py::test_store_on_the_core
 harness/tests/test_replay.py::test_store_with_a_shared_install_id_on_the_core
-harness/tests/test_compare_core.py::test_m3_on_the_core
 harness/tests/test_compare_core.py::test_every_function_of_the_header_is_in_the_library
-# WO-4.09 (the M4 controls, the panel in the refresh), H13c
-harness/tests/test_compare_core.py::test_m4_on_the_core
+# M5 (the timer), H13d: layer 3 under the M5 scope; it takes the place of
+# test_m3_on_the_core and test_m4_on_the_core (docs/PLAN.md D-M5-12)
+harness/tests/test_compare_core.py::test_m5_on_the_core
+# M5, H12c: the bounded exhaustive timer driver (layer 2, T1-T7) on the core
+harness/tests/test_timer_driver.py::test_timer_driver_on_the_core

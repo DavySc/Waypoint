@@ -28,6 +28,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.offset
@@ -66,7 +70,7 @@ fun stepDays(delta: Long) {
 /** The Day view (10.2), as the canvas's "Phone: Today". */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun DayView(s: Screen, onAdd: () -> Unit) {
+fun DayView(s: Screen) {
     val p = Theme.colours
     val cards = s.parts.flatMap { it.cards }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -93,8 +97,13 @@ fun DayView(s: Screen, onAdd: () -> Unit) {
         }
         IconButton("settings", { CoreBridge.post(Action(Act.SHOW_VIEW, n = app.waypoint.View.SETTINGS)) },
             tag = "settings", tint = p.muted)
+        // 10.9: the month around the day shown.
+        IconButton("month", { CoreBridge.post(Action(Act.SHOW_VIEW, n = app.waypoint.View.MONTH)) },
+            tag = "month", tint = p.muted)
         Spacer(Modifier.width(8.dp))
-        IconButton("plus", onAdd, enabled = s.canEdit, tag = "add", boxed = true)
+        // 3.12: the add sheet, on the day shown in Anytime.
+        IconButton("plus", { CoreBridge.post(Action(Act.OPEN_ADD, flag = true, day = s.day, n = 0)) },
+            enabled = s.canEdit, tag = "add", boxed = true)
     }
     Gap(16.dp)
     WeekStrip(s)
@@ -120,11 +129,16 @@ fun DayView(s: Screen, onAdd: () -> Unit) {
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().background(p.parts[i]).padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().background(p.parts[i]).padding(horizontal = 12.dp, vertical = 2.dp),
             ) {
                 Icon(PART_ICONS[i], p.text, size = 16.dp)
                 Spacer(Modifier.width(8.dp))
-                T("${part.heading.uppercase()} (${part.cards.size})", Theme.type.caps, p.text)
+                T("${part.heading.uppercase()} (${part.cards.size})", Theme.type.caps, p.text, Modifier.weight(1f))
+                // 3.12: the add sheet, on this day in this part.
+                IconButton(
+                    "plus", { CoreBridge.post(Action(Act.OPEN_ADD, flag = true, day = s.day, n = i)) },
+                    Modifier.size(28.dp), enabled = s.canEdit, tag = "add:$i",
+                )
             }
             for (c in part.cards) {
                 Box(Modifier.fillMaxWidth().heightIn(min = 1.dp).background(p.edge).padding(top = 1.dp))
@@ -161,7 +175,11 @@ private fun WeekStrip(s: Screen) {
                     onDragEnd = {
                         if (swiped < -80f) stepDays(7) else if (swiped > 80f) stepDays(-7)
                     },
-                ) { _, dx -> swiped += dx }
+                ) { change, dx ->
+                    // Consumed: the Day view's own swipe (one day) must not also act.
+                    change.consume()
+                    swiped += dx
+                }
             },
     ) {
         val drag = LocalDrag.current
@@ -322,6 +340,55 @@ fun TodoView(s: Screen) {
         }
         Gap(10.dp)
     }
+    Suggested(s)
+}
+
+/**
+ * The suggested tasks under the To-do list (3.11, 4.5; Todo.dc.html): a
+ * heading with its line and the refresh, then a row per suggestion with
+ * "+" (add to To-do) or, once added, a check (take it back).
+ */
+@Composable
+private fun Suggested(s: Screen) {
+    if (s.suggestions.isEmpty()) return
+    val p = Theme.colours
+    val shape = RoundedCornerShape(Size.cardRadius)
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("suggested")) {
+        Column(Modifier.weight(1f)) {
+            T(Labels.SUGGESTED_HEADING, Theme.type.bodyBold, p.text)
+            T(Labels.SUGGESTED_LINE, Theme.type.small, p.muted)
+        }
+        // Refresh works also while the folder is unavailable (4.5).
+        IconButton("refresh", { CoreBridge.post(Act.SHOW_OTHER_SUGGESTIONS) }, tag = "suggested:other")
+    }
+    Gap(6.dp)
+    s.suggestions.forEachIndexed { i, g ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(p.card)
+                .border(1.dp, p.edge, shape)
+                .padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+        ) {
+            IconDot(g.icon)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                T(g.title, Theme.type.bodyBold, p.text, maxLines = 2)
+                T(g.reason, Theme.type.small, p.muted)
+            }
+            IconButton(
+                if (g.added) "check" else "plus",
+                {
+                    val kind = if (g.added) Act.TAKE_BACK_SUGGESTION else Act.ADD_SUGGESTION
+                    CoreBridge.post(Action(kind, text = g.title, text2 = g.reason))
+                },
+                enabled = s.canEdit, tag = "suggestion:$i", tint = p.muted,
+            )
+        }
+        Gap(6.dp)
+    }
 }
 
 /**
@@ -352,7 +419,6 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
             Modifier
                 .fillMaxWidth()
                 .dropCard(drag, zone, card.task, order)
-                .dragCard(drag, card, from, s.canEdit && !done, buzz)
                 .pointerInput(card.task, s.canEdit) {
                     if (!s.canEdit) return@pointerInput
                     detectHorizontalDragGestures(
@@ -362,10 +428,14 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
                         },
                         onDragCancel = { swipe = 0f },
                     ) { change, dx ->
+                        if (drag.active) return@detectHorizontalDragGestures
                         change.consume()
                         swipe = (swipe + dx).coerceIn(-rowWidth, 0f)
                     }
                 }
+                // Inside the swipe: a lifted card's moves are consumed here
+                // first, so the swipe cannot take a drag that drifts sideways.
+                .dragCard(drag, card, from, s.canEdit && !done, buzz)
                 // After the inputs: the finger's moves are read where the card was.
                 .offset { IntOffset(swipe.roundToInt(), 0) }
                 .alpha(if (lifted) 0.35f else 1f)
@@ -394,16 +464,17 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
                 Tick(card, s.canEdit)
             }
             val inset = Modifier.padding(start = 48.dp, top = 4.dp)
-            stepsOf(card)?.let { StepsBar(it.first, it.second, inset) }
+            stepsOf(card)?.let { StepsBar(it.first, it.second, inset, card) }
+            CardSteps(card, s.canEdit, Modifier.padding(start = 42.dp))
             if (s.noteUse != null && s.noteTask == card.task && s.task == null) NoteButtons(s, inset)
             UndoLine(card.lengthUndo, inset, tag = "undo:${card.task}")
         }
     }
 }
 
-/** Settings (10.2): the budgets of 3.9, the folder of 3.10, the lines of 1.9 and 1.14, and the theme. */
+/** Settings (10.2): the budgets of 3.9, the folder of 3.10, the lines of 1.9 and 1.14, "Your data" (12.1), and the theme. */
 @Composable
-fun SettingsView(s: Screen, onChangeFolder: () -> Unit) {
+fun SettingsView(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
     val p = Theme.colours
     T(Labels.SETTINGS, Theme.type.title, p.text)
     Label(Labels.BUDGETS)
@@ -427,6 +498,7 @@ fun SettingsView(s: Screen, onChangeFolder: () -> Unit) {
         Gap(8.dp)
         T(line, Theme.type.small, p.warn)
     }
+    DataSection(onExport)
     Label(Labels.THEME)
     ButtonRow {
         Labels.THEMES.forEachIndexed { i, name ->
@@ -516,6 +588,8 @@ fun FocusView(s: Screen, t: TaskView?) {
 fun ViewBar(selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier) {
     val p = Theme.colours
     val names = listOf(Labels.TODO, Labels.TODAY, Labels.FOCUS)
+    // Davy (2026-12-12): icons, not names, as Tiimo's bar; the names stay for screen readers.
+    val icons = listOf("list", "day", "timer")
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -542,11 +616,15 @@ fun ViewBar(selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier)
                     .clip(RoundedCornerShape(Size.pillRadius))
                     .background(if (on) p.card else p.well)
                     .border(2.dp, if (hot) p.accent else Color.Transparent, RoundedCornerShape(Size.pillRadius))
-                    .clickable { onPick(i) }
+                    .clickable(role = Role.Tab) { onPick(i) }
+                    .semantics {
+                        contentDescription = name
+                        this.selected = i == selected
+                    }
                     .testTag("tab:$i")
-                    .padding(vertical = 11.dp),
+                    .padding(vertical = 10.dp),
             ) {
-                T(name, if (on) Theme.type.bodyBold else Theme.type.body, if (on) p.text else p.muted)
+                Icon(icons[i], if (on) p.text else p.muted, size = 24.dp)
             }
         }
     }

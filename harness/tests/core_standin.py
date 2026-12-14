@@ -85,6 +85,25 @@ class ReplayStandIn(_M4):
     def apply_line(self, line):
         return self.app.apply_line(line)
 
+    # What the timer driver asks besides (H12c): wp_test_after_read_pass,
+    # wp_test_own_run, wp_test_measured_minutes, and the question on the
+    # screen.  The reference Install has no folder: its log is its own.
+
+    def after_read_pass(self, now):
+        self.app.after_read_pass(now)
+
+    def own_run(self):
+        return self.app.own_run()
+
+    def measured_minutes(self, task):
+        return self.app.measured_minutes(task)
+
+    def screen(self):
+        return {"question": {} if self.app.question_shown() else None}
+
+    def own_log(self):
+        return bytes(self.app.log)
+
 
 class SimStandIn(_M4, Reference):
     """For harness/sim/core.py CoreInstall: storage.App (or a planted

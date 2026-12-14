@@ -1,5 +1,7 @@
 #include "store.h"
 
+#include "crc32.h"
+
 #include <string.h>
 
 #include "files.h"
@@ -10,9 +12,7 @@
 
 static wp_err store_pass(wp_store *store);
 
-/* The value of a key, all of it (the interface never cuts).  *ok false
-   when the storage cannot be read. */
-static wp_err store_get(const wp_private *p, const char *key, wp_buf *out, bool *ok)
+wp_err wp_store_private_get(const wp_private *p, const char *key, wp_buf *out, bool *ok)
 {
     wp_buf_clear(out);
     wp_err e = wp_buf_reserve(out, 64);
@@ -58,9 +58,8 @@ static wp_err store_new_cache(wp_store *store)
         store->exit = WP_EXIT_NO_LOCAL_DATA;
         return WP_ERR_OK;
     }
-    if (e == WP_ERR_OK)
-        store->fresh = true;
-    return e;
+    store->fresh = true; /* wp_cache_create answers only OK, NO_MEMORY and CACHE */
+    return WP_ERR_OK;
 }
 
 /* 1.12 step 2, 1.9: what an action leaves to run once it has ended. */
@@ -120,12 +119,14 @@ static wp_err store_pass(wp_store *store)
     }
     store->unavailable = false;
     store->in_last_step = true;
+    store->last_step_no_memory = false;
     if (store->last_step != NULL)
         store->last_step(store->last_step_ctx, now);
     store->in_last_step = false;
-    if (store->exit == WP_OK)
-        return store_run_due(store);
-    return WP_ERR_OK;
+    const bool no_memory = store->last_step_no_memory;
+    store->last_step_no_memory = false;
+    e = store->exit == WP_OK ? store_run_due(store) : WP_ERR_OK;
+    return no_memory ? WP_ERR_NO_MEMORY : e;
 }
 
 /* The steps of 1.8 from "create the default folder" on (also 1.10's attempt). */
@@ -151,7 +152,7 @@ static wp_err store_identity(wp_store *store, wp_buf *value)
 {
     const wp_private *p = &store->host.private_storage;
     bool ok = false;
-    wp_err e = store_get(p, WP_KEY_INSTALL_ID, value, &ok);
+    wp_err e = wp_store_private_get(p, WP_KEY_INSTALL_ID, value, &ok);
     if (e != WP_ERR_OK)
         return e;
     if (!ok) {
@@ -172,7 +173,7 @@ static wp_err store_identity(wp_store *store, wp_buf *value)
     }
     wp_logname_own(store->install_id, store->own);
     if (have_id) {
-        e = store_get(p, WP_KEY_FOLDER, value, &ok);
+        e = wp_store_private_get(p, WP_KEY_FOLDER, value, &ok);
         if (e != WP_ERR_OK)
             return e;
         if (!ok) {
@@ -227,6 +228,7 @@ wp_err wp_store_open(wp_store *store, const wp_host *host)
     wp_buf_init(&value);
     wp_buf_init(&store->folder);
     wp_buf_init(&store->bytes);
+    wp_buf_init(&store->own_known);
     const wp_private *p = &store->host.private_storage;
     wp_err e = wp_store_copy_host(store, host);
     if (e == WP_ERR_OK)
@@ -256,6 +258,37 @@ done:
     return e;
 }
 
+bool wp_store_head_matches(wp_store *store, const char *name, const uint8_t *bytes, size_t pos,
+                           uint32_t head)
+{
+    const bool own = strcmp(name, store->own) == 0;
+    wp_buf *known = &store->own_known;
+    /* The bytes known are the log's first `pos`: their CRC is own_known_head (spec 1.7). */
+    if (own && known->len == pos && (pos == 0 || memcmp(known->data, bytes, pos) == 0))
+        return store->own_known_head == head;
+    if (wp_crc32(bytes, pos) != head)
+        return false;
+    if (own) {
+        wp_buf_clear(known);
+        const bool kept = wp_buf_append(known, bytes, pos) == WP_ERR_OK;
+        if (!kept)
+            wp_buf_clear(known);
+        store->own_known_head = kept ? head : 0;
+    }
+    return true;
+}
+
+void wp_store_own_seen(wp_store *store, size_t from, const uint8_t *bytes, size_t len)
+{
+    wp_buf *known = &store->own_known;
+    if (known->len != from || wp_buf_append(known, bytes, len) != WP_ERR_OK) {
+        wp_buf_clear(known);
+        store->own_known_head = 0;
+        return;
+    }
+    store->own_known_head = wp_crc32_update(store->own_known_head, bytes, len);
+}
+
 void wp_store_close(wp_store *store)
 {
     wp_cache_close(store->cache);
@@ -263,6 +296,7 @@ void wp_store_close(wp_store *store)
     store->cache_serial++;
     wp_buf_free(&store->folder);
     wp_buf_free(&store->bytes);
+    wp_buf_free(&store->own_known);
     wp_arena_free(store->arena);
     store->arena = NULL;
     wp_arena_free(store->keep);

@@ -23,16 +23,53 @@ typedef struct entry {
 typedef struct collect {
     wp_arena *arena;
     entry *head;
+    entry **tail; /* where the next entry goes: rows are kept in the order read */
     size_t count;
     wp_err err; /* the first error; later entries are skipped */
 } collect;
 
-static const uint8_t *copy_bytes(wp_arena *arena, const uint8_t *src, size_t len)
+/* Copies `len` bytes to `to` and gives the byte after them. */
+static uint8_t *put_bytes(uint8_t *to, const uint8_t *src, size_t len)
 {
-    uint8_t *p = wp_arena_alloc(arena, len);
-    if (p != NULL && len > 0)
-        memcpy(p, src, len);
-    return p;
+    if (len > 0)
+        memcpy(to, src, len);
+    return to + len;
+}
+
+/* The kinds whose records items.c keeps (section 2): tasks, steps, segments, the settings. */
+static bool kept_kind(const uint8_t *item, size_t item_len)
+{
+    wp_kind kind = wp_id_kind(item, item_len);
+    return kind == WP_KIND_TASK || kind == WP_KIND_STEP || kind == WP_KIND_SETTINGS ||
+           kind == WP_KIND_SEGMENT;
+}
+
+/* Keep one entry.  `item` is copied unless `shared` (then it is already in the arena). */
+static void collect_add(collect *c, const uint8_t *item, size_t item_len, bool shared,
+                        const uint8_t *field, size_t field_len, const uint8_t *value,
+                        size_t value_len)
+{
+    /* One allocation: the entry, then the bytes of its item (unless shared), field and value. */
+    const size_t own = shared ? 0 : item_len;
+    entry *e = wp_arena_alloc(c->arena, sizeof *e + own + field_len + value_len);
+    if (e == NULL) {
+        c->err = WP_ERR_NO_MEMORY;
+        return;
+    }
+    uint8_t *bytes = (uint8_t *)(e + 1);
+    e->item = shared ? item : bytes;
+    bytes = put_bytes(bytes, item, own);
+    e->field = bytes;
+    bytes = put_bytes(bytes, field, field_len);
+    e->value = bytes;
+    put_bytes(bytes, value, value_len);
+    e->item_len = item_len;
+    e->field_len = field_len;
+    e->value_len = value_len;
+    e->next = NULL;
+    *c->tail = e;
+    c->tail = &e->next;
+    c->count++;
 }
 
 static void collect_each(void *arg, const uint8_t *item, size_t item_len, const uint8_t *field,
@@ -41,30 +78,9 @@ static void collect_each(void *arg, const uint8_t *item, size_t item_len, const 
 {
     (void)stamp;
     collect *c = arg;
-    if (c->err != WP_ERR_OK)
-        return;
-    wp_kind kind = wp_id_kind(item, item_len);
-    if (kind != WP_KIND_TASK && kind != WP_KIND_STEP && kind != WP_KIND_SETTINGS &&
-        kind != WP_KIND_SEGMENT)
-        return;
-    entry *e = wp_arena_alloc(c->arena, sizeof *e);
-    if (e == NULL) {
-        c->err = WP_ERR_NO_MEMORY;
-        return;
-    }
-    e->item = copy_bytes(c->arena, item, item_len);
-    e->field = copy_bytes(c->arena, field, field_len);
-    e->value = copy_bytes(c->arena, value, value_len);
-    if (e->item == NULL || e->field == NULL || e->value == NULL) {
-        c->err = WP_ERR_NO_MEMORY;
-        return;
-    }
-    e->item_len = item_len;
-    e->field_len = field_len;
-    e->value_len = value_len;
-    e->next = c->head;
-    c->head = e;
-    c->count++;
+    /* After an allocation failed c->err stays WP_ERR_NO_MEMORY, whatever comes after. */
+    if (kept_kind(item, item_len))
+        collect_add(c, item, item_len, false, field, field_len, value, value_len);
 }
 
 static int compare_bytes(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len)
@@ -83,6 +99,14 @@ static int compare_entries(const void *pa, const void *pb)
     return compare_bytes(a->item, a->item_len, b->item, b->item_len);
 }
 
+static size_t find(const uint8_t *id, size_t len, size_t count, size_t stride, const char *base);
+
+/* A segment kept for the measured minutes (6.4), by segment id. */
+typedef struct seg_entry {
+    char id[18];
+    wp_seg_rec seg;
+} seg_entry;
+
 static void make_empty(wp_items *items)
 {
     /* The window stays: it is the caller's choice, not the cache's. */
@@ -90,32 +114,101 @@ static void make_empty(wp_items *items)
     items->task_count = 0;
     items->steps = NULL;
     items->step_count = 0;
+    wp_buf_clear(&items->task_buf);
+    wp_buf_clear(&items->step_buf);
+    wp_buf_clear(&items->seg_buf);
+    wp_buf_clear(&items->sample_buf);
+    wp_buf_clear(&items->by_key);
     wp_record_budget_init(items->budget);
+    items->own_last_end = 0;
     items->loaded = false;
 }
 
 void wp_items_init(wp_items *items)
 {
     memset(items, 0, sizeof *items);
+    wp_buf_init(&items->task_buf);
+    wp_buf_init(&items->step_buf);
+    wp_buf_init(&items->seg_buf);
+    wp_buf_init(&items->sample_buf);
+    wp_buf_init(&items->by_key);
+    wp_buf_init(&items->spare);
+    wp_json_work_init(&items->json);
     make_empty(items);
 }
 
-void wp_items_window(wp_items *items, wp_date first, size_t days)
+void wp_items_window(wp_items *items, const wp_items_range *ranges, size_t n)
 {
-    if (days == items->window_days && wp_day_compare(first, items->window_first) == 0)
+    WP_ASSERT(n <= WP_ITEMS_RANGES);
+    bool same = n == items->window_count;
+    for (size_t k = 0; same && k < n; k++)
+        same = ranges[k].days == items->window[k].days &&
+               wp_day_compare(ranges[k].first, items->window[k].first) == 0;
+    if (same)
         return;
-    items->window_first = first;
-    items->window_days = days;
+    for (size_t k = 0; k < n; k++)
+        items->window[k] = ranges[k];
+    items->window_count = n;
     items->loaded = false;
+}
+
+/* The day at `d` of range `r` of the window is in no earlier range: each
+   day of the window is gone through once. */
+static bool window_first_time(const wp_items *items, size_t r, wp_date day)
+{
+    for (size_t k = 0; k < r; k++) {
+        wp_date at = items->window[k].first;
+        for (size_t d = 0; d < items->window[k].days; d++) {
+            if (d > 0 && !wp_day_next(at, &at))
+                break;
+            if (wp_day_compare(at, day) == 0)
+                return false;
+        }
+    }
+    return true;
 }
 
 void wp_items_free(wp_items *items)
 {
     wp_arena_free(items->arena);
     wp_arena_free(items->scratch);
+    wp_arena_free(items->rows);
     items->arena = NULL;
     items->scratch = NULL;
+    items->rows = NULL;
+    wp_buf_free(&items->task_buf);
+    wp_buf_free(&items->step_buf);
+    wp_buf_free(&items->seg_buf);
+    wp_buf_free(&items->sample_buf);
+    wp_buf_free(&items->by_key);
+    wp_buf_free(&items->spare);
+    wp_json_work_free(&items->json);
     make_empty(items);
+}
+
+/* The arrays' views of their buffers. */
+static void publish(wp_items *items)
+{
+    items->tasks = (const wp_task_rec *)(const void *)items->task_buf.data;
+    items->task_count = items->task_buf.len / sizeof(wp_task_rec);
+    items->steps = (const wp_step_rec *)(const void *)items->step_buf.data;
+    items->step_count = items->step_buf.len / sizeof(wp_step_rec);
+}
+
+static wp_task_rec *task_array(wp_items *items)
+{
+    return (wp_task_rec *)(void *)items->task_buf.data;
+}
+
+static wp_step_rec *step_array(wp_items *items)
+{
+    return (wp_step_rec *)(void *)items->step_buf.data;
+}
+
+static seg_entry *seg_array(wp_items *items, size_t *n)
+{
+    *n = items->seg_buf.len / sizeof(seg_entry);
+    return (seg_entry *)(void *)items->seg_buf.data;
 }
 
 /* The end of the group of entries with the item of sorted[i]. */
@@ -127,16 +220,20 @@ static size_t group_end(entry *const *sorted, size_t count, size_t i)
     return j;
 }
 
-/* Parse one value in `scratch`; *ok is true when it is JSON and allowed. */
+/* Parse one value in `scratch`; *ok is true when it is allowed.  A stored value that is not JSON
+   is a cache that was altered outside the core: WP_ERR_CACHE (1.9). */
 static wp_err parse_allowed(wp_items *items, wp_kind kind, const entry *e, wp_json_doc *doc,
                             bool *ok)
 {
     wp_arena_reset(items->scratch);
     bool valid;
-    wp_err err = wp_json_parse(e->value, e->value_len, items->scratch, &valid, doc);
+    wp_err err =
+        wp_json_parse_with(e->value, e->value_len, items->scratch, &items->json, &valid, doc);
     if (err != WP_ERR_OK)
         return err;
-    *ok = valid && wp_values_allowed(kind, e->field, e->field_len, doc, 0);
+    if (!valid)
+        return WP_ERR_CACHE;
+    *ok = wp_values_allowed(kind, e->field, e->field_len, doc, 0);
     return WP_ERR_OK;
 }
 
@@ -170,6 +267,8 @@ static wp_err fill_task(wp_items *items, entry *const *group, size_t n, wp_task_
             return err;
     }
     task->ticks = ticks;
+    /* 2.6 for a task that has nothing of 2.7; resolve_task decides for the others. */
+    task->visible = task->title_len > 0 && !task->deleted;
     return WP_ERR_OK;
 }
 
@@ -190,60 +289,65 @@ static bool occ_names_itself(const wp_task_rec *t)
     return memcmp(id.text, t->id.text, 17) == 0;
 }
 
+/* 2.7: the occurrence of the task at `i` on `day`, when that task is a
+   series and `day` one of its rule days: the record with its id among the
+   first `n` (those of the cache, sorted) becomes that occurrence unless it
+   is one by its `occ`; with no such record one is added at the end. */
+static wp_err add_occurrence(wp_items *items, size_t i, size_t n, wp_date day)
+{
+    const wp_task_rec *s = &task_array(items)[i];
+    if (!s->series || !wp_repeat_rule_day(&s->repeat, s->place.day, day))
+        return WP_ERR_OK;
+    wp_id id;
+    wp_repeat_occ_id(&s->id, day, &id);
+    size_t k = find((const uint8_t *)id.text, 17, n, sizeof(wp_task_rec),
+                    (const char *)items->task_buf.data);
+    wp_task_rec made;
+    wp_task_rec *rec = &made;
+    if (k != SIZE_MAX) {
+        rec = &task_array(items)[k];
+        if (rec->occurrence)
+            return WP_ERR_OK;
+    } else {
+        wp_record_task_init(rec, id.text);
+        rec->unwritten = true;
+    }
+    /* The id is occ(S, day): that occurrence, entries or not. */
+    rec->occurrence = true;
+    rec->occ_task = s->id;
+    rec->rule_day = day;
+    return k == SIZE_MAX ? wp_buf_append(&items->task_buf, &made, sizeof made) : WP_ERR_OK;
+}
+
 /* The task records: those of the cache, then the occurrences of the
    window's rule days that have no entry (2.7), sorted by id again. */
-static wp_err add_window(wp_items *items, wp_task_rec **recs, size_t *count)
+static wp_err add_window(wp_items *items)
 {
-    wp_task_rec *t = *recs;
-    size_t n = *count, extra = 0;
-    for (int pass = 0; pass < 2; pass++) {
-        size_t added = 0;
-        for (size_t i = 0; i < n; i++) {
-            if (!t[i].series)
+    const size_t n = items->task_count;
+    for (size_t r = 0; r < items->window_count; r++) {
+        wp_date day = items->window[r].first;
+        for (size_t d = 0; d < items->window[r].days; d++) {
+            if (d > 0 && !wp_day_next(day, &day))
+                break;
+            if (!window_first_time(items, r, day))
                 continue;
-            wp_date day = items->window_first;
-            for (size_t d = 0; d < items->window_days; d++) {
-                if (d > 0 && !wp_day_next(day, &day))
-                    break;
-                if (!wp_repeat_rule_day(&t[i].repeat, t[i].place.day, day))
-                    continue;
-                wp_id id;
-                wp_repeat_occ_id(&t[i].id, day, &id);
-                size_t k = wp_items_task(items, (const uint8_t *)id.text, 17);
-                wp_task_rec *rec = NULL;
-                if (k != SIZE_MAX) {
-                    rec = &t[k];
-                    if (pass == 1 || rec->occurrence)
-                        continue;
-                } else if (pass == 0) {
-                    added++;
-                    continue;
-                } else {
-                    rec = &t[n + added++];
-                    wp_record_task_init(rec, id.text);
-                }
-                /* The id is occ(S, day): that occurrence, entries or not. */
-                rec->occurrence = true;
-                rec->occ_task = t[i].id;
-                rec->rule_day = day;
+            for (size_t i = 0; i < n; i++) {
+                wp_err err = add_occurrence(items, i, n, day);
+                if (err != WP_ERR_OK)
+                    return err;
             }
         }
-        if (pass == 0) {
-            extra = added;
-            if (extra == 0)
-                return WP_ERR_OK;
-            wp_task_rec *more = wp_arena_alloc(items->arena, (n + extra) * sizeof *more);
-            if (more == NULL)
-                return WP_ERR_NO_MEMORY;
-            memcpy(more, t, n * sizeof *more);
-            t = more;
-            items->tasks = t; /* wp_items_task searches the first n, still sorted */
-        }
     }
-    qsort(t, n + extra, sizeof *t, compare_tasks);
-    *recs = t;
-    *count = n + extra;
+    publish(items);
+    if (items->task_count > n)
+        qsort(task_array(items), items->task_count, sizeof(wp_task_rec), compare_tasks);
     return WP_ERR_OK;
+}
+
+/* Whether a task record has anything of 2.7 of its own. */
+static bool repeats(const wp_task_rec *t)
+{
+    return t->repeat.every != WP_REPEAT_NEVER || t->has_occ;
 }
 
 /* 2.7: an occurrence's fields from its series, its derived place, and
@@ -278,6 +382,33 @@ static void resolve_task(wp_items *items, wp_task_rec *t)
     t->repeat_shown = s->repeat.has_until && wp_day_compare(s->repeat.until, t->rule_day) <= 0
                           ? WP_REPEAT_NEVER
                           : s->repeat.every;
+}
+
+/* 2.7: occurrences by their `occ`, series, then those of the window; each
+   occurrence's fields from its series. */
+static wp_err occurrences(wp_items *items)
+{
+    wp_task_rec *recs = task_array(items);
+    items->has_repeat = false;
+    for (size_t k = 0; k < items->task_count; k++) {
+        wp_task_rec *rec = &recs[k];
+        if (repeats(rec))
+            items->has_repeat = true;
+        if (occ_names_itself(rec)) {
+            rec->occurrence = true;
+            rec->rule_day = rec->occ_day;
+        } else {
+            /* 2.7: a series repeats and is on a day (its first day). */
+            rec->series = rec->repeat.every != WP_REPEAT_NEVER && rec->place.on_day;
+        }
+    }
+    wp_err err = add_window(items);
+    if (err != WP_ERR_OK)
+        return err;
+    recs = task_array(items);
+    for (size_t k = 0; k < items->task_count; k++)
+        resolve_task(items, &recs[k]);
+    return WP_ERR_OK;
 }
 
 static wp_err fill_step(wp_items *items, entry *const *group, size_t n, wp_step_rec *step)
@@ -333,61 +464,115 @@ static wp_err fill_seg(wp_items *items, entry *const *group, size_t n, wp_seg_re
 
 static int compare_segs(const void *pa, const void *pb)
 {
-    const wp_seg_rec *a = pa, *b = pb;
+    const wp_seg_rec *a = *(const wp_seg_rec *const *)pa, *b = *(const wp_seg_rec *const *)pb;
     return compare_bytes(a->task, a->task_len, b->task, b->task_len);
 }
 
-/* 6.4: each task's measured minutes, from the segments sorted by task. */
-static wp_err measure(wp_items *items, wp_task_rec *tasks, const wp_seg_rec *segs, size_t n)
+/* The index in `list` (task indexes, by id ascending, `k` of them) of the task with id `id`
+   (17 bytes), or SIZE_MAX. */
+static size_t find_in(const wp_task_rec *tasks, const size_t *list, size_t k, const uint8_t *id)
 {
-    wp_interval *iv = wp_arena_alloc(items->arena, n * sizeof *iv);
-    if (n > 0 && iv == NULL)
+    size_t lo = 0, hi = k;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        int c = memcmp(tasks[list[mid]].id.text, id, 17);
+        if (c == 0)
+            return mid;
+        if (c < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return SIZE_MAX;
+}
+
+/* 6.4: the measured minutes of the tasks marked in `want` (every task when
+   `want` is NULL), from every kept segment.  The others keep theirs. */
+static wp_err measure(wp_items *items, const bool *want)
+{
+    size_t n;
+    seg_entry *segs = seg_array(items, &n);
+    wp_task_rec *tasks = task_array(items);
+    wp_arena_reset(items->rows);
+    const wp_seg_rec **by_task = wp_arena_alloc(items->rows, n * sizeof *by_task);
+    wp_interval *iv = wp_arena_alloc(items->rows, n * sizeof *iv);
+    size_t *wanted = wp_arena_alloc(items->rows, items->task_count * sizeof *wanted);
+    if (by_task == NULL || iv == NULL || wanted == NULL)
         return WP_ERR_NO_MEMORY;
-    for (size_t i = 0, j; i < n; i = j) {
+    size_t k_wanted = 0;
+    for (size_t t = 0; t < items->task_count; t++) {
+        if (want == NULL || want[t]) {
+            tasks[t].measured = 0;
+            wanted[k_wanted++] = t;
+        }
+    }
+    size_t m = 0;
+    for (size_t k = 0; k < n; k++) {
+        /* Only a 17-byte `task` can be a task id (2.4).  The tasks wanted are by id, as all are. */
+        if (segs[k].seg.task_len == 17 &&
+            find_in(tasks, wanted, k_wanted, segs[k].seg.task) != SIZE_MAX)
+            by_task[m++] = &segs[k].seg;
+    }
+    if (m > 1)
+        qsort(by_task, m, sizeof *by_task, compare_segs);
+    for (size_t i = 0, j; i < m; i = j) {
         j = i + 1;
-        while (j < n && compare_segs(&segs[i], &segs[j]) == 0)
+        while (j < m && compare_segs(&by_task[i], &by_task[j]) == 0)
             j++;
-        size_t t = wp_items_task(items, segs[i].task, segs[i].task_len);
-        if (t == SIZE_MAX)
-            continue;
         for (size_t k = i; k < j; k++)
-            iv[k - i] = (wp_interval){segs[k].start, segs[k].end};
-        tasks[t].measured = wp_measured_minutes(iv, j - i);
+            iv[k - i] = (wp_interval){by_task[k]->start, by_task[k]->end};
+        tasks[wp_items_task(items, by_task[i]->task, by_task[i]->task_len)].measured =
+            wp_measured_minutes(iv, j - i);
     }
     return WP_ERR_OK;
 }
 
-/* 8.1: each task's key, in the arena. */
-static wp_err keys(wp_items *items, wp_task_rec *tasks, size_t n)
+/* 8.1: the task's key, in the arena. */
+static wp_err task_key(wp_items *items, wp_task_rec *task, wp_buf *b)
+{
+    wp_buf_clear(b);
+    wp_err err = wp_key(b, task->title, task->title_len);
+    if (err == WP_ERR_OK && b->len > 0) {
+        uint8_t *p = wp_arena_alloc(items->arena, b->len);
+        if (p == NULL)
+            return WP_ERR_NO_MEMORY;
+        memcpy(p, b->data, b->len);
+        task->key = p;
+        task->key_len = b->len;
+    }
+    return err;
+}
+
+/* 8.1: the keys of the tasks marked in `want` (every task when NULL). */
+static wp_err keys(wp_items *items, const bool *want)
 {
     wp_buf b;
     wp_buf_init(&b);
     wp_err err = WP_ERR_OK;
-    for (size_t t = 0; err == WP_ERR_OK && t < n; t++) {
-        wp_buf_clear(&b);
-        err = wp_key(&b, tasks[t].title, tasks[t].title_len);
-        if (err == WP_ERR_OK && b.len > 0) {
-            uint8_t *p = wp_arena_alloc(items->arena, b.len);
-            if (p == NULL)
-                err = WP_ERR_NO_MEMORY;
-            else {
-                memcpy(p, b.data, b.len);
-                tasks[t].key = p;
-                tasks[t].key_len = b.len;
-            }
-        }
-    }
+    wp_task_rec *tasks = task_array(items);
+    for (size_t t = 0; err == WP_ERR_OK && t < items->task_count; t++)
+        if (want == NULL || want[t])
+            err = task_key(items, &tasks[t], &b);
     wp_buf_free(&b);
     return err;
 }
 
-/* The steps' owners and visibility (2.6), and the owners' step counts. */
-static void link_steps(wp_items *items, wp_task_rec *task_recs, size_t tasks,
-                       wp_step_rec *step_recs, size_t steps)
+/* The steps' owners and visibility (2.6), and the owners' step counts,
+   for every step.  The owner is looked up for every step when `all`, else
+   only for the steps that have none (made or reread since, or ownerless):
+   the others keep theirs, which holds while no task was added. */
+static void link_steps(wp_items *items, bool all)
 {
-    for (size_t k = 0; k < steps; k++) {
+    wp_task_rec *task_recs = task_array(items);
+    wp_step_rec *step_recs = step_array(items);
+    for (size_t t = 0; t < items->task_count; t++) {
+        task_recs[t].steps_visible = 0;
+        task_recs[t].steps_done = 0;
+    }
+    for (size_t k = 0; k < items->step_count; k++) {
         wp_step_rec *step = &step_recs[k];
-        step->task_index = wp_items_task(items, step->task, step->task_len);
+        if (all || step->task_index == SIZE_MAX)
+            step->task_index = wp_items_task(items, step->task, step->task_len);
         wp_task_rec *owner = step->task_index == SIZE_MAX ? NULL : &task_recs[step->task_index];
         /* 2.6: of a visible task, or of a series with a title, not deleted. */
         const bool live =
@@ -400,7 +585,7 @@ static void link_steps(wp_items *items, wp_task_rec *task_recs, size_t tasks,
                 owner->steps_done++;
         }
     }
-    for (size_t k = 0; k < tasks; k++) {
+    for (size_t k = 0; k < items->task_count; k++) {
         wp_task_rec *rec = &task_recs[k];
         if (!rec->occurrence || rec->series_index == SIZE_MAX)
             continue;
@@ -415,101 +600,546 @@ static void link_steps(wp_items *items, wp_task_rec *task_recs, size_t tasks,
     }
 }
 
-/* Build the records from the sorted entries (requirements 2 to 5). */
-static wp_err build(wp_items *items, entry *const *sorted, size_t count)
+/* A task in a sort: its record and index. */
+typedef struct task_ref {
+    const wp_task_rec *task;
+    size_t index;
+} task_ref;
+
+static int compare_keys(const wp_task_rec *a, const wp_task_rec *b)
 {
-    size_t tasks = 0, steps = 0, segs = 0;
-    for (size_t i = 0; i < count; i = group_end(sorted, count, i)) {
-        wp_kind kind = wp_id_kind(sorted[i]->item, sorted[i]->item_len);
-        tasks += kind == WP_KIND_TASK;
-        steps += kind == WP_KIND_STEP;
-        segs += kind == WP_KIND_SEGMENT;
-    }
-    wp_task_rec *task_recs = wp_arena_alloc(items->arena, tasks * sizeof *task_recs);
-    wp_step_rec *step_recs = wp_arena_alloc(items->arena, steps * sizeof *step_recs);
-    wp_seg_rec *seg_recs = wp_arena_alloc(items->arena, segs * sizeof *seg_recs);
-    if (task_recs == NULL || step_recs == NULL || seg_recs == NULL)
+    return compare_bytes(a->key, a->key_len, b->key, b->key_len);
+}
+
+/* The order of by_key: key, then id. */
+static int compare_key_id(const wp_task_rec *a, const wp_task_rec *b)
+{
+    int c = compare_keys(a, b);
+    return c != 0 ? c : strcmp(a->id.text, b->id.text);
+}
+
+static int compare_key_refs(const void *pa, const void *pb)
+{
+    return compare_key_id(((const task_ref *)pa)->task, ((const task_ref *)pb)->task);
+}
+
+/* The order of 8.2: `done` descending, then id. */
+static int compare_samples(const void *pa, const void *pb)
+{
+    const wp_task_rec *a = ((const task_ref *)pa)->task, *b = ((const task_ref *)pb)->task;
+    if (a->done_at != b->done_at)
+        return a->done_at > b->done_at ? -1 : 1;
+    return strcmp(a->id.text, b->id.text);
+}
+
+/* The tasks marked in `want` (every task when NULL), sorted by key then id, in items->rows. */
+static wp_err sorted_refs(wp_items *items, const bool *want, task_ref **out, size_t *count)
+{
+    const wp_task_rec *tasks = items->tasks;
+    wp_arena_reset(items->rows);
+    task_ref *refs = wp_arena_alloc(items->rows, items->task_count * sizeof *refs);
+    if (refs == NULL)
         return WP_ERR_NO_MEMORY;
+    size_t m = 0;
+    for (size_t t = 0; t < items->task_count; t++)
+        if (want == NULL || want[t])
+            refs[m++] = (task_ref){&tasks[t], t};
+    if (m > 1)
+        qsort(refs, m, sizeof *refs, compare_key_refs);
+    *out = refs;
+    *count = m;
+    return WP_ERR_OK;
+}
 
-    size_t t = 0, s = 0, g = 0;
-    for (size_t i = 0, j; i < count; i = j) {
-        j = group_end(sorted, count, i);
-        wp_kind kind = wp_id_kind(sorted[i]->item, sorted[i]->item_len);
-        wp_err err = WP_ERR_OK;
-        bool present = false;
-        if (kind == WP_KIND_TASK)
-            err = fill_task(items, sorted + i, j - i, &task_recs[t++]);
-        else if (kind == WP_KIND_STEP)
-            err = fill_step(items, sorted + i, j - i, &step_recs[s++]);
-        else if (kind == WP_KIND_SEGMENT)
-            err = fill_seg(items, sorted + i, j - i, &seg_recs[g], &present);
-        else
-            err = fill_budget(items, sorted + i, j - i);
-        if (err != WP_ERR_OK)
-            return err;
-        g += present;
-    }
-    items->tasks = task_recs;
-    items->task_count = tasks;
-    items->steps = step_recs;
-    items->step_count = steps;
-
-    /* 2.7: occurrences by their `occ`, series, then those of the window. */
-    for (size_t k = 0; k < tasks; k++) {
-        wp_task_rec *rec = &task_recs[k];
-        if (occ_names_itself(rec)) {
-            rec->occurrence = true;
-            rec->rule_day = rec->occ_day;
-        } else {
-            /* 2.7: a series repeats and is on a day (its first day). */
-            rec->series = rec->repeat.every != WP_REPEAT_NEVER && rec->place.on_day;
-        }
-    }
-    wp_err err = add_window(items, &task_recs, &tasks);
+/* by_key and every key_rank, sorting every task. */
+static wp_err order_all(wp_items *items)
+{
+    task_ref *refs;
+    size_t m;
+    wp_err err = sorted_refs(items, NULL, &refs, &m);
+    wp_buf_clear(&items->by_key);
+    if (err == WP_ERR_OK)
+        err = wp_buf_reserve(&items->by_key, m * sizeof(size_t));
     if (err != WP_ERR_OK)
         return err;
-    items->tasks = task_recs;
-    items->task_count = tasks;
-    for (size_t k = 0; k < tasks; k++)
-        resolve_task(items, &task_recs[k]);
-    link_steps(items, task_recs, tasks, step_recs, steps);
-    if (g > 1)
-        qsort(seg_recs, g, sizeof *seg_recs, compare_segs);
-    err = measure(items, task_recs, seg_recs, g);
-    return err == WP_ERR_OK ? keys(items, task_recs, tasks) : err;
+    size_t *order = (size_t *)(void *)items->by_key.data;
+    wp_task_rec *tasks = task_array(items);
+    for (size_t k = 0; k < m; k++) {
+        order[k] = refs[k].index;
+        tasks[refs[k].index].key_rank = k;
+    }
+    items->by_key.len = m * sizeof(size_t);
+    return WP_ERR_OK;
+}
+
+/* by_key and every key_rank after a patch: the tasks marked in `want` (those reread, and the
+   ones added) leave the old order and go back in at their place, the others keep theirs.
+   `added` marks the tasks that were not there before; when there are any, the old order's
+   indexes are moved up past them first. */
+static wp_err order_patch(wp_items *items, const bool *want, const bool *added, bool any_added)
+{
+    const size_t n = items->task_count;
+    const size_t old_count = items->by_key.len / sizeof(size_t);
+    size_t *old = (size_t *)(void *)items->by_key.data;
+    if (any_added) {
+        /* Old index o became the o-th task that was not added. */
+        wp_buf_clear(&items->spare);
+        wp_err err = wp_buf_reserve(&items->spare, n * sizeof(size_t));
+        if (err != WP_ERR_OK)
+            return err;
+        size_t *map = (size_t *)(void *)items->spare.data;
+        size_t o = 0;
+        for (size_t t = 0; t < n; t++)
+            if (!added[t])
+                map[o++] = t;
+        for (size_t k = 0; k < old_count; k++)
+            old[k] = map[old[k]];
+    }
+    task_ref *moved;
+    size_t m;
+    wp_err err = sorted_refs(items, want, &moved, &m);
+    wp_buf_clear(&items->spare);
+    if (err == WP_ERR_OK)
+        err = wp_buf_reserve(&items->spare, n * sizeof(size_t));
+    if (err != WP_ERR_OK)
+        return err;
+    /* Merge the old order, less the moved tasks, with the moved ones. */
+    const wp_task_rec *tasks = items->tasks;
+    size_t *next = (size_t *)(void *)items->spare.data;
+    size_t out = 0, j = 0;
+    for (size_t k = 0; k < old_count; k++) {
+        if (want[old[k]])
+            continue;
+        while (j < m && compare_key_id(moved[j].task, &tasks[old[k]]) < 0)
+            next[out++] = moved[j++].index;
+        next[out++] = old[k];
+    }
+    while (j < m)
+        next[out++] = moved[j++].index;
+    WP_ASSERT(out == n);
+    items->spare.len = n * sizeof(size_t);
+    wp_buf swap = items->by_key;
+    items->by_key = items->spare;
+    items->spare = swap;
+    wp_task_rec *recs = task_array(items);
+    for (size_t k = 0; k < n; k++)
+        recs[next[k]].key_rank = k;
+    return WP_ERR_OK;
+}
+
+/* Every task's `samples` (record.h), from by_key: for each run of one key, the tasks of it that
+   count as samples (8.2: visible, done, measured >= 1) in the order of 8.2; each task points at
+   the run of its key.  Needs the keys, the measured minutes and by_key. */
+static wp_err sample_lists(wp_items *items)
+{
+    static const size_t none[1] = {0};
+    wp_task_rec *tasks = task_array(items);
+    const size_t n = items->task_count;
+    const size_t *order = (const size_t *)(const void *)items->by_key.data;
+    wp_arena_reset(items->rows);
+    task_ref *run = wp_arena_alloc(items->rows, n * sizeof *run);
+    size_t *start = wp_arena_alloc(items->rows, n * sizeof *start);
+    wp_buf_clear(&items->sample_buf);
+    wp_err err = run == NULL || start == NULL
+                     ? WP_ERR_NO_MEMORY
+                     : wp_buf_reserve(&items->sample_buf, n * sizeof(size_t));
+    if (err != WP_ERR_OK)
+        return err;
+    size_t *list = (size_t *)(void *)items->sample_buf.data;
+    size_t m = 0;
+    for (size_t i = 0, j; i < n; i = j) {
+        /* The run [i, j) of one key; its samples go to list[m...]. */
+        size_t r = 0;
+        for (j = i; j < n && compare_keys(&tasks[order[j]], &tasks[order[i]]) == 0; j++) {
+            const wp_task_rec *t = &tasks[order[j]];
+            if (t->visible && t->done && t->measured >= 1)
+                run[r++] = (task_ref){t, order[j]};
+        }
+        if (r > 1)
+            qsort(run, r, sizeof *run, compare_samples);
+        for (size_t k = 0; k < r; k++)
+            list[m + k] = run[k].index;
+        for (size_t k = i; k < j; k++) {
+            start[order[k]] = m;
+            tasks[order[k]].sample_count = r;
+        }
+        m += r;
+    }
+    items->sample_buf.len = m * sizeof(size_t);
+    for (size_t t = 0; t < n; t++)
+        tasks[t].samples = tasks[t].sample_count > 0 ? list + start[t] : none;
+    return WP_ERR_OK;
+}
+
+/* The record of one item from its entries `group` (n > 0, all of one item), added to the
+   arrays: a task, a step, a segment whose `seg` is not null, or the budget.  The groups come in
+   the order of the item ids. */
+static wp_err add_group(wp_items *items, entry *const *group, size_t n)
+{
+    wp_kind kind = wp_id_kind(group[0]->item, group[0]->item_len);
+    if (kind == WP_KIND_TASK) {
+        wp_task_rec task;
+        wp_err err = fill_task(items, group, n, &task);
+        return err == WP_ERR_OK ? wp_buf_append(&items->task_buf, &task, sizeof task) : err;
+    }
+    if (kind == WP_KIND_STEP) {
+        wp_step_rec step;
+        wp_err err = fill_step(items, group, n, &step);
+        return err == WP_ERR_OK ? wp_buf_append(&items->step_buf, &step, sizeof step) : err;
+    }
+    if (kind == WP_KIND_SEGMENT) {
+        seg_entry seg;
+        memcpy(seg.id, group[0]->item, 17);
+        seg.id[17] = '\0';
+        bool present = false;
+        wp_err err = fill_seg(items, group, n, &seg.seg, &present);
+        return err == WP_ERR_OK && present ? wp_buf_append(&items->seg_buf, &seg, sizeof seg) : err;
+    }
+    return fill_budget(items, group, n);
+}
+
+/* E of 6.1: whether `seg` is the store's own (its `by` is the install id; an allowed `by` is
+   16 characters, 2.3). */
+static bool own_seg(const wp_seg_rec *seg, const char *install_id)
+{
+    return memcmp(seg->by, install_id, 16) == 0;
+}
+
+/* E of 6.1 from every kept segment. */
+static void own_last_end(wp_items *items, const char *install_id)
+{
+    size_t n;
+    const seg_entry *segs = seg_array(items, &n);
+    items->own_last_end = 0;
+    for (size_t k = 0; k < n; k++)
+        if (own_seg(&segs[k].seg, install_id) && segs[k].seg.end > items->own_last_end)
+            items->own_last_end = segs[k].seg.end;
+}
+
+/* The derived values once every record is in (requirements 2 to 5). */
+static wp_err finish(wp_items *items, const char *install_id)
+{
+    publish(items);
+    own_last_end(items, install_id);
+    wp_err err = occurrences(items);
+    if (err != WP_ERR_OK)
+        return err;
+    link_steps(items, true);
+    err = measure(items, NULL);
+    if (err == WP_ERR_OK)
+        err = keys(items, NULL);
+    if (err == WP_ERR_OK)
+        err = order_all(items);
+    return err == WP_ERR_OK ? sample_lists(items) : err;
+}
+
+/* Reading the entries as they come, one item at a time (docs/PERF.md): SQLite gives the rows in
+   the order of the key (item, field), which for the BLOBs the core writes is the order of the
+   item's bytes.  Only an item that comes before the one before it (a cache with other types in
+   it) stops this: `in_order` false, and load() reads it all and sorts. */
+typedef struct stream {
+    wp_items *items;
+    collect rows; /* the current item's entries, in items->rows */
+    bool in_order;
+    wp_err err;
+} stream;
+
+/* The current item's record from its entries. */
+static wp_err stream_flush(stream *st)
+{
+    if (st->rows.count == 0)
+        return WP_ERR_OK;
+    entry **group = wp_arena_alloc(st->items->rows, st->rows.count * sizeof *group);
+    if (group == NULL)
+        return WP_ERR_NO_MEMORY;
+    size_t k = 0;
+    for (entry *e = st->rows.head; e != NULL; e = e->next)
+        group[k++] = e;
+    return add_group(st->items, group, k);
+}
+
+static void stream_each(void *arg, const uint8_t *item, size_t item_len, const uint8_t *field,
+                        size_t field_len, const wp_stamp *stamp, const uint8_t *value,
+                        size_t value_len)
+{
+    (void)stamp;
+    stream *st = arg;
+    if (st->err != WP_ERR_OK || !st->in_order)
+        return;
+    const entry *cur = st->rows.head;
+    int c = cur == NULL ? 1 : compare_bytes(item, item_len, cur->item, cur->item_len);
+    if (c == 0) {
+        /* Another field of the current item: its id is kept already. */
+        collect_add(&st->rows, cur->item, item_len, true, field, field_len, value, value_len);
+        st->err = st->rows.err;
+        return;
+    }
+    if (!kept_kind(item, item_len))
+        return;
+    if (c < 0) {
+        st->in_order = false;
+        return;
+    }
+    /* A new item: the one before is complete. */
+    st->err = stream_flush(st);
+    wp_arena_reset(st->items->rows);
+    st->rows = (collect){st->items->rows, NULL, NULL, 0, WP_ERR_OK};
+    st->rows.tail = &st->rows.head;
+    if (st->err == WP_ERR_OK)
+        collect_add(&st->rows, item, item_len, false, field, field_len, value, value_len);
+    if (st->err == WP_ERR_OK)
+        st->err = st->rows.err;
 }
 
 static wp_err load(wp_items *items, wp_store *store)
 {
-    if (items->arena == NULL) {
-        wp_err err = wp_arena_new(&items->arena);
-        if (err != WP_ERR_OK)
-            return err;
-    }
-    if (items->scratch == NULL) {
-        wp_err err = wp_arena_new(&items->scratch);
-        if (err != WP_ERR_OK)
-            return err;
+    wp_arena **arenas[3] = {&items->arena, &items->scratch, &items->rows};
+    for (size_t k = 0; k < 3; k++) {
+        if (*arenas[k] == NULL) {
+            wp_err err = wp_arena_new(arenas[k]);
+            if (err != WP_ERR_OK)
+                return err;
+        }
     }
     wp_arena_reset(items->arena);
     make_empty(items);
+    items->reread = 0;
 
-    collect c = {items->arena, NULL, 0, WP_ERR_OK};
-    wp_err err = wp_entries_each(store->cache, collect_each, &c);
+    wp_arena_reset(items->rows);
+    stream st = {items, {items->rows, NULL, NULL, 0, WP_ERR_OK}, true, WP_ERR_OK};
+    st.rows.tail = &st.rows.head;
+    wp_err err = wp_entries_each(store->cache, stream_each, &st);
+    if (err == WP_ERR_OK)
+        err = st.err;
+    if (err == WP_ERR_OK && st.in_order)
+        err = stream_flush(&st);
     if (err != WP_ERR_OK)
         return err;
-    if (c.err != WP_ERR_OK)
-        return c.err;
+    if (st.in_order)
+        return finish(items, store->install_id);
 
-    entry **sorted = wp_arena_alloc(items->arena, c.count * sizeof *sorted);
-    if (sorted == NULL)
-        return WP_ERR_NO_MEMORY;
+    /* Out of order: every entry, sorted by item. */
+    wp_arena_reset(items->arena);
+    make_empty(items);
+    collect c = {items->arena, NULL, NULL, 0, WP_ERR_OK};
+    c.tail = &c.head;
+    err = wp_entries_each(store->cache, collect_each, &c);
+    if (err == WP_ERR_OK)
+        err = c.err;
+    entry **sorted =
+        err == WP_ERR_OK ? wp_arena_alloc(items->arena, c.count * sizeof *sorted) : NULL;
+    if (err == WP_ERR_OK && sorted == NULL)
+        err = WP_ERR_NO_MEMORY;
+    if (err != WP_ERR_OK)
+        return err;
     size_t n = 0;
     for (entry *e = c.head; e != NULL; e = e->next)
         sorted[n++] = e;
-    if (n > 1)
-        qsort(sorted, n, sizeof *sorted, compare_entries);
-    return build(items, sorted, n);
+    qsort(sorted, n, sizeof *sorted, compare_entries);
+    for (size_t i = 0, j; err == WP_ERR_OK && i < n; i = j) {
+        j = group_end(sorted, n, i);
+        err = add_group(items, sorted + i, j - i);
+    }
+    return err == WP_ERR_OK ? finish(items, store->install_id) : err;
+}
+
+/* ---- Rereading only the items that changed ----------------------------- */
+
+/* One item's entries, read into items->rows in the order of `collect`. */
+static wp_err item_rows(wp_items *items, wp_cache *cache, const uint8_t *id, size_t len,
+                        entry ***rows, size_t *n)
+{
+    wp_arena_reset(items->rows);
+    collect c = {items->rows, NULL, NULL, 0, WP_ERR_OK};
+    c.tail = &c.head;
+    wp_err err = wp_entries_of_item(cache, id, len, collect_each, &c);
+    if (err == WP_ERR_OK)
+        err = c.err;
+    entry **list = err == WP_ERR_OK ? wp_arena_alloc(items->rows, c.count * sizeof *list) : NULL;
+    if (err == WP_ERR_OK && list == NULL)
+        err = WP_ERR_NO_MEMORY;
+    if (err != WP_ERR_OK)
+        return err;
+    size_t k = 0;
+    for (entry *e = c.head; e != NULL; e = e->next)
+        list[k++] = e;
+    *rows = list;
+    *n = k;
+    return WP_ERR_OK;
+}
+
+/* Put `rec` (of `size` bytes, its id first) into the sorted array of `buf`:
+   in place of the record with its id, or inserted (*inserted).  *at: its index. */
+static wp_err put_sorted(wp_buf *buf, size_t size, const void *rec, size_t *at, bool *inserted)
+{
+    *inserted = false;
+    const wp_id *id = rec;
+    size_t count = buf->len / size;
+    size_t lo = 0, hi = count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        int c = strcmp(((const wp_id *)(const void *)(buf->data + mid * size))->text, id->text);
+        if (c == 0) {
+            memcpy(buf->data + mid * size, rec, size);
+            *at = mid;
+            return WP_ERR_OK;
+        }
+        if (c < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    wp_err err = wp_buf_reserve(buf, size);
+    if (err != WP_ERR_OK)
+        return err;
+    memmove(buf->data + (lo + 1) * size, buf->data + lo * size, (count - lo) * size);
+    memcpy(buf->data + lo * size, rec, size);
+    buf->len += size;
+    *at = lo;
+    *inserted = true;
+    return WP_ERR_OK;
+}
+
+/* Mark task id `task` (`len` bytes) in `changed`: the caller computes its
+   key and measured minutes again.  A string that is no task id is not. */
+static wp_err mark(wp_buf *changed, const uint8_t *task, size_t len)
+{
+    return len == 17 ? wp_buf_append(changed, task, 17) : WP_ERR_OK;
+}
+
+/* Reread item `id` (`len` bytes) into the records.  Tasks whose key or
+   measured minutes may have changed are marked in `changed`, and tasks that
+   were not there before also in `added`.  A segment of the install `install_id`
+   that is added raises items->own_last_end; *own_rescan is set when one whose
+   end was it changes or goes (E of 6.1 is then worked out from every segment). */
+static wp_err reread(wp_items *items, wp_cache *cache, const uint8_t *id, size_t len,
+                     wp_buf *changed, wp_buf *added, const char *install_id, bool *own_rescan)
+{
+    wp_kind kind = wp_id_kind(id, len);
+    if (kind != WP_KIND_TASK && kind != WP_KIND_STEP && kind != WP_KIND_SEGMENT &&
+        kind != WP_KIND_SETTINGS)
+        return WP_ERR_OK;
+    entry **rows = NULL;
+    size_t n = 0;
+    wp_err err = item_rows(items, cache, id, len, &rows, &n);
+    /* No entry: the note of a transaction that rolled back; nothing changed. */
+    if (err != WP_ERR_OK || n == 0)
+        return err;
+    items->reread++;
+    size_t at = 0;
+    bool inserted = false;
+    if (kind == WP_KIND_SETTINGS) {
+        wp_record_budget_init(items->budget);
+        return fill_budget(items, rows, n);
+    }
+    if (kind == WP_KIND_TASK) {
+        wp_task_rec task;
+        err = fill_task(items, rows, n, &task);
+        if (err == WP_ERR_OK)
+            err = put_sorted(&items->task_buf, sizeof task, &task, &at, &inserted);
+        if (err == WP_ERR_OK && inserted)
+            err = mark(added, id, len);
+        return err == WP_ERR_OK ? mark(changed, id, len) : err;
+    }
+    if (kind == WP_KIND_STEP) {
+        wp_step_rec step;
+        err = fill_step(items, rows, n, &step);
+        return err == WP_ERR_OK ? put_sorted(&items->step_buf, sizeof step, &step, &at, &inserted)
+                                : err;
+    }
+    /* A segment: the task it had and the task it has get their minutes again. */
+    seg_entry seg;
+    memcpy(seg.id, id, 17);
+    seg.id[17] = '\0';
+    bool present = false;
+    err = fill_seg(items, rows, n, &seg.seg, &present);
+    size_t count;
+    seg_entry *segs = seg_array(items, &count);
+    size_t old = find(id, len, count, sizeof *segs, (const char *)segs);
+    if (err == WP_ERR_OK && old != SIZE_MAX) {
+        if (own_seg(&segs[old].seg, install_id) && segs[old].seg.end == items->own_last_end)
+            *own_rescan = true;
+        err = mark(changed, segs[old].seg.task, segs[old].seg.task_len);
+        memmove(&segs[old], &segs[old + 1], (count - old - 1) * sizeof *segs);
+        items->seg_buf.len -= sizeof *segs;
+    }
+    if (err == WP_ERR_OK && present) {
+        if (own_seg(&seg.seg, install_id) && seg.seg.end > items->own_last_end)
+            items->own_last_end = seg.seg.end;
+        err = put_sorted(&items->seg_buf, sizeof seg, &seg, &at, &inserted);
+    }
+    return err == WP_ERR_OK && present ? mark(changed, seg.seg.task, seg.seg.task_len) : err;
+}
+
+/* The tasks of the ids in `ids` (17 bytes each), as marks per task index in `out` (room for
+   every task). */
+static void marks(const wp_items *items, const wp_buf *ids, bool *out)
+{
+    memset(out, 0, items->task_count * sizeof *out);
+    for (size_t k = 0; k + 17 <= ids->len; k += 17) {
+        size_t t = wp_items_task(items, ids->data + k, 17);
+        if (t != SIZE_MAX)
+            out[t] = true;
+    }
+}
+
+/* Reread the items noted in the cache's journal from items->seen to
+   `upto`, then the derived values: the steps' owners and counts (2.6), the
+   key (8.1) and measured minutes (6.4) of the tasks marked, the order by key
+   and the samples.  On an error the records are half done: the caller loads
+   them all. */
+static wp_err patch(wp_items *items, wp_cache *cache, const char *install_id, uint64_t upto)
+{
+    /* 2.7: a snapshot with a series or an occurrence is loaded whole. */
+    if (items->has_repeat)
+        return WP_ERR_NO_MEMORY;
+    wp_buf changed, added, flags;
+    wp_buf_init(&changed);
+    wp_buf_init(&added);
+    wp_buf_init(&flags);
+    wp_err err = WP_ERR_OK;
+    const uint8_t *last = NULL;
+    size_t last_len = 0;
+    bool own_rescan = false;
+    for (uint64_t k = items->seen; err == WP_ERR_OK && k < upto; k++) {
+        const uint8_t *id = NULL;
+        size_t len = 0;
+        wp_cache_changed(cache, k, &id, &len);
+        /* The writes of one edit to one item are noted one after another. */
+        if (last != NULL && len == last_len && memcmp(id, last, len) == 0)
+            continue;
+        err = reread(items, cache, id, len, &changed, &added, install_id, &own_rescan);
+        last = id;
+        last_len = len;
+    }
+    publish(items);
+    for (size_t t = 0; err == WP_ERR_OK && t < items->task_count; t++)
+        if (repeats(&items->tasks[t]))
+            err = WP_ERR_NO_MEMORY; /* 2.7: loaded whole */
+    if (own_rescan)
+        own_last_end(items, install_id);
+    const size_t n = items->task_count;
+    if (err == WP_ERR_OK)
+        err = wp_buf_reserve(&flags, 2 * n * sizeof(bool) + 1);
+    if (err == WP_ERR_OK) {
+        bool *want = (bool *)(void *)flags.data;
+        bool *is_new = want + n;
+        marks(items, &changed, want);
+        marks(items, &added, is_new);
+        /* Tasks are never taken out: none added means every index held. */
+        link_steps(items, added.len > 0);
+        err = keys(items, want);
+        if (err == WP_ERR_OK)
+            err = measure(items, want);
+        if (err == WP_ERR_OK)
+            err = order_patch(items, want, is_new, added.len > 0);
+        if (err == WP_ERR_OK)
+            err = sample_lists(items);
+    }
+    wp_buf_free(&changed);
+    wp_buf_free(&added);
+    wp_buf_free(&flags);
+    return err;
 }
 
 wp_err wp_items_get(wp_items *items, wp_store *store)
@@ -518,6 +1148,17 @@ wp_err wp_items_get(wp_items *items, wp_store *store)
     if (items->loaded && wp_store_token_equal(now, items->token))
         return WP_ERR_OK;
     WP_ASSERT(store->cache != NULL);
+    uint64_t upto = wp_cache_changes(store->cache);
+    /* The same cache (its serial), every note since still in the journal,
+       and fewer records reread since the whole load than there are. */
+    if (items->loaded && now.serial == items->token.serial &&
+        upto - items->seen <= WP_CACHE_JOURNAL &&
+        items->reread <= items->task_count + items->step_count &&
+        patch(items, store->cache, store->install_id, upto) == WP_ERR_OK) {
+        items->token = now;
+        items->seen = upto;
+        return WP_ERR_OK;
+    }
     wp_err err = load(items, store);
     if (err != WP_ERR_OK) {
         if (items->arena != NULL)
@@ -527,6 +1168,7 @@ wp_err wp_items_get(wp_items *items, wp_store *store)
     }
     items->loaded = true;
     items->token = now;
+    items->seen = upto;
     return WP_ERR_OK;
 }
 
@@ -572,4 +1214,22 @@ size_t wp_items_task(const wp_items *items, const uint8_t *id, size_t len)
 size_t wp_items_step(const wp_items *items, const uint8_t *id, size_t len)
 {
     return find(id, len, items->step_count, sizeof(wp_step_rec), (const char *)items->steps);
+}
+
+size_t wp_items_key_task(const wp_items *items, const uint8_t *key, size_t key_len)
+{
+    const size_t *order = (const size_t *)(const void *)items->by_key.data;
+    size_t lo = 0, hi = items->by_key.len / sizeof(size_t);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        const wp_task_rec *t = &items->tasks[order[mid]];
+        if (compare_bytes(t->key, t->key_len, key, key_len) < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo == items->by_key.len / sizeof(size_t))
+        return SIZE_MAX;
+    const wp_task_rec *t = &items->tasks[order[lo]];
+    return compare_bytes(t->key, t->key_len, key, key_len) == 0 ? order[lo] : SIZE_MAX;
 }

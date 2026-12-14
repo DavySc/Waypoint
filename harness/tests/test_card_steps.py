@@ -12,7 +12,7 @@ import pytest
 from harness.reference.install import Install
 from harness.reference.storage import App
 from harness.tests.lists_kit import (
-    MONDAY, TUESDAY, count, install, last, later, raw, step, task)
+    MONDAY, THURSDAY, TUESDAY, count, install, last, later, raw, step, task)
 
 
 def card(a, t):
@@ -32,9 +32,9 @@ def on_card(a, t):
     return [(s["title"], s["ticked"]) for s in card(a, t)["steps"]]
 
 
-def three(a):
-    """A task on Monday morning with the steps A, B, C (B done)."""
-    t = task(a, 1, "x", MONDAY, 1)
+def three(a, day=MONDAY):
+    """A task on Monday (or `day`) morning with the steps A, B, C (B done)."""
+    t = task(a, 1, "x", day, 1)
     s = [step(a, 0x30 - n, t, name) for n, name in enumerate("ABC")]
     later(a, a.tick_step, s[1])
     return t, s
@@ -139,7 +139,11 @@ def test_folding_belongs_to_the_task(new=Install):
 def test_tick_a_step_from_the_card(new=Install):
     # covers: 3.8, 10.7, 1.12
     a = install(new)
-    t, s = three(a)
+    # On Thursday, shown in the Day view: not a day of the glance (10.8),
+    # whose cards show every step.
+    t, s = three(a, THURSDAY)
+    for _ in range(3):
+        a.press("show_next_day")
     # Folded: the card shows no step, so its tick control is not there.
     n = count(a)
     a.press("tick_step", s[0])

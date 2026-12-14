@@ -9,7 +9,7 @@ import java.nio.ByteOrder
  * tests/golden/screen.bin pins them (test_codec.c, ScreenCodecTest).
  */
 object ScreenCodec {
-    const val VERSION = 4
+    const val VERSION = 7
 
     class FormatException(message: String) : Exception(message)
 
@@ -60,6 +60,8 @@ object ScreenCodec {
             timer = i32(),
             timerDisplay = strOrNull(),
             lengthUndo = undo(),
+            fold = i32(),
+            steps = list { CardStep(str(), str(), bool(), str()) },
         )
 
         fun snapshot(): Snapshot {
@@ -89,6 +91,7 @@ object ScreenCodec {
             if (days.size > DAYS_MAX) throw FormatException("${days.size} days")
             val groups = list { Group(str(), list { card() }, i32(), input()) }
             val moveUndo = undo()
+            val suggestions = list { Suggestion(str(), str(), str(), bool()) }
             val budgets = List(7) { input() }
             val folder = strOrNull()
             val damaged = strOrNull()
@@ -103,7 +106,7 @@ object ScreenCodec {
                     createStep = input(),
                     hasStartControl = bool(),
                     start = i32(),
-                    steps = list { Step(str(), input(), bool()) },
+                    steps = list { Step(str(), input(), bool(), str()) },
                 )
             } else null
             val panelOpen = bool()
@@ -117,11 +120,38 @@ object ScreenCodec {
             val question = strOrNull()
             val minutesSpent = input()
             val nextChange = i64()
+            val month = strOrNull()
+            val monthTitle = strOrNull()
+            val monthDays = list {
+                MonthDay(
+                    day = strOrNull(),
+                    number = str(),
+                    inMonth = bool(),
+                    today = bool(),
+                    chips = list { Chip(str(), str(), str(), bool(), i32()) },
+                )
+            }
+            val add = if (bool()) {
+                AddSheet(
+                    title = input(),
+                    icon = str(),
+                    prio = i32(),
+                    onDay = bool(),
+                    day = strOrNull(),
+                    date = strOrNull(),
+                    part = i32(),
+                    start = i32(),
+                    length = input(),
+                    steps = list { AddStep(i32(), str()) },
+                    createStep = input(),
+                    canSave = bool(),
+                )
+            } else null
             if (b.remaining() != 0) throw FormatException("${b.remaining()} bytes left over")
             return Screen(
-                view, banner, canEdit, days, groups, moveUndo, budgets, folder, damaged,
+                view, banner, canEdit, days, groups, moveUndo, suggestions, budgets, folder, damaged,
                 clockWarning, folderError, deleteUndo, task, panelOpen, panelDay, offers, noteUse, noteKeep, noteTask, noteMinutes, noteLines, question,
-                minutesSpent, nextChange,
+                minutesSpent, nextChange, month, monthTitle, monthDays, add,
             )
         }
     }

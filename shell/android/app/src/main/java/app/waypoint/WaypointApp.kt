@@ -18,6 +18,7 @@ class WaypointApp : Application() {
         // App-private storage (1.2) and the default folder `logs` (1.1) are
         // in the app's own files directory.
         CoreBridge.start(filesDir.absolutePath, null)
+        Updater.start(this)
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)

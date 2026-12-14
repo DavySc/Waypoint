@@ -52,6 +52,39 @@ object Act {
     const val DROP_ON_TODO = 39
     /** id, day, n = part, id2 = before, flag = has before (3.6, a drag). */
     const val DROP_ON_DAY = 40
+    /** text = title, text2 = reason (3.11, 4.5). */
+    const val ADD_SUGGESTION = 41
+    const val TAKE_BACK_SUGGESTION = 42
+    const val SHOW_OTHER_SUGGESTIONS = 43
+    /** id: the card's fold controls (10.7). */
+    const val FOLD_STEPS = 44
+    const val UNFOLD_STEPS = 45
+    /** id = step, text = icon (3.8). */
+    const val SET_STEP_ICON = 46
+    /** text = the file to write the export text to (12.1, Exporter). */
+    const val EXPORT = 47
+    /** The Month view (10.9). */
+    const val PREVIOUS_MONTH = 48
+    const val NEXT_MONTH = 49
+    const val THIS_MONTH = 50
+    /** day: a day of the month shown, in the Day view. */
+    const val SHOW_DAY = 51
+    /** flag = on a day: day ("" = today), n = part; else the To-do list (3.12). */
+    const val OPEN_ADD = 52
+    /** text = icon. */
+    const val ADD_SET_ICON = 53
+    /** n = prio. */
+    const val ADD_SET_PRIORITY = 54
+    const val ADD_PUT_ON_TODO = 55
+    /** day, n = part. */
+    const val ADD_PUT_ON_DAY = 56
+    /** n = minutes after midnight. */
+    const val ADD_SET_START = 57
+    const val ADD_CLEAR_START = 58
+    /** n = the draft step's key. */
+    const val ADD_DELETE_STEP = 59
+    const val ADD_SAVE = 60
+    const val ADD_CANCEL = 61
 }
 
 /**
@@ -118,6 +151,8 @@ object CoreBridge {
     private fun pull() {
         val bytes = nativeTakeScreen() ?: return
         snapshot = ScreenCodec.decode(bytes)
+        FolderWatch.follow(nativeWatchFolder())
+        Exporter.onResult(nativeExportResult())
     }
 
     /** Called on the core thread after it put a screen. */
@@ -135,4 +170,10 @@ object CoreBridge {
     ): Long
 
     @JvmStatic private external fun nativeTakeScreen(): ByteArray?
+
+    /** The last export (12.1) as of the last screen taken: its action's number when written, minus it when not, 0 none. */
+    @JvmStatic private external fun nativeExportResult(): Long
+
+    /** The folder of the last screen taken, to watch (1.8); null when none. */
+    @JvmStatic private external fun nativeWatchFolder(): String?
 }

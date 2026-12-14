@@ -26,5 +26,8 @@ int64_t wpw_host_win_ms_to_next_date(void *ctx);
 /* The folder the core last listed, or NULL (the core thread's
    watch_folder: SPEC 1.8, the UI thread watches it). */
 const char *wpw_host_win_watch_folder(void *ctx);
+/* 12.1: `len` bytes into the file `where` (WTF-8), made or replaced; true
+   when all were written and flushed (the core thread's write_file). */
+bool wpw_host_win_write_file(void *ctx, const char *where, const char *data, size_t len);
 
 #endif

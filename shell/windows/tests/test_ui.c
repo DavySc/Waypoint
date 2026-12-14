@@ -3,6 +3,7 @@
    top of the card they are on, nothing lands outside the window, and the
    day and time helpers are exact at their edges. */
 #include "check.h"
+#include "drag.h"
 #include "fake_host.h"
 #include "fit.h"
 #include "ui.h"
@@ -92,8 +93,10 @@ int main(void)
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PREVIOUS_DAY) == 1);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_NEXT_DAY) == 1);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_TODAY) == 1);
-    /* The sidebar button, Settings (10.2), the theme, the view switch. */
-    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SHOW_VIEW) == 1);
+    /* The sidebar button, Settings (10.2), the theme, the view switch with Month (10.9), and
+       "Add task" (3.12) in the bar and on each part. */
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SHOW_VIEW) == 2);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_ADD) == 1 + WP_PART_COUNT);
     CHECK(count(&l, WPW_HIT_SIDEBAR, 0) == 1);
     CHECK(count(&l, WPW_HIT_DAYS, 0) == WPW_DAYS_COUNT);
     const wpw_hit *gear = find(&l, WPW_ACT_SHOW_VIEW, WP_VIEW_SETTINGS);
@@ -439,7 +442,7 @@ int main(void)
     CHECK(l.pane.w == WPW_PANE_W);
     /* Closed menus: their four openers (icon, time of day, date,
        priority), none of their choices. */
-    CHECK(count(&l, WPW_HIT_MENU, 0) == 4);
+    CHECK(count(&l, WPW_HIT_MENU, 0) == 4 + s->step_count); /* and each step's icon */
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_ICON) == 0);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_PRIORITY) == 0);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_DAY) == 0);
@@ -461,6 +464,19 @@ int main(void)
         if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_SET_ICON) {
             CHECK(l.hits[i].arg != NULL && l.hits[i].action.text == NULL && l.hits[i].in_menu);
             CHECK(at_centre(&l, &l.hits[i]) == &l.hits[i]);
+        }
+    }
+    /* A step's icon (3.8): the icons of 10.6, for that step. */
+    st.menu = WPW_MENU_STEP_ICON;
+    st.menu_step = s->steps[0].step;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_STEP_ICON) == 12);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_ICON) == 0);
+    for (size_t i = 0; i < l.hit_count; i++) {
+        if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_SET_STEP_ICON) {
+            CHECK(strcmp(l.hits[i].action.id.text, s->steps[0].step.text) == 0);
+            CHECK(l.hits[i].in_menu && at_centre(&l, &l.hits[i]) == &l.hits[i]);
         }
     }
     st.menu = WPW_MENU_PRIO;
@@ -504,6 +520,64 @@ int main(void)
     st.menu = WPW_MENU_NONE;
     st.menu_month = 0;
 
+    /* Steps on cards (10.7): the card of a task with steps has its fold
+       control; unfolded, a tick for each step, and the control folds. */
+    {
+        wp_id folded;
+        memset(&folded, 0, sizeof folded);
+        size_t nsteps = 0;
+        for (int p = 0; p < WP_PART_COUNT; p++) {
+            for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+                const wp_card *k = &s->days[0].parts[p].cards[i];
+                if (k->fold == WP_FOLD_FOLDED && nsteps == 0) {
+                    folded = k->task;
+                    nsteps = 1;
+                }
+            }
+        }
+        CHECK(nsteps == 1);
+        wpw_layout_build(&l, s, &st, W, 2 * H, &M);
+        size_t unfolds = count(&l, WPW_HIT_ACTION, WPW_ACT_UNFOLD_STEPS);
+        CHECK(unfolds >= 1);
+        const wpw_hit *u = NULL;
+        for (size_t i = 0; i < l.hit_count; i++) {
+            if (l.hits[i].kind == WPW_HIT_ACTION && l.hits[i].action.kind == WPW_ACT_UNFOLD_STEPS &&
+                strcmp(l.hits[i].action.id.text, folded.text) == 0) {
+                u = &l.hits[i];
+            }
+        }
+        CHECK(u != NULL && at_centre(&l, u) == u);
+        size_t ticks_before = count(&l, WPW_HIT_ACTION, WPW_ACT_TICK_STEP) +
+                              count(&l, WPW_HIT_ACTION, WPW_ACT_UNTICK_STEP);
+        CHECK(wp_unfold_steps(core, folded) == WP_OK);
+        s = wp_screen_now(core);
+        const wp_card *k = NULL;
+        for (int p = 0; p < WP_PART_COUNT; p++) {
+            for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+                if (strcmp(s->days[0].parts[p].cards[i].task.text, folded.text) == 0) {
+                    k = &s->days[0].parts[p].cards[i];
+                }
+            }
+        }
+        CHECK(k != NULL && k->fold == WP_FOLD_UNFOLDED && k->step_count > 0);
+        wpw_layout_build(&l, s, &st, W, 2 * H, &M);
+        sound(&l, W, 2 * H);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_UNFOLD_STEPS) == unfolds - 1);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_FOLD_STEPS) == 1);
+        size_t ticks_after = count(&l, WPW_HIT_ACTION, WPW_ACT_TICK_STEP) +
+                             count(&l, WPW_HIT_ACTION, WPW_ACT_UNTICK_STEP);
+        CHECK(k != NULL && ticks_after == ticks_before + k->step_count);
+        for (size_t i = 0; i < l.hit_count; i++) {
+            const wpw_hit *h = &l.hits[i];
+            if (h->kind == WPW_HIT_ACTION &&
+                (h->action.kind == WPW_ACT_TICK_STEP || h->action.kind == WPW_ACT_UNTICK_STEP)) {
+                CHECK(h->action.id.text[0] == 's' && at_centre(&l, h) == h);
+            }
+        }
+        CHECK(wp_fold_steps(core, folded) == WP_OK);
+        s = wp_screen_now(core);
+    }
+
     /* The panel. */
     wp_open_panel(core, s->days[0].day);
     s = wp_screen_now(core);
@@ -531,6 +605,7 @@ int main(void)
     }
     CHECK(budgets == 7);
     CHECK(count(&l, WPW_HIT_PICK_FOLDER, 0) == 1);
+    CHECK(count(&l, WPW_HIT_EXPORT, 0) == 1); /* 12.1 */
 
     /* M4 (docs/PLAN.md, Windows shell M8a): each Move names its offer. */
     wp_show_view(core, WP_VIEW_DAY);
@@ -711,11 +786,12 @@ int main(void)
                         h->kind == WPW_HIT_DAYS ||
                         (h->kind == WPW_HIT_ACTION &&
                          (k == WPW_ACT_PREVIOUS_DAY || k == WPW_ACT_NEXT_DAY ||
-                          k == WPW_ACT_TODAY || k == WPW_ACT_SHOW_VIEW))) {
+                          k == WPW_ACT_TODAY || k == WPW_ACT_SHOW_VIEW ||
+                          (k == WPW_ACT_OPEN_ADD && h->r.y < WPW_TOPBAR_H)))) {
                         bar[n++] = h;
                     }
                 }
-                CHECK(n == 6 + WPW_DAYS_COUNT);
+                CHECK(n == 8 + WPW_DAYS_COUNT);
                 for (size_t i = 0; i < n; i++) {
                     CHECK(at_centre(&l, bar[i]) == bar[i]);
                     CHECK(bar[i]->r.x >= l.sidebar_docked * l.sidebar.w);
@@ -774,6 +850,136 @@ int main(void)
         sound(&l, W, TALL);
         CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_ADD_SUGGESTION) >= 1);
     }
+
+    /* The Month view (10.9): the bar's arrows, Today and switch act on the month; every place
+       of the grid shows its day, every chip its task, and each takes its own click; the To-do
+       list is beside it; a place takes a dragged card. */
+    st.sidebar = true;
+    st.menu = WPW_MENU_NONE;
+    CHECK(wp_show_view(core, WP_VIEW_MONTH) == WP_OK);
+    s = wp_screen_now(core);
+    CHECK(s->view == WP_VIEW_MONTH && s->month_day_count % 7 == 0 && s->month_day_count >= 28);
+    for (int iw = WPW_MIN_CLIENT_W; iw <= 1700; iw += 37) {
+        wpw_layout_build(&l, s, &st, (float)iw, H, &M);
+        sound(&l, (float)iw, H);
+    }
+    wpw_layout_build(&l, s, &st, W, 1400, &M);
+    sound(&l, W, 1400);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PREVIOUS_MONTH) == 1);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_NEXT_MONTH) == 1);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_THIS_MONTH) == 1);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PREVIOUS_DAY) == 0);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SHOW_DAY) == s->month_day_count);
+    CHECK(l.sidebar.w > 0);
+    size_t chips = 0, month_drops = 0;
+    for (size_t i = 0; i < s->month_day_count; i++) {
+        chips += s->month_days[i].chip_count;
+    }
+    CHECK(chips > 0);
+    for (size_t i = 0; i < l.hit_count; i++) {
+        const wpw_hit *h = &l.hits[i];
+        if (h->kind == WPW_HIT_ACTION &&
+            (h->action.kind == WPW_ACT_SHOW_DAY || h->action.kind == WPW_ACT_OPEN_TASK)) {
+            /* A place takes the click beside its number, a chip anywhere on it. */
+            bool place = h->action.kind == WPW_ACT_SHOW_DAY;
+            CHECK(wpw_layout_hit(&l, place ? h->r.x + h->r.w - 8 : h->r.x + h->r.w / 2,
+                                 place ? h->r.y + 10 : h->r.y + h->r.h / 2) == h);
+        }
+    }
+    for (size_t i = 0; i < l.drop_count; i++) {
+        month_drops += l.drops[i].kind == WPW_DROP_MONTH;
+    }
+    CHECK(month_drops == s->month_day_count);
+    {
+        /* A chip dropped on another day goes there in its own part; on its own day, nothing. */
+        const wpw_drag_source *chip = NULL;
+        for (size_t i = 0; i < l.source_count && chip == NULL; i++) {
+            chip = l.sources[i].chip ? &l.sources[i] : NULL;
+        }
+        CHECK(chip != NULL);
+        const wpw_drop *other = NULL, *own = NULL;
+        for (size_t i = 0; chip != NULL && i < l.drop_count; i++) {
+            const wpw_drop *dp = &l.drops[i];
+            if (dp->kind == WPW_DROP_MONTH) {
+                if (strcmp(dp->day.text, chip->day.text) == 0) {
+                    own = dp;
+                } else if (other == NULL) {
+                    other = dp;
+                }
+            }
+        }
+        CHECK(own != NULL && other != NULL);
+        if (chip != NULL && own != NULL && other != NULL) {
+            wpw_drag dg = {WPW_DRAG_DRAGGING, false, chip->id, 0, 0, 0, 0, 0, 0};
+            dg.x = other->r.x + other->r.w / 2;
+            dg.y = other->r.y + other->r.h / 2;
+            wpw_drag_overlay(&l, &dg);
+            CHECK(l.drop_ok && l.drop_action.kind == WPW_ACT_PUT_ON_DAY &&
+                  strcmp(l.drop_action.day.text, other->day.text) == 0 &&
+                  l.drop_action.n == chip->part);
+            dg.x = own->r.x + own->r.w / 2;
+            dg.y = own->r.y + own->r.h / 2;
+            wpw_drag_overlay(&l, &dg);
+            CHECK(!l.drop_ok);
+        }
+    }
+    /* The month moves; Today comes back to it. */
+    char month0[11];
+    memcpy(month0, s->month.text, sizeof month0);
+    CHECK(wp_show_next_month(core) == WP_OK);
+    s = wp_screen_now(core);
+    CHECK(strcmp(s->month.text, month0) > 0);
+    CHECK(wp_show_this_month(core) == WP_OK);
+    s = wp_screen_now(core);
+    CHECK(strcmp(s->month.text, month0) == 0);
+
+    /* The add sheet (3.12) from the Month view: in the pane, Save disabled until a title is
+       typed, every menu of it opens and offers its choices, Save adds the task. */
+    wp_day on = s->month_days[10].day;
+    CHECK(wp_open_add(core, &on, 2) == WP_OK);
+    s = wp_screen_now(core);
+    CHECK(s->add != NULL && s->add->on_day && s->add->part == 2);
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(l.pane.w > 0);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_ADD_SAVE) == 0);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_ADD_CANCEL) == 2);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_OPEN_ADD) == 0); /* it is open */
+    CHECK(count(&l, WPW_HIT_START, 0) == 1);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_FIELD_CHANGED) == 4); /* the quick lengths */
+    wp_field title = {WP_FIELD_ADD_TITLE, {{0}}, 0};
+    CHECK(wp_field_changed(core, title, "Plan the trip", NULL) == WP_OK);
+    wp_field step = {WP_FIELD_ADD_STEP, {{0}}, 0};
+    CHECK(wp_field_changed(core, step, "Book", NULL) == WP_OK);
+    CHECK(wp_field_enter(core, step) == WP_OK);
+    s = wp_screen_now(core);
+    CHECK(s->add->can_save && s->add->step_count == 1);
+    static const int menus[4] = {WPW_MENU_ICON, WPW_MENU_PART, WPW_MENU_DATE, WPW_MENU_PRIO};
+    static const wpw_action_kind offered[4] = {WPW_ACT_ADD_SET_ICON, WPW_ACT_ADD_PUT_ON_DAY,
+                                               WPW_ACT_ADD_PUT_ON_DAY, WPW_ACT_ADD_SET_PRIORITY};
+    static const size_t wanted[4] = {12, WP_PART_COUNT, 28, 4};
+    for (int m = 0; m < 4; m++) {
+        st.menu = menus[m];
+        wpw_layout_build(&l, s, &st, W, H, &M);
+        sound(&l, W, H);
+        CHECK(count(&l, WPW_HIT_ACTION, offered[m]) >= wanted[m]);
+    }
+    st.menu = WPW_MENU_NONE;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_ADD_SAVE) == 2);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_ADD_DELETE_STEP) == 1);
+    const wpw_hit *save = find(&l, WPW_ACT_ADD_SAVE, 0);
+    CHECK(save != NULL && at_centre(&l, save) == save);
+    CHECK(wp_add_save(core) == WP_OK);
+    s = wp_screen_now(core);
+    CHECK(s->add == NULL);
+    bool added = false;
+    for (size_t i = 0; i < s->month_day_count; i++) {
+        for (size_t k = 0; k < s->month_days[i].chip_count; k++) {
+            added = added || strcmp(s->month_days[i].chips[k].title, "Plan the trip") == 0;
+        }
+    }
+    CHECK(added);
     wpw_layout_free(&l);
     wp_close(core);
 

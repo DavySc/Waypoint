@@ -2,6 +2,17 @@
 
 A day planner for Windows and Android that works without a server.
 
+## Your data stays yours
+
+Waypoint has no account, no server and no telemetry. Your plans are plain
+log files in a folder you choose, one per device; to use them on two
+devices you sync that folder with a tool of your own, such as Syncthing
+(`docs/SYNC.md`). The only thing the apps send over the network is a
+check for a newer version of Waypoint on GitHub, which carries nothing
+about you. Settings has **Export…**, which writes all your tasks and steps
+to a CSV file for any spreadsheet. The details, and the check that holds
+the code to them, are in `docs/PRIVACY.md`.
+
 ## Layout
 
 | Folder | What is in it |
@@ -106,7 +117,7 @@ TLA_JAR=/path/to/tla2tools.jar python harness/tlc/export.py spec WaypointUndo Wa
   ```bash
   cmake -S . -B build/fuzz -DCMAKE_C_COMPILER=clang -DWAYPOINT_SANITIZE=ON -DWAYPOINT_FUZZ=ON
   cmake --build build/fuzz && build/fuzz/harness/fuzz/fuzz_line -max_total_time=60 harness/fuzz/corpus/line
-  cmake -S . -B build/cov -DCMAKE_C_COMPILER=clang -DWAYPOINT_COVERAGE=ON   # needs clang 18+
+  harness/coverage/local.sh   # coverage of core/src (clang 18+); build/cov/uncovered.tsv lists what the gate misses
   python3 tools/evidence/check_drift.py --base origin/main
   ```
 
@@ -127,3 +138,11 @@ cmake -S . -B build -DWAYPOINT_SANITIZE=ON
 ```bash
 cmake --build build
 ```
+
+## Before you push, and how a PR merges
+
+`tools/ci-local` runs the checks a PR's CI runs (`--setup` once, `--only`
+to rerun a step, `--full` for the train lane). When the PR's `all-green`
+passes, label it `train`: the merge train (`.github/workflows/train.yml`)
+runs the full suite once on all queued PRs together and moves main to
+that commit. Details: docs/CI.md.

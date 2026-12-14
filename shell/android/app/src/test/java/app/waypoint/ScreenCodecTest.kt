@@ -51,6 +51,14 @@ class ScreenCodecTest {
         assertEquals("Run 🏃 café", run.title)
         assertTrue(run.ticked)
         assertEquals("High", run.priority)
+        assertEquals(Fold.UNFOLDED, run.fold)
+        assertEquals(
+            listOf(
+                CardStep("s00000000000000c1", "Warm up", true, "run"),
+                CardStep("s00000000000000c2", "Intervals", false, "task"),
+            ),
+            run.steps,
+        )
         assertEquals(
             listOf(
                 WpText("09:00", Colour.PLAIN, false),
@@ -76,6 +84,13 @@ class ScreenCodecTest {
         assertEquals(Input("x", false), s.groups[0].create)
         assertEquals(Stamp(-5, 0, "fedcba9876543210"), s.moveUndo.stamp)
         assertEquals(UndoField.PLACE, s.moveUndo.field)
+        assertEquals(
+            listOf(
+                Suggestion("Run the frame tests", "code", "Next step of Frames", false),
+                Suggestion("Long run", "run", "Usual on Sundays", true),
+            ),
+            s.suggestions,
+        )
 
         assertEquals(7, s.budgets.size)
         assertEquals("480", s.budgets[0].content)
@@ -94,8 +109,8 @@ class ScreenCodecTest {
         assertEquals(540, t.start)
         assertEquals(
             listOf(
-                Step("s00000000000000c1", Input("Warm up", true), true),
-                Step("s00000000000000c2", Input("Intervals", true), false),
+                Step("s00000000000000c1", Input("Warm up", true), true, "run"),
+                Step("s00000000000000c2", Input("Intervals", true), false, "task"),
             ),
             t.steps,
         )
@@ -121,6 +136,39 @@ class ScreenCodecTest {
         assertEquals("Did you forget this timer?", s.question)
         assertEquals(Input("12", true), s.minutesSpent)
         assertEquals(Long.MAX_VALUE, s.nextChange)
+
+        assertEquals("2026-12-01", s.month)
+        assertEquals("December 2026", s.monthTitle)
+        assertEquals(14, s.monthDays.size)
+        assertEquals(
+            MonthDay(
+                "2026-12-07", "7", true, true,
+                listOf(
+                    Chip("t00000000000000a1", "run", "Run \uD83C\uDFC3", true, 1),
+                    Chip("t00000000000000a2", "task", "Day job", false, 3),
+                ),
+            ),
+            s.monthDays[0],
+        )
+        assertEquals(MonthDay("2026-12-19", "19", true, false, emptyList()), s.monthDays[12])
+        assertEquals(MonthDay(null, "", false, false, emptyList()), s.monthDays[13])
+        assertEquals(
+            AddSheet(
+                title = Input("Plan the trip", true),
+                icon = "book",
+                prio = 2,
+                onDay = true,
+                day = "2026-12-08",
+                date = "8 December 2026",
+                part = 2,
+                start = 780,
+                length = Input("45", true),
+                steps = listOf(AddStep(3, "Book \u00e9")),
+                createStep = Input("", true),
+                canSave = true,
+            ),
+            s.add,
+        )
     }
 
     @Test

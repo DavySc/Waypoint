@@ -18,6 +18,9 @@ core API:
                              To-do group with that priority (3.2, 4.1)
     ("create_step", None)    of the open task (3.8)
     ("minutes_spent", None)  "Minutes actually spent" (6.5)
+    ("add_title", None)      the title input of the add sheet (3.12)
+    ("add_length", None)     its length input, a number field
+    ("add_step", None)       its step input
 
 The fields of the open task view can also be named with their task,
 ("title", task), ("length", task), ("create_step", task): an event that
@@ -44,7 +47,8 @@ MINUTES_SPENT = ("minutes_spent", None)
 # The fields that edit an existing value; the others are the create
 # inputs and the field of 6.5.
 EXISTING = ("title", "length", "step_title", "budget")
-NUMBER = ("length", "budget", "minutes_spent")
+NUMBER = ("length", "budget", "minutes_spent", "add_length")
+OF_THE_ADD_SHEET = ("add_title", "add_length", "add_step")      # 3.12
 OF_THE_TASK_VIEW = ("title", "length", "step_title", "create_step")
 
 # The outcomes of an edit (Install.edit, App.edit) that are 1.12 stopping
@@ -89,7 +93,7 @@ class Fields:
         if kind == "create_task":
             # 10.2: the To-do list is beside the days in the Day view.
             if which in TODO_INPUTS:
-                return ui.view in ("todo", "day")
+                return ui.view in ("todo", "day", "month")     # beside the days and the month (10.2)
             return ui.view == "day" and items.is_int(which, 0, 4 * len(self.shown_days()))
         if kind == "budget":
             return ui.view == "settings" and items.is_int(which, 0, 7)
@@ -97,6 +101,8 @@ class Fields:
             return ui.task is not None and which in self.steps(ui.task)
         if kind == "minutes_spent":
             return self.question()
+        if kind in OF_THE_ADD_SHEET:
+            return which is None and ui.add is not None
         return kind in OF_THE_TASK_VIEW and which is None and ui.task is not None
 
     def _plain(self, field):
@@ -164,6 +170,10 @@ class Fields:
             self.create_task(content, self.shown_days()[which // 4], which % 4)
         elif kind == "create_step":
             self.create_step(ui.task, content)
+        elif kind == "add_title":
+            self.add_save()             # 0.7: Enter in it is "Save" (3.12)
+        elif kind == "add_step":
+            self._add_step(content)
         elif value is None:
             pass                        # an empty number field has no value
         elif kind == "length":
@@ -203,6 +213,8 @@ class Fields:
             if kind == "step_title" and which not in self.steps(ui.task):
                 del ui.dirty[field]
             elif kind == "minutes_spent" and not self.question():
+                del ui.dirty[field]
+            elif kind in OF_THE_ADD_SHEET and ui.add is None:
                 del ui.dirty[field]
 
     # ---- the two events --------------------------------------------------
@@ -265,6 +277,11 @@ class Fields:
             return
         # 0.7: "the field of 6.5 instead by its 'Save' control (Enter in
         # it does nothing)".
-        if field[0] != "minutes_spent":
+        if field[0] == "add_title" and field not in self.ui.dirty:
+            # Enter in the title input is "Save" (3.12), which reads the
+            # input dirty or not; one that is not dirty is empty (0.7), so
+            # "Save" does nothing.
+            pass
+        elif field[0] not in ("minutes_spent", "add_length"):
             self._commit(field)
         self.refresh()

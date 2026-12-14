@@ -90,8 +90,14 @@ foreach(src ${WP_CTESTS})
     set(needs test_entries)
   elseif(module STREQUAL "lists")
     set(needs lists labels)
+  elseif(module STREQUAL "items_patch")
+    # items_patch_test.c checks items.c kept up to date by change (docs/PERF.md).
+    set(needs items)
   elseif(module STREQUAL "ui")
     set(needs ui api_fields)
+  elseif(module STREQUAL "sync")
+    # sync_test.c (two devices on one folder) has no module of its own.
+    set(needs api_store api_fields api_ui)
   endif()
   # lists_test.c (WO-3.06) also checks labels.h: it waits for both modules.
   # ui_test.c (WO-3.11) also checks api_fields.c (wp_field_changed, wp_field_enter).
@@ -107,5 +113,10 @@ foreach(src ${WP_CTESTS})
     target_link_libraries(${name} PRIVATE waypoint_core wp_fakes)
     add_test(NAME ${module} COMMAND ${name} ${WP_VECTORS})
     set_tests_properties(${module} PROPERTIES FIXTURES_REQUIRED vectors TIMEOUT 600)
+    if(module STREQUAL "actions" OR module STREQUAL "api_ui")
+      # Every allocation of SQLite failing in turn (SQLite's lookaside is off), and in api_ui its
+      # statements interrupted in turn, take long under the sanitizers on a shared machine.
+      set_tests_properties(${module} PROPERTIES TIMEOUT 1800)
+    endif()
   endif()
 endforeach()

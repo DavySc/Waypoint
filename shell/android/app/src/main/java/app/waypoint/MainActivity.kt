@@ -31,6 +31,15 @@ class MainActivity : ComponentActivity() {
         CoreBridge.post(Action(Act.CHANGE_FOLDER, text = path))
     }
 
+    /** Settings "Export…" (12.1): where to save; cancelled is nothing. */
+    private val saveExport = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        Exporter.start(this, uri)
+    }
+
+    private fun export() {
+        runCatching { saveExport.launch(Exporter.suggestedName()) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -44,17 +53,31 @@ class MainActivity : ComponentActivity() {
                         // The app must end: at once, or after showing the text (waypoint.h).
                         if (snap.exitMessage == null) androidx.compose.runtime.LaunchedEffect(snap) { end() } else Message(snap.exitMessage, Labels.CLOSE) { end() }
                     }
-                    else -> App(snap.screen!!, ::changeFolder)
+                    else -> App(snap.screen!!, ::changeFolder, ::export)
                 }
             }
             if (dark != null) WaypointTheme(dark) { content() } else WaypointTheme { content() }
         }
     }
 
+    /** "Change" sent the user to grant all-files access; the picker follows on return. */
+    private var askedForAccess = false
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Updater.ACTION_STATUS) Updater.onStatus(this, intent)
+    }
+
     override fun onResume() {
         super.onResume()
         // Files may have come in through sync while the app was away.
         CoreBridge.post(Act.FOLDER_CHANGED)
+        if (askedForAccess) {
+            askedForAccess = false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()) {
+                runCatching { pickFolder.launch(null) }
+            }
+        }
     }
 
     private fun end() {
@@ -70,7 +93,7 @@ class MainActivity : ComponentActivity() {
     private fun changeFolder() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
             val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
-            runCatching { startActivity(intent) }
+            askedForAccess = runCatching { startActivity(intent) }.isSuccess
             return
         }
         runCatching { pickFolder.launch(null) }

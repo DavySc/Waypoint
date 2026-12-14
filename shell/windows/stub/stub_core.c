@@ -45,7 +45,7 @@ typedef struct stub_task {
     bool deleted;
     long created;
     long pos;         /* the hand position (3.6); 0: none */
-    wp_repeat repeat; /* 3.12: the stub keeps the rule on the task, no occurrences */
+    wp_repeat repeat; /* 3.13: the stub keeps the rule on the task, no occurrences */
     stub_step steps[MAX_STEPS];
     size_t step_count;
     /* "Usually" (8.2-8.4) as sample data: U (0: none), the last three
@@ -53,7 +53,8 @@ typedef struct stub_task {
     int usual;
     const char *runs;
     int kept;
-    bool guess; /* "· guess" (no U) */
+    bool guess;    /* "· guess" (no U) */
+    bool unfolded; /* 10.7: its card shows its steps (view state) */
 } stub_task;
 
 struct wp_core {
@@ -95,6 +96,24 @@ struct wp_core {
     wp_card task_card;
     wp_step steps[MAX_STEPS];
     wp_offer offers[MAX_TASKS];
+    wp_card_step card_steps[MAX_TASKS][MAX_STEPS]; /* by task index */
+    /* 10.9: the Month view's month (its first day); 3.12: the add sheet's draft. */
+    long month;
+    bool add_open;
+    bool add_on_day;
+    long add_day;
+    int add_part, add_start, add_prio, add_next_key;
+    char add_icon[16];
+    char add_title[TEXT_CAP];
+    char add_length[TEXT_CAP];
+    char add_step_text[TEXT_CAP];
+    int add_keys[MAX_STEPS];
+    char add_step_titles[MAX_STEPS][TEXT_CAP];
+    size_t add_step_count;
+    wp_month_day month_days[42];
+    wp_chip chips[MAX_TASKS];
+    wp_add_sheet add_sheet;
+    wp_add_step add_steps[MAX_STEPS];
     char arena[ARENA_CAP];
     size_t arena_used;
 };
@@ -335,6 +354,7 @@ static void close_overlays(wp_core *c)
 {
     c->open_task = -1;
     c->panel_open = false;
+    c->add_open = false;
 }
 
 /* ---- Screen ------------------------------------------------------------- */
@@ -346,7 +366,7 @@ static bool has_note(const stub_task *t)
     return !t->done && t->len > 0 && t->usual > 0 && (diff < 0 ? -diff : diff) >= 10;
 }
 
-static void make_card(wp_core *c, wp_card *k, const stub_task *t)
+static void make_card(wp_core *c, wp_card *k, const stub_task *t, bool in_view)
 {
     memset(k, 0, sizeof *k);
     k->task = t->id;
@@ -378,6 +398,20 @@ static void make_card(wp_core *c, wp_card *k, const stub_task *t)
     }
     if (n > 0) {
         k->texts[k->text_count++] = (wp_text){fmt(c, "%zu/%zu", done, n), WP_COLOUR_PLAIN, false};
+    }
+    /* 10.7: a card in the view with steps has a fold control. */
+    if (n > 0 && in_view) {
+        k->fold = t->unfolded ? WP_FOLD_UNFOLDED : WP_FOLD_FOLDED;
+    }
+    if (k->fold == WP_FOLD_UNFOLDED) {
+        wp_card_step *out = c->card_steps[t - c->tasks];
+        for (size_t s = 0; s < t->step_count; s++) {
+            if (!t->steps[s].deleted) {
+                out[k->step_count++] = (wp_card_step){t->steps[s].id, t->steps[s].title,
+                                                      t->steps[s].done, t->steps[s].icon};
+            }
+        }
+        k->steps = out;
     }
     k->timer = WP_TIMER_NONE;
     if (t->len_undo) {
@@ -483,7 +517,7 @@ static void build(wp_core *c)
                 stub_task *list[MAX_TASKS];
                 size_t n = target_tasks(c, day, p, 0, list);
                 for (size_t i = 0; i < n; i++) {
-                    make_card(c, &c->cards[k][p][i], list[i]);
+                    make_card(c, &c->cards[k][p][i], list[i], true);
                 }
                 sd->parts[p].heading = PARTS[p];
                 sd->parts[p].cards = c->cards[k][p];
@@ -500,13 +534,13 @@ static void build(wp_core *c)
     }
     /* The To-do list: its own view, and beside the day (the design's
        sidebar, as the core's Day screen will carry it). */
-    if (c->view == WP_VIEW_DAY || c->view == WP_VIEW_TODO) {
+    if (c->view == WP_VIEW_DAY || c->view == WP_VIEW_TODO || c->view == WP_VIEW_MONTH) {
         size_t g = 0;
         for (int prio = 3; prio >= -1; prio--) {
             stub_task *list[MAX_TASKS];
             size_t n = target_tasks(c, -1, 0, prio, list);
             for (size_t i = 0; i < n; i++) {
-                make_card(c, &c->todo_cards[g][i], list[i]);
+                make_card(c, &c->todo_cards[g][i], list[i], true);
             }
             /* SPEC 4.1: the priority groups always, "Done" with a task. */
             if (prio >= 0 || n > 0) {
@@ -539,7 +573,7 @@ static void build(wp_core *c)
     }
 
     if (c->moved_task >= 0 && visible(&c->tasks[c->moved_task]) && c->moved_from < 0 &&
-        (c->view == WP_VIEW_DAY || c->view == WP_VIEW_TODO)) {
+        (c->view == WP_VIEW_DAY || c->view == WP_VIEW_TODO || c->view == WP_VIEW_MONTH)) {
         move_line(c, &s->move_undo);
     }
     if (c->deleted_task >= 0) {
@@ -551,7 +585,7 @@ static void build(wp_core *c)
 
     if (c->open_task >= 0 && visible(&c->tasks[c->open_task])) {
         const stub_task *t = &c->tasks[c->open_task];
-        make_card(c, &c->task_card, t);
+        make_card(c, &c->task_card, t, false);
         s->task = &c->task_card;
         s->task_title = (wp_input){c->task_title, true};
         s->task_length = (wp_input){c->task_length, true};
@@ -597,6 +631,63 @@ static void build(wp_core *c)
                                      WP_COLOUR_AMBER, false};
             s->note_line_count = 2;
         }
+    }
+
+    if (c->view == WP_VIEW_MONTH) {
+        int y, m, d;
+        civil_from_days(c->month, &y, &m, &d);
+        s->month = day_text(c->month);
+        s->month_title = fmt(c, "%s %d", MONTHS[m - 1], y);
+        long first = c->month - weekday(c->month);
+        long next = m == 12 ? days_from_civil(y + 1, 1, 1) : days_from_civil(y, m + 1, 1);
+        size_t n = 0, chips = 0;
+        for (long day = first; n == 0 || n % 7 != 0 || day < next; day++, n++) {
+            wp_month_day *md = &c->month_days[n];
+            memset(md, 0, sizeof *md);
+            md->day = day_text(day);
+            int dy, dm, dd;
+            civil_from_days(day, &dy, &dm, &dd);
+            md->number = fmt(c, "%d", dd);
+            md->in_month = dm == m;
+            md->today = day == c->today;
+            md->chips = &c->chips[chips];
+            for (int p = 0; p < WP_PART_COUNT; p++) {
+                stub_task *list[MAX_TASKS];
+                size_t k = target_tasks(c, day, p, 0, list);
+                for (size_t i = 0; i < k && chips < MAX_TASKS; i++) {
+                    c->chips[chips++] =
+                        (wp_chip){list[i]->id, list[i]->icon, list[i]->title, list[i]->done, p};
+                    md->chip_count++;
+                }
+            }
+        }
+        s->month_days = c->month_days;
+        s->month_day_count = n;
+    }
+    if (c->add_open) {
+        wp_add_sheet *a = &c->add_sheet;
+        memset(a, 0, sizeof *a);
+        a->title = (wp_input){c->add_title, true};
+        a->icon = c->add_icon;
+        a->prio = c->add_prio;
+        a->on_day = c->add_on_day;
+        a->part = c->add_on_day ? c->add_part : -1;
+        a->start = c->add_start;
+        if (c->add_on_day) {
+            int y, m, d;
+            civil_from_days(c->add_day, &y, &m, &d);
+            a->day = day_text(c->add_day);
+            a->date = fmt(c, "%d %s %d", d, MONTHS[m - 1], y);
+        }
+        a->length = (wp_input){c->add_length, true};
+        for (size_t i = 0; i < c->add_step_count; i++) {
+            c->add_steps[i] = (wp_add_step){c->add_keys[i], c->add_step_titles[i]};
+        }
+        a->steps = c->add_step_count > 0 ? c->add_steps : NULL;
+        a->step_count = c->add_step_count;
+        a->create_step = (wp_input){c->add_step_text, true};
+        a->can_save = c->add_title[strspn(c->add_title, " ")] != '\0';
+        s->add = a;
     }
 
     if (c->panel_open && c->view == WP_VIEW_DAY) {
@@ -724,6 +815,12 @@ static char *field_text(wp_core *c, wp_field f)
         stub_step *s = find_step(c, f.item);
         return s != NULL ? s->title : NULL;
     }
+    case WP_FIELD_ADD_TITLE: /* 3.12 */
+        return c->add_open ? c->add_title : NULL;
+    case WP_FIELD_ADD_LENGTH:
+        return c->add_open ? c->add_length : NULL;
+    case WP_FIELD_ADD_STEP:
+        return c->add_open ? c->add_step_text : NULL;
     case WP_FIELD_MINUTES_SPENT:
         return NULL;
     }
@@ -801,8 +898,19 @@ wp_status wp_field_enter(wp_core *c, wp_field f)
             c->budget[f.index] = n < 0 ? 0 : n > 1440 ? 1440 : n;
         }
         break;
+    case WP_FIELD_ADD_TITLE:
+        return wp_add_save(c);
+    case WP_FIELD_ADD_STEP:
+        if (c->add_open && c->add_step_text[0] != '\0' && c->add_step_count < MAX_STEPS) {
+            c->add_keys[c->add_step_count] = c->add_next_key++;
+            snprintf(c->add_step_titles[c->add_step_count], TEXT_CAP, "%s", c->add_step_text);
+            c->add_step_count++;
+            c->add_step_text[0] = '\0';
+        }
+        break;
     case WP_FIELD_STEP_TITLE:
     case WP_FIELD_MINUTES_SPENT:
+    case WP_FIELD_ADD_LENGTH:
         break;
     }
     return WP_OK;
@@ -811,12 +919,18 @@ wp_status wp_field_enter(wp_core *c, wp_field f)
 wp_status wp_show_view(wp_core *c, wp_view view)
 {
     c->note_task = -1; /* 10.2: the opened note closes (the stub: always) */
-    if (view != WP_VIEW_DAY && view != WP_VIEW_TODO && view != WP_VIEW_SETTINGS) {
+    if (view != WP_VIEW_DAY && view != WP_VIEW_TODO && view != WP_VIEW_SETTINGS &&
+        view != WP_VIEW_MONTH) {
         return WP_INVALID_ARGUMENT;
     }
     if (view != c->view) {
         c->view = view;
         close_overlays(c);
+        if (view == WP_VIEW_MONTH) {
+            int y, m, d;
+            civil_from_days(c->day, &y, &m, &d);
+            c->month = days_from_civil(y, m, 1);
+        }
     }
     return WP_OK;
 }
@@ -856,6 +970,7 @@ wp_status wp_open_task(wp_core *c, wp_id task)
     if (i >= 0 && i != c->open_task) {
         c->open_task = i;
         c->panel_open = false;
+        c->add_open = false;
         load_task_fields(c);
     }
     return WP_OK;
@@ -892,6 +1007,7 @@ wp_status wp_open_panel(wp_core *c, wp_day day)
     c->panel_day = d;
     c->panel_open = true;
     c->open_task = -1;
+    c->add_open = false;
     c->note_task = -1;
     return WP_OK;
 }
@@ -925,17 +1041,23 @@ wp_status wp_close_note(wp_core *c, wp_id task)
     return WP_OK;
 }
 
-/* 10.7: the stub's cards have no fold control (WP_FOLD_NONE); these do nothing
-   here (docs/PLAN.md "Steps on cards"). */
+/* 10.7: which cards show their steps, view state (docs/PLAN.md "Steps on
+   cards", D-S-1). */
 wp_status wp_fold_steps(wp_core *c, wp_id task)
 {
-    (void)c, (void)task;
+    int i = find(c, task);
+    if (i >= 0) {
+        c->tasks[i].unfolded = false;
+    }
     return WP_OK;
 }
 
 wp_status wp_unfold_steps(wp_core *c, wp_id task)
 {
-    (void)c, (void)task;
+    int i = find(c, task);
+    if (i >= 0) {
+        c->tasks[i].unfolded = true;
+    }
     return WP_OK;
 }
 
@@ -1330,6 +1452,16 @@ wp_status wp_show_other_suggestions(wp_core *c)
     return WP_OK;
 }
 
+/* 12.2: the stub's export is the header alone (the stub keeps no items). */
+const char *wp_export_text(wp_core *c, size_t *len)
+{
+    static const char text[] = "\xEF\xBB\xBFtype,id,task,title,icon,priority,day,part,start,"
+                               "length_min,measured_min,done,done_utc,created_utc\r\n";
+    (void)c;
+    *len = sizeof text - 1;
+    return text;
+}
+
 const wp_screen *wp_screen_now(wp_core *c)
 {
     build(c);
@@ -1346,5 +1478,173 @@ wp_status wp_time_passed(wp_core *c)
         c->deleted_task = -1;
         c->moved_task = -1;
     }
+    return WP_OK;
+}
+
+/* ---- 10.9: the Month view ----------------------------------------------- */
+
+static wp_status step_month(wp_core *c, int by)
+{
+    if (c->view != WP_VIEW_MONTH) {
+        return WP_OK;
+    }
+    int y, m, d;
+    civil_from_days(c->month, &y, &m, &d);
+    int months = y * 12 + (m - 1) + by;
+    if (months < 1970 * 12 || months > 9999 * 12 + 11) {
+        return WP_OK;
+    }
+    c->month = days_from_civil(months / 12, months % 12 + 1, 1);
+    close_overlays(c);
+    return WP_OK;
+}
+
+wp_status wp_show_previous_month(wp_core *c)
+{
+    return step_month(c, -1);
+}
+
+wp_status wp_show_next_month(wp_core *c)
+{
+    return step_month(c, 1);
+}
+
+wp_status wp_show_this_month(wp_core *c)
+{
+    int y, m, d, ty, tm, td;
+    civil_from_days(c->month, &y, &m, &d);
+    civil_from_days(c->today, &ty, &tm, &td);
+    return step_month(c, (ty - y) * 12 + (tm - m));
+}
+
+wp_status wp_show_day(wp_core *c, wp_day day)
+{
+    long d = parse_day(day);
+    if (d < 0) {
+        return WP_INVALID_ARGUMENT;
+    }
+    if (c->view == WP_VIEW_MONTH) {
+        c->view = WP_VIEW_DAY;
+        c->day = d;
+        close_overlays(c);
+    }
+    return WP_OK;
+}
+
+/* ---- 3.12: the add sheet ------------------------------------------------ */
+
+wp_status wp_open_add(wp_core *c, const wp_day *day, int part)
+{
+    if (c->view == WP_VIEW_SETTINGS || c->add_open) {
+        return WP_OK;
+    }
+    close_overlays(c);
+    c->add_open = true;
+    c->add_on_day = day != NULL;
+    c->add_day = day != NULL ? parse_day(*day) : -1;
+    c->add_part = day != NULL ? part : -1;
+    c->add_start = -1;
+    c->add_prio = 0;
+    c->add_next_key = 1;
+    snprintf(c->add_icon, sizeof c->add_icon, "task");
+    c->add_title[0] = c->add_length[0] = c->add_step_text[0] = '\0';
+    c->add_step_count = 0;
+    return WP_OK;
+}
+
+wp_status wp_add_set_icon(wp_core *c, const char *icon)
+{
+    if (c->add_open && icon != NULL) {
+        snprintf(c->add_icon, sizeof c->add_icon, "%s", icon);
+    }
+    return WP_OK;
+}
+
+wp_status wp_add_set_priority(wp_core *c, int prio)
+{
+    if (prio < 0 || prio > 3) {
+        return WP_INVALID_ARGUMENT;
+    }
+    c->add_prio = prio;
+    return WP_OK;
+}
+
+wp_status wp_add_put_on_todo(wp_core *c)
+{
+    c->add_on_day = false;
+    c->add_part = -1;
+    c->add_start = -1;
+    return WP_OK;
+}
+
+wp_status wp_add_put_on_day(wp_core *c, wp_day day, int part)
+{
+    long d = parse_day(day);
+    if (d < 0 || part < 0 || part > 3) {
+        return WP_INVALID_ARGUMENT;
+    }
+    c->add_on_day = true;
+    c->add_day = d;
+    c->add_part = part;
+    c->add_start = -1;
+    return WP_OK;
+}
+
+wp_status wp_add_set_start(wp_core *c, int start)
+{
+    if (start < 0 || start > 1439) {
+        return WP_INVALID_ARGUMENT;
+    }
+    if (c->add_open && c->add_on_day) {
+        c->add_start = start;
+        c->add_part = start < 720 ? 1 : start < 1080 ? 2 : 3;
+    }
+    return WP_OK;
+}
+
+wp_status wp_add_clear_start(wp_core *c)
+{
+    c->add_start = -1;
+    return WP_OK;
+}
+
+wp_status wp_add_delete_step(wp_core *c, int key)
+{
+    if (key < 1) {
+        return WP_INVALID_ARGUMENT;
+    }
+    for (size_t i = 0; i < c->add_step_count; i++) {
+        if (c->add_keys[i] == key) {
+            for (size_t k = i + 1; k < c->add_step_count; k++) {
+                c->add_keys[k - 1] = c->add_keys[k];
+                memcpy(c->add_step_titles[k - 1], c->add_step_titles[k], TEXT_CAP);
+            }
+            c->add_step_count--;
+            break;
+        }
+    }
+    return WP_OK;
+}
+
+wp_status wp_add_save(wp_core *c)
+{
+    const char *title = c->add_title + strspn(c->add_title, " ");
+    if (!c->add_open || title[0] == '\0') {
+        return WP_OK;
+    }
+    int len = atoi(c->add_length);
+    len = len < 0 ? 0 : len > 1440 ? 1440 : len;
+    stub_task *t = add(c, c->add_on_day ? c->add_day : -1, c->add_on_day ? c->add_part : 0, title,
+                       c->add_icon, len, c->add_on_day ? c->add_start : -1, c->add_prio);
+    for (size_t i = 0; t != NULL && i < c->add_step_count; i++) {
+        add_step(c, t, c->add_step_titles[i], false);
+    }
+    c->add_open = false;
+    return WP_OK;
+}
+
+wp_status wp_add_cancel(wp_core *c)
+{
+    c->add_open = false;
     return WP_OK;
 }

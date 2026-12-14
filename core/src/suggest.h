@@ -5,7 +5,8 @@
    taken keys, which are added), from the records of a snapshot.  Pure:
    no I/O.  What it returns is in the caller's arena, except titles, which
    point into the records (copy them before the snapshot goes), and icons,
-   which are the records' or static.  The page and
+   which are the records' or static.  The task records carry their key
+   (8.1) and key_rank from items.c, as in notes.h.  The page and
    the added tasks are memory-only state the caller keeps (core.h). */
 #include "record.h"
 

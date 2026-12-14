@@ -85,6 +85,62 @@ int main(int argc, char **argv)
                   "out of memory at allocation %ld gave error %d", k, (int)e);
         wp_buf_free(&fresh);
     }
+    /* Every allocation failing in turn on documents with long arrays, plain objects and section
+       objects (place, seg, run): the error is reported, the output is as it was, and the first
+       run that succeeds writes the document with the section members in their order. */
+    static const uint8_t sweep[] =
+        "{\"z\":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20],"
+        "\"y\":{\"b\":1,\"a\":2,\"c\":[{\"start\":1,\"day\":\"d\",\"at\":2,\"part\":3}]},"
+        "\"w\":{\"end\":4,\"by\":5,\"start\":6,\"task\":\"t\"},\"v\":{\"start\":7,\"task\":\"u\"}}";
+    static const char sweep_out[] =
+        "{\"z\":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20],"
+        "\"y\":{\"b\":1,\"a\":2,\"c\":[{\"day\":\"d\",\"part\":3,\"start\":1,\"at\":2}]},"
+        "\"w\":{\"task\":\"t\",\"by\":5,\"start\":6,\"end\":4},\"v\":{\"task\":\"u\",\"start\":7}}";
+    wp_arena_reset(arena);
+    if (wp_json_parse(sweep, sizeof sweep - 1, arena, &valid, &doc) != WP_ERR_OK || !valid)
+        vec_die("parse failed");
+    bool done = false;
+    for (long k = 0; k < 200 && !done; k++) {
+        wp_buf fresh;
+        wp_buf_init(&fresh);
+        if (wp_buf_append_str(&fresh, ">") != WP_ERR_OK)
+            vec_die("out of memory");
+        wp_buf_fail_after(k);
+        wp_err e = wp_json_write_node(&fresh, &doc, 0);
+        wp_buf_fail_after(-1);
+        if (e == WP_ERR_OK) {
+            done = true;
+            vec_check(fresh.len == sizeof sweep_out &&
+                          memcmp(fresh.data + 1, sweep_out, fresh.len - 1) == 0,
+                      NULL, "1.12", "document written differently after %ld allocations", k);
+        } else {
+            vec_check(e == WP_ERR_NO_MEMORY && fresh.len == 1, NULL, "CONV-4",
+                      "allocation %ld: error %d, %zu bytes kept", k, (int)e, fresh.len);
+        }
+        wp_buf_free(&fresh);
+    }
+    vec_check(done, NULL, "CONV-4", "the document was never written");
+    /* One allocation failing, with the output buffer already holding `pad` bytes so that its
+       growth falls on each byte of the text in turn (and the stack's growth on each step). */
+    for (size_t pad = 0; pad < 320; pad++) {
+        for (long k = 0; k < 6; k++) {
+            wp_buf fresh;
+            wp_buf_init(&fresh);
+            for (size_t i = 0; i < pad; i++)
+                if (wp_buf_append_byte(&fresh, 'x') != WP_ERR_OK)
+                    vec_die("out of memory");
+            wp_buf_fail_after(k);
+            wp_err e = wp_json_write_node(&fresh, &doc, 0);
+            wp_buf_fail_after(-1);
+            vec_check(e == WP_ERR_OK
+                          ? fresh.len == pad + sizeof sweep_out - 1 &&
+                                memcmp(fresh.data + pad, sweep_out, sizeof sweep_out - 1) == 0
+                          : e == WP_ERR_NO_MEMORY && fresh.len == pad,
+                      NULL, "CONV-4", "after %zu bytes, allocation %ld: error %d, length %zu", pad,
+                      k, (int)e, fresh.len);
+            wp_buf_free(&fresh);
+        }
+    }
     wp_buf_free(&out);
     wp_arena_free(arena);
     return vec_done("json_write");

@@ -150,6 +150,8 @@ static bool in_list(const wpw_drop *p, const wpw_drag_source *s)
     case WPW_DROP_PART:
         return !s->step && !s->on_todo && s->part == p->part &&
                strcmp(s->day.text, p->day.text) == 0;
+    case WPW_DROP_MONTH: /* no position (10.9) */
+        return false;
     }
     return false;
 }
@@ -226,7 +228,20 @@ void wpw_drag_overlay(wpw_layout *l, const wpw_drag *d)
     wpw_action *a = &l->drop_action;
     float bar_y = -1;
     wpw_rect bar_of = s->whole;
-    if (p != NULL) {
+    if (p != NULL && (p->kind == WPW_DROP_MONTH || (s->chip && p->kind == WPW_DROP_TODO))) {
+        /* 10.9: onto a day of the month, in the task's own part (Anytime
+           from the To-do list); a chip onto the To-do list, at no place.
+           Where it already is, nothing changes. */
+        bool here = p->kind == WPW_DROP_MONTH ? !s->on_todo && strcmp(s->day.text, p->day.text) == 0
+                                              : s->on_todo;
+        if (!here) {
+            a->id = s->id;
+            a->kind = p->kind == WPW_DROP_MONTH ? WPW_ACT_PUT_ON_DAY : WPW_ACT_PUT_ON_TODO;
+            a->day = p->day;
+            a->n = p->kind == WPW_DROP_MONTH && !s->on_todo ? s->part : WP_PART_ANYTIME;
+            l->drop_ok = true;
+        }
+    } else if (p != NULL) {
         slot k = find_slot(l, p, d, s, d->y);
         /* Dropped where it is: nothing changes (3.6, 3.8). */
         bool same = k.self != SIZE_MAX && (k.slot == k.self || k.slot == k.self + 1);

@@ -32,6 +32,21 @@ the update. Before the app goes to anyone but Davy, a release key kept as
 a secret replaces it; Android then needs one uninstall, which deletes the
 app's own folder (move the log folder out first, 3.10).
 
+## Updates
+
+Davy chose an in-app check (2026-12-12), like the Windows app's. A test
+build (version name "0.1 (android-...)") asks GitHub's release list a
+right at start (on its own thread) and then once a day (Updater.kt, no settings toggle).
+When a newer `android-*` release has both its APK and its `.sha256`, it
+downloads the APK into the app's no-backup folder and checks its size,
+the `.sha256` file and GitHub's digest (Updates.kt, unit tested). Then a
+toast says "A new version of Waypoint is ready" with Later and Install.
+Install writes the APK into a PackageInstaller session; Android asks to
+confirm (the first time also to allow installs from Waypoint) and itself
+refuses an APK without this app's key. Local and pull request builds
+(tag "dev") never check. The real download is not run in CI (GitHub's API
+limits); the first proof is a phone on a release picking up the next one.
+
 ## Which core
 
 The app runs on the real core (`core/`, the default since the end of M3,
@@ -84,7 +99,28 @@ bytes for a screen that uses every field against `tests/golden/screen.bin`
 the same files and checks every value. Change both sides and regenerate
 with `test_codec tests/golden --write`.
 
+## Export (SPEC 12)
+
+Settings "Your data" has **Export…** (`ui/DataSection.kt`, `Exporter.kt`):
+the system's "create document" screen picks where (any folder or drive the
+phone offers), `Act.EXPORT` (47) asks the core thread to write the export
+text into the app's cache folder (`wpa_host_write_file`: a temporary file,
+then a rename), and once a screen reports it (`nativeExportResult`, kept by
+jni.c from the snapshot, no codec change) the file is copied to the chosen
+place on a thread of its own. Settings then says "Exported" or "Could not
+export". What leaves the device at all is in `docs/PRIVACY.md`.
+
 ## Decisions taken here
+
+- Davy (2026-12-12): the bottom bar shows icons, not names (Tiimo as the
+  example): a list for To-do, a calendar day for Today, and for Focus a simple
+  analog clock (Davy, 2026-12-13; the same "timer" glyph as Windows).
+  Each tab keeps its name as its screen-reader label, with the Tab role.
+- Davy (2026-12-12): a sideways swipe over the Day view goes to the next
+  (left) or previous (right) day, as the week strip's arrows-free swipe goes a
+  week. Cards come first: a lifted card and the week strip consume their own
+  moves, and Day cards have no swipe of their own (swipe-to-delete is on
+  To-do cards only), so the two never clash.
 
 - **One byte array per screen** across JNI rather than building Kotlin
   objects in C: `jni.c` stays thin, both ends are tested against one golden
@@ -108,8 +144,18 @@ with `test_codec tests/golden --write`.
   shows 1 and the app draws `days[0]` (the phone boards draw one day). The
   To-do list the core also sets beside the day is drawn only in the To-do
   tab, as on the boards.
-- **The Day view:** the header's "+" opens the create input of 3.2 with a
-  choice of part (the boards draw no input per part); a week strip goes to
+- **The add sheet (3.12)**, as Tiimo's "new task" sheet: the header's "+"
+  (today's Anytime) and each part heading's "+" (that part) open it; the
+  core holds the draft, so the sheet only posts and draws: title and icon,
+  Time of day, Date (the system date picker, "No date" for To-do),
+  Duration with quick picks 15/30/45/60, Start time, Priority, draft steps,
+  Cancel and "Add task" (offered when the core can save). Back cancels it.
+- **The Month view (10.9):** the calendar button beside the gear; a
+  Monday-first grid of whole weeks, today's number in the accent, up to
+  three task icons a day then "+N"; a tap shows the day, a swipe goes a
+  month on or back, Back returns to the Day view. The To-do list the core
+  sets beside the month is not drawn on the phone (as beside the day).
+- **The Day view:** a week strip goes to
   a day (by the core's previous and next controls) and a swipe moves a
   week; empty parts say "Nothing planned". The panel (5.3) and an opened
   note (8.5) open inside the day and the card, as on the boards; a tap on
@@ -149,23 +195,29 @@ with `test_codec tests/golden --write`.
   shell's: the core's line and its control as a button; it goes when the
   core's offer goes (10 s).
 - **No "+" between cards on the phone:** Davy's reference shows it on
-  hover, which a phone does not have; the "+" in the header (with a part)
-  stays, and a new card can be dragged to its place.
+  hover, which a phone does not have; the "+" in the header and on each
+  part heading stays, and a new card can be dragged to its place.
 - **Fonts** are the Windows shell's `Figtree.ttf` and `Fraunces.ttf`
   (variable fonts), shipped as assets from `shell/windows/fonts`.
 - **Folder** (3.10): the default folder is `files/logs` in the app's own
   storage. "Change" asks for all-files access (Android 11+), then shows
   the system's folder picker and passes the chosen folder as a path; the
-  core opens it with plain file calls. Whether Syncthing-Fork and Waypoint
-  can share such a folder is STACK.md's open point 1 (PLAN's folder spike).
+  core opens it with plain file calls; after access is granted the picker
+  opens by itself. That Waypoint and a sync tool (another user id) share
+  such a folder is checked on the emulator by `tools/folder_spike.sh`
+  (STACK.md open point 1; setup in docs/SYNC.md).
 - **No backup**: the install id (1.2) must not be restored onto another
   device; the cache is rebuilt from the folder.
-- **Reads:** the core thread's 30-second read pass, and one when the app
-  comes back to the front. A `FileObserver` comes with the real core.
+- **Reads:** a read pass whenever a log in the folder changes (`FolderWatch.kt`,
+  a `FileObserver` on the folder the core last listed, `wpa_host_watch_folder`),
+  the core thread's 30-second read pass, and one when the app comes back to
+  the front.
 
 ## Not done yet
 
 What the boards show and the core does not give yet (queued with the
 core's work, 2026-12-11): Focus's "Now until 15:00", the planned and usual
-line, Pause, "+10" and "Next:"; the To-do list's suggested tasks. Design tokens generated from
+line, Pause, "+10" and "Next:". Design tokens generated from
 one file (STACK.md); a release key; a check by eye on a real phone.
+Dragging a Month view chip to another day or to To-do (the Windows shell
+does; the core takes it as a move, 10.9).

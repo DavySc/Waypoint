@@ -45,4 +45,14 @@ typedef struct wp_json_doc {
    caller keeps `in` alive and unchanged as long as the doc is used. */
 wp_err wp_json_parse(const uint8_t *in, size_t len, wp_arena *arena, bool *valid, wp_json_doc *doc);
 
+/* The parser's own buffers, kept by a caller that parses many texts so that their room is
+   reused (STYLE.md MEM-7, docs/PERF.md).  wp_json_parse_with is wp_json_parse with them. */
+typedef struct wp_json_work {
+    wp_buf nodes, strings, frames, names;
+} wp_json_work;
+void wp_json_work_init(wp_json_work *work);
+void wp_json_work_free(wp_json_work *work);
+wp_err wp_json_parse_with(const uint8_t *in, size_t len, wp_arena *arena, wp_json_work *work,
+                          bool *valid, wp_json_doc *doc);
+
 #endif

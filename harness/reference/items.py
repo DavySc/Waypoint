@@ -1,6 +1,7 @@
 """Reference for items and their fields: SPEC.md 0.1-0.5, section 2, 3.1."""
 
 import calendar
+import functools
 import datetime
 import re
 
@@ -146,7 +147,7 @@ def _is_bool(v):
     return isinstance(v, bool)
 
 
-REPEATS = ("day", "weekday", "week", "month")                       # 2.1, 3.12
+REPEATS = ("day", "weekday", "week", "month")                       # 2.1, 3.13
 
 
 def _is_repeat(v):
@@ -191,6 +192,7 @@ FIELDS = {
 }
 
 
+@functools.lru_cache(maxsize=65536)
 def kind_of(item):
     """'t', 's', 'g', 'r', 'settings', or None for an item that is never used."""
     if item == "settings":

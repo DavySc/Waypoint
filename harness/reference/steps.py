@@ -60,6 +60,9 @@ class Steps:
             raise ValueError("not an icon name of 10.6: %r" % (icon,))
         self._act(self.now(), [(step, "icon", icon)])
 
+    def tick_step(self, step):
+        self._act(self.now(), [(step, "done", True)])
+
     def tick_step(self, step, task=None):
         """3.8, on `task` (by default the step's own): on an occurrence its
         tick of the step (2.7)."""

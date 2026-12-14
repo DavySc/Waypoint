@@ -45,6 +45,7 @@
 #include "fit.h"
 #include "host_win.h"
 #include "render.h"
+#include "startup.h"
 #include "resource.h"
 #include "ui.h"
 #include "update.h"
@@ -98,6 +99,7 @@ typedef struct app {
     focus_kind focus;
     wp_field field;
     wp_id start_task;
+    bool start_add;  /* the start field is the add sheet's (3.12), not a task's */
     char *edit_text; /* WTF-8 of the field as the user last saw it */
     bool syncing;    /* setting the text from the screen: not input */
     /* --smoke */
@@ -113,6 +115,7 @@ typedef struct app {
     wpw_watch watch;
     unsigned watch_passes; /* WPW_ACT_FOLDER_CHANGED posted by the watch */
     wchar_t placement_path[MAX_PATH + 32];
+    wchar_t private_dir[MAX_PATH]; /* where startup.log goes; "" when unknown */
     bool maximized;
     int hover_band;      /* wpw_layout_band under the pointer, or -1 */
     bool tracking_leave; /* TrackMouseEvent asked for WM_MOUSELEAVE */
@@ -122,6 +125,8 @@ typedef struct app {
     wchar_t update_dir[MAX_PATH + 32];
     HANDLE update_check;
     bool restart;
+    /* 12.1: the WPW_ACT_EXPORT waiting for its result (0: none). */
+    uint64_t export_seq;
 } app;
 
 static app g;
@@ -388,6 +393,7 @@ static void focus_hit(const wpw_hit *h)
     g.focus = h->kind == WPW_HIT_START ? FOCUS_START : FOCUS_FIELD;
     g.field = h->field;
     g.start_task = h->action.id;
+    g.start_add = h->action.kind == WPW_ACT_ADD_SET_START;
     set_edit_text(h->content != NULL ? h->content : "");
     /* The layout draws the field typed in without its own text (ui.h);
        `h` is the old layout's, so nothing reads it after this. */
@@ -446,10 +452,10 @@ static void edit_enter(void)
         memset(&a, 0, sizeof a);
         a.id = g.start_task;
         if (t != NULL && t[0] == '\0') {
-            a.kind = WPW_ACT_CLEAR_START;
+            a.kind = g.start_add ? WPW_ACT_ADD_CLEAR_START : WPW_ACT_CLEAR_START;
             post(&a);
         } else if (wpw_parse_time(t, &minutes)) {
-            a.kind = WPW_ACT_SET_START;
+            a.kind = g.start_add ? WPW_ACT_ADD_SET_START : WPW_ACT_SET_START;
             a.n = minutes;
             post(&a);
         }
@@ -502,6 +508,59 @@ static void pick_folder(void)
             wpw_wtf8_from_utf16((const uint16_t *)path, n, a.text);
             a.text[len] = '\0';
             post(&a);
+        }
+        CoTaskMemFree(path);
+    }
+    if (item != NULL) {
+        item->lpVtbl->Release(item);
+    }
+    d->lpVtbl->Release(d);
+}
+
+/* 12.1: "Export…": the save dialog offers "Waypoint <today>.csv"; the
+   core thread writes the file and the next screen says how it went. */
+static void export_csv(void)
+{
+    IFileSaveDialog *d = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_FileSaveDialog, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IFileSaveDialog, (void **)&d))) {
+        g.st.export_note = "Could not export";
+        relayout();
+        InvalidateRect(g.hwnd, NULL, FALSE);
+        return;
+    }
+    static const COMDLG_FILTERSPEC types[1] = {{L"CSV (comma separated)", L"*.csv"}};
+    d->lpVtbl->SetFileTypes(d, 1, types);
+    d->lpVtbl->SetDefaultExtension(d, L"csv");
+    wchar_t name[64];
+    SYSTEMTIME t; /* <today>: the device's local date (0.1) */
+    GetLocalTime(&t);
+    swprintf(name, 64, L"Waypoint %04u-%02u-%02u.csv", (unsigned)t.wYear, (unsigned)t.wMonth,
+             (unsigned)t.wDay);
+    d->lpVtbl->SetFileName(d, name);
+    DWORD opts = 0;
+    d->lpVtbl->GetOptions(d, &opts);
+    d->lpVtbl->SetOptions(d, opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+    IShellItem *item = NULL;
+    PWSTR path = NULL;
+    /* Cancelled: nothing happens (12.1). */
+    if (SUCCEEDED(d->lpVtbl->Show(d, g.hwnd)) && SUCCEEDED(d->lpVtbl->GetResult(d, &item)) &&
+        SUCCEEDED(item->lpVtbl->GetDisplayName(item, SIGDN_FILESYSPATH, &path))) {
+        size_t n = wcslen(path);
+        size_t len = wpw_wtf8_from_utf16((const uint16_t *)path, n, NULL);
+        wpw_action a;
+        memset(&a, 0, sizeof a);
+        a.kind = WPW_ACT_EXPORT;
+        a.text = malloc(len + 1);
+        if (a.text != NULL) {
+            wpw_wtf8_from_utf16((const uint16_t *)path, n, a.text);
+            a.text[len] = '\0';
+            uint64_t seq = wpw_bridge_post(g.bridge, &a);
+            if (seq != 0) {
+                g.last_sent = seq;
+                g.export_seq = seq;
+                g.st.export_note = NULL;
+            }
         }
         CoTaskMemFree(path);
     }
@@ -623,7 +682,11 @@ static void click(float x, float y)
     }
     case WPW_HIT_MENU:
         if (h->delta >= 0) {
-            g.st.menu = g.st.menu == h->delta ? WPW_MENU_NONE : h->delta;
+            bool same =
+                g.st.menu == h->delta && (h->delta != WPW_MENU_STEP_ICON ||
+                                          strcmp(g.st.menu_step.text, h->action.id.text) == 0);
+            g.st.menu = same ? WPW_MENU_NONE : h->delta;
+            g.st.menu_step = h->action.id;
             g.st.menu_month = 0;
             relayout_paint();
         }
@@ -638,6 +701,9 @@ static void click(float x, float y)
     case WPW_HIT_PICK_FOLDER:
         pick_folder();
         break;
+    case WPW_HIT_EXPORT:
+        export_csv();
+        break;
     case WPW_HIT_THEME:
         toggle_theme();
         break;
@@ -645,6 +711,14 @@ static void click(float x, float y)
         toggle_sidebar();
         break;
     case WPW_HIT_DAYS:
+        /* From the Month view (10.9) the switch goes back to the days, laid out this way. */
+        if (g.snap != NULL && g.snap->screen.view == WP_VIEW_MONTH) {
+            wpw_action a;
+            memset(&a, 0, sizeof a);
+            a.kind = WPW_ACT_SHOW_VIEW;
+            a.n = WP_VIEW_DAY;
+            post(&a);
+        }
         set_days_view(h->delta);
         break;
     case WPW_HIT_FOLD:
@@ -858,7 +932,8 @@ static void take_screen(void)
     }
     const wp_screen *old = g.snap != NULL ? &g.snap->screen : NULL;
     if (old == NULL || old->task == NULL || s->screen.task == NULL ||
-        strcmp(old->task->task.text, s->screen.task->task.text) != 0) {
+        strcmp(old->task->task.text, s->screen.task->task.text) != 0 ||
+        (old->add == NULL) != (s->screen.add == NULL)) {
         g.st.menu = WPW_MENU_NONE;
         g.st.menu_month = 0;
         g.st.pane_scroll = 0;
@@ -870,8 +945,17 @@ static void take_screen(void)
     if (s->screen.view == WP_VIEW_DAY) {
         g.st.last_day = s->screen.days[0].day;
     }
+    if (s->screen.view != WP_VIEW_SETTINGS) {
+        g.st.export_note = NULL; /* said once, in Settings */
+    }
+    if (g.export_seq != 0 && s->export_seq >= g.export_seq) {
+        g.st.export_note =
+            s->export_seq == g.export_seq && s->export_ok ? "Exported" : "Could not export";
+        g.export_seq = 0;
+    }
     wpw_snapshot_free(g.snap);
     g.snap = s;
+    wpw_startup_mark(WPW_START_SCREEN, NULL, NULL, NULL, 0);
     wpw_watch_arm(&g.watch, s->watch_folder);
     relayout();
     if (g.layout.drag_lost) {
@@ -1241,6 +1325,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         BeginPaint(hwnd, &ps);
         if (!wpw_render_window(g.render, hwnd, &g.layout, g.dpi, g.st.dark)) {
             InvalidateRect(hwnd, NULL, FALSE);
+        } else if (g.snap != NULL) {
+            /* The first frame with a screen of the core (docs/PERF.md). */
+            wchar_t line[256];
+            if (wpw_startup_mark(WPW_START_FRAME, g.private_dir, g.release, line, 256) &&
+                g.smoke_dir != NULL) {
+                say(L"smoke: start %ls", line);
+            }
         }
         EndPaint(hwnd, &ps);
         return 0;
@@ -1325,6 +1416,13 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == VK_ESCAPE && g.st.menu != WPW_MENU_NONE) {
             g.st.menu = WPW_MENU_NONE;
             relayout_paint();
+            return 0;
+        }
+        if (wp == VK_ESCAPE && g.snap != NULL && g.snap->screen.add != NULL) {
+            wpw_action a; /* 3.12: Esc is the add sheet's Cancel */
+            memset(&a, 0, sizeof a);
+            a.kind = WPW_ACT_ADD_CANCEL;
+            post(&a);
             return 0;
         }
         break;
@@ -1501,6 +1599,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     (void)prev;
     (void)cmd;
+    wpw_startup_mark(WPW_START_MAIN, NULL, NULL, NULL, 0);
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv != NULL && argc == 2 && wcscmp(argv[1], L"--probe") == 0) {
@@ -1550,6 +1649,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     HANDLE instance_mutex = NULL;
     if (wpw_private_dir(g.data_root, private_dir, MAX_PATH)) {
         key = wpw_instance_key(private_dir);
+        wcscpy_s(g.private_dir, MAX_PATH, private_dir);
         if (!wpw_instance_first(key, &instance_mutex)) {
             LocalFree(argv);
             return 0;
@@ -1655,6 +1755,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g.core.bridge = g.bridge;
     g.core.ms_to_next_date = wpw_host_win_ms_to_next_date;
     g.core.watch_folder = wpw_host_win_watch_folder;
+    g.core.write_file = wpw_host_win_write_file;
     g.core.ctx = g.host;
     g.core_running = wpw_core_thread_start(&g.core);
     if (!g.core_running) {

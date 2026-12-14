@@ -9,9 +9,11 @@
 #include "ownrun.h"
 #include "repeat.h"
 #include "screen.h"
+#include "timer.h"
 #include "ui.h"
 #include "undoline.h"
 #include "values.h"
+#include "views.h"
 
 typedef bool (*ui_shown_fn)(const wp_core *core, const wp_id *id);
 typedef wp_err (*ui_rule_fn)(const wp_act *a, const wp_id *id, wp_act_result *result);
@@ -86,10 +88,23 @@ static bool ui_rec_in_view(const wp_core *core, const wp_task_rec *t)
         return t->place.on_day ? wp_views_day_place(&core->ui, t->place.day) >= 0
                                : ui_on_todo_list(core, t);
     case WP_VIEW_TODO:
+    case WP_VIEW_MONTH: /* the To-do list beside the month (10.9) */
         return ui_on_todo_list(core, t);
     default:
         return false;
     }
+}
+
+/* 10.9: the task has a chip on a day the Month view shows. */
+static bool ui_chip_shown(const wp_core *core, const wp_id *task)
+{
+    const wp_task_rec *t = ui_task(core, task);
+    if (core->ui.view != WP_VIEW_MONTH || t == NULL || !t->visible || !t->place.on_day)
+        return false;
+    wp_date grid[42];
+    const size_t n = wp_views_month_grid(core->ui.month, grid);
+    return wp_day_compare(t->place.day, grid[0]) >= 0 &&
+           wp_day_compare(t->place.day, grid[n - 1]) <= 0;
 }
 
 /* The view shows the card of `task`. */
@@ -104,17 +119,59 @@ static bool ui_card_shown(const wp_core *core, const wp_id *task)
     return ui_open_task_is(core, task) || ui_in_view(core, task);
 }
 
-/* (ui_task is NULL for an open task view whose task the snapshot lacks.) */
-static bool ui_card_undone(const wp_core *core, const wp_id *task)
+/* 10.9: a card shown, or a chip, which counts as one for opening a task
+   view and for 3.6 with no position, and for nothing else. */
+static bool ui_card_or_chip(const wp_core *core, const wp_id *task)
 {
-    const wp_task_rec *t = ui_card_shown(core, task) ? ui_task(core, task) : NULL;
-    return t != NULL && !t->done;
+    return ui_card_shown(core, task) || ui_chip_shown(core, task);
 }
 
-static bool ui_card_done(const wp_core *core, const wp_id *task)
+/* 10.8: the glance shows the card of `task`: a visible task on today or the day after (the
+   reference views.py glance_shown), or the running card (10.3) wherever its task is.  The run
+   is read only when the first does not hold; 1.9 on a cache read error (then *on is false). */
+static wp_err ui_on_glance(wp_core *core, const wp_id *task, bool *on)
 {
-    const wp_task_rec *t = ui_card_shown(core, task) ? ui_task(core, task) : NULL;
-    return t != NULL && t->done;
+    *on = false;
+    const size_t x = wp_items_task(&core->items, (const uint8_t *)task->text, strlen(task->text));
+    if (x == SIZE_MAX || !core->items.tasks[x].visible)
+        return WP_ERR_OK;
+    const wp_task_rec *t = &core->items.tasks[x];
+    if (t->place.on_day && wp_views_on_glance(core->today, t->place.day)) {
+        *on = true;
+        return WP_ERR_OK;
+    }
+    size_t running = SIZE_MAX;
+    wp_err e = wp_ui_running_card(core, &running);
+    *on = running == x;
+    return e;
+}
+
+/* The card of `task` with its controls of a card (tick, timer, its task view): shown (card_shown)
+   or on the glance (10.8). */
+static wp_err ui_card_or_glance(wp_core *core, const wp_id *task, bool *shown)
+{
+    *shown = ui_card_shown(core, task);
+    return *shown ? WP_ERR_OK : ui_on_glance(core, task, shown);
+}
+
+/* The tick (`done` false) or un-tick control of a card shown or on the glance.  (ui_task is NULL
+   for an open task view whose task the snapshot lacks.) */
+static wp_err ui_tick_shown(wp_core *core, const wp_id *task, bool done, bool *shown)
+{
+    wp_err e = ui_card_or_glance(core, task, shown);
+    const wp_task_rec *t = *shown ? ui_task(core, task) : NULL;
+    *shown = t != NULL && t->done == done;
+    return e;
+}
+
+static wp_err ui_card_undone(wp_core *core, const wp_id *task, bool *shown)
+{
+    return ui_tick_shown(core, task, false, shown);
+}
+
+static wp_err ui_card_done(wp_core *core, const wp_id *task, bool *shown)
+{
+    return ui_tick_shown(core, task, true, shown);
 }
 
 static bool ui_open_task_on_day(const wp_core *core, const wp_id *task)
@@ -143,20 +200,29 @@ static bool ui_step_shown(const wp_core *core, const wp_id *step)
 }
 
 /* The step's tick control on the task at index `t` (10.7; the reference
-   views.py step_shown): 1 shown and ticked, 0 shown and not ticked, -1 not
-   shown.  Shown in the open task view, or on its unfolded card in the view. */
-static int ui_step_on(const wp_core *core, size_t t, const wp_id *step)
+   views.py step_shown, step_on_glance): *on is 1 shown and ticked, 0 shown
+   and not ticked, -1 not shown.  Shown in the open task view, on its
+   unfolded card in the view, or on its card of the glance (10.8: every
+   visible step). */
+static wp_err ui_step_on(wp_core *core, size_t t, const wp_id *step, int *on)
 {
+    *on = -1;
     const wp_items *items = &core->items;
     size_t s = wp_items_step(items, (const uint8_t *)step->text, strlen(step->text));
     if (t == SIZE_MAX || s == SIZE_MAX || !items->steps[s].visible ||
         items->steps[s].task_index != wp_items_step_owner(items, t))
-        return -1;
+        return WP_ERR_OK;
     const wp_task_rec *rec = &items->tasks[t];
-    if (!ui_open_task_is(core, &rec->id) &&
-        !(ui_rec_in_view(core, rec) && wp_folds_unfolded(&core->folds, &rec->id)))
-        return -1;
-    return wp_items_step_ticked(items, t, s) ? 1 : 0;
+    bool shown = ui_open_task_is(core, &rec->id) ||
+                 (ui_rec_in_view(core, rec) && wp_folds_unfolded(&core->folds, &rec->id));
+    wp_err e = WP_ERR_OK;
+    if (!shown) {
+        const wp_id task = rec->id;
+        e = ui_on_glance(core, &task, &shown);
+    }
+    if (e == WP_ERR_OK && shown)
+        *on = wp_items_step_ticked(&core->items, t, s) ? 1 : 0;
+    return e;
 }
 
 /* The task whose tick control wp_tick_step(step) is: the open task view's
@@ -171,7 +237,8 @@ static size_t ui_step_task(const wp_core *core, const wp_id *step)
     return s == SIZE_MAX ? SIZE_MAX : items->steps[s].task_index;
 }
 
-/* 3.8, tick or un-tick: the control of `step` on the task at index `t`. */
+/* 3.8, tick or un-tick: the control of `step` on the card or task view of
+   `task` (NULL: wp_tick_step's task). */
 static wp_status ui_tick_step(wp_core *core, const wp_id *task, const wp_id *step, bool valid,
                               bool done)
 {
@@ -183,11 +250,14 @@ static wp_status ui_tick_step(wp_core *core, const wp_id *task, const wp_id *ste
     size_t t = task == NULL
                    ? ui_step_task(core, step)
                    : wp_items_task(&core->items, (const uint8_t *)task->text, strlen(task->text));
-    if (!core->store.unavailable && ui_step_on(core, t, step) == (done ? 0 : 1)) {
-        const wp_id on = core->items.tasks[t].id;
+    int on = -1;
+    if (!core->store.unavailable)
+        e = ui_step_on(core, t, step, &on);
+    if (e == WP_ERR_OK && on == (done ? 0 : 1)) {
+        const wp_id of = core->items.tasks[t].id;
         const wp_act act = wp_ui_act(core);
         wp_act_result result;
-        e = wp_actions_tick_step_of(&act, &on, step, done, &result);
+        e = wp_actions_tick_step_of(&act, &of, step, done, &result);
     }
     return ui_leave(core, e);
 }
@@ -202,6 +272,26 @@ static wp_status ui_run(wp_core *core, const wp_id *id, bool valid, ui_shown_fn 
         return status;
     wp_err e = WP_ERR_OK;
     if (!core->store.unavailable && shown(core, id)) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = rule(&act, id, &result);
+    }
+    return ui_leave(core, e);
+}
+
+/* ui_run for a control of a card that may be on the glance (10.8): its test may read the run. */
+typedef wp_err (*ui_glance_fn)(wp_core *core, const wp_id *id, bool *shown);
+
+static wp_status ui_run_glance(wp_core *core, const wp_id *id, bool valid, ui_glance_fn shown,
+                               ui_rule_fn rule)
+{
+    bool go;
+    wp_status status = ui_start(core, valid, &go);
+    if (!go)
+        return status;
+    bool on = false;
+    wp_err e = core->store.unavailable ? WP_ERR_OK : shown(core, id, &on);
+    if (e == WP_ERR_OK && on) {
         const wp_act act = wp_ui_act(core);
         wp_act_result result;
         e = rule(&act, id, &result);
@@ -229,23 +319,79 @@ static wp_err ui_offers(wp_core *core, wp_date day, const wp_offers_offer **list
     return e;
 }
 
-/* A control that is not shown in M3: nothing more than the frame. */
-static wp_status ui_later(wp_core *core, bool valid)
-{
-    bool go;
-    wp_status status = ui_start(core, valid, &go);
-    return go ? ui_leave(core, WP_ERR_OK) : status;
-}
-
 /* ---- 10.2 --------------------------------------------------------------- */
 
 wp_status wp_show_view(wp_core *core, wp_view view)
 {
     bool go;
-    wp_status status = ui_start(core, (unsigned)view <= (unsigned)WP_VIEW_SETTINGS, &go);
+    wp_status status = ui_start(core, (unsigned)view <= (unsigned)WP_VIEW_MONTH, &go);
     if (!go)
         return status;
-    return ui_leave_views(core, wp_views_go(&core->ui, view, core->ui.day));
+    /* 10.2: the view already shown: nothing (the Month view keeps its month). */
+    return ui_leave_views(core,
+                          view != core->ui.view && wp_views_go(&core->ui, view, core->ui.day));
+}
+
+/* 10.9: the month of today, as wp_show_today reads it. */
+static wp_date ui_today(const wp_core *core)
+{
+    const wp_clock *clock = &core->store.host.clock;
+    int year, month, day;
+    clock->local_date(clock->ctx, &year, &month, &day);
+    return wp_day_today(year, month, day);
+}
+
+/* 10.9: "previous month" (forward false) and "next month". */
+static wp_status ui_step_month(wp_core *core, bool forward)
+{
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    bool closed = false;
+    wp_date month;
+    if (core->ui.view == WP_VIEW_MONTH && (forward ? wp_views_month_after(core->ui.month, &month)
+                                                   : wp_views_month_before(core->ui.month, &month)))
+        closed = wp_views_go_month(&core->ui, month);
+    return ui_leave_views(core, closed);
+}
+
+wp_status wp_show_previous_month(wp_core *core)
+{
+    return ui_step_month(core, false);
+}
+
+wp_status wp_show_next_month(wp_core *core)
+{
+    return ui_step_month(core, true);
+}
+
+wp_status wp_show_this_month(wp_core *core)
+{
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    bool closed = core->ui.view == WP_VIEW_MONTH &&
+                  wp_views_go_month(&core->ui, wp_views_month_of(ui_today(core)));
+    return ui_leave_views(core, closed);
+}
+
+wp_status wp_show_day(wp_core *core, wp_day day)
+{
+    wp_date date = {0};
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_day(&day, &date), &go);
+    if (!go)
+        return status;
+    bool closed = false;
+    if (core->ui.view == WP_VIEW_MONTH) { /* 0.1: a day the Month view shows */
+        wp_date grid[42];
+        const size_t n = wp_views_month_grid(core->ui.month, grid);
+        if (wp_day_compare(date, grid[0]) >= 0 && wp_day_compare(date, grid[n - 1]) <= 0)
+            closed = wp_views_go(&core->ui, WP_VIEW_DAY, date);
+    }
+    return ui_leave_views(core, closed);
 }
 
 wp_status wp_show_previous_day(wp_core *core)
@@ -298,7 +444,11 @@ wp_status wp_open_task(wp_core *core, wp_id task)
     wp_status status = ui_start(core, wp_api_values_task_id(&task), &go);
     if (!go)
         return status;
-    return ui_leave_views(core, ui_card_shown(core, &task) && wp_views_open_task(&core->ui, &task));
+    bool shown = ui_card_or_chip(core, &task);
+    wp_err e = shown ? WP_ERR_OK : ui_on_glance(core, &task, &shown);
+    if (e != WP_ERR_OK)
+        return ui_leave(core, e);
+    return ui_leave_views(core, shown && wp_views_open_task(&core->ui, &task));
 }
 
 /* A close or stop control's task: a task id, or an empty id (text[0] ==
@@ -443,12 +593,14 @@ wp_status wp_set_priority(wp_core *core, wp_id task, int prio)
 
 wp_status wp_tick(wp_core *core, wp_id task)
 {
-    return ui_run(core, &task, wp_api_values_task_id(&task), ui_card_undone, wp_actions_tick);
+    return ui_run_glance(core, &task, wp_api_values_task_id(&task), ui_card_undone,
+                         wp_actions_tick);
 }
 
 wp_status wp_untick(wp_core *core, wp_id task)
 {
-    return ui_run(core, &task, wp_api_values_task_id(&task), ui_card_done, wp_actions_untick);
+    return ui_run_glance(core, &task, wp_api_values_task_id(&task), ui_card_done,
+                         wp_actions_untick);
 }
 
 /* 10.7: the delete control of the task view, and of a card on the To-do list. */
@@ -457,8 +609,7 @@ static bool ui_deletable(const wp_core *core, const wp_id *task)
     if (ui_open_task_is(core, task))
         return true;
     const wp_task_rec *t = ui_task(core, task);
-    return t != NULL && t->visible && !t->place.on_day &&
-           (core->ui.view == WP_VIEW_DAY || core->ui.view == WP_VIEW_TODO) &&
+    return t != NULL && t->visible && !t->place.on_day && core->ui.view != WP_VIEW_SETTINGS &&
            ui_on_todo_list(core, t);
 }
 
@@ -471,7 +622,7 @@ wp_status wp_delete_task(wp_core *core, wp_id task)
 static bool ui_todo_control(const wp_core *core, const wp_id *task)
 {
     const wp_task_rec *t = ui_task(core, task);
-    return ui_card_shown(core, task) && !(t != NULL && t->occurrence);
+    return ui_card_or_chip(core, task) && !(t != NULL && t->occurrence);
 }
 
 wp_status wp_put_on_todo(wp_core *core, wp_id task)
@@ -491,7 +642,7 @@ wp_status wp_put_on_day(wp_core *core, wp_id task, wp_day day, int part)
     if (!go)
         return status;
     wp_err e = WP_ERR_OK;
-    if (!core->store.unavailable && ui_card_shown(core, &task)) {
+    if (!core->store.unavailable && ui_card_or_chip(core, &task)) {
         const wp_act act = wp_ui_act(core);
         wp_act_result result;
         e = wp_actions_put_on_day(&act, &task, date, part, &result);
@@ -591,7 +742,7 @@ wp_status wp_untick_step_of(wp_core *core, wp_id task, wp_id step)
                         wp_api_values_task_id(&task) && wp_api_values_step_id(&step), false);
 }
 
-/* 3.12: the repeat control of the open task view (a task on a day, an
+/* 3.13: the repeat control of the open task view (a task on a day, an
    occurrence).  A task that became a series hands its task view and fold
    state to its first occurrence. */
 wp_status wp_set_repeat(wp_core *core, wp_id task, wp_repeat repeat)
@@ -665,7 +816,7 @@ wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before)
     return ui_leave(core, e);
 }
 
-/* ---- Later milestones: not shown in M3 ----------------------------------- */
+/* ---- 5.6 ------------------------------------------------------------------ */
 
 wp_status wp_move_to_next_day(wp_core *core, wp_id task)
 {
@@ -687,29 +838,99 @@ wp_status wp_move_to_next_day(wp_core *core, wp_id task)
     return ui_leave(core, e);
 }
 
+/* ---- 6: the timer ---------------------------------------------------------- */
+
+/* 10.3: the timer control of the card of `task`, a card that is shown or on the glance (10.8):
+   Start (`stop` false) or Stop (`stop` true).  A done task has neither. */
+static wp_err ui_timer_control(wp_core *core, const wp_id *task, bool stop, bool *shown)
+{
+    *shown = false;
+    bool undone = false;
+    wp_err e = core->store.unavailable ? WP_ERR_OK : ui_card_undone(core, task, &undone);
+    if (e != WP_ERR_OK || !undone)
+        return e;
+    wp_ui_timer timer;
+    e = wp_ui_timer_now(core, &timer);
+    if (e != WP_ERR_OK || core->store.exit != WP_OK)
+        return e;
+    const bool on = timer.running && timer.task_len == strlen(task->text) &&
+                    memcmp(timer.task, task->text, timer.task_len) == 0;
+    *shown = on == stop;
+    return WP_ERR_OK;
+}
+
 wp_status wp_start_timer(wp_core *core, wp_id task)
 {
-    return ui_later(core, wp_api_values_task_id(&task));
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_task_id(&task), &go);
+    if (!go)
+        return status;
+    bool shown = false;
+    wp_err e = ui_timer_control(core, &task, false, &shown);
+    if (e == WP_ERR_OK && shown) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_start_timer(&act, &task, &result);
+    }
+    return ui_leave(core, e);
 }
 
 wp_status wp_stop_timer(wp_core *core, wp_id task)
 {
-    return ui_later(core, ui_task_or_zero(&task));
+    bool go;
+    wp_status status = ui_start(core, ui_task_or_zero(&task), &go);
+    if (!go)
+        return status;
+    bool shown = false;
+    wp_err e = ui_timer_control(core, &task, true, &shown);
+    if (e == WP_ERR_OK && shown) {
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_stop_timer(&act, &result);
+    }
+    return ui_leave(core, e);
+}
+
+/* The three controls of the question of 6.5: shown exactly while it is. */
+typedef enum ui_answer { UI_STILL_WORKING, UI_STOP_NOW, UI_SAVE } ui_answer;
+
+static wp_status ui_question_control(wp_core *core, ui_answer answer)
+{
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (answer == UI_STILL_WORKING) {
+        e = wp_ui_still_working(core);
+    } else if (answer == UI_STOP_NOW) {
+        wp_act_result result;
+        e = wp_ui_stop_now(core, &result);
+    } else {
+        bool shown = false;
+        e = wp_ui_question(core, &shown);
+        if (e == WP_ERR_OK && shown) {
+            const wp_field field = {WP_FIELD_MINUTES_SPENT, {{0}}, 0};
+            bool stopped;
+            e = wp_ui_commit(core, field, &stopped);
+        }
+    }
+    return ui_leave(core, e);
 }
 
 wp_status wp_still_working(wp_core *core)
 {
-    return ui_later(core, true);
+    return ui_question_control(core, UI_STILL_WORKING);
 }
 
 wp_status wp_stop_now(wp_core *core)
 {
-    return ui_later(core, true);
+    return ui_question_control(core, UI_STOP_NOW);
 }
 
 wp_status wp_save_minutes_spent(wp_core *core)
 {
-    return ui_later(core, true);
+    return ui_question_control(core, UI_SAVE);
 }
 
 /* 7.5: the line `field` of `task` would show now, in store->arena; for
@@ -735,7 +956,7 @@ static wp_err ui_undo_line(wp_core *core, const wp_id *task, wp_undo_field field
         if (where < n)
             e = wp_undoline_moved(&core->undo, store->cache, &core->items, true, days[where],
                                   store->arena, line);
-        else if (ui->view == WP_VIEW_DAY || ui->view == WP_VIEW_TODO)
+        else if (ui->view != WP_VIEW_SETTINGS)
             e = wp_undoline_moved(&core->undo, store->cache, &core->items, false, days[0],
                                   store->arena, line);
         break;
@@ -963,10 +1184,148 @@ wp_status wp_show_other_suggestions(wp_core *core)
 
 /* ---- 10 ------------------------------------------------------------------ */
 
+/* ---- 3.12, the add sheet ---------------------------------------------------- */
+
+wp_status wp_open_add(wp_core *core, const wp_day *day, int part)
+{
+    wp_date date = {0};
+    bool go;
+    wp_status status = ui_start(
+        core, day == NULL || (wp_api_values_day(day, &date) && part >= 0 && part <= 3), &go);
+    if (!go)
+        return status;
+    bool closed = false;
+    if (core->ui.view != WP_VIEW_SETTINGS && !core->ui.add_open) {
+        closed = wp_views_open_add(&core->ui);
+        wp_addsheet_reset(&core->add, day != NULL, date, part);
+    }
+    return ui_leave_views(core, closed);
+}
+
+/* What a control of the add sheet acts on: the draft while the sheet is open, else NULL. */
+static wp_addsheet *ui_draft(wp_core *core)
+{
+    return core->ui.add_open ? &core->add : NULL;
+}
+
+/* The frame of a control of the add sheet that makes no edit.  False: return *status at
+   once.  True: *d is the draft, or NULL when no add sheet is open (nothing more). */
+static bool ui_add_begin(wp_core *core, bool valid, wp_status *status, wp_addsheet **d)
+{
+    bool go;
+    *status = ui_start(core, valid, &go);
+    *d = go ? ui_draft(core) : NULL;
+    return go;
+}
+
+wp_status wp_add_set_icon(wp_core *core, const char *icon)
+{
+    const int index = icon == NULL ? -1 : wp_values_icon_index((const uint8_t *)icon, strlen(icon));
+    wp_addsheet *d;
+    wp_status status;
+    if (!ui_add_begin(core, index >= 0, &status, &d))
+        return status;
+    if (d != NULL)
+        d->icon = wp_values_icon_name(index);
+    return ui_leave(core, WP_ERR_OK);
+}
+
+wp_status wp_add_set_priority(wp_core *core, int prio)
+{
+    wp_addsheet *d;
+    wp_status status;
+    if (!ui_add_begin(core, prio >= 0 && prio <= 3, &status, &d))
+        return status;
+    if (d != NULL)
+        d->prio = prio;
+    return ui_leave(core, WP_ERR_OK);
+}
+
+wp_status wp_add_put_on_todo(wp_core *core)
+{
+    wp_addsheet *d;
+    wp_status status;
+    if (!ui_add_begin(core, true, &status, &d))
+        return status;
+    if (d != NULL)
+        wp_addsheet_put_on_todo(d);
+    return ui_leave(core, WP_ERR_OK);
+}
+
+wp_status wp_add_put_on_day(wp_core *core, wp_day day, int part)
+{
+    wp_date date = {0};
+    wp_addsheet *d;
+    wp_status status;
+    if (!ui_add_begin(core, wp_api_values_day(&day, &date) && part >= 0 && part <= 3, &status, &d))
+        return status;
+    if (d != NULL)
+        wp_addsheet_put_on_day(d, date, part);
+    return ui_leave(core, WP_ERR_OK);
+}
+
+wp_status wp_add_set_start(wp_core *core, int start)
+{
+    wp_addsheet *d;
+    wp_status status;
+    if (!ui_add_begin(core, start >= 0 && start <= 1439, &status, &d))
+        return status;
+    if (d != NULL && d->on_day)
+        wp_addsheet_set_start(d, start);
+    return ui_leave(core, WP_ERR_OK);
+}
+
+wp_status wp_add_clear_start(wp_core *core)
+{
+    wp_addsheet *d;
+    wp_status status;
+    if (!ui_add_begin(core, true, &status, &d))
+        return status;
+    if (d != NULL && d->on_day)
+        d->start = -1;
+    return ui_leave(core, WP_ERR_OK);
+}
+
+wp_status wp_add_delete_step(wp_core *core, int key)
+{
+    wp_addsheet *d;
+    wp_status status;
+    if (!ui_add_begin(core, key >= 1, &status, &d))
+        return status;
+    if (d != NULL)
+        wp_addsheet_delete_step(d, key); /* 0.1: only a step with that key */
+    return ui_leave(core, WP_ERR_OK);
+}
+
+wp_status wp_add_cancel(wp_core *core)
+{
+    wp_addsheet *d;
+    wp_status status;
+    if (!ui_add_begin(core, true, &status, &d))
+        return status;
+    if (d != NULL)
+        wp_views_close_add(&core->ui); /* the refresh discards its inputs */
+    return ui_leave(core, WP_ERR_OK);
+}
+
+wp_status wp_add_save(wp_core *core)
+{
+    bool go;
+    wp_status status = ui_start(core, true, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    if (!core->store.unavailable && core->ui.add_open) {
+        bool stopped;
+        e = wp_ui_add_save(core, &stopped);
+    }
+    return ui_leave(core, e);
+}
+
 wp_status wp_time_passed(wp_core *core)
 {
     bool go;
-    return wp_ui_begin(core, &go); /* M4 adds 7.4 and 9.1 */
+    return wp_ui_begin(core, &go); /* the refresh: 7.4, 9.1; the question of 6.5 is computed */
 }
 
 /* True when the screen could not be built: exit or an error. */
@@ -985,6 +1344,9 @@ const wp_screen *wp_screen_now(wp_core *core)
     wp_err e = wp_ui_items(core, &ok);
     if (e != WP_ERR_OK || !ok)
         return NULL;
+    if (wp_timer_snooze_load(&core->snooze, &store->host.private_storage, store->arena) !=
+        WP_ERR_OK)
+        return NULL;
     const int64_t reading = store->host.clock.now_ms(store->host.clock.ctx);
     const int64_t now = wp_hlc_now(reading);
     const wp_screen_in in = {.store = store,
@@ -997,7 +1359,9 @@ const wp_screen *wp_screen_now(wp_core *core)
                              .undo = &core->undo,
                              .today = core->today,
                              .today_start = core->today_start,
-                             .suggest = &core->suggest};
+                             .suggest = &core->suggest,
+                             .snooze = &core->snooze,
+                             .add = &core->add};
     wp_arena_reset(core->shown);
     e = wp_screen_build(&in, core->shown, &core->screen);
     if (e == WP_ERR_CACHE) {

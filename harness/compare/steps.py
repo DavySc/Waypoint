@@ -30,6 +30,15 @@ MINUTE = 60_000
 DAY = 86_400_000
 
 VIEWS = ("day", "todo", "settings")
+# The controls of the Month view and the add sheet (10.9, 3.12) are no step:
+# a new step would change every random sequence, and with it the corpus and
+# its measured hints (docs/PLAN.md, "Month view and add sheet", D-MA-5).  The
+# vectors of api_ui_ma check them on the core, and the reference's tests
+# (test_month.py, test_add_sheet.py) catch their plants.
+OUTSIDE_THE_CORPUS = frozenset({
+    "show_previous_month", "show_next_month", "show_this_month", "show_day", "open_add",
+    "add_set_icon", "add_set_priority", "add_put_on_todo", "add_put_on_day", "add_set_start",
+    "add_clear_start", "add_delete_step", "add_save", "add_cancel"})
 PATHS = ("/shared/a", "/shared/b", "/private/logs", "/shared/read-only", "/missing")
 UNDO_FIELDS = ("len", "place", "deleted")
 
@@ -123,7 +132,7 @@ VOCABULARY = {
     "close_note": (1, ("d",)),
     "fold": (3, ("d", 8)),
     # user actions (section 3, 5.6, 6, 7.3, 8.5)
-    # covers: 1.1, 2.3, 2.4, 2.6, 2.7, 3.4, 3.5, 3.6, 3.7, 3.8, 3.10, 3.12, 4.4
+    # covers: 1.1, 2.3, 2.4, 2.6, 2.7, 3.4, 3.5, 3.6, 3.7, 3.8, 3.10, 3.13, 4.4
     # covers: 5.1, 5.3, 5.4, 5.5, 5.6, 6.1, 6.2, 6.4, 6.5, 7.1, 7.2, 7.3, 7.5
     # covers: 8.1, 8.2, 8.3, 8.4, 8.5, 10.3, 10.4, 10.5, 10.6
     "tick": (4, ("d", 8)),
@@ -209,6 +218,10 @@ VOCABULARY = {
     "dropped": (1, ("d", 8, "t")),
     "tie": (1, ("d", len(KEYS))),
     "untitled": (1, ("d", 8, 4)),
+    # the glance and the next task, in any view (docs/PLAN.md D-E)
+    # covers: 0.1, 10.8, 10.10
+    "glance_tick": (4, ("d", 8, 4)),
+    "start_next": (3, ("d",)),
 }
 
 
@@ -227,6 +240,16 @@ def moved_lines(screen):
     lines = [day["moved"] for day in shown_days(screen)]
     lines.append((screen.get("todo") or {}).get("moved"))
     return [line for line in lines if line]
+
+
+def glance_cards(screen):
+    """10.8: the cards of the glance, today's and then the next day's, and
+    the running card; none on a screen of an app that has ended."""
+    glance = screen.get("glance")
+    if not glance:
+        return []
+    cards = [g["card"] for day in glance["days"] for g in day["cards"]]
+    return cards + ([glance["running"]] if glance["running"] is not None else [])
 
 
 def view_cards(screen):
@@ -762,7 +785,7 @@ class Resolver:
         yield ("press", d, "set_step_icon", step["step"], items.ICONS[icon])
 
     def _repeat(self, d, n, rule, how):
-        """3.12 (2.7; docs/PLAN.md D-R-1 to D-R-12): the repeat control of
+        """3.13 (2.7; docs/PLAN.md D-R-1 to D-R-12): the repeat control of
         the task view of the n-th card set to Never or to a rule.  For the
         last `rule` the press had to wait while the task view was closed,
         where there is no repeat control (0.1: it does nothing).  Never
@@ -795,7 +818,7 @@ class Resolver:
                     return
                 task = self.screens[d]["task"]["card"]["task"]
         if how == 1 and rule:
-            # a step ticked before: the first occurrence takes the tick (3.12)
+            # a step ticked before: the first occurrence takes the tick (3.13)
             step = pick([x for x in self.screens[d]["task"]["steps"] if not x["ticked"]], n)
             if step is not None:
                 yield ("press", d, "tick_step", step["step"])
@@ -881,13 +904,48 @@ class Resolver:
             self.timed[d] = card["task"]
             yield ("press", d, "start_timer", card["task"])
 
+    def _glance_tick(self, d, n, m):
+        """10.8: a control of the n-th card of the glance, in whatever view
+        is shown: for m 0 its tick, 1 the tick of one of its steps (all of
+        them, folded or not), 2 its Start or Stop, 3 its task view."""
+        card = pick(glance_cards(self.screens[d]), n)
+        if card is None:
+            return
+        task = card["task"]
+        step = pick(card["steps"], n) if m == 1 else None
+        if step is not None and n % 4 == 0:
+            # the press without the task: of the step's own task (D-R-12), so
+            # nothing on the card of an occurrence
+            yield ("press", d, "untick_step" if step["ticked"] else "tick_step", step["step"])
+        elif step is not None:
+            yield ("press", d, "untick_step_of" if step["ticked"] else "tick_step_of", task,
+                   step["step"])
+        elif m == 2 and card["timer"] == "start":
+            self.timed[d] = task
+            yield ("press", d, "start_timer", task)
+        elif m == 2 and card["timer"] == "stop":
+            yield ("press", d, "stop_timer", task)
+        elif m == 3:
+            yield ("press", d, "open_task", task)
+        else:
+            yield ("press", d, "untick" if card["ticked"] else "tick", task)
+
+    def _start_next(self, d):
+        """10.10: Start on the line of the next task (the glance names it in
+        every view; the Day view shows the line on today)."""
+        glance = self.screens[d].get("glance")
+        if glance and glance["next"] is not None:
+            self.timed[d] = glance["next"]
+            yield ("press", d, "start_timer", glance["next"])
+
     def _stop(self, d):
         yield self.stop_press(d)
 
     def stop_press(self, d):
         """The Stop control as the screen shows it: of the running card,
         or of no card (STACK.md: a shell reports the item it used)."""
-        running = [c["task"] for c in all_cards(self.screens[d]) if c["timer"] == "stop"]
+        running = [c["task"] for c in all_cards(self.screens[d]) + glance_cards(self.screens[d])
+                   if c["timer"] == "stop"]
         return ("press", d, "stop_timer", running[0] if running else None)
 
     def undo_press(self, d, task, field):

@@ -12,6 +12,10 @@ struct wp_cache {
     wp_cache_faults *faults;
     wp_arena *arena;
     uint64_t commits;
+    /* The change journal (wp_cache_note): the last WP_CACHE_JOURNAL item ids, a ring. */
+    uint64_t changes;
+    uint8_t journal[WP_CACHE_JOURNAL][WP_CACHE_JOURNAL_ID];
+    uint8_t journal_len[WP_CACHE_JOURNAL];
 };
 
 static const char WP_CACHE_SCHEMA_SQL[] =
@@ -82,6 +86,7 @@ static wp_err make_cache(sqlite3 *db, wp_cache_faults *faults, wp_cache **cache)
     c->faults = faults;
     c->arena = arena;
     c->commits = 0;
+    c->changes = 0;
     *cache = c;
     return WP_ERR_OK;
 }
@@ -106,8 +111,11 @@ static wp_err check_cache(sqlite3 *db, const char *id, bool *ok, uint64_t *gener
                sqlite3_column_type(st, 3) == SQLITE_TEXT &&
                sqlite3_column_type(st, 4) == SQLITE_INTEGER;
         if (good && id) {
+            /* The column is TEXT: NULL is the conversion to UTF-8 running out of memory. */
             const char *got = (const char *)sqlite3_column_text(st, 3);
-            good = got && sqlite3_column_bytes(st, 3) == WP_CACHE_ID_LEN &&
+            if (got == NULL)
+                rc = SQLITE_NOMEM;
+            good = got != NULL && sqlite3_column_bytes(st, 3) == WP_CACHE_ID_LEN &&
                    memcmp(got, id, WP_CACHE_ID_LEN) == 0;
         }
         gen = (uint64_t)sqlite3_column_int64(st, 4);
@@ -218,8 +226,8 @@ wp_err wp_cache_create(const char *path, const char install_id[17], wp_cache_fau
         e = run(db, "BEGIN IMMEDIATE");
     if (e == WP_ERR_OK) {
         e = fill_new(db, install_id);
-        if (e == WP_ERR_OK && sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK)
-            e = WP_ERR_CACHE;
+        if (e == WP_ERR_OK)
+            e = run(db, "COMMIT");
         if (e != WP_ERR_OK)
             sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
     }
@@ -278,17 +286,41 @@ wp_err wp_cache_begin(wp_cache *cache)
 
 wp_err wp_cache_commit(wp_cache *cache)
 {
-    if (sqlite3_exec(cache->db, "COMMIT", NULL, NULL, NULL) == SQLITE_OK) {
+    const int rc = sqlite3_exec(cache->db, "COMMIT", NULL, NULL, NULL);
+    if (rc == SQLITE_OK) {
         cache->commits++;
         return WP_ERR_OK;
     }
     sqlite3_exec(cache->db, "ROLLBACK", NULL, NULL, NULL);
-    return WP_ERR_CACHE;
+    return rc_err(rc);
 }
 
 uint64_t wp_cache_commits(const wp_cache *cache)
 {
     return cache->commits;
+}
+
+void wp_cache_note(wp_cache *cache, const uint8_t *item, size_t len)
+{
+    size_t slot = (size_t)(cache->changes % WP_CACHE_JOURNAL);
+    /* A longer id is no id of section 2's kinds; it is noted as no item. */
+    size_t n = len <= WP_CACHE_JOURNAL_ID ? len : 0;
+    if (n > 0)
+        memcpy(cache->journal[slot], item, n);
+    cache->journal_len[slot] = (uint8_t)n;
+    cache->changes++;
+}
+
+uint64_t wp_cache_changes(const wp_cache *cache)
+{
+    return cache->changes;
+}
+
+void wp_cache_changed(const wp_cache *cache, uint64_t index, const uint8_t **item, size_t *len)
+{
+    size_t slot = (size_t)(index % WP_CACHE_JOURNAL);
+    *item = cache->journal[slot];
+    *len = cache->journal_len[slot];
 }
 
 void wp_cache_rollback(wp_cache *cache)

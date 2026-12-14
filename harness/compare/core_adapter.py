@@ -35,7 +35,9 @@ Open points for whoever builds the core:
 import ctypes
 import json
 import os
+import shutil
 import tempfile
+import weakref
 from ctypes import (
     CFUNCTYPE, POINTER, Structure, c_bool, c_char, c_char_p, c_int, c_int64,
     c_size_t, c_uint8, c_uint64, c_void_p)
@@ -45,14 +47,15 @@ from harness.fakes.interfaces import Died, FolderError
 
 PARTS = 4
 DAYS_MAX = 14                            # WP_DAYS_MAX
-VIEWS = ("day", "todo", "settings")
+VIEWS = ("day", "todo", "settings", "month")
 COLOURS = ("plain", "amber", "grey")
 TIMERS = (None, "start", "stop")
 FOLDS = (None, "folded", "unfolded")             # wp_fold
-REPEATS = (None, "day", "weekday", "week", "month")   # wp_repeat (3.12)
+REPEATS = (None, "day", "weekday", "week", "month")   # wp_repeat (3.13)
 UNDO_FIELDS = ("place", "len", "deleted")
 FIELD_KINDS = ("title", "length", "step_title", "budget", "create_task",
-               "create_todo", "create_step", "minutes_spent")
+               "create_todo", "create_step", "minutes_spent",
+               "add_title", "add_length", "add_step")
 OK, EXIT_ALREADY_RUNNING, EXIT_NO_LOCAL_DATA, RESTART, NO_MEMORY, INVALID_ARGUMENT = range(6)
 NOTHING_DUE = 2 ** 63 - 1             # INT64_MAX: wp_screen.next_change
 EXITS = {EXIT_ALREADY_RUNNING: "already running",
@@ -173,12 +176,44 @@ class WpStep(Structure):
 class WpShownDay(Structure):
     _fields_ = [("day", WpDay), ("weekday", c_char_p), ("date", c_char_p),
                 ("day_line", WpText), ("parts", WpPart * PARTS),
-                ("move_undo", WpUndoOffer)]
+                ("move_undo", WpUndoOffer),
+                ("has_next", c_bool), ("next", WpId), ("next_text", c_char_p)]
+
+
+class WpGlanceCard(Structure):
+    _fields_ = [("card", WpCard), ("part", c_int), ("start", c_int), ("len", c_int)]
+
+
+class WpGlanceDay(Structure):
+    _fields_ = [("day", WpDay), ("weekday", c_char_p), ("date", c_char_p),
+                ("day_line", WpText), ("cards", POINTER(WpGlanceCard)),
+                ("card_count", c_size_t)]
 
 
 class WpOffer(Structure):
     _fields_ = [("task", WpId), ("title", c_char_p), ("length", c_char_p),
                 ("lines", WpText * 2), ("line_count", c_size_t), ("primary", c_bool)]
+
+
+class WpChip(Structure):
+    _fields_ = [("task", WpId), ("icon", c_char_p), ("title", c_char_p), ("ticked", c_bool),
+                ("part", c_int)]
+
+
+class WpMonthDay(Structure):
+    _fields_ = [("day", WpDay), ("number", c_char_p), ("in_month", c_bool), ("today", c_bool),
+                ("chips", POINTER(WpChip)), ("chip_count", c_size_t)]
+
+
+class WpAddStep(Structure):
+    _fields_ = [("key", c_int), ("title", c_char_p)]
+
+
+class WpAddSheet(Structure):
+    _fields_ = [("title", WpInput), ("icon", c_char_p), ("prio", c_int), ("on_day", c_bool),
+                ("day", WpDay), ("date", c_char_p), ("part", c_int), ("start", c_int),
+                ("length", WpInput), ("steps", POINTER(WpAddStep)), ("step_count", c_size_t),
+                ("create_step", WpInput), ("can_save", c_bool)]
 
 
 class WpScreen(Structure):
@@ -202,6 +237,12 @@ class WpScreen(Structure):
         ("note_minutes", c_int), ("note_lines", WpText * 2), ("note_line_count", c_size_t),
         ("question", c_char_p), ("minutes_spent", WpInput),
         ("next_change", c_int64),
+        ("month", WpDay), ("month_title", c_char_p),
+        ("month_days", POINTER(WpMonthDay)), ("month_day_count", c_size_t),
+        ("add", POINTER(WpAddSheet)),
+        ("glance", WpGlanceDay * 2), ("glance_count", c_size_t),
+        ("running", POINTER(WpCard)), ("run_start", c_int64),
+        ("has_next", c_bool), ("next", WpId),
         ("task_has_repeat_control", c_bool), ("task_repeat", c_int)]
 
 
@@ -212,7 +253,10 @@ STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
            "wp_card_step": WpCardStep, "wp_card": WpCard,
            "wp_group": WpGroup, "wp_part": WpPart, "wp_shown_day": WpShownDay,
            "wp_step": WpStep,
-           "wp_offer": WpOffer, "wp_suggestion": WpSuggestion, "wp_screen": WpScreen}
+           "wp_offer": WpOffer, "wp_suggestion": WpSuggestion,
+           "wp_chip": WpChip, "wp_month_day": WpMonthDay, "wp_add_step": WpAddStep,
+           "wp_add_sheet": WpAddSheet,
+           "wp_glance_card": WpGlanceCard, "wp_glance_day": WpGlanceDay, "wp_screen": WpScreen}
 
 
 # ---- text ---------------------------------------------------------------------
@@ -457,7 +501,7 @@ def _card(card):
 
 
 def _repeat(value):
-    """A wp_repeat as the reference shows it (3.12): None for WP_REPEAT_NEVER."""
+    """A wp_repeat as the reference shows it (3.13): None for WP_REPEAT_NEVER."""
     return REPEATS[value] if 0 <= value < len(REPEATS) else value
 
 
@@ -469,9 +513,24 @@ def _shown_day(day):
     return {"day": day.day.text.decode("ascii"),
             "weekday": from_c_text(day.weekday), "date": from_c_text(day.date),
             "line": _text(day.day_line), "moved": _undo(day.move_undo),
+            "next": {"task": _id(day.next), "text": from_c_text(day.next_text)}
+            if day.has_next else None,
             "parts": [{"heading": from_c_text(part.heading),
                        "cards": _cards(part.cards, part.card_count),
                        "create": _input(part.create)} for part in day.parts]}
+
+
+def _glance(c):
+    """10.8: the glance of a `wp_screen`."""
+    days = [{"day": g.day.text.decode("ascii"), "weekday": from_c_text(g.weekday),
+             "date": from_c_text(g.date), "line": _text(g.day_line),
+             "cards": [{"card": _card(g.cards[i].card), "part": g.cards[i].part,
+                        "start": None if g.cards[i].start < 0 else g.cards[i].start,
+                        "len": g.cards[i].len} for i in range(g.card_count)]}
+            for g in (c.glance[k] for k in range(min(c.glance_count, 2)))]
+    return {"days": days, "running": _card(c.running[0]) if c.running else None,
+            "run_start": c.run_start if c.running else None,
+            "next": _id(c.next) if c.has_next else None}
 
 
 def screen_from_c(c):
@@ -480,13 +539,19 @@ def screen_from_c(c):
     out = {"view": view, "banner": from_c_text(c.banner), "can_edit": bool(c.can_edit),
            "day": None, "next_days": None, "todo": None, "settings": None,
            "deleted": _undo(c.delete_undo), "task": None, "panel_day": None, "panel": None,
-           "note": None, "question": None,
-           "next_change": None if c.next_change == NOTHING_DUE else c.next_change}
+           "note": None, "question": None, "month": None, "add": None,
+           "next_change": None if c.next_change == NOTHING_DUE else c.next_change,
+           "glance": _glance(c)}
     if view == "day":
         days = [_shown_day(c.days[i]) for i in range(min(c.day_count, DAYS_MAX))]
         # A core that shows no day is compared as it is.
         out["day"], out["next_days"] = (days[0], days[1:]) if days else (None, [])
-    if view in ("day", "todo"):
+    if view == "month":
+        out["month"] = {"month": c.month.text.decode("ascii")[:7],
+                        "title": from_c_text(c.month_title),
+                        "days": [_month_day(c.month_days[i])
+                                 for i in range(c.month_day_count)]}
+    if view in ("day", "todo", "month"):
         out["todo"] = {"moved": _undo(c.move_undo),
                        "groups": [{"heading": from_c_text(c.groups[i].heading),
                                    "cards": _cards(c.groups[i].cards,
@@ -532,7 +597,30 @@ def screen_from_c(c):
     if c.question is not None:
         out["question"] = {"text": from_c_text(c.question),
                            "minutes_spent": _input(c.minutes_spent)}
+    if c.add:
+        a = c.add[0]
+        out["add"] = {"title": _input(a.title), "icon": from_c_text(a.icon), "prio": a.prio,
+                      "day": a.day.text.decode("ascii") if a.on_day else None,
+                      "date": from_c_text(a.date),
+                      "part": a.part if a.on_day else None,
+                      "start": None if a.start < 0 else a.start,
+                      "length": _input(a.length),
+                      "steps": [{"key": a.steps[i].key, "title": from_c_text(a.steps[i].title)}
+                                for i in range(a.step_count)],
+                      "create_step": _input(a.create_step), "can_save": bool(a.can_save)}
     return out
+
+
+def _month_day(d):
+    if not d.day.text:
+        return {"day": None, "number": None, "in_month": bool(d.in_month), "today": False,
+                "chips": []}
+    return {"day": d.day.text.decode("ascii"), "number": from_c_text(d.number),
+            "in_month": bool(d.in_month), "today": bool(d.today),
+            "chips": [{"task": _id(d.chips[k].task), "icon": from_c_text(d.chips[k].icon),
+                       "title": from_c_text(d.chips[k].title),
+                       "ticked": bool(d.chips[k].ticked), "part": d.chips[k].part}
+                      for k in range(d.chip_count)]}
 
 
 def screen_to_c(screen):
@@ -596,6 +684,9 @@ def screen_to_c(screen):
             out.weekday, out.date = text(each["weekday"]), text(each["date"])
             out.day_line = c_text(each["line"])
             out.move_undo = c_undo(each["moved"], 0)
+            if each.get("next"):
+                out.has_next, out.next = True, c_id(each["next"]["task"])
+                out.next_text = text(each["next"]["text"])
             for i, part in enumerate(each["parts"]):
                 cards = array(WpCard, [c_card(card) for card in part["cards"]])
                 out.parts[i] = WpPart(text(part["heading"]), cards, len(part["cards"]),
@@ -653,6 +744,49 @@ def screen_to_c(screen):
         c.question = text(screen["question"]["text"])
         c.minutes_spent = c_input(screen["question"]["minutes_spent"])
     c.next_change = NOTHING_DUE if screen["next_change"] is None else screen["next_change"]
+    month = screen.get("month")
+    if month:
+        c.month = WpDay((month["month"] + "-01").encode("ascii"))
+        c.month_title = text(month["title"])
+        days = []
+        for d in month["days"]:
+            chips = array(WpChip, [WpChip(c_id(k["task"]), text(k["icon"]), text(k["title"]),
+                                          k["ticked"], k["part"]) for k in d["chips"]])
+            days.append(WpMonthDay(WpDay((d["day"] or "").encode("ascii")), text(d["number"]),
+                                   d["in_month"], d["today"], chips, len(d["chips"])))
+        c.month_days, c.month_day_count = array(WpMonthDay, days), len(days)
+    add = screen.get("add")
+    if add:
+        made = WpAddSheet()
+        made.title, made.icon, made.prio = c_input(add["title"]), text(add["icon"]), add["prio"]
+        made.on_day = add["day"] is not None
+        made.day = WpDay((add["day"] or "").encode("ascii"))
+        made.date = text(add["date"])
+        made.part = -1 if add["part"] is None else add["part"]
+        made.start = -1 if add["start"] is None else add["start"]
+        made.length, made.create_step = c_input(add["length"]), c_input(add["create_step"])
+        made.steps = array(WpAddStep, [WpAddStep(k["key"], text(k["title"]))
+                                       for k in add["steps"]])
+        made.step_count, made.can_save = len(add["steps"]), add["can_save"]
+        c.add = array(WpAddSheet, [made])
+    glance = screen.get("glance")
+    if glance:
+        for k, each in enumerate(glance["days"]):
+            out = c.glance[k]
+            out.day = WpDay(each["day"].encode("ascii"))
+            out.weekday, out.date = text(each["weekday"]), text(each["date"])
+            out.day_line = c_text(each["line"])
+            out.cards = array(WpGlanceCard, [
+                WpGlanceCard(c_card(g["card"]), g["part"],
+                             -1 if g["start"] is None else g["start"], g["len"])
+                for g in each["cards"]])
+            out.card_count = len(each["cards"])
+        c.glance_count = len(glance["days"])
+        if glance["running"] is not None:
+            c.running = array(WpCard, [c_card(glance["running"])])
+            c.run_start = glance["run_start"]
+        if glance["next"] is not None:
+            c.has_next, c.next = True, c_id(glance["next"])
     return c, keep
 
 
@@ -741,6 +875,22 @@ PRESSES = {
     "take_back_suggestion": ("wp_take_back_suggestion", lambda title, reason: (
         title.encode("utf-8", "surrogatepass"), reason.encode("utf-8", "surrogatepass"))),
     "show_other_suggestions": ("wp_show_other_suggestions", None),
+    "show_previous_month": ("wp_show_previous_month", None),
+    "show_next_month": ("wp_show_next_month", None),
+    "show_this_month": ("wp_show_this_month", None),
+    "show_day": ("wp_show_day", lambda day: (WpDay(day.encode("ascii")),)),
+    "open_add": ("wp_open_add", lambda day, part: (
+        None if day is None else ctypes.pointer(WpDay(day.encode("ascii"))), c_int(part))),
+    "add_set_icon": ("wp_add_set_icon", lambda icon: (icon.encode("ascii"),)),
+    "add_set_priority": ("wp_add_set_priority", lambda prio: (c_int(prio),)),
+    "add_put_on_todo": ("wp_add_put_on_todo", None),
+    "add_put_on_day": ("wp_add_put_on_day", lambda day, part: (
+        WpDay(day.encode("ascii")), c_int(part))),
+    "add_set_start": ("wp_add_set_start", lambda start: (c_int(start),)),
+    "add_clear_start": ("wp_add_clear_start", None),
+    "add_delete_step": ("wp_add_delete_step", lambda key: (c_int(key),)),
+    "add_save": ("wp_add_save", None),
+    "add_cancel": ("wp_add_cancel", None),
 }
 
 
@@ -939,6 +1089,25 @@ class Core(Implementation):
         self._test("wp_test_value", item.encode("utf-8"), field.encode("utf-8"),
                    ctypes.byref(text))
         return from_c_text(text.value)
+
+    def after_read_pass(self, now):
+        """wp_test_after_read_pass: the last step of a read pass (6.3)."""
+        self._test("wp_test_after_read_pass", c_int64(now))
+
+    def own_run(self):
+        """wp_test_own_run: None or {"task": id, "start": time} (2.4)."""
+        running, task, start = c_bool(), WpId(), c_int64()
+        self._test("wp_test_own_run", ctypes.byref(running), ctypes.byref(task),
+                   ctypes.byref(start))
+        if not running.value:
+            return None
+        return {"task": task.text.decode("ascii"), "start": start.value}
+
+    def measured_minutes(self, task):
+        """wp_test_measured_minutes: 6.4."""
+        minutes = c_int64()
+        self._test("wp_test_measured_minutes", id_to_c(task), ctypes.byref(minutes))
+        return minutes.value
 
     def edit(self, writes):
         """wp_test_edit: one edit of raw writes [(item, field, value)] as a
@@ -1199,6 +1368,34 @@ class CoreReplayInstall:
     def apply_line(self, line):
         return self.core.apply_line(line)
 
+    # ---- what harness/replay/timer_driver.py asks besides (H12c) -----------
+
+    @property
+    def log(self):
+        """The bytes of this install's own log (the one log of its folder:
+        other installs' lines come by apply_line)."""
+        own_log = getattr(self.core, "own_log", None)
+        if own_log is not None:         # a stand-in with no folder (harness/tests)
+            return own_log()
+        logs = [bytes(data) for folder in self.disk.folders.values()
+                for name, data in folder.files.items() if name.endswith(".log")]
+        if len(logs) > 1:
+            raise HarnessError("more than one log in the folder of a replay install")
+        return logs[0] if logs else b""
+
+    def after_read_pass(self, now):
+        return self.core.after_read_pass(now)
+
+    def own_run(self):
+        return self.core.own_run()
+
+    def measured_minutes(self, task):
+        return self.core.measured_minutes(task)
+
+    def question_shown(self):
+        """6.5: the question is on the screen."""
+        return self.core.screen()["question"] is not None
+
 
 for _name in USER_ACTIONS:
     setattr(CoreReplayInstall, _name, _user_action(_name))
@@ -1224,7 +1421,9 @@ def cache_file(private):
     FakePrivateStorage object, kept on the object itself (an id() can be
     used again by a later object, and that object would find a cache that
     is not its own).  The deletion of the cache, a fault of the fake,
-    removes the file too.  The files go when the test run ends."""
+    removes the file too.  The file goes with the storage object (a replay
+    or the timer driver makes one for every state it visits: kept until the
+    run ends they filled the disk), the rest when the test run ends."""
     global _CACHES
     path = getattr(private, "core_cache_file", None)
     if path is not None:
@@ -1240,6 +1439,7 @@ def cache_file(private):
         if os.path.exists(path):
             os.remove(path)
     private.delete_cache = delete_cache
+    weakref.finalize(private, shutil.rmtree, os.path.dirname(path), True)
     return path
 
 

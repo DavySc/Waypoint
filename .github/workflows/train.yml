@@ -1,0 +1,103 @@
+name: train
+
+# The merge train (docs/CI.md).  A PR's own CI runs the PR lane of harness.yml (minutes).  When it
+# is green and the PR carries the label `train`, it waits here for the next train: the ready PRs
+# merged onto main, one after another, as branch `train`; the whole harness workflow (the PR lane
+# and the train lane: the slow self-test and the replays, about 90% of the runner minutes) runs
+# once on that merge; when it passes, main is fast-forwarded to exactly that commit, so nothing
+# reaches main without every check on the code that reaches it.  GitHub's merge queue does the same,
+# but only for repositories owned by an organization.
+#
+# The logic is tools/train.py.  One train at a time (the concurrency group); a train that lands or
+# fails starts the next one when PRs still wait.
+on:
+  # A label `train` added: train-nudge.yml dispatches this workflow (GitHub refused to start this
+  # workflow on pull_request_target, 2026-12-13: startup_failure, no message).
+  workflow_run:
+    workflows: [harness, windows-shell, android-shell]
+    types: [completed]
+  schedule:
+    # A fallback only: GitHub starts scheduled runs here hours late.
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: train
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  assemble:
+    # A label `train` added (dispatched by train-nudge.yml), a PR's checks finished green, by hand,
+    # or the hourly fallback.  The workflow file and tools/train.py come from main, never from a PR.
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write        # push branch `train`
+      pull-requests: write
+      issues: write          # labels and comments
+      checks: read
+    outputs:
+      prs: ${{ steps.train.outputs.prs }}
+      sha: ${{ steps.train.outputs.sha }}
+      base: ${{ steps.train.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - id: train
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/train.py assemble
+
+  test:
+    # The whole harness workflow on the train's merge: both lanes.
+    needs: assemble
+    if: needs.assemble.outputs.prs != ''
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    uses: ./.github/workflows/harness.yml
+    with:
+      ref: ${{ needs.assemble.outputs.sha }}
+      base: ${{ needs.assemble.outputs.base }}
+
+  land:
+    # Passed: main fast-forwards to the train's commit, the PRs show as merged, and the workflows a
+    # push to main would start are dispatched on main (a push by this token starts none).  Failed:
+    # a lone PR gets `train-failed` and a comment; a train of several splits into single rides.
+    needs: [assemble, test]
+    if: always() && needs.assemble.outputs.prs != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write        # push main
+      pull-requests: write
+      issues: write
+      statuses: write        # status `train` on the landed commit (evidence.yml reads it)
+      actions: write         # dispatch workflows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.assemble.outputs.sha }}
+          BASE: ${{ needs.assemble.outputs.base }}
+          PRS: ${{ needs.assemble.outputs.prs }}
+          RESULT: ${{ needs.test.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin train
+          python3 tools/train.py land

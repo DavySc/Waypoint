@@ -13,9 +13,19 @@ else is recomputed on each question.
 the stamp of the slot (STACK.md).  The controls are
 named after the draft core API (`wp_tick` is "tick"):
 
-    show_view(view)                 "day", "todo" or "settings" (10.2)
+    show_view(view)                 "day", "todo", "settings" or
+                                    "month" (10.2)
     show_previous_day()  show_next_day()  show_today()
     set_day_count(n)                1, 3 or 14 days shown (10.2)
+    show_previous_month()  show_next_month()  show_this_month()
+    show_day(day)                   a tap on a day of the Month view
+                                    (10.9)
+    open_add(day, part)             an "Add task" control (10.2); day
+                                    None: on the To-do list
+    add_set_icon(icon)  add_set_priority(prio)  add_put_on_todo()
+    add_put_on_day(day, part)  add_set_start(start)  add_clear_start()
+    add_delete_step(key)  add_save()  add_cancel()
+                                    the controls of the add sheet (3.12)
     open_task(task)   close_task(task)                          (10.7)
     open_panel(day)   close_panel()  the panel of a day shown   (5.3)
     open_note(task, in_task_view=False)   close_note(task)      (8.5)
@@ -36,7 +46,7 @@ named after the draft core API (`wp_tick` is "tick"):
                                     the same on the card or task view
                                     of `task` (an occurrence, 2.7)
     set_repeat(task, every)         an `every` of 2.1, or None for
-                                    Never                       (3.12)
+                                    Never                       (3.13)
     delete_step(step)   set_step_icon(step, icon)   in the task view
     move_step(step, before)         before the step `before`, or
                                     at the end when it is None   (3.8)
@@ -59,7 +69,9 @@ on the same item is shown and enabled: a tick control and not an un-tick
 control, the Stop control of that task's card, the "Undo" of the slot
 with that stamp, a step and the step it was dropped before that are both
 steps of the open task view, a step's tick control of the task view or
-of an unfolded card, a fold control and not an unfold control, "Use N" of that task's note with the same
+of an unfolded card, a card's control on the glance (10.8: tick, a
+step's tick, Start or Stop, open its task view, while the glance still
+shows that card with that control), a fold control and not an unfold control, "Use N" of that task's note with the same
 N, the close control of that task's view or note.  The commit of 0.7 is made first, also
 before a press that is then not carried out, and the test is made once,
 after it.
@@ -81,9 +93,14 @@ read pass of an `App` ends with it, and `screen()` starts with it.
 import datetime
 
 from harness.reference import items
-from harness.reference.fields import OF_THE_TASK_VIEW
+from harness.reference.fields import OF_THE_ADD_SHEET, OF_THE_TASK_VIEW
+from harness.reference.month import month_after, month_before, month_of
 
 VIEWS = ("day", "todo", "settings")
+# 10.2: with the Month view (10.9).  VIEWS stays the three of before, so
+# that what draws from it (the vectors, the comparison) draws as it did.
+ALL_VIEWS = VIEWS + ("month",)
+LISTED = ("day", "todo", "month")         # the views with the To-do list
 DAY_COUNTS = (1, 3, 14)                     # 10.2: the days the Day view shows
 UNDO_FIELDS = ("place", "len", "deleted")
 
@@ -97,7 +114,10 @@ EDITING = frozenset((
     "delete_step", "set_step_icon", "move_step", "move_to_next_day",
     "start_timer", "stop_timer", "still_working", "stop_now",
     "save_minutes_spent", "undo", "use_usual", "keep_length",
-    "add_suggestion", "take_back_suggestion"))
+    "add_suggestion", "take_back_suggestion", "add_save"))
+# The controls of the add sheet (3.12) other than "Save".
+ADD_CONTROLS = ("add_set_icon", "add_set_priority", "add_put_on_todo", "add_put_on_day",
+                "add_set_start", "add_clear_start", "add_delete_step", "add_cancel")
 
 
 def day_before(day):
@@ -116,6 +136,8 @@ class Ui:
         self.panel = None               # the day whose panel (5.3) is open
         self.note = None                # the opened note: (task, N of 8.5)
         self.unfolded = set()           # tasks whose cards are unfolded (10.7)
+        self.month = None               # the Month view's month (10.9), "YYYY-MM-01"
+        self.add = None                 # the draft of the open add sheet (3.12)
         self.dirty = {}                 # field -> content (0.7)
         # 3.10: "Cannot use this folder" is shown in Settings until the
         # user's next action, whatever that action does.
@@ -132,6 +154,8 @@ class Ui:
         other.dirty = dict(self.dirty)
         other.unfolded = set(self.unfolded)
         other.suggest_added = list(self.suggest_added)
+        if self.add is not None:
+            other.add = dict(self.add, steps=list(self.add["steps"]))
         return other
 
 
@@ -156,18 +180,18 @@ class Views:
         """The tasks whose cards the view shows, in the order shown: in
         the Day view its days and the To-do list beside them (10.2)."""
         ui = self.ui
-        if ui.view not in ("day", "todo"):
+        if ui.view not in LISTED:
             return []
         todo = [t for _, group in self.todo_list() for t in group]
-        if ui.view == "todo":
-            return todo
+        if ui.view != "day":
+            return todo                 # the To-do view; beside the month (10.9)
         return [t for day in self.shown_days() for part in self.day_parts(day)
                 for t in part] + todo
 
     def todo_tasks_shown(self):
         """The tasks whose cards the To-do list shows, in the To-do view and
         beside the days in the Day view (10.2)."""
-        if self.ui.view not in ("day", "todo"):
+        if self.ui.view not in LISTED:
             return []
         return [t for _, group in self.todo_list() for t in group]
 
@@ -202,6 +226,40 @@ class Views:
             return False
         return task == ui.task or (task in ui.unfolded and task in self.view_tasks())
 
+    def step_on_glance(self, step, task):
+        """10.8: `step` is a visible step of a card of the glance, the
+        card of `task`."""
+        return self.glance_shown(task) and step in self.steps(task)
+
+    def glance_days(self):
+        """10.8: today and the day after it (today alone on 9999-12-31)."""
+        today = self.today()
+        after = items.day_after(today)
+        return [today] if after is None else [today, after]
+
+    def glance_tasks(self):
+        """10.8: the tasks whose cards the glance shows: those of its
+        days in the order of the Day view, then the running card when its
+        task is elsewhere."""
+        tasks = [t for day in self.glance_days() for part in self.day_parts(day)
+                 for t in part]
+        running = self.running_card()
+        return tasks + ([running] if running is not None and running not in tasks else [])
+
+    def glance_shown(self, task):
+        """10.8: True when the glance shows the card of `task`."""
+        return task is not None and task in self.glance_tasks()
+
+    def next_task(self):
+        """10.10: the next task, or None."""
+        if self.running_card() is not None:
+            return None
+        for part in self.day_parts(self.today()):
+            for task in part:
+                if self.value(task, "done") is None:
+                    return task
+        return None
+
     def question(self):
         """6.5: "Did you forget this timer?" is shown (with a folder, not
         in "Folder unavailable" mode: 1.10, storage.py)."""
@@ -221,7 +279,7 @@ class Views:
         To-do list (None where there is none)."""
         if self.ui.view == "day":
             return [self.moved_line(day) for day in self.shown_days()] + [self.moved_line(None)]
-        if self.ui.view == "todo":
+        if self.ui.view in ("todo", "month"):
             return [self.moved_line(None)]
         return []
 
@@ -273,24 +331,43 @@ class Views:
             if field[0] in OF_THE_TASK_VIEW:
                 del ui.dirty[field]
 
-    def _go(self, view, day, days=None):
-        """Go to a view and day (and number of days).  Going where the
-        user already is does nothing; anything else closes the task view,
-        the panel and an opened note."""
+    def _close_add(self):
+        """The add sheet closes: its draft is forgotten and its inputs are
+        discarded (0.7, 3.12)."""
+        ui = self.ui
+        ui.add = None
+        for field in list(ui.dirty):
+            if field[0] in OF_THE_ADD_SHEET:
+                del ui.dirty[field]
+
+    def _go(self, view, day, days=None, month=None):
+        """Go to a view and day (and number of days, and month of the
+        Month view).  Going where the user already is does nothing;
+        anything else closes the task view, the panel, an opened note and
+        the add sheet.  The Month view shows `month`, by default the month
+        of the Day view's first day (10.2); the other views no month."""
         ui = self.ui
         days = ui.days if days is None else days
-        if (view, day, days) == (ui.view, ui.day, ui.days):
+        if view != "month":
+            month = None
+        elif month is None:
+            # 10.2: showing the view already shown does nothing; in the
+            # Month view that keeps the month it shows.
+            month = ui.month if ui.view == "month" else month_of(day)
+        if (view, day, days, month) == (ui.view, ui.day, ui.days, ui.month):
             return
         self._close_task()
+        self._close_add()
         ui.panel = None
         ui.note = None
-        ui.view, ui.day, ui.days = view, day, days
+        ui.view, ui.day, ui.days, ui.month = view, day, days, month
 
     def _open_task(self, task):
         ui = self.ui
         if ui.task == task:
             return                      # does nothing
         self._close_task()              # any other open task view
+        self._close_add()
         ui.panel = None
         ui.note = None
         ui.task = task
@@ -300,6 +377,7 @@ class Views:
         if ui.panel == day:
             return                      # does nothing
         self._close_task()
+        self._close_add()
         ui.note = None
         ui.panel = day                  # the panel of another day closes
 
@@ -309,6 +387,7 @@ class Views:
             return                      # does nothing; its N stays
         if not in_task_view:
             self._close_task()
+        self._close_add()
         ui.panel = None
         ui.note = (task, self.usually(task))    # the U shown when opened
 
@@ -335,11 +414,33 @@ class Views:
             return True
         if name in ("show_previous_day", "show_next_day", "show_today", "set_day_count"):
             return ui.view == "day"
-        if name in ("open_task", "put_on_day"):
-            return self.card_shown(task)
-        if name == "put_on_todo":
+        if name in ("show_previous_month", "show_next_month", "show_this_month"):
+            return ui.view == "month"
+        if name == "show_day":
+            # 0.1: "a day of the Month view (10.9) only while that day is
+            # shown in it".
+            return args[0] in self.month_shown_days()
+        if name == "open_add":
+            return ui.view in LISTED    # 10.2; an open sheet: nothing, below
+        if name in ADD_CONTROLS or name == "add_save":
+            if ui.add is None:
+                return False
+            if name in ("add_set_start", "add_clear_start"):
+                return ui.add["day"] is not None
+            if name == "add_delete_step":
+                # 0.1: "only for the same step".
+                return any(k == args[0] for k, _ in ui.add["steps"])
+            return True
+        if name == "open_task":
+            # 10.9: a chip counts as a card shown for this and 3.6 with no
+            # position; 10.8: a card of the glance opens its task view too.
+            return (self.card_shown(task) or self.chip_shown(task)
+                    or self.glance_shown(task))
+        if name in ("put_on_todo", "put_on_day"):
+            # 10.9: a chip counts as a card shown for these, and only these.
             # 3.6: an occurrence's task view has no "To-do" control.
-            return self.card_shown(task) and self.occurrence(task) is None
+            return (self.card_shown(task) or self.chip_shown(task)) \
+                and (name == "put_on_day" or self.occurrence(task) is None)
         if name in ("drop_on_todo", "drop_on_day"):
             # 0.1: "only if the task it was dropped before, if it was not
             # dropped at the end, is still a visible task on the target".
@@ -351,7 +452,7 @@ class Views:
         if name in ("tick", "untick"):
             # 0.1: "a tick control that has become an un-tick control
             # does not" stand for the same action.
-            return self.card_shown(task) \
+            return (self.card_shown(task) or self.glance_shown(task)) \
                 and (self.value(task, "done") is None) == (name == "tick")
         # 0.1: "a control that closes a task view or a note only if it
         # would close the same task's view or note".  The panel, the day
@@ -382,9 +483,10 @@ class Views:
             # 10.7: the task view's steps, and those of an unfolded card;
             # 0.1: "of the same task".
             step, on = (args[1], task) if name.endswith("_of") else (task, self.step_task(task))
-            return self.step_shown(step, on) \
+            # 10.8: and the visible steps of a card of the glance.
+            return (self.step_shown(step, on) or self.step_on_glance(step, on)) \
                 and self.step_ticked(on, step) == name.startswith("untick")
-        if name == "set_repeat":                                        # 3.12
+        if name == "set_repeat":                                        # 3.13
             return task is not None and task == ui.task and self.has_repeat_control(task)
         if name in ("fold_steps", "unfold_steps"):
             # 0.1: a fold control that has become an unfold control does
@@ -406,11 +508,16 @@ class Views:
         if name == "move_to_next_day":
             return any(o["task"] == task for o in self.panel_offers())
         if name == "start_timer":
-            return self.card_shown(task) and self.timer_control(task) == "start"
+            # 10.8, 10.10: also on a card of the glance; the Start of the
+            # next line is that of the next task, a card of the glance.
+            return (self.card_shown(task) or self.glance_shown(task)) \
+                and self.timer_control(task) == "start"
         if name == "stop_timer":
             # 10.3: the Stop control is the timer control of the running
-            # card; on any other card it is a Start control or none.
-            return self.card_shown(task) and self.timer_control(task) == "stop"
+            # card; on any other card it is a Start control or none.  The
+            # glance always shows the running card (10.8).
+            return (self.card_shown(task) or self.glance_shown(task)) \
+                and self.timer_control(task) == "stop"
         if name in ("still_working", "stop_now", "save_minutes_spent"):
             return self.question()
         if name == "undo":
@@ -421,10 +528,10 @@ class Views:
             # 0.1: "the control of a suggested task only for a suggestion
             # with the same key and reason that is still shown on the
             # page, added or not as it was".
-            return ui.view in ("day", "todo") and self.suggestion_shown(
+            return ui.view in LISTED and self.suggestion_shown(
                 args[0], args[1], name == "take_back_suggestion")
         if name == "show_other_suggestions":
-            return ui.view in ("day", "todo") and bool(self.suggestions())
+            return ui.view in LISTED and bool(self.suggestions())
         if name == "use_usual":
             # 0.1: "a 'Use N' control (8.5) only with the same N".
             return ui.note is not None and ui.note == (task, args[1])
@@ -500,12 +607,27 @@ class Views:
                   "close_note": 1, "set_day_count": 1, "open_panel": 1,
                   "fold_steps": 1, "unfold_steps": 1,
                   "tick_step_of": 2, "untick_step_of": 2, "set_repeat": 2,
+                  "fold_steps": 1, "unfold_steps": 1,
+                  "show_previous_month": 0, "show_next_month": 0, "show_this_month": 0,
+                  "show_day": 1, "open_add": 2, "add_set_icon": 1, "add_set_priority": 1,
+                  "add_put_on_todo": 0, "add_put_on_day": 2, "add_set_start": 1,
+                  "add_clear_start": 0, "add_delete_step": 1, "add_save": 0, "add_cancel": 0,
                   "add_suggestion": 2, "take_back_suggestion": 2}
         if name == "open_note" and len(args) == 1:
             args = args + (False,)
         if len(args) != counts.get(name, 0) and len(args) not in Views.SHORT.get(name, ()):
             raise ValueError("wrong arguments for %r: %r" % (name, args))
-        bad = (name == "show_view" and args[0] not in VIEWS
+        bad = (name == "show_view" and args[0] not in ALL_VIEWS
+               or name in ("show_day", "add_put_on_day")
+               and (not isinstance(args[0], str) or items.to_date(args[0]) is None)
+               or name == "add_put_on_day" and not items.is_int(args[1], 0, 4)
+               or name == "open_add" and not (
+                   args[0] is None or isinstance(args[0], str)
+                   and items.to_date(args[0]) is not None and items.is_int(args[1], 0, 4))
+               or name == "add_set_icon" and args[0] not in items.ICONS
+               or name == "add_set_priority" and not items.is_int(args[0], 0, 4)
+               or name == "add_set_start" and not items.is_int(args[0], 0, 1440)
+               or name == "add_delete_step" and not items.is_int(args[0], 1, 2 ** 31)
                or name == "undo" and args[1] not in UNDO_FIELDS
                or name == "move_step" and args[1] is not None
                and not isinstance(args[1], str)
@@ -553,6 +675,17 @@ class Views:
         ui = self.ui
         if name == "show_view":
             return self._go(args[0], ui.day)
+        if name in ("show_previous_month", "show_next_month"):
+            step = month_before if name == "show_previous_month" else month_after
+            return self._go("month", ui.day, month=step(ui.month) or ui.month)
+        if name == "show_this_month":
+            return self._go("month", ui.day, month=month_of(self.today()))
+        if name == "show_day":
+            return self._go("day", args[0])
+        if name == "open_add":
+            return self._open_add(*args)
+        if name == "add_cancel":
+            return self._close_add()
         if name == "show_previous_day":
             return self._go("day", day_before(ui.day) or ui.day)
         if name == "show_next_day":
@@ -616,7 +749,7 @@ class Views:
         return (rule[name] if name in rule else getattr(self, name))(*args)
 
     def _set_repeat(self, task, every):
-        """3.12; the task view (and the fold state) of a task that became a
+        """3.13; the task view (and the fold state) of a task that became a
         series is its first occurrence's."""
         ui = self.ui
         self.set_repeat(task, every)

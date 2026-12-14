@@ -144,9 +144,11 @@ wp_err wp_entries_apply(wp_cache *cache, const wp_edit *edit)
         bool newer = false;
         err = wins(sel, ip, item->text.len, fp, field->text.len, &edit->stamp, vp, value->raw.len,
                    &newer);
-        if (err == WP_ERR_OK && newer)
+        if (err == WP_ERR_OK && newer) {
+            wp_cache_note(cache, ip, item->text.len);
             err = store(put, ip, item->text.len, fp, field->text.len, &edit->stamp, vp,
                         value->raw.len);
+        }
     }
     sqlite3_finalize(sel);
     sqlite3_finalize(put);
@@ -221,14 +223,22 @@ wp_err wp_entries_newest(wp_cache *cache, int64_t *l, int64_t *c)
     return err;
 }
 
-wp_err wp_entries_each(wp_cache *cache,
+static wp_err each_row(wp_cache *cache, const uint8_t *only, size_t only_len,
                        void (*each)(void *arg, const uint8_t *item, size_t item_len,
                                     const uint8_t *field, size_t field_len, const wp_stamp *stamp,
                                     const uint8_t *value, size_t value_len),
                        void *arg)
 {
     sqlite3_stmt *st = NULL;
-    wp_err err = prepare(cache, "SELECT item, field, l, c, d, value FROM entries", &st);
+    wp_err err = prepare(cache,
+                         only != NULL ? "SELECT item, field, l, c, d, value FROM entries "
+                                        "WHERE item = ?1"
+                                      : "SELECT item, field, l, c, d, value FROM entries",
+                         &st);
+    if (err == WP_ERR_OK && only != NULL) {
+        int rc = bind_bytes(st, 1, only, only_len);
+        err = rc == SQLITE_OK ? WP_ERR_OK : rc_err(rc);
+    }
     while (err == WP_ERR_OK) {
         int rc = sqlite3_step(st);
         if (rc == SQLITE_DONE)
@@ -249,4 +259,23 @@ wp_err wp_entries_each(wp_cache *cache,
     }
     sqlite3_finalize(st);
     return err;
+}
+
+wp_err wp_entries_each(wp_cache *cache,
+                       void (*each)(void *arg, const uint8_t *item, size_t item_len,
+                                    const uint8_t *field, size_t field_len, const wp_stamp *stamp,
+                                    const uint8_t *value, size_t value_len),
+                       void *arg)
+{
+    return each_row(cache, NULL, 0, each, arg);
+}
+
+wp_err wp_entries_of_item(wp_cache *cache, const uint8_t *item, size_t item_len,
+                          void (*each)(void *arg, const uint8_t *item, size_t item_len,
+                                       const uint8_t *field, size_t field_len,
+                                       const wp_stamp *stamp, const uint8_t *value,
+                                       size_t value_len),
+                          void *arg)
+{
+    return each_row(cache, item, item_len, each, arg);
 }

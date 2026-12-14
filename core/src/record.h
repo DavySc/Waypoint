@@ -50,22 +50,34 @@ typedef struct wp_task_rec {
        len and kept are its series' and its place, while it follows the
        series, is the series' place on its rule day. */
     bool occurrence;
+    bool unwritten;         /* an occurrence the cache has no entry for (items.c: of the window) */
     bool series;            /* a series (never visible) */
     size_t series_index;    /* of an occurrence: its series in the snapshot, or SIZE_MAX */
     wp_date rule_day;       /* of an occurrence */
-    wp_repeat repeat_shown; /* 3.12: what its repeat control and card show */
+    wp_repeat repeat_shown; /* 3.13: what its repeat control and card show */
     const wp_id *ticks;     /* of an occurrence: the steps ticked on it (its own
                               fields named by a step id that hold true), by id */
     size_t tick_count;
     const uint8_t *key; /* 8.1, key_len bytes in the items arena; init: "" */
     size_t key_len;
     int64_t measured; /* 6.4: measured minutes, from every segment of the task */
+    /* Set by items.c (docs/PERF.md); init: NULL and 0.  The tasks that count as samples
+       (8.2: visible, done, measured >= 1) with this task's key, as indexes, in the order of
+       8.2, this task itself included when it counts; NULL: not worked out (notes.c then
+       looks through every task). */
+    const size_t *samples;
+    size_t sample_count;
+    /* Set by items.c (docs/PERF.md); init: 0.  The task's place, from 0, among all the snapshot's
+       tasks ordered by key (8.1, byte order) and then id. */
+    size_t key_rank;
 } wp_task_rec;
 
 /* A segment (2.3) whose effective `seg` is not null. */
 typedef struct wp_seg_rec {
     const uint8_t *task; /* any string, not NUL-terminated; arena or static "" */
     size_t task_len;
+    const uint8_t *by; /* the install that wrote it; as `task` */
+    size_t by_len;
     int64_t start, end; /* end > start */
 } wp_seg_rec;
 
@@ -102,9 +114,11 @@ wp_err wp_record_task_set(wp_task_rec *task, const uint8_t *field, size_t field_
 wp_err wp_record_step_set(wp_step_rec *step, const uint8_t *field, size_t field_len,
                           const wp_json_doc *doc, size_t node, wp_arena *arena);
 /* 2.3: `node` is an allowed `seg` value; *present false for null.  The
-   task string is copied into `arena`.  WP_ERR_NO_MEMORY. */
+   task and by strings are copied into `arena`.  WP_ERR_NO_MEMORY. */
 wp_err wp_record_seg_set(wp_seg_rec *seg, bool *present, const wp_json_doc *doc, size_t node,
                          wp_arena *arena);
+/* The value node of member `name` of the object `node`, or WP_JSON_NONE. */
+size_t wp_record_member(const wp_json_doc *doc, size_t node, const char *name);
 /* 2.5: `node` is an allowed budget (7 integers 0..1440). */
 void wp_record_budget_set(int budget[7], const wp_json_doc *doc, size_t node);
 

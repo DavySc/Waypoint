@@ -46,7 +46,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 REPORT_VERSION = 1
 # The raw inputs a full report has; the report lists the ones it was built without.
 EXPECTED = ["facts.json", "jobs.json", "results/", "coverage/all.json.gz", "fuzz/", "mutation/",
-            "drift.json"]
+            "drift.json", "perf/bench.json"]
 
 LAYERS = [
     ("c", "C checks (harness/ctests, H4)"),
@@ -207,6 +207,34 @@ def cmd_coverage(args) -> int:
         # mtime 0: the same export gives the same bytes, so its hash is reproducible.
         with gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as gz:
             gz.write(out)
+    return 0
+
+
+def cmd_uncovered(args) -> int:
+    """The outcomes of core/src that no check reaches, in harness/coverage/uncovered.tsv's
+    columns plus the line (first), from one llvm-cov export; with --unlisted only those without an
+    entry, with --file only those of files whose path contains one of the given texts."""
+    export = read_json(args.export)
+    cov = coverage_layer(export)
+    items = uncovered_items(export, cov["_spans"])
+    m = match_uncovered(items, read_tsv(os.path.join(REPO, "harness", "coverage", "uncovered.tsv")))
+    for it in items:
+        if args.file and not any(f in it["file"] for f in args.file):
+            continue
+        if args.unlisted and it["reason"] is not None:
+            continue
+        print("\t".join([str(it["line"]), it["file"], it["function"], it["kind"], it["what"], it["text"],
+                         it["reason"] or ""]))
+    t = cov["totals"]
+    print(f"# lines {pct(*t['lines'])}%, branches {pct(*t['branches'])}%, MC/DC {pct(*t['mcdc'])}%; "
+          f"{len(items)} not reached, {m['unlisted']} without an entry, {len(m['stale_entries'])} entries "
+          f"that match nothing", file=sys.stderr)
+    for row in m["stale_entries"]:
+        print("# matches nothing (delete it, or fix its first five columns): " + "\t".join(row), file=sys.stderr)
+    if args.gate and (m["unlisted"] or m["stale_entries"]):
+        print("# coverage gate (H19): every outcome of core/src that no check reaches needs a check or a reviewed "
+              "entry in harness/coverage/uncovered.tsv; see docs/PLAN.md 'How to read and use it'", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -519,6 +547,23 @@ def mutation_section(raw: str, equivalent: list[list[str]]):
             "survivors": survivors}
 
 
+def perf_section(raw: str):
+    """The perf bench (docs/PERF.md, tools/bench): its passes against tools/bench/budgets.json.
+    Measured, not gated: a pass over budget shows as "over", never red (runners' speed varies)."""
+    bench_path = os.path.join(raw, "perf", "bench.json")
+    if not os.path.exists(bench_path):
+        return None
+    sys.path.insert(0, os.path.join(REPO, "tools", "bench"))
+    try:
+        import budget
+    finally:
+        sys.path.pop(0)
+    folder_path = os.path.join(raw, "perf", "folder.json")
+    folder = read_json(folder_path) if os.path.exists(folder_path) else {}
+    return {"folder": {k: folder.get(k) for k in ("tasks", "total_lines", "bytes")},
+            "passes": budget.rows(read_json(bench_path), budget.budgets())}
+
+
 def build(raw: str) -> dict:
     inputs = {}
     for folder, _, names in os.walk(raw):
@@ -586,6 +631,14 @@ def build(raw: str) -> dict:
         red += [f"CI job {j['name']}: {j['conclusion']}" for j in gh_jobs
                 if j["conclusion"] not in ("success", "skipped")]
     red += [f"fuzz {f['target']}: crash" for f in fuzz if f["crashes"]]
+    if "all" in layers:
+        # H19 (Davy, 2026-12-09): 100% branch and MC/DC of core/src with reviewed exceptions.
+        if uncovered["unlisted"]:
+            red.append(f"coverage: {uncovered['unlisted']} outcomes of core/src reached by no check and not on "
+                       f"harness/coverage/uncovered.tsv")
+        if uncovered["stale_entries"]:
+            red.append(f"coverage: {len(uncovered['stale_entries'])} entries of harness/coverage/uncovered.tsv "
+                       f"match nothing")
     rules = rules_section(by_module)
     red += [f"rule {r['id']}: {r['verdict']}" for r in rules if r["verdict"] == "failed"]
     if drift and drift.get("failures"):
@@ -604,6 +657,7 @@ def build(raw: str) -> dict:
                      "gate": "measured only (docs/PLAN.md H19 turns on the gate)"},
         "mutation": mutation,
         "fuzzing": fuzz,
+        "perf": perf_section(raw),
         "model_checking": None,   # H17b: states explored per TLA+ config, replayed steps per adapter
         "check_drift": drift,
         "missing": [want for want in EXPECTED if not any(i == want or i.startswith(want) for i in inputs)],
@@ -758,6 +812,23 @@ def render_html(r: dict) -> str:
     else:
         w("<p>Not in this report (Mull runs nightly: docs/PLAN.md H18b).</p>")
 
+    w("<h2>Speed</h2>")
+    pf = r.get("perf")
+    if pf:
+        fo = pf["folder"]
+        w(f"<p>Perf bench (<code>docs/PERF.md</code>) on a 5-year folder: {esc(fo['tasks'])} tasks, "
+          f"{esc(fo['total_lines'])} lines. Medians in ms; measured, not gated.</p>")
+        w("<table><tr><th>Pass</th><th>Median</th><th>Range</th><th>Runs</th><th>Peak memory</th>"
+          "<th>Budget</th></tr>")
+        for x in pf["passes"]:
+            cls = {"ok": "ok", "over": "bad"}.get(x["verdict"], "")
+            w(f"<tr><td>{esc(x['what'])}</td><td class=\"{cls}\">{x['median_ms']:.1f}</td>"
+              f"<td>{x['min_ms']:.1f}..{x['max_ms']:.1f}</td><td>{x['runs']}</td>"
+              f"<td>{x['rss_kb'] / 1024:.0f} MB</td><td>{esc(x['budget_ms'] or '')}</td></tr>")
+        w("</table>")
+    else:
+        w("<p>Not in this report.</p>")
+
     w("<h2>Model checking</h2><p>Not collected yet (docs/PLAN.md H17b).</p>")
 
     w("<h2>Check drift</h2>")
@@ -823,6 +894,12 @@ def main(argv: list[str]) -> int:
     p.add_argument("--out", required=True)
     p.add_argument("binaries", nargs="+")
     p.set_defaults(fn=cmd_coverage)
+    p = sub.add_parser("uncovered")
+    p.add_argument("export")
+    p.add_argument("--unlisted", action="store_true")
+    p.add_argument("--gate", action="store_true", help="exit 1 if an outcome has no entry or an entry matches nothing")
+    p.add_argument("--file", action="append")
+    p.set_defaults(fn=cmd_uncovered)
     p = sub.add_parser("build")
     p.add_argument("raw")
     p.add_argument("out")

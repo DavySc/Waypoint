@@ -33,7 +33,8 @@
 #define ID "0123456789abcdef"
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
-                                  "create_task", "create_todo", "create_step", "minutes_spent"};
+                                  "create_task", "create_todo", "create_step", "minutes_spent",
+                                  "add_title",   "add_length",  "add_step"};
 
 static char *dup_text(const char *s)
 {
@@ -98,7 +99,7 @@ static wp_field parse_field(const char *text)
     wp_field f;
     memset(&f, 0, sizeof f);
     bool found = false;
-    for (int k = 0; k < 8; k++)
+    for (int k = 0; k < 11; k++)
         if (strcmp(kind, kind_name[k]) == 0) {
             f.kind = (wp_field_kind)k;
             found = true;
@@ -233,6 +234,12 @@ static wp_fields_slot *slot_of(wp_fields *f, wp_field field)
         return &f->create_step;
     case WP_FIELD_MINUTES_SPENT:
         return &f->minutes_spent;
+    case WP_FIELD_ADD_TITLE:
+        return &f->add_title;
+    case WP_FIELD_ADD_LENGTH:
+        return &f->add_length;
+    case WP_FIELD_ADD_STEP:
+        return &f->add_step;
     }
     vec_die("bad field kind");
 }
@@ -276,7 +283,7 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 3 };
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 6 };
     const wp_fields_slot *slots[SLOTS];
     size_t count = 0;
     slots[count++] = &f->existing;
@@ -286,6 +293,9 @@ static char *dump(const wp_fields *f)
         slots[count++] = &f->create_todo[i];
     slots[count++] = &f->create_step;
     slots[count++] = &f->minutes_spent;
+    slots[count++] = &f->add_title;
+    slots[count++] = &f->add_length;
+    slots[count++] = &f->add_step;
     char *rows[SLOTS];
     size_t n = 0, total = 2;
     for (size_t i = 0; i < count; i++) {
@@ -353,12 +363,13 @@ static wp_field mk(wp_field_kind kind, const char *item, int index);
 
 static bool number_kind(wp_field_kind k)
 {
-    return k == WP_FIELD_LENGTH || k == WP_FIELD_BUDGET || k == WP_FIELD_MINUTES_SPENT;
+    return k == WP_FIELD_LENGTH || k == WP_FIELD_BUDGET || k == WP_FIELD_MINUTES_SPENT ||
+           k == WP_FIELD_ADD_LENGTH;
 }
 
 static wp_field_kind kind_of_name(const char *name, const vec_file *v)
 {
-    for (int k = 0; k < 8; k++)
+    for (int k = 0; k < 11; k++)
         if (strcmp(name, kind_name[k]) == 0)
             return (wp_field_kind)k;
     vec_die("%s:%ld: bad kind %s", v->path, v->number, name);
@@ -423,7 +434,7 @@ static void check_dirty_queries(const vec_file *v, wp_fields *f, const char *wan
                       "wp_fields_dirty of a neighbour of %s", entry[i]);
         }
     }
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < 11; k++) {
         wp_field plain = mk((wp_field_kind)k, NULL, 0);
         bool listed = false;
         for (size_t j = 0; j < n; j++)
@@ -439,7 +450,7 @@ static void check_dirty_queries(const vec_file *v, wp_fields *f, const char *wan
         vec_check(wp_fields_equal(e, f->existing.field), v, "0.7",
                   "wp_fields_existing_dirty gave another field");
     /* Clean each dirty field: it is no longer dirty, and its buffer keeps its memory (MEM-7). */
-    enum { ALL = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 3 };
+    enum { ALL = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 6 };
     wp_fields_slot *all[ALL];
     size_t count = 0;
     all[count++] = &f->existing;
@@ -449,6 +460,9 @@ static void check_dirty_queries(const vec_file *v, wp_fields *f, const char *wan
         all[count++] = &f->create_todo[i];
     all[count++] = &f->create_step;
     all[count++] = &f->minutes_spent;
+    all[count++] = &f->add_title;
+    all[count++] = &f->add_length;
+    all[count++] = &f->add_step;
     for (size_t i = 0; i < count; i++) {
         if (!all[i]->dirty)
             continue;
@@ -701,9 +715,11 @@ static void make_dirty(wp_fields *f, wp_field field, const char *content)
 
 static void test_kinds(void)
 {
-    static const bool existing[8] = {true, true, true, true, false, false, false, false};
-    static const bool number[8] = {false, true, false, true, false, false, false, true};
-    for (int k = 0; k < 8; k++) {
+    static const bool existing[11] = {true,  true,  true,  true,  false, false,
+                                      false, false, false, false, false};
+    static const bool number[11] = {false, true, false, true, false, false,
+                                    false, true, false, true, false};
+    for (int k = 0; k < 11; k++) {
         vec_check(wp_fields_existing((wp_field_kind)k) == existing[k], NULL, "0.7",
                   "wp_fields_existing(%s)", kind_name[k]);
         vec_check(wp_fields_number((wp_field_kind)k) == number[k] &&
@@ -800,6 +816,77 @@ static void test_input_direct(state *s, const vec_file *v)
     wp_fields_free(&f);
 }
 
+/* The index of a create or budget field outside its range is not on the screen, is not dirty and
+   shows nothing (3.2, 3.9, 10.2): the bounds of each kind, in each view. */
+static void test_indexes(state *s, const vec_file *v)
+{
+    state_load(s, "-", v);
+    wp_date days[WP_DAYS_MAX];
+    set_ui(&s->ui, "day,2026-12-08,-");
+    s->ui.day_count = 2;
+    const int n = (int)wp_views_days(&s->ui, days) * WP_PART_COUNT;
+    vec_check(n == 2 * WP_PART_COUNT, NULL, "10.2", "%d create places for two days", n);
+    for (int view = 0; view < 3; view++) {
+        const char *name[3] = {"day,2026-12-08,-", "todo,2026-12-08,-", "settings,2026-12-08,-"};
+        set_ui(&s->ui, name[view]);
+        s->ui.day_count = 2;
+        const bool day = view == 0, todo = view <= 1, settings = view == 2;
+        vec_check(
+            wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, 0), &s->ui, &s->items, false) == day &&
+                wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n - 1), &s->ui, &s->items, false) ==
+                    day &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, -1), &s->ui, &s->items, false) &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TASK, NULL, n), &s->ui, &s->items, false),
+            NULL, "10.2", "create_task shown, view %d", view);
+        vec_check(
+            wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 0), &s->ui, &s->items, false) == todo &&
+                wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 3), &s->ui, &s->items, false) ==
+                    todo &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, -1), &s->ui, &s->items, false) &&
+                !wp_fields_shown(mk(WP_FIELD_CREATE_TODO, NULL, 4), &s->ui, &s->items, false),
+            NULL, "4.1", "create_todo shown, view %d", view);
+        vec_check(wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 0), &s->ui, &s->items, false) ==
+                          settings &&
+                      wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 6), &s->ui, &s->items, false) ==
+                          settings &&
+                      !wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, -1), &s->ui, &s->items, false) &&
+                      !wp_fields_shown(mk(WP_FIELD_BUDGET, NULL, 7), &s->ui, &s->items, false),
+                  NULL, "3.9", "budget shown, view %d", view);
+    }
+
+    /* Dirty queries with an index outside the range: never dirty, whatever else is dirty. */
+    wp_fields f;
+    wp_fields_init(&f);
+    make_dirty(&f, mk(WP_FIELD_CREATE_TASK, NULL, 0), "a");
+    make_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, 0), "b");
+    make_dirty(&f, mk(WP_FIELD_TITLE, NULL, 0), "c");
+    const int bad[3] = {-1, WP_DAYS_MAX * WP_PART_COUNT, 99};
+    for (size_t i = 0; i < 3; i++) {
+        vec_check(wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TASK, NULL, bad[i])) == NULL &&
+                      wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, bad[i])) == NULL &&
+                      wp_fields_dirty(&f, mk(WP_FIELD_TITLE, NULL, bad[i])) == NULL,
+                  NULL, "0.7", "an index %d is dirty", bad[i]);
+    }
+    vec_check(wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TASK, NULL, 0)) != NULL &&
+                  wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, 0)) != NULL &&
+                  wp_fields_dirty(&f, mk(WP_FIELD_CREATE_TODO, NULL, WP_PRIO_COUNT - 1)) == NULL &&
+                  wp_fields_dirty(
+                      &f, mk(WP_FIELD_CREATE_TASK, NULL, WP_DAYS_MAX * WP_PART_COUNT - 1)) == NULL,
+              NULL, "0.7", "the dirty create fields");
+    /* The budget of a weekday that does not exist shows nothing. */
+    set_ui(&s->ui, "settings,2026-12-08,-");
+    for (int i = 0; i < 2; i++) {
+        wp_buf out;
+        wp_buf_init(&out);
+        wp_err e = wp_fields_content(&out, &f, mk(WP_FIELD_BUDGET, NULL, i == 0 ? -1 : 7), &s->ui,
+                                     &s->items);
+        vec_check(e == WP_ERR_OK && out.len == 0, NULL, "3.9",
+                  "content of budget %d: %d, %zu bytes", i == 0 ? -1 : 7, (int)e, out.len);
+        wp_buf_free(&out);
+    }
+    wp_fields_free(&f);
+}
+
 int main(int argc, char **argv)
 {
     static char path[4096];
@@ -821,6 +908,7 @@ int main(int argc, char **argv)
     none.path = "(direct)";
     test_question(&s, &none);
     test_input_direct(&s, &none);
+    test_indexes(&s, &none);
     state_free(&s);
     wp_arena_free(arena);
     remove(db_path);

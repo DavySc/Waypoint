@@ -1,4 +1,4 @@
-"""Reference for repeating tasks: SPEC.md 2.7 and 3.12 (docs/PLAN.md
+"""Reference for repeating tasks: SPEC.md 2.7 and 3.13 (docs/PLAN.md
 "Repeating tasks", D-R-1 to D-R-14).
 
 A mixin for `Install` (install.py).  A series is a hidden task; its
@@ -129,10 +129,10 @@ class Repeat:
             out.append(write)
         return out
 
-    # ---- 3.12 ----------------------------------------------------------------
+    # ---- 3.13 ----------------------------------------------------------------
 
     def repeat_shown(self, task):
-        """3.12: the rule the control shows: an `every` of 2.1, or None for
+        """3.13: the rule the control shows: an `every` of 2.1, or None for
         Never."""
         occ = self.occurrence(task)
         if occ is None:
@@ -143,13 +143,13 @@ class Repeat:
         return repeat["every"]
 
     def has_repeat_control(self, task):
-        """3.12: shown for a task on a day and for an occurrence."""
+        """3.13: shown for a task on a day and for an occurrence."""
         return self.occurrence(task) is not None or self.value(task, "place") is not None
 
     def set_repeat(self, task, every):
-        """3.12.  `every` one of items.REPEATS, or None for Never."""
+        """3.13.  `every` one of items.REPEATS, or None for Never."""
         if every is not None and every not in items.REPEATS:
-            raise ValueError("not a repeat of 3.12: %r" % (every,))
+            raise ValueError("not a repeat of 3.13: %r" % (every,))
         now = self.now()
         occ = self.occurrence(task)
         if occ is not None:

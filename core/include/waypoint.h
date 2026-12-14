@@ -75,7 +75,8 @@ typedef enum wp_status {
        that is not a name of 10.6, a part outside 0..3, a number of
        days other than 1, 3 and 14 (wp_set_day_count), a `wp_day` that
        is not a day of 1970-01-01..9999-12-31, a `start` outside
-       0..1439, a NULL text where text is asked for; a `wp_id` with no
+       0..1439, a NULL text where text is asked for, a draft step `key`
+       below 1 (wp_add_delete_step); a `wp_id` with no
        NUL in its array, or that is not an id of the kind asked for (`t`
        and 16 lowercase hex digits for a task, `s` and 16 for a step,
        `before` of wp_move_step, wp_drop_on_todo and wp_drop_on_day
@@ -271,8 +272,15 @@ typedef enum wp_field_kind {
     /* The input of a To-do group (3.2, 4.1); `index` is the group's
        priority, 0..3 */
     WP_FIELD_CREATE_TODO,
-    WP_FIELD_CREATE_STEP,  /* of the open task (3.8) */
-    WP_FIELD_MINUTES_SPENT /* 6.5 */
+    WP_FIELD_CREATE_STEP,   /* of the open task (3.8) */
+    WP_FIELD_MINUTES_SPENT, /* 6.5 */
+    /* The three inputs of the open add sheet (3.12, 0.7): its title (Enter
+       in it is "Save"), its length (a number field; Enter does nothing)
+       and its step input (Enter adds a draft step).  `item` and `index`
+       are not looked at. */
+    WP_FIELD_ADD_TITLE,
+    WP_FIELD_ADD_LENGTH,
+    WP_FIELD_ADD_STEP
 } wp_field_kind;
 
 /* WP_FIELD_TITLE, WP_FIELD_LENGTH and WP_FIELD_CREATE_STEP name the task
@@ -324,7 +332,7 @@ wp_status wp_field_enter(wp_core *core, wp_field field);
 
 /* ---- Moving between views (10.2) ----------------------------------------- */
 
-typedef enum wp_view { WP_VIEW_DAY = 0, WP_VIEW_TODO, WP_VIEW_SETTINGS } wp_view;
+typedef enum wp_view { WP_VIEW_DAY = 0, WP_VIEW_TODO, WP_VIEW_SETTINGS, WP_VIEW_MONTH } wp_view;
 
 /* Each of these is a user action, so a dirty field is committed before
    it (0.7); that commit is an edit and can end the app (1.9).  Hence the
@@ -338,6 +346,15 @@ wp_status wp_show_today(wp_core *core);
    choice and sets it again right after wp_open.  Changing it closes the
    task view, the panel and an opened note, as going to another day. */
 wp_status wp_set_day_count(wp_core *core, int count);
+/* 10.9, controls of the Month view: "previous month", "next month",
+   "Today" (the month of today), and a tap on a day it shows, which goes
+   to the Day view with that day first (0.1: only while that day is shown
+   in the Month view).  wp_show_view(WP_VIEW_MONTH) shows the month of the
+   Day view's first day (10.2). */
+wp_status wp_show_previous_month(wp_core *core);
+wp_status wp_show_next_month(wp_core *core);
+wp_status wp_show_this_month(wp_core *core);
+wp_status wp_show_day(wp_core *core, wp_day day);
 wp_status wp_open_task(wp_core *core, wp_id task); /* 10.7: a tap on its card */
 /* 0.1: closes the task view only while it is the one of `task`.  An
    empty id (text[0] == '\0') as `task` is a close control pressed when
@@ -414,7 +431,7 @@ wp_status wp_set_step_icon(wp_core *core, wp_id step, const char *icon);
    (for a step of a series that is never shown: it does nothing). */
 wp_status wp_tick_step_of(wp_core *core, wp_id task, wp_id step);
 wp_status wp_untick_step_of(wp_core *core, wp_id task, wp_id step);
-/* 3.12: the repeat control of the open task view of `task` (shown while
+/* 3.13: the repeat control of the open task view of `task` (shown while
    wp_screen.task_has_repeat_control).  WP_REPEAT_NEVER stops the repeat
    after this occurrence (on a task that does not repeat: nothing).  A
    task that becomes a series is replaced by its first occurrence, whose
@@ -463,6 +480,25 @@ wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp
    control only with the same N". */
 wp_status wp_use_usual(wp_core *core, wp_id task, int minutes);
 wp_status wp_keep_length(wp_core *core, wp_id task);
+/* 3.12, 10.2: an "Add task" control opens the add sheet on `day` and
+   `part`, or on the To-do list when `day` is NULL (`part` is then not
+   looked at).  Shown in the Day view, the Month view and the To-do view;
+   while the add sheet is open it does nothing. */
+wp_status wp_open_add(wp_core *core, const wp_day *day, int part);
+/* 3.12: the controls of the open add sheet (wp_screen.add).  Each makes
+   no edit but wp_add_save; each does nothing while no add sheet is open.
+   wp_add_set_start and wp_add_clear_start act only while the draft is on
+   a day; wp_add_delete_step only while the draft has a step with that
+   key (0.1).  wp_add_save is disabled in "Folder unavailable" mode. */
+wp_status wp_add_set_icon(wp_core *core, const char *icon);
+wp_status wp_add_set_priority(wp_core *core, int prio);
+wp_status wp_add_put_on_todo(wp_core *core);
+wp_status wp_add_put_on_day(wp_core *core, wp_day day, int part);
+wp_status wp_add_set_start(wp_core *core, int start);
+wp_status wp_add_clear_start(wp_core *core);
+wp_status wp_add_delete_step(wp_core *core, int key);
+wp_status wp_add_save(wp_core *core);
+wp_status wp_add_cancel(wp_core *core);
 /* 3.11, 4.5: the control of a suggested task, "+" (wp_add_suggestion)
    on one that is not added, and the check (wp_take_back_suggestion) on
    one that is.  `title` and `reason` are the wp_suggestion's, as the
@@ -550,7 +586,7 @@ typedef struct wp_card {
     wp_fold fold;
     const wp_card_step *steps;
     size_t step_count;
-    /* 3.12: the rule of an occurrence's series, WP_REPEAT_NEVER for a
+    /* 3.13: the rule of an occurrence's series, WP_REPEAT_NEVER for a
        task that does not repeat or whose series stops after it. */
     wp_repeat repeat;
 } wp_card;
@@ -572,7 +608,7 @@ typedef struct wp_suggestion {
     const char *title;
     const char *icon;   /* a name of 10.6 */
     const char *reason; /* "Next step of Frames", "Usual on Sundays", ... */
-    bool added; /* true: its control is a check (wp_take_back_suggestion);
+    bool added;         /* true: its control is a check (wp_take_back_suggestion);
                    false: a "+" (wp_add_suggestion) */
 } wp_suggestion;
 
@@ -603,7 +639,40 @@ typedef struct wp_shown_day {
     wp_text day_line;             /* 5.2; tappable: wp_open_panel(day) (5.3) */
     wp_part parts[WP_PART_COUNT]; /* always all four, in order */
     wp_undo_offer move_undo;      /* 7.5, the top of the day */
+    /* 10.10, on today only, below `move_undo`: while there is a next task,
+       `has_next`, its id and the line "Next: <title>", whose Start control
+       is wp_start_timer(core, next).  Otherwise false, zero and NULL. */
+    bool has_next;
+    wp_id next;
+    const char *next_text;
 } wp_shown_day;
+
+/* 10.8: a card of the glance.  `card` is drawn as a card of the view, with
+   two differences: `fold` is WP_FOLD_NONE (no fold control), and `steps`
+   are all the task's visible steps in the order of 4.3.  Its controls are
+   wp_tick or wp_untick, wp_tick_step or wp_untick_step of a step,
+   wp_start_timer or wp_stop_timer as `card.timer` says, and wp_open_task;
+   0.1 finds them while the glance still shows the card with that control.
+   No other control of a card (the "Undo" of `length_undo`, the note's
+   wp_open_note, delete, a drag) is one of the glance. */
+typedef struct wp_glance_card {
+    wp_card card;
+    int part;  /* 0..3: the part of its day */
+    int start; /* `start` (time of day), or -1 for none */
+    int len;   /* `len`, 0..1440 */
+} wp_glance_card;
+
+/* 10.8: a day of the glance: its weekday and date texts (10.2), its day
+   line (5.2; never tappable here) and its cards in the order of the Day
+   view (parts 0 to 3, 4.2), done ones too. */
+typedef struct wp_glance_day {
+    wp_day day;
+    const char *weekday;
+    const char *date;
+    wp_text day_line;
+    const wp_glance_card *cards;
+    size_t card_count;
+} wp_glance_day;
 
 /* 5.3, 5.4. */
 typedef struct wp_offer {
@@ -614,6 +683,57 @@ typedef struct wp_offer {
     size_t line_count;
     bool primary; /* the Move button is blue */
 } wp_offer;
+
+/* 10.9: a task on a day of the Month view. */
+typedef struct wp_chip {
+    wp_id task;
+    const char *icon; /* a name of 10.6 */
+    const char *title;
+    bool ticked;
+    int part; /* 0..3: the part it is in, for a drag onto another day (10.9) */
+} wp_chip;
+
+/* 10.9: a place of the Month view's grid.  An empty place (before
+   1970-01-01 or after 9999-12-31): `day.text[0]` is NUL, `number` NULL,
+   no chips. */
+typedef struct wp_month_day {
+    wp_day day;
+    const char *number; /* "7" */
+    bool in_month;      /* false: a day of the week before or after the month */
+    bool today;
+    const wp_chip *chips; /* every visible task on the day, in the order shown */
+    size_t chip_count;
+} wp_month_day;
+
+/* 10.9: the headings of the Month view's columns, Monday first. */
+#define WP_MONTH_HEADINGS                                                                          \
+    {                                                                                              \
+        "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"                                            \
+    }
+
+/* 3.12: a draft step of the add sheet; `key` names it to
+   wp_add_delete_step. */
+typedef struct wp_add_step {
+    int key;
+    const char *title;
+} wp_add_step;
+
+/* 3.12: the open add sheet. */
+typedef struct wp_add_sheet {
+    wp_input title;   /* WP_FIELD_ADD_TITLE */
+    const char *icon; /* a name of 10.6: its icon control */
+    int prio;         /* 0..3: its priority control */
+    bool on_day;      /* false: on the To-do list */
+    wp_day day;       /* on_day: the day; else all zero */
+    const char *date; /* on_day: "7 December 2026" (10.2); else NULL */
+    int part;         /* on_day: 0..3; else -1 */
+    int start;        /* a time of day, or -1 (also on the To-do list) */
+    wp_input length;  /* WP_FIELD_ADD_LENGTH */
+    const wp_add_step *steps;
+    size_t step_count;
+    wp_input create_step; /* WP_FIELD_ADD_STEP */
+    bool can_save;        /* "Save" would write: enabled, and the title cleaned is not empty */
+} wp_add_sheet;
 
 typedef struct wp_screen {
     wp_view view;
@@ -627,7 +747,7 @@ typedef struct wp_screen {
     size_t day_count;
 
     /* The To-do list (4.1), in WP_VIEW_TODO and beside the days in
-       WP_VIEW_DAY: the four priority groups always, then "Done" when it
+       WP_VIEW_DAY (and the month in WP_VIEW_MONTH): the four priority groups always, then "Done" when it
        has a task. */
     const wp_group *groups;
     size_t group_count;
@@ -692,7 +812,34 @@ typedef struct wp_screen {
        reaches this time. */
     int64_t next_change;
 
-    /* The task view (10.7), when open: the repeat control of 3.12 and
+    /* WP_VIEW_MONTH (10.9): the month shown, its first day ("2026-12-01"),
+       its title ("December 2026") and the places of its grid, whole weeks
+       Monday first (28 to 42).  The To-do list (`groups`, `move_undo`,
+       `suggestions`) is beside it, as in the Day view.  Unset in the
+       other views. */
+    wp_day month;
+    const char *month_title;
+    const wp_month_day *month_days;
+    size_t month_day_count;
+
+    /* 3.12: the add sheet, or NULL when it is closed. */
+    const wp_add_sheet *add;
+
+    /* 10.8: the glance, in every view, for widgets and notifications;
+       reading it changes nothing.  glance[0] is today, glance[1] the day
+       after (`glance_count` 2; 1 when today is 9999-12-31). */
+    wp_glance_day glance[2];
+    size_t glance_count;
+    /* This install's running card (10.3), wherever its task is, as a card
+       of the glance, and its run's `start`; NULL and 0 when there is none. */
+    const wp_card *running;
+    int64_t run_start;
+    /* 10.10: the next task, while there is one (the Start control of
+       wp_shown_day.next is wp_start_timer on it). */
+    bool has_next;
+    wp_id next;
+
+    /* The task view (10.7), when open: the repeat control of 3.13 and
        the rule it shows (as wp_card.repeat). */
     bool task_has_repeat_control;
     wp_repeat task_repeat;
@@ -716,6 +863,17 @@ const wp_screen *wp_screen_now(wp_core *core);
    a day now in the past go (9.1, 7.4), also when the clock goes back
    again before the next call; undo slots 10 seconds old go (7.4).  No edit is made (9.1). */
 wp_status wp_time_passed(wp_core *core);
+
+/* ---- Export (section 12) ------------------------------------------------- */
+
+/* 12.1, 12.2: the export text, `*len` bytes of UTF-8 (not NUL-terminated),
+   read from the cache now.  As wp_screen_now does, what happens by itself
+   is applied first; no edit is made, no field is committed or discarded,
+   and nothing shown changes.  The text belongs to the core and stays
+   valid until the next call on this core.  NULL (and `*len` 0) as
+   wp_screen_now returns NULL: out of memory, a cache that cannot be read,
+   or after an exit status. */
+const char *wp_export_text(wp_core *core, size_t *len);
 
 #ifdef __cplusplus
 }

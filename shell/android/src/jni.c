@@ -8,6 +8,7 @@
  *                    process: the core thread lives as long as the app)
  *   nativePost       one action into the queue; returns its number
  *   nativeTakeScreen the newest screen as bytes (screen_codec.h), or null
+ *   nativeExportResult how the last export went (12.1), from that screen
  *
  * The core thread's only call into Kotlin is CoreBridge.onWake(), which
  * posts to the main looper and returns (ARCH-3 item 4).
@@ -16,6 +17,7 @@
  * it is (waypoint.h, wp_field_changed; CONV-11).
  */
 #include <jni.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +45,13 @@ static struct {
     wpw_bridge *bridge;
     wpw_core_thread core_thread;
     bool started;
+    /* The folder of the last screen taken (1.8: the app watches it); "" when
+       none.  UI thread only. */
+    char watch_folder[PATH_MAX];
+    /* 12.1: the last export the core thread carried out, from the last
+       screen taken (snapshot.h).  UI thread only. */
+    uint64_t export_seq;
+    bool export_ok;
 } g;
 
 /* The action codes of CoreBridge.kt (`Act`), in its order.  Kotlin sends
@@ -90,6 +99,27 @@ static const wpw_action_kind KINDS[] = {
     WPW_ACT_PUT_ON_TODAY,
     WPW_ACT_DROP_ON_TODO,
     WPW_ACT_DROP_ON_DAY,
+    WPW_ACT_ADD_SUGGESTION,
+    WPW_ACT_TAKE_BACK_SUGGESTION,
+    WPW_ACT_SHOW_OTHER_SUGGESTIONS,
+    WPW_ACT_FOLD_STEPS,
+    WPW_ACT_UNFOLD_STEPS,
+    WPW_ACT_SET_STEP_ICON,
+    WPW_ACT_EXPORT,
+    WPW_ACT_PREVIOUS_MONTH,
+    WPW_ACT_NEXT_MONTH,
+    WPW_ACT_THIS_MONTH,
+    WPW_ACT_SHOW_DAY,
+    WPW_ACT_OPEN_ADD,
+    WPW_ACT_ADD_SET_ICON,
+    WPW_ACT_ADD_SET_PRIORITY,
+    WPW_ACT_ADD_PUT_ON_TODO,
+    WPW_ACT_ADD_PUT_ON_DAY,
+    WPW_ACT_ADD_SET_START,
+    WPW_ACT_ADD_CLEAR_START,
+    WPW_ACT_ADD_DELETE_STEP,
+    WPW_ACT_ADD_SAVE,
+    WPW_ACT_ADD_CANCEL,
 };
 
 /* ---- The core thread's side ------------------------------------------------ */
@@ -197,6 +227,8 @@ JNIEXPORT jboolean JNICALL Java_app_waypoint_CoreBridge_nativeStart(JNIEnv *env,
     if (ok) {
         g.core_thread.bridge = g.bridge;
         g.core_thread.ms_to_next_date = wpa_host_ms_to_next_date;
+        g.core_thread.watch_folder = wpa_host_watch_folder;
+        g.core_thread.write_file = wpa_host_write_file;
         g.core_thread.ctx = g.host;
         ok = wpw_core_thread_start(&g.core_thread);
     }
@@ -254,6 +286,12 @@ JNIEXPORT jbyteArray JNICALL Java_app_waypoint_CoreBridge_nativeTakeScreen(JNIEn
     if (s == NULL) {
         return NULL;
     }
+    const char *watch = s->watch_folder != NULL ? s->watch_folder : "";
+    if (strlen(watch) < sizeof g.watch_folder) {
+        memcpy(g.watch_folder, watch, strlen(watch) + 1);
+    }
+    g.export_seq = s->export_seq;
+    g.export_ok = s->export_ok;
     size_t len = 0;
     uint8_t *bytes = wpa_encode_snapshot(s, &len);
     wpw_snapshot_free(s);
@@ -267,4 +305,27 @@ JNIEXPORT jbyteArray JNICALL Java_app_waypoint_CoreBridge_nativeTakeScreen(JNIEn
     }
     free(bytes);
     return out;
+}
+
+/* 12.1: the last export the core thread carried out, as of the last screen
+   taken: its action's number when the file was written whole, minus it
+   when not, 0 before any. */
+JNIEXPORT jlong JNICALL Java_app_waypoint_CoreBridge_nativeExportResult(JNIEnv *env, jclass cls)
+{
+    (void)env;
+    (void)cls;
+    if (!on_ui_thread("export") || g.export_seq > (uint64_t)INT64_MAX) {
+        return 0;
+    }
+    return g.export_ok ? (jlong)g.export_seq : -(jlong)g.export_seq;
+}
+
+/* The folder to watch (1.8), from the last screen taken; NULL when none. */
+JNIEXPORT jstring JNICALL Java_app_waypoint_CoreBridge_nativeWatchFolder(JNIEnv *env, jclass cls)
+{
+    (void)cls;
+    if (!on_ui_thread("watch") || g.watch_folder[0] == '\0') {
+        return NULL;
+    }
+    return (*env)->NewStringUTF(env, g.watch_folder);
 }

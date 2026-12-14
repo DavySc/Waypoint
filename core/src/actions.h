@@ -6,6 +6,7 @@
 #include "edits.h"
 #include "items.h"
 #include "undo.h"
+#include "addsheet.h"
 
 /* What an action works with.  Owned by the caller (core.h); the action
    reads and writes through the pointers during the call only. */
@@ -39,7 +40,9 @@ typedef struct wp_act_result {
    and only read. */
 
 /* 3.2.  `part` -1: created in the input of the To-do group with priority
-   `prio` (0..3), no place; else on `day` in `part` (0..3), `prio` 0. */
+   `prio` (0..3), no place; else on `day` in `part` (0..3), `prio` 0.  When
+   the key of the title has a U (8.2, 8.3, read before the edit), `len` = U
+   in the same edit, a write that fills and empties no undo slot (7.1). */
 wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, wp_date day,
                               int part, int prio, wp_act_result *result);
 /* 3.3. */
@@ -53,10 +56,29 @@ wp_err wp_actions_set_length(const wp_act *a, const wp_id *task, int64_t minutes
 wp_err wp_actions_use_usual(const wp_act *a, const wp_id *task, int minutes, wp_act_result *result);
 wp_err wp_actions_keep_length(const wp_act *a, const wp_id *task, int minutes,
                               wp_act_result *result);
-/* 3.4, 3.5.  The timer rule is M5's: it adds its writes here. */
+/* 3.4, 3.5.  Tick and delete carry the timer rule: when this install's
+   timer is on the task, the same edit ends it (6.2, x = now): after the
+   task's write, the segment when it has a length, then `run = null`. */
 wp_err wp_actions_tick(const wp_act *a, const wp_id *task, wp_act_result *result);
 wp_err wp_actions_untick(const wp_act *a, const wp_id *task, wp_act_result *result);
 wp_err wp_actions_delete_task(const wp_act *a, const wp_id *task, wp_act_result *result);
+/* 6.1: start this install's timer on `task`: only when it is visible and
+   not done and the timer is not on it already.  A timer on another task
+   is ended in the same edit (the segment of 6.2, no `run = null`); the
+   new run starts at max(now, E). */
+wp_err wp_actions_start_timer(const wp_act *a, const wp_id *task, wp_act_result *result);
+/* 6.2, "the user stops it" and "Stop now" (x = now).  No timer: nothing. */
+wp_err wp_actions_stop_timer(const wp_act *a, wp_act_result *result);
+/* 6.5 "Save" with the value `minutes`: only when 0 <= minutes <= the
+   elapsed minutes at a->now; then x = run.start + minutes * 60000.  The
+   caller has tested that the question is shown. */
+wp_err wp_actions_save_minutes(const wp_act *a, int64_t minutes, wp_act_result *result);
+/* 6.3, the last step of a read pass whose "now" is a->now: the three
+   tests in order; the timer ends at the first that holds, in an edit
+   that fills no undo slot.  Reloads the snapshot.  Unlike the user
+   actions, WP_ERR_CACHE is returned when reading the cache failed (the
+   caller applies 1.9 as the pass it is in asks). */
+wp_err wp_actions_after_read_pass(const wp_act *a, wp_act_result *result);
 /* 3.6.  A target: the To-do list (on_day false) or part `part` of `day`. */
 typedef struct wp_actions_target {
     bool on_day;
@@ -91,7 +113,7 @@ wp_err wp_actions_untick_step(const wp_act *a, const wp_id *step, wp_act_result 
    step's `done`. */
 wp_err wp_actions_tick_step_of(const wp_act *a, const wp_id *task, const wp_id *step, bool done,
                                wp_act_result *result);
-/* 3.12: WP_REPEAT_NEVER stops the repeat of an occurrence's series after it. */
+/* 3.13: WP_REPEAT_NEVER stops the repeat of an occurrence's series after it. */
 wp_err wp_actions_set_repeat(const wp_act *a, const wp_id *task, wp_repeat every,
                              wp_act_result *result);
 wp_err wp_actions_delete_step(const wp_act *a, const wp_id *step, wp_act_result *result);
@@ -103,9 +125,16 @@ wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
 
 /* 3.11: add a suggested task: created, title, icon and len (1.12 step 1 drops the defaults), no
    place; fills and empties no undo slot.  `title` is a cleaned title (3.1), `icon` a name of
-   10.6, `len` 0..1440.  *id is the new task's id. */
+   10.6, `len` 0..1440 the suggestion's, written when the key of `title` has no U (8.2, 8.3,
+   over a->items, which the caller has read); else U is.  *id is the new task's id. */
 wp_err wp_actions_add_suggestion(const wp_act *a, const uint8_t *title, size_t title_len,
                                  const char *icon, int len, wp_id *id, wp_act_result *result);
+/* 3.12 "Save": one edit that makes a task from the draft `d` with the cleaned, not empty
+   title `title` and length `len` (0..1440): created, title, icon, prio, len and, on a day,
+   place (1.12 step 1 drops the defaults); then for each draft step task, title and pos 1, 2,
+   ...  The ids are drawn in that order, the task's first.  Fills and empties no undo slot. */
+wp_err wp_actions_add_save(const wp_act *a, const wp_addsheet *d, const uint8_t *title,
+                           size_t title_len, int len, wp_act_result *result);
 /* 3.11 "Take it back": one edit that deletes (3.5) each of tasks[0..n), in that order.  n 0:
    nothing. */
 wp_err wp_actions_delete_tasks(const wp_act *a, const wp_id *tasks, size_t n,

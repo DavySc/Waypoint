@@ -375,10 +375,12 @@ fun TaskSheet(s: Screen, t: TaskView) {
  * and remove; then the input of a new step.
  */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun StepsCard(t: TaskView, edit: Boolean) {
     val p = Theme.colours
     val steps = t.steps
     var moving by remember { mutableStateOf<String?>(null) }
+    var iconMenu by remember { mutableStateOf<String?>(null) }
     var dy by remember { mutableStateOf(0f) }
     var rowH by remember { mutableStateOf(1f) }
     val grips = edit && steps.size > 1
@@ -424,6 +426,33 @@ private fun StepsCard(t: TaskView, edit: Boolean) {
                             .background(if (step.ticked) p.muted else Color.Transparent)
                             .border(2.dp, if (step.ticked) p.muted else p.text, CircleShape),
                     )
+                }
+                // 3.8, D-I-3: the step's icon control, as the task's.
+                Box {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = edit) { iconMenu = if (iconMenu == step.step) null else step.step }
+                            .testTag("step-icon:${step.step}"),
+                    ) { Icon(step.icon, if (step.ticked) p.muted else p.text, size = 18.dp) }
+                    Menu(iconMenu == step.step, { iconMenu = null }, "menu:step-icon") {
+                        FlowRow(maxItemsInEachRow = 6, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            for (name in ICON_NAMES) {
+                                Box(
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            iconMenu = null
+                                            CoreBridge.post(Action(Act.SET_STEP_ICON, id = step.step, text = name))
+                                        }
+                                        .testTag("step-icon:${step.step}:$name")
+                                        .padding(4.dp),
+                                ) { IconDot(name, ring = if (name == step.icon) p.accent else null) }
+                            }
+                        }
+                    }
                 }
                 CoreField(
                     Field(FieldKind.STEP_TITLE, item = step.step), step.title, "",
@@ -508,19 +537,188 @@ fun QuestionSheet(s: Screen) {
 
 
 /** "+" of the Day view: the create input of 3.2 for the part the user picks. */
+/**
+ * The add sheet (3.12), as Tiimo's "new task" sheet: the core holds the
+ * draft, so every control here posts and the sheet draws what comes back.
+ * The title with its icon on a card; rows for Time of day, Date, Duration
+ * (with quick picks), Start time and Priority; the draft's steps; then
+ * Add task, which is offered only when the core says it can save.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AddSheet(s: Screen, onClose: () -> Unit) {
-    var part by remember { mutableStateOf(0) }
-    Sheet("addsheet", onClose, tall = false) {
-        T(Labels.ADD_TASK, Theme.type.heading, Theme.colours.text)
-        Gap()
-        ButtonRow {
-            s.parts.forEachIndexed { i, pt ->
-                Button(pt.heading, { part = i }, selected = part == i, tag = "add:part:$i")
+fun AddSheet(s: Screen, a: app.waypoint.AddSheet) {
+    val p = Theme.colours
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf("") }
+    val today = LocalDate.now().toString()
+    val day = a.day ?: s.day.ifEmpty { today }
+    Sheet("addsheet", { CoreBridge.post(Act.ADD_CANCEL) }) {
+        T(Labels.NEW_TASK, Theme.type.heading, p.text, Modifier.padding(start = 4.dp))
+        Gap(10.dp)
+        // The title card: the title, and the icon, which opens the icon menu.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(p.card)
+                .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        ) {
+            CoreField(
+                Field(FieldKind.ADD_TITLE), a.title, Labels.TITLE_HINT, Modifier.weight(1f),
+                style = Theme.type.heading, bare = true, tag = "add:title",
+            )
+            Box {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { menu = if (menu == "icon") "" else "icon" }
+                        .testTag("add:icon-menu")
+                        .padding(4.dp),
+                ) {
+                    IconDot(a.icon)
+                    Icon(if (menu == "icon") "down" else "right", p.text, size = 18.dp)
+                }
+                Menu(menu == "icon", { menu = "" }, "add:menu:icon") {
+                    FlowRow(maxItemsInEachRow = 6, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        for (name in ICON_NAMES) {
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        menu = ""
+                                        CoreBridge.post(Action(Act.ADD_SET_ICON, text = name))
+                                    }
+                                    .testTag("add:icon:$name")
+                                    .padding(4.dp),
+                            ) { IconDot(name, ring = if (name == a.icon) p.accent else null) }
+                        }
+                    }
+                }
             }
         }
-        Gap()
-        CoreField(Field(FieldKind.CREATE_TASK, index = part), s.parts[part].create, Labels.ADD_TASK, tag = "add:field")
+        Gap(14.dp)
+
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.card)) {
+            SettingRow(Labels.PART, first = true) {
+                val now = if (!a.onDay || a.part < 0) Labels.TODO else Labels.PARTS[a.part]
+                RowPill(now, true, menu == "part", true, "add:row:part") { menu = if (menu == "part") "" else "part" }
+                Menu(menu == "part", { menu = "" }, "add:menu:part") {
+                    MenuOption(Labels.TODO, !a.onDay, "add:part:todo") {
+                        menu = ""
+                        CoreBridge.post(Act.ADD_PUT_ON_TODO)
+                    }
+                    Labels.PARTS.forEachIndexed { i, name ->
+                        MenuOption(name, a.onDay && a.part == i, "add:part:$i") {
+                            menu = ""
+                            CoreBridge.post(Action(Act.ADD_PUT_ON_DAY, day = day, n = i))
+                        }
+                    }
+                }
+            }
+            SettingRow(Labels.DATE) {
+                val now = if (a.onDay) a.date ?: dayLabel(day) ?: Labels.NO_DATE else Labels.NO_DATE
+                RowPill(now, false, false, true, "add:row:date") {
+                    val d = runCatching { LocalDate.parse(day) }.getOrNull() ?: LocalDate.now()
+                    DatePickerDialog(context, { _, y, m, dd ->
+                        val picked = LocalDate.of(y, m + 1, dd).toString()
+                        CoreBridge.post(Action(Act.ADD_PUT_ON_DAY, day = picked, n = a.part.coerceAtLeast(0)))
+                    }, d.year, d.monthValue - 1, d.dayOfMonth).apply {
+                        setButton(DialogInterface.BUTTON_NEUTRAL, Labels.NO_DATE) { _, _ ->
+                            CoreBridge.post(Act.ADD_PUT_ON_TODO)
+                        }
+                    }.show()
+                }
+            }
+            SettingRow(Labels.LENGTH) {
+                CoreField(
+                    Field(FieldKind.ADD_LENGTH), a.length, "0", Modifier.width(88.dp),
+                    number = true, soft = true, style = Theme.type.bodyBold, tag = "add:length",
+                )
+            }
+            // Quick picks type into the duration, as Tiimo's chips.
+            Row(
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 12.dp, bottom = 12.dp),
+            ) {
+                for (m in QUICK_LENGTHS) {
+                    val t = m.toString()
+                    Button(
+                        t, { CoreBridge.post(Action(Act.FIELD_CHANGED, Field(FieldKind.ADD_LENGTH), text = t)) },
+                        enabled = a.length.enabled, selected = a.length.content == t, tag = "add:quick:$t",
+                    )
+                }
+            }
+            if (a.onDay) {
+                SettingRow(Labels.START) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val shown = if (a.start >= 0) "%02d:%02d".format(a.start / 60, a.start % 60) else "--:--"
+                        RowPill(shown, false, false, true, "add:start") {
+                            val now = if (a.start >= 0) a.start else 9 * 60
+                            TimePickerDialog(context, { _, h, m ->
+                                CoreBridge.post(Action(Act.ADD_SET_START, n = h * 60 + m))
+                            }, now / 60, now % 60, true).show()
+                        }
+                        if (a.start >= 0) {
+                            IconButton(
+                                "x", { CoreBridge.post(Act.ADD_CLEAR_START) }, Modifier.size(36.dp),
+                                tag = "add:start-clear", tint = p.muted,
+                            )
+                        }
+                    }
+                }
+            }
+            SettingRow(Labels.PRIORITY) {
+                val now = Labels.PRIOS[a.prio.coerceIn(0, 3)]
+                RowPill(now, true, menu == "prio", true, "add:row:prio") { menu = if (menu == "prio") "" else "prio" }
+                Menu(menu == "prio", { menu = "" }, "add:menu:prio") {
+                    for (prio in 3 downTo 0) {
+                        MenuOption(Labels.PRIOS[prio], a.prio == prio, "add:prio:$prio") {
+                            menu = ""
+                            CoreBridge.post(Action(Act.ADD_SET_PRIORITY, n = prio))
+                        }
+                    }
+                }
+            }
+        }
+        Gap(14.dp)
+
+        // The draft's steps, each with its remove; the input adds one on Enter.
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.card).padding(12.dp),
+        ) {
+            T(Labels.STEPS, Theme.type.bodyBold, p.text, Modifier.padding(start = 4.dp, bottom = 8.dp))
+            for (st in a.steps) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, p.edge, RoundedCornerShape(14.dp))
+                        .testTag("add:step:${st.key}")
+                        .padding(start = 14.dp, end = 4.dp),
+                ) {
+                    T(st.title, Theme.type.bodyBold, p.text, Modifier.weight(1f))
+                    IconButton(
+                        "x", { CoreBridge.post(Action(Act.ADD_DELETE_STEP, n = st.key)) }, Modifier.size(36.dp),
+                        tag = "add:step:${st.key}:delete", tint = p.muted,
+                    )
+                }
+            }
+            CoreField(Field(FieldKind.ADD_STEP), a.createStep, Labels.ADD_STEP, Modifier.fillMaxWidth(), dashed = true, tag = "add:new-step")
+        }
+        Gap(18.dp)
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(Labels.CANCEL, { CoreBridge.post(Act.ADD_CANCEL) }, tag = "add:cancel")
+            Spacer(Modifier.weight(1f))
+            Button(Labels.SAVE_TASK, { CoreBridge.post(Act.ADD_SAVE) }, enabled = a.canSave, filled = true, tag = "add:save")
+        }
         Gap(24.dp)
     }
 }
+
+/** The duration's quick picks, in minutes (as the Windows shell's). */
+private val QUICK_LENGTHS = listOf(15, 30, 45, 60)

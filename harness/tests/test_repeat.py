@@ -1,5 +1,5 @@
 """Repeating tasks on the reference: SPEC.md 2.7 (series, rule days,
-occurrences, "this one or all"), 3.12 (set the repeat) and where they
+occurrences, "this one or all"), 3.13 (set the repeat) and where they
 touch 0.1, 3.3-3.8, 4.1-4.3, 5.6, 6.1, 7.5 and 10.7; docs/PLAN.md
 "Repeating tasks".
 
@@ -62,10 +62,10 @@ def test_the_occurrence_id(new=Install):
     assert occ(tid(1), TUESDAY) != occ(tid(1), WEDNESDAY) != occ(tid(2), WEDNESDAY)
 
 
-# ---- 3.12: a task becomes a series ------------------------------------------------
+# ---- 3.13: a task becomes a series ------------------------------------------------
 
 def test_set_the_repeat(new=Install):
-    # covers: 3.12, 2.7, 2.6, 4.2, 4.3, 10.7
+    # covers: 3.13, 2.7, 2.6, 4.2, 4.3, 10.7
     a = install(new)
     t = task(a, 1, "Morning routine", MONDAY, 1)
     s = [step(a, 0x30 + n, t, name) for n, name in enumerate("AB")]
@@ -312,7 +312,7 @@ def test_never_on_the_todo_list(new=Install):
 
 
 def test_stop_and_change_the_repeat(new=Install):
-    # covers: 3.12, 2.7
+    # covers: 3.13, 2.7
     a = install(new)
     t, s = routine(a)
     wed = occ(t, WEDNESDAY)
@@ -616,7 +616,7 @@ PLANTED = [
     "planted, test", PLANTED,
     ids=["%s-%s" % (planted.__name__, test.__name__) for planted, test in PLANTED])
 def test_planted_bugs_are_caught(planted, test):
-    # covers: 2.7, 3.12
+    # covers: 2.7, 3.13
     with pytest.raises(AssertionError):
         test(planted)
 
@@ -627,5 +627,5 @@ def test_planted_bugs_are_caught(planted, test):
                                   test_a_repeating_task_is_not_suggested,
                                   test_the_next_step_of_an_occurrence])
 def test_on_the_app(test):
-    # covers: 2.7, 3.12
+    # covers: 2.7, 3.13
     test(App)
