@@ -126,6 +126,20 @@ static void card(out *o, const wp_card *c)
     }
 }
 
+/* A card of the glance (10.8) or the running card: the card, then all its
+   steps (no fold there). */
+static void glance_card(out *o, const wp_card *c)
+{
+    card(o, c);
+    i32(o, (int64_t)c->step_count);
+    for (size_t i = 0; i < c->step_count; i++) {
+        str(o, c->steps[i].step.text);
+        str(o, c->steps[i].title);
+        boolean(o, c->steps[i].ticked);
+        str(o, c->steps[i].icon);
+    }
+}
+
 static void cards(out *o, const wp_card *c, size_t n)
 {
     i32(o, (int64_t)n);
@@ -154,6 +168,9 @@ static void encode_screen(out *o, const wp_screen *s)
             input(o, &sd->parts[p].create);
         }
         undo(o, &sd->move_undo);
+        boolean(o, sd->has_next);
+        str(o, sd->has_next ? sd->next.text : NULL);
+        str(o, sd->next_text);
     }
 
     i32(o, (int64_t)s->group_count);
@@ -271,6 +288,31 @@ static void encode_screen(out *o, const wp_screen *s)
         input(o, &a->create_step);
         boolean(o, a->can_save);
     }
+
+    /* 10.8: the glance, the running card and the next task (10.10). */
+    size_t gn = s->glance_count < 2 ? s->glance_count : 2;
+    i32(o, (int64_t)gn);
+    for (size_t d = 0; d < gn; d++) {
+        const wp_glance_day *gd = &s->glance[d];
+        str(o, gd->day.text);
+        str(o, gd->weekday);
+        str(o, gd->date);
+        text(o, &gd->day_line);
+        i32(o, (int64_t)gd->card_count);
+        for (size_t i = 0; i < gd->card_count; i++) {
+            glance_card(o, &gd->cards[i].card);
+            i32(o, gd->cards[i].part);
+            i32(o, gd->cards[i].start);
+            i32(o, gd->cards[i].len);
+        }
+    }
+    boolean(o, s->running != NULL);
+    if (s->running != NULL) {
+        glance_card(o, s->running);
+    }
+    i64(o, s->run_start);
+    boolean(o, s->has_next);
+    str(o, s->has_next ? s->next.text : NULL);
 }
 
 uint8_t *wpa_encode_snapshot(const wpw_snapshot *snapshot, size_t *len)

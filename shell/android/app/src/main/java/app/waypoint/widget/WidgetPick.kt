@@ -7,7 +7,7 @@ import app.waypoint.Timer
 /*
  * What the Today widget shows, from the glance (pure; WidgetPickTest).
  * The top card: the running task (10.3) when a timer runs, else "Next":
- * the core's next task (10.9), or before the core gives one the first open
+ * the core's next task (10.10), or before the core gives one the first open
  * task of today, in Day-view order, that is not in a part already over
  * (Anytime is never over).  Under it: the other open tasks
  * of today under their part headings, as many rows as fit.

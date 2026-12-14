@@ -189,6 +189,31 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
                          true};
     snprintf(add.day.text, sizeof add.day.text, "2026-12-08");
     s->add = &add;
+
+    /* 10.9 on today; 10.8: the glance (today with the running card, whose
+       steps all show, and the next task; tomorrow empty). */
+    s->days[0].has_next = true;
+    s->days[0].next = id("t00000000000000a2");
+    s->days[0].next_text = "Next: Day job";
+    static wp_glance_card today[2];
+    today[0] = (wp_glance_card){morning[0], 1, 540, 45};
+    today[0].card.fold = WP_FOLD_NONE;
+    today[1] = (wp_glance_card){morning[1], 1, -1, 180};
+    snprintf(s->glance[0].day.text, sizeof s->glance[0].day.text, "2026-12-07");
+    s->glance[0].weekday = "Monday";
+    s->glance[0].date = "7 December 2026";
+    s->glance[0].day_line = (wp_text){"40 min over", WP_COLOUR_AMBER, false};
+    s->glance[0].cards = today;
+    s->glance[0].card_count = 2;
+    snprintf(s->glance[1].day.text, sizeof s->glance[1].day.text, "2026-12-08");
+    s->glance[1].weekday = "Tuesday";
+    s->glance[1].date = "8 December 2026";
+    s->glance[1].day_line = (wp_text){"8 h free", WP_COLOUR_PLAIN, false};
+    s->glance_count = 2;
+    s->running = &today[0].card;
+    s->run_start = 1765090000000LL;
+    s->has_next = true;
+    s->next = id("t00000000000000a2");
 }
 
 static bool same_file(const char *path, const uint8_t *bytes, size_t len, bool write)
