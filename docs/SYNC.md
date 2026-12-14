@@ -32,6 +32,32 @@ Changing the folder copies what the device already has into the new one
 (spec 3.10), so tasks made before the setup are kept and spread to the
 other device.
 
+## Making it quick
+
+Waypoint itself shows a synced change within a second or two of the file
+arriving (it watches the folder). Almost all of the waiting is Syncthing's,
+and its defaults favour battery over speed:
+
+1. **Both devices, the Waypoint folder in Syncthing:** Edit › Advanced:
+   keep "Watch for Changes" on, and set the "Full Rescan Interval" to `60`
+   (the default is 3600 s: when the phone's change watching misses a file,
+   that is up to an hour). In Actions › Advanced › Folders › Waypoint, set
+   `fsWatcherDelayS` to `1` (default 10 s of collecting changes before it
+   looks; Waypoint's files are tiny, so there is nothing to batch).
+2. **Android, Syncthing-Fork:** it only syncs while it runs. In its
+   Settings › Run conditions, turn off the limits you don't need (for
+   example "only while charging", or Wi-Fi only if you want sync on mobile
+   data too). In Android's Settings › Apps › Syncthing-Fork › Battery,
+   choose "Unrestricted", so Android does not stop it in the background.
+3. **Pair over the same network when you can:** at home both devices find
+   each other directly (local discovery); elsewhere Syncthing may go
+   through a relay, which is slower to connect.
+
+With these, a change typically shows on the other device in a few seconds
+while both are on and Syncthing is running. When the phone has been asleep,
+Syncthing-Fork syncs when it is next allowed to run, and Waypoint on the
+phone reads the folder as soon as it is opened.
+
 ## What you can expect
 
 - An edit shows on the other device as soon as Syncthing has copied the
