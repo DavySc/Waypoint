@@ -382,6 +382,28 @@ window to the front.
 (1.11) is more than 600000 ahead of the device clock, and at no other
 time.
 
+1.15 **Devices.** The interface tells the core the device's name (on
+Windows the computer name, on Android the device's model name) after
+each start. The core cleans it (0.3, 3.1); if the result is not empty
+and differs from the effective `name` of this install's device item
+(2.5a), one edit writes it. That edit is not a user action: it fills no
+undo slot, closes nothing, and in "Folder unavailable" mode (1.10) it is
+not made (the name is given again at the next start). The **other
+devices** are the install ids, other than this install's, that are the
+`d` of the stamp of at least one cache entry. For each, its **last
+change** is the greatest `l` among the stamps of entries with that `d`.
+Settings shows, under the heading "Devices", first "This device: <name>"
+and then one line per other device, ordered by last change descending,
+then id: "<name> · last change <R>", where <name> is the effective
+`name` of the device item of that id, or, when it is `""`, the first 8
+characters of the id; and R is "today" when the local date of the last
+change is today or later, "yesterday" when it is the day before today,
+otherwise "N days ago" (N whole calendar days between the two local
+dates; N ≥ 2). When the folder holds at least one log whose name is not
+exactly `<16 hex>.log` (a conflict copy, 1.1), Settings also shows "1
+conflict copy in the folder" or "N conflict copies in the folder",
+counting the logs seen by the most recent read pass.
+
 | | Guarantee | |
 |---|---|---|
 | S1 | The cache equals what applying the lines read since it was last empty gives, whatever the reading order, whatever lines were damaged, even when two devices share an install id. The cache can be deleted at any time; installs that have read the same lines show the same thing | checked |
@@ -523,6 +545,10 @@ null and `len` 0, so 6.3 rule 2 ends such a timer.
 
 2.5 **Settings**, id `settings`. Field `budget`: an array of exactly 7
 integers 0–1440, index 0 = Monday. Default `[480,480,480,480,480,480,480]`.
+
+2.5a **Device**, id `d` + install id. Field `name`: a string of 1 to 200
+characters with no white space at either end (a clean title, 3.1).
+Default `""` (no name). Only the install with that id writes it (1.15).
 
 2.6 A task is **visible** when its `title` is not `""` and `deleted` is
 `false`. A step is visible when its own `title` is not `""`, its `deleted`
@@ -1188,7 +1214,8 @@ each priority group of the To-do list have an input for creating a task
 (3.2); one created in a To-do group's input gets no `place`. Under the To-do list, in both views, the suggested tasks of 4.5. The
 Month view has the To-do list beside it too, with its inputs and its
 suggested tasks, as the Day view has. To-do view: 4.1. Settings:
-the seven budgets (3.9), the folder (3.10), and the lines of 1.9 and 1.14.
+the seven budgets (3.9), the folder (3.10), the lines of 1.9 and 1.14,
+and the devices and conflict-copy line of 1.15.
 
 10.3 **Timer control.** The **running card** is the card of the task this
 install's run is on, while that task's `done` is null. The card of a
