@@ -5,7 +5,7 @@
 set -eu
 APK=$1
 adb uninstall app.waypoint >/dev/null 2>&1 || true
-adb install -r "$APK"
+adb install -r -g "$APK"
 adb logcat -c || true
 adb shell am start -W -n app.waypoint/.MainActivity
 sleep 5

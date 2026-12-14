@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.sp
  * `themes` table; the same values as shell/windows/src/tokens.h).
  * spec/STACK.md wants both shells' tokens generated from one file (the
  * "Design tokens generator" side task of docs/PLAN.md); until then this
- * file is the one place they live, and no other file holds a literal
+ * file (with Colours.kt, its numbers) is the one place they live, and no other file holds a literal
  * colour or size.
  */
 
@@ -44,25 +44,18 @@ data class Palette(
     val tintBg: List<Color>, val tintFg: List<Color>,
 )
 
-private fun c(rgb: Long) = Color(0xff000000 or rgb)
+private fun Colours.compose(): Palette {
+    fun c(argb: Int) = Color(argb)
+    return Palette(
+        bg = c(bg), well = c(well), card = c(card), raised = c(raised), text = c(text),
+        muted = c(muted), line = c(line), accent = c(accent), warn = c(warn), edge = c(edge),
+        onAccent = c(onAccent), parts = parts.map(::c), tintBg = tintBg.map(::c), tintFg = tintFg.map(::c),
+    )
+}
 
-val Light = Palette(
-    bg = c(0xf3f3f1), well = c(0xe6e6e3), card = c(0xffffff), raised = c(0xe9eef8),
-    text = c(0x1d1e22), muted = c(0x555862), line = c(0x7b7e88), accent = c(0x3b5ea8),
-    warn = c(0x8a5a12), edge = c(0xe4e4e0), onAccent = c(0xffffff),
-    parts = listOf(c(0xecece9), c(0xfbe8e0), c(0xe5e9fa), c(0xeae3f8)),
-    tintBg = listOf(c(0xdbe5f6), c(0xd9eadd), c(0xe8dff1), c(0xe2e2df)),
-    tintFg = listOf(c(0x2f4f94), c(0x2a6339), c(0x67428f), c(0x4d5059)),
-)
-
-val Dark = Palette(
-    bg = c(0x17181c), well = c(0x101114), card = c(0x23252b), raised = c(0x2a2d35),
-    text = c(0xe4e5ea), muted = c(0xb1b4c0), line = c(0x8a8d99), accent = c(0x8eaadc),
-    warn = c(0xd8b27a), edge = c(0x2c2e35), onAccent = c(0x17181c),
-    parts = listOf(c(0x2a2c33), c(0x4b452f), c(0x42354a), c(0x2d3350)),
-    tintBg = listOf(c(0x2c3443), c(0x2a362e), c(0x352f3e), c(0x303239)),
-    tintFg = listOf(c(0xa9bfe6), c(0xa5c9ae), c(0xc6b3da), c(0xbcbfc9)),
-)
+/** Colours.kt holds the numbers. */
+val Light = LightColours.compose()
+val Dark = DarkColours.compose()
 
 /** Sizes in dp (Main.dc.html). */
 object Size {

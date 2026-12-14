@@ -9,7 +9,7 @@ import java.nio.ByteOrder
  * tests/golden/screen.bin pins them (test_codec.c, ScreenCodecTest).
  */
 object ScreenCodec {
-    const val VERSION = 7
+    const val VERSION = 8
 
     class FormatException(message: String) : Exception(message)
 
@@ -64,6 +64,21 @@ object ScreenCodec {
             steps = list { CardStep(str(), str(), bool(), str()) },
         )
 
+        /** A card of the glance (10.8): the card, all its steps, then its part, start and length when [place]. */
+        fun glanceTask(place: Boolean): GlanceTask {
+            val c = card()
+            val steps = list {
+                val id = str()
+                val title = str()
+                val ticked = bool()
+                GlanceStep(id, title, str(), ticked)
+            }
+            return GlanceTask(
+                c.task, c.icon, c.title, c.ticked, c.texts, c.timer,
+                if (place) i32() else -1, if (place) i32() else -1, if (place) i32() else 0, steps,
+            )
+        }
+
         fun snapshot(): Snapshot {
             val version = u8()
             if (version != VERSION) throw FormatException("screen format $version, not $VERSION")
@@ -86,7 +101,11 @@ object ScreenCodec {
                     dayLine = text(),
                     parts = List(PART_COUNT) { Part(str(), list { card() }, input()) },
                     moveUndo = undo(),
-                )
+                ).let { d ->
+                    val has = bool()
+                    val next = strOrNull()
+                    d.copy(next = next.takeIf { has }, nextText = strOrNull())
+                }
             }
             if (days.size > DAYS_MAX) throw FormatException("${days.size} days")
             val groups = list { Group(str(), list { card() }, i32(), input()) }
@@ -147,11 +166,21 @@ object ScreenCodec {
                     canSave = bool(),
                 )
             } else null
+            val glanceDays = list {
+                GlanceDay(str(), str(), str(), text(), list { glanceTask(place = true) })
+            }
+            val running = if (bool()) glanceTask(place = false) else null
+            val runStart = i64()
+            val hasNext = bool()
+            val next = strOrNull()
+            // The running card has no place: its length is the one of its card in the glance, if there.
+            val runLen = glanceDays.flatMap { it.tasks }.firstOrNull { it.task == running?.task }
+            val glance = Glance(glanceDays, running?.let { r -> runLen ?: r }, runStart, next.takeIf { hasNext })
             if (b.remaining() != 0) throw FormatException("${b.remaining()} bytes left over")
             return Screen(
                 view, banner, canEdit, days, groups, moveUndo, suggestions, budgets, folder, damaged,
                 clockWarning, folderError, deleteUndo, task, panelOpen, panelDay, offers, noteUse, noteKeep, noteTask, noteMinutes, noteLines, question,
-                minutesSpent, nextChange, month, monthTitle, monthDays, add,
+                minutesSpent, nextChange, month, monthTitle, monthDays, add, glance,
             )
         }
     }
