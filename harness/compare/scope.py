@@ -491,7 +491,7 @@ KNOWN_MISSES = {
     "test_hand_order.PosThenId":
         "reachable, rare (not within the first 1000 sequences of the M3 corpus): two tasks "
         "of one list with the same `pos` (written elsewhere, or kept through 3.3 or 3.7) "
-        "whose old key and id order differ; the M4 scope, the whole comparison and "
+        "whose old key and id order differ; the whole comparison and "
         "test_hand_order.py find it",
     "test_fields.NothingClosesBetweenTheCommitAndTheAction":
         "reachable, rare (not within the first 4000 sequences of the M3 corpus since the "
@@ -525,6 +525,10 @@ KNOWN_MISSES = {
     # Suggested tasks with repeating tasks (docs/PLAN.md D-R-17): the next step
     # of an occurrence as a candidate.
     "test_repeat.NextStepByTheSeriesSteps": _SUGGESTED,
+    # Repeating tasks with the timer (docs/PLAN.md D-R-18): no timer runs
+    # before M5.
+    "test_repeat.TimerGoesOnOnTheSeries": _TIMER_RULE,
+    "test_repeat.TimerOnTheSeries": _TIMER,
     # The glance, the next task and the usual length (docs/PLAN.md D-E-11):
     # two plants the whole comparison finds again count under the scopes, the
     # note of a task with no length is M6, and a step's tick on a folded card
@@ -552,6 +556,11 @@ M4_KNOWN_MISSES = dict(
     **{
         "test_views.OpeningANoteKeepsThePanel": _NOTE,
         "test_screen.TextsAsObjects": _PLAIN,
+        "test_hand_order.PosThenId":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
+            "repeating tasks merged with PR 77 changed it): two tasks of one list with the "
+            "same `pos` whose old key and id order differ; the whole comparison and "
+            "test_hand_order.py find it",
         # Repeating tasks with the To-do groups (#56) and the notes on the core
         # (#62) in one corpus (docs/PLAN.md "Repeating tasks", Progress): two
         # plants the M4 corpus found (sequences 395 and 106) it no longer finds
@@ -640,7 +649,7 @@ M5_KNOWN_MISSES = dict(
         "test_hand_order.PosThenId":
             "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
             "the glance steps changed it): two tasks of one list with the same `pos` whose "
-            "old key and id order differ; the whole comparison and the M4 scope find it",
+            "old key and id order differ; the whole comparison and test_hand_order.py find it",
         "test_views.DeleteOnTheCard":
             "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
             "the glance steps changed it): Delete pressed for a card of the view whose "
@@ -649,6 +658,24 @@ M5_KNOWN_MISSES = dict(
             "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
             "the glance steps changed it): the delete of a To-do card with no task view "
             "open (10.7); the whole comparison and the M3 scope find it",
+        # Repeating tasks merged with PR 77 (docs/PLAN.md D-R-18) changed the
+        # M5 corpus.
+        "test_repeat.NextStepByTheSeriesSteps": _SUGGESTED,
+        "test_card_steps.FoldForgottenWithoutSteps":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
+            "repeating tasks changed it; sequence 751 before): the fold of a card whose "
+            "task has no visible step, kept across days; the whole comparison (sequence 44), "
+            "the M4 scope and test_card_steps.py find it",
+        "test_lists.DeletedLineOnlyWhenTheNewestIsOnOffer":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
+            "repeating tasks changed it; sequence 17 before): the deleted line of 7.5 when "
+            "an older delete is the one on offer; the whole comparison (sequence 9), the M4 "
+            "scope and test_lists.py find it",
+        "test_views.StartOnACardThatIsNotShown":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
+            "repeating tasks changed it; sequence 764 before): the timer control pressed for "
+            "a card the view does not show; the whole comparison (sequence 202) and "
+            "test_views.py find it",
         "test_views.DeleteOnAListedTaskNotShown":
             "reachable, rare (not within the first 1000 sequences of the M5 corpus): a delete "
             "pressed for a task of the To-do list while Settings is shown, where the list and "

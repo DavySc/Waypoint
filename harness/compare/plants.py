@@ -1036,11 +1036,6 @@ KNOWN_MISSES = {
         "changed the corpus): a tick of a step pressed for a card of the view that is "
         "folded (a press that waited while the card was folded); test_card_steps.py and "
         "the vectors of api_ui find it",
-    "test_hand_order.PosThenId":
-        "reachable, rare (not within the first 1000 sequences since repeating tasks "
-        "changed the corpus): two tasks of one list with the same `pos`, not 0, whose "
-        "order by what comes next differs from their order by id; test_hand_order.py "
-        "finds it",
     "test_fields.TodoInputOfAnyName": _NO_SUCH_EVENT
         + " (the corpus names the four inputs of the To-do groups, \"todo0\" to \"todo3\", "
         "only; a core refuses any other index with WP_INVALID_ARGUMENT)",
@@ -1083,10 +1078,6 @@ KNOWN_MISSES = {
         "today and the next day in every view, so the first screen after a `start` with "
         "a fraction is read formats it (a variant that only raises is not found); "
         "test_values.py finds it",
-    "test_sim_plants.MoveActsWithoutAnOffer":
-        "reachable, rare (not within the first 1000 sequences of the corpus with the "
-        "glance steps): Move to next day pressed for a task the panel does not offer; "
-        "the simulator (layer 4) and test_sim_plants.py find it",
     "test_usual_length.SuggestionKeepsItsOwnLength":
         "reachable, rare: Add of a suggestion (3.11) whose key has a U (8.2), which "
         "needs three timed done tasks of a key the suggestions of 4.5 offer; "
