@@ -479,9 +479,9 @@ static wp_err next_find(sctx *c, wp_screen *out)
     if (c->next == SIZE_MAX)
         c->next = first;
     if (later < 1440 && !c->in->today_replaced) {
-        const int64_t due = c->in->today_start + (int64_t)later * 60000;
-        if (due < out->next_change)
-            out->next_change = due;
+        /* The first time put in next_change: the others are added after it. */
+        WP_ASSERT(out->next_change == INT64_MAX);
+        out->next_change = c->in->today_start + (int64_t)later * 60000;
     }
     return e;
 }

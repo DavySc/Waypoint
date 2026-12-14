@@ -741,6 +741,33 @@ static void test_kinds(void)
     wp_fields_free(&f);
 }
 
+/* 6.6, 0.7: the typed field is shown in the open task view of a task untimed today (`typed`)
+   only, for the task view open now (its item all zero, or that task's id), and discarded when it
+   stops being shown. */
+static void test_typed(state *s, const vec_file *v)
+{
+    state_load(s, "-", v);
+    set_ui(&s->ui, "day,2026-12-08,-");
+    const wp_field m = mk(WP_FIELD_TYPED_MINUTES, NULL, 0);
+    vec_check(!wp_fields_shown(m, &s->ui, &s->items, false, true), NULL, "6.6",
+              "the typed field shown without a task view");
+    set_ui(&s->ui, "day,2026-12-08,t0000000000000001");
+    vec_check(wp_fields_shown(m, &s->ui, &s->items, false, true) &&
+                  !wp_fields_shown(m, &s->ui, &s->items, true, false),
+              NULL, "6.6", "the typed field not shown as `typed` says");
+    vec_check(!wp_fields_shown(mk(WP_FIELD_TYPED_MINUTES, "t0000000000000002", 0), &s->ui,
+                               &s->items, false, true),
+              NULL, "6.6", "the typed field of another task view shown");
+    wp_fields f;
+    wp_fields_init(&f);
+    make_dirty(&f, m, "25");
+    wp_fields_discard_gone(&f, &s->ui, &s->items, false, true);
+    vec_check(dump_is(&f, "typed_minutes:-:0:3235"), NULL, "0.7", "the typed field dropped");
+    wp_fields_discard_gone(&f, &s->ui, &s->items, false, false);
+    vec_check(dump_is(&f, "-"), NULL, "0.7", "the typed field kept when it is not shown");
+    wp_fields_free(&f);
+}
+
 /* 0.7: the field of 6.5 is shown when the question is, and discarded when it stops. */
 static void test_question(state *s, const vec_file *v)
 {
@@ -917,6 +944,7 @@ int main(int argc, char **argv)
     memset(&none, 0, sizeof none);
     none.path = "(direct)";
     test_question(&s, &none);
+    test_typed(&s, &none);
     test_input_direct(&s, &none);
     test_indexes(&s, &none);
     state_free(&s);

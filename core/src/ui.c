@@ -193,12 +193,16 @@ wp_err wp_ui_typed(wp_core *core, bool *typed)
     *typed = false;
     wp_store *store = &core->store;
     const wp_ui *ui = &core->ui;
-    if (!ui->task_open || store->exit != WP_OK)
+    /* Every caller comes after a refresh (wp_ui_refresh), which closes a task view of a task
+       that is gone, with the store not exited. */
+    WP_ASSERT(store->exit == WP_OK);
+    if (!ui->task_open)
         return WP_ERR_OK;
     const size_t x =
         wp_items_task(&core->items, (const uint8_t *)ui->task.text, strlen(ui->task.text));
+    WP_ASSERT(x != SIZE_MAX);
     /* The run is read only for a task that is untimed today but for it. */
-    if (x == SIZE_MAX || !wp_notes_untimed(&core->items.tasks[x], core->today_start, NULL, 0))
+    if (!wp_notes_untimed(&core->items.tasks[x], core->today_start, NULL, 0))
         return WP_ERR_OK;
     bool running = false;
     const uint8_t *run_task = NULL;

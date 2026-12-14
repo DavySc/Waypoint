@@ -2340,11 +2340,12 @@ def _a_text_token(text):
 
 def _a_slots_text(app):
     """The undo slots of `app` (7.1) as "task,field,before,after,l,c,d" joined by ';', the
-    values as hex of their JSON text, in the order task, place/len/deleted ("-" for none)."""
+    values as hex of their JSON text, in the order task, place/len/deleted/seg ("-" for
+    none)."""
     slots = app._slots()
     out = []
     for task in sorted({t for t, _ in slots}):
-        for f in UNDO_FIELDS:
+        for f in UNDO_FIELDS + ("seg",):
             if (task, f) in slots:
                 before, after, stamp = slots[task, f]
                 out.append(",".join((task, f, hx(ref_line.value_text(before).encode()),
@@ -2593,9 +2594,64 @@ def gen_actions(rows):
     # The timer (M5, docs/PLAN.md D-M5-10): 6.1, 6.2, the timer rule of 3.4 and 3.5, 6.3 at the
     # read passes, "Save" of 6.5.
     _t_rows(rows, random.Random(506))
-    # The usual length of a new task (3.2, 7.1; docs/PLAN.md "Glance, next task, usual length"):
-    # last (TEST-11).
+    # The usual length of a new task (3.2, 7.1; docs/PLAN.md "Glance, next task, usual length").
     _l_rows(rows, random.Random(4066))
+    # Time entered after the fact and its Undo (6.6, 7.1, 7.3; docs/PLAN.md "Learning beyond
+    # the timer (edge batch 2)"): last (TEST-11).
+    _y_rows(rows, random.Random(4067))
+
+
+Y_MINUTES = [-1, 0, 1, 1, 25, 25, 90, 1439, 1440, 1441, 2 ** 40]
+
+
+def _y_rows(rows, rng):
+    """6.6 on states of tasks done today, before today or at 0, with segments of this install
+    and of another (typed or not), this install's run on one of them, a missing task; minutes in
+    and out of 1..1440; the faults of 1.12.  Then its Undo (7.3) after a Save of the same
+    install (`pre`), with a stale and a missing segment id."""
+    today_start = W3_NOW // 86_400_000 * 86_400_000
+    for n in range(260):
+        writes = []
+        for k, t in enumerate(W3_TASKS):
+            writes.append((t, "title", "T%d" % k))
+            if rng.random() < 0.85:
+                writes.append((t, "done", rng.choice([W3_NOW - 600_000, W3_NOW - 600_000,
+                                                      today_start, today_start - 1, 0, 60_000,
+                                                      W3_NOW + 60_000])))
+            if rng.random() < 0.06:
+                writes.append((t, "deleted", True))
+            if rng.random() < 0.25:
+                writes.append(("g%016x" % (0x71 + k), "seg", dict(
+                    {"task": t, "by": rng.choice([W3_INSTALL, W3_OTHER]),
+                     "start": W3_NOW - 3_600_000, "end": W3_NOW - 1_800_000},
+                    **({"typed": True} if rng.random() < 0.5 else {}))))
+        if rng.random() < 0.15:
+            writes.append(("r" + W3_INSTALL, "run", {"task": rng.choice(W3_TASKS),
+                                                     "start": W3_NOW - 60_000}))
+        lines, _ = _w3_lines(writes)
+        task = rng.choice(W3_TASKS + W3_TASKS + [W3_MISSING_TASK])
+        m = rng.choice(Y_MINUTES)
+        fault = rng.choice([None] * 6 + W3_FAULTS[:-1])
+        _a_row(rows, "save_typed", [task, m], [task, str(m)], lines, None, W3_NOW, fault,
+               rng.randbytes(8))
+    for n in range(60):
+        task = W3_TASKS[n % 2]
+        writes = [(task, "title", "T"), (task, "done", W3_NOW - 600_000)]
+        lines, _ = _w3_lines(writes)
+        seg = "g" + "%016x" % (0x0900 + n)
+        m = rng.choice([1, 25, 90])
+        pre = [("act", "save_typed", [task, m], bytes.fromhex(seg[1:]), [task, str(m)])]
+        item = rng.choice([seg, seg, seg, "g%016x" % 0x0999])
+        fault = rng.choice([None] * 4 + [f for f in W3_FAULTS[:-1] if f != "unavailable"])
+        _a_row(rows, "undo", [item, "seg"], [item, "seg"], lines, None, W3_NOW, fault, b"",
+               pre=pre)
+    # On 1970-01-01 (today starts at 0): a segment that would start before 0 starts at 0, and
+    # none is written for a task done at 0 (it would last no time).
+    for done in (0, 60_000, 1_800_000):
+        lines, _ = _w3_lines([(W3_TASKS[0], "title", "T"), (W3_TASKS[0], "done", done)])
+        for m in (1, 25, 90):
+            _a_row(rows, "save_typed", [W3_TASKS[0], m], [W3_TASKS[0], str(m)], lines, None,
+                   3_600_000, None, bytes(8))
 
 
 L_TITLES = ["Report", "  report ", "REPORT", "Report", "report", "Reports", "re port", "x"]

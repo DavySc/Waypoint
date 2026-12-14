@@ -260,10 +260,7 @@ wp_err wp_undoline_typed(const wp_undo_slots *undo, wp_cache *cache, const wp_it
                          size_t t, wp_arena *arena, wp_undoline *out)
 {
     const wp_task_rec *task = &items->tasks[t];
-    if (!task->visible) {
-        hide(out);
-        return WP_ERR_OK;
-    }
+    WP_ASSERT(task->visible); /* the task of a card shown */
     /* The typed segment of this task on offer with the greatest stamp (7.5). */
     const wp_undo_slot *best = NULL;
     int64_t minutes = 0;
@@ -276,7 +273,8 @@ wp_err wp_undoline_typed(const wp_undo_slots *undo, wp_cache *cache, const wp_it
         wp_err e = typed_after(s, arena, &seg);
         if (e != WP_ERR_OK)
             return e;
-        if (seg.task_len != ID_LEN || memcmp(seg.task, task->id.text, ID_LEN) != 0)
+        WP_ASSERT(seg.task_len == ID_LEN); /* the segment 6.6 wrote names a task */
+        if (memcmp(seg.task, task->id.text, ID_LEN) != 0)
             continue;
         bool offered = false;
         e = wp_undo_offered(undo, cache, &s->task, WP_UNDO_SEGMENT, arena, &offered);

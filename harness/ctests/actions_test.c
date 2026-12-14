@@ -477,6 +477,10 @@ static wp_err call_action(run *r, const vec_file *v, const char *name, const cha
     } else if (strcmp(name, "stop_timer") == 0) {
         NEED(1); /* "-" */
         e = wp_actions_stop_timer(&a, res);
+    } else if (strcmp(name, "save_typed") == 0) { /* 6.6 */
+        NEED(2);
+        wp_id id = id_of(g.part[0]);
+        e = wp_actions_save_typed(&a, &id, strtoll(g.part[1], NULL, 10), res);
     } else if (strcmp(name, "save_minutes") == 0) {
         NEED(1);
         e = save_minutes(r, &a, strtoll(g.part[0], NULL, 10), res);
@@ -1185,9 +1189,9 @@ static void direct_start(run *r, const char *now)
    made no edit, the cache is rebuilt from the logs as after an edit, and nothing is left due. */
 static void test_read_error(void)
 {
-    static const char *names[] = {"put_on_day",  "set_start",       "create_step",
-                                  "move_step",   "change_budget",   "create_task",
-                                  "start_timer", "move_to_next_day"};
+    static const char *names[] = {"put_on_day",  "set_start",        "create_step",
+                                  "move_step",   "change_budget",    "create_task",
+                                  "start_timer", "move_to_next_day", "save_typed"};
     for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
         static run r;
         direct_start(&r, "1800000000000");
@@ -1218,8 +1222,10 @@ static void test_read_error(void)
                                        &res);
         else if (k == 6)
             e = wp_actions_start_timer(&a, &t, &res);
-        else
+        else if (k == 7)
             e = wp_actions_move_to_next_day(&a, &t, (wp_date){2026, 12, 9}, &res);
+        else /* 6.6 */
+            e = wp_actions_save_typed(&a, &t, 25, &res);
         vec_check(e == WP_ERR_OK && !res.edited, NULL, "1.9", "%s with a cache read error: %d %d",
                   names[k], (int)e, (int)res.edited);
         vec_check(own_len(&r) == before, NULL, "1.9", "%s with a cache read error wrote", names[k]);

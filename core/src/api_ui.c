@@ -869,12 +869,14 @@ wp_status wp_save_typed_minutes(wp_core *core, wp_id task, int64_t done)
     if (!go)
         return status;
     /* 6.6; 0.1: only while that task's task view is open, its task is untimed today (the
-       control is shown) and its `done` is still the one shown. */
-    bool typed = false;
-    wp_err e = core->store.unavailable || !ui_open_task_is(core, &task) ? WP_ERR_OK
-                                                                        : wp_ui_typed(core, &typed);
-    const wp_task_rec *t = typed ? ui_task(core, &task) : NULL;
-    if (e == WP_ERR_OK && t != NULL && t->done_at == done) {
+       control is shown) and its `done` is still the one shown.  The refresh of ui_start discards
+       the field when its task is not untimed today, and every field in Folder unavailable mode
+       (wp_ui_refresh): the field dirty, it is shown. */
+    const wp_task_rec *t = core->fields.typed_minutes.dirty && ui_open_task_is(core, &task)
+                               ? ui_task(core, &task)
+                               : NULL;
+    wp_err e = WP_ERR_OK;
+    if (t != NULL && t->done_at == done) {
         const wp_field field = {WP_FIELD_TYPED_MINUTES, {{0}}, 0};
         bool stopped;
         e = wp_ui_commit(core, field, &stopped);

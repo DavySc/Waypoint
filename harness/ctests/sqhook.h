@@ -35,6 +35,8 @@ static long sqh_new_k = 0;
 static bool sqh_new_once = false;
 static long sqh_left = -1;
 static bool sqh_hit = false;
+/* Called when the k-th place fires, when set (for example to make an allocation after it fail). */
+static void (*sqh_on_fire)(void) = NULL;
 
 static bool sqh_tick(void)
 {
@@ -43,6 +45,8 @@ static bool sqh_tick(void)
     if (sqh_left == 0) {
         sqh_left = -1;
         sqh_hit = true;
+        if (sqh_on_fire)
+            sqh_on_fire();
         return true;
     }
     sqh_left--;
