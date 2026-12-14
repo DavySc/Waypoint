@@ -313,6 +313,14 @@ static void encode_screen(out *o, const wp_screen *s)
     i64(o, s->run_start);
     boolean(o, s->has_next);
     str(o, s->has_next ? s->next.text : NULL);
+
+    /* 1.15: this device, the other devices, the conflict copies (v9). */
+    str(o, s->this_device);
+    i32(o, (int64_t)s->device_count);
+    for (size_t i = 0; i < s->device_count; i++) {
+        str(o, s->devices[i].text);
+    }
+    str(o, s->conflict_copies);
 }
 
 uint8_t *wpa_encode_snapshot(const wpw_snapshot *snapshot, size_t *len)

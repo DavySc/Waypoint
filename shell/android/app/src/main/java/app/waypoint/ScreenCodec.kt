@@ -9,7 +9,7 @@ import java.nio.ByteOrder
  * tests/golden/screen.bin pins them (test_codec.c, ScreenCodecTest).
  */
 object ScreenCodec {
-    const val VERSION = 8
+    const val VERSION = 9
 
     class FormatException(message: String) : Exception(message)
 
@@ -176,11 +176,16 @@ object ScreenCodec {
             // The running card has no place: its length is the one of its card in the glance, if there.
             val runLen = glanceDays.flatMap { it.tasks }.firstOrNull { it.task == running?.task }
             val glance = Glance(glanceDays, running?.let { r -> runLen ?: r }, runStart, next.takeIf { hasNext })
+            // 1.15 (v9): this device, the other devices, the conflict copies.
+            val thisDevice = strOrNull()
+            val devices = list { str() }
+            val conflictCopies = strOrNull()
             if (b.remaining() != 0) throw FormatException("${b.remaining()} bytes left over")
             return Screen(
                 view, banner, canEdit, days, groups, moveUndo, suggestions, budgets, folder, damaged,
                 clockWarning, folderError, deleteUndo, task, panelOpen, panelDay, offers, noteUse, noteKeep, noteTask, noteMinutes, noteLines, question,
                 minutesSpent, nextChange, month, monthTitle, monthDays, add, glance,
+                thisDevice, devices, conflictCopies,
             )
         }
     }

@@ -214,6 +214,14 @@ static void build(wp_screen *s, wp_card *morning, wp_card *todo, wp_group *group
     s->run_start = 1765090000000LL;
     s->has_next = true;
     s->next = id("t00000000000000a2");
+    /* 1.15 */
+    static const wp_device_line devices[2] = {
+        {"Pixel 8 \xC2\xB7 last change today"},
+        {"\xF0\x9F\x98\x80 laptop \xC2\xB7 last change 3 days ago"}};
+    s->this_device = "This device: Office PC";
+    s->devices = devices;
+    s->device_count = 2;
+    s->conflict_copies = "1 conflict copy in the folder";
 }
 
 static bool same_file(const char *path, const uint8_t *bytes, size_t len, bool write)

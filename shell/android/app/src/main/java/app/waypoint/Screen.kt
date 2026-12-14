@@ -231,6 +231,12 @@ data class Screen(
     val add: AddSheet? = null,
     /** 10.8: today and tomorrow, in every view (the widget and the reminders). */
     val glance: Glance = Glance.EMPTY,
+    /** 1.15, Settings: "This device: <name>", or null outside Settings. */
+    val thisDevice: String? = null,
+    /** 1.15: "<name> · last change ...", one per other device. */
+    val devices: List<String> = emptyList(),
+    /** 1.15: "N conflict copies in the folder", or null. */
+    val conflictCopies: String? = null,
 ) {
     /* The phone shows one day (wp_set_day_count is never called, so the
        core shows 1): these read the first. */
