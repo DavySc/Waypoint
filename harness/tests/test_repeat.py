@@ -18,6 +18,7 @@ from harness.reference.storage import App
 from harness.tests.lists_kit import (
     MONDAY, SUNDAY, TUESDAY, WEDNESDAY, count, install, last, later, raw, step, task, tid)
 from harness.tests.test_card_steps import card
+from harness.tests.test_glance_next import glance, glance_tasks, next_line
 
 THURSDAY, FRIDAY, SATURDAY = "2026-12-10", "2026-12-11", "2026-12-12"
 NEXT_MONDAY = "2026-12-14"
@@ -374,6 +375,57 @@ def test_timer_and_usually(new=Install):
     assert a.usually(occ(t, THURSDAY)) == 20
 
 
+def test_timer_glance_and_next_task(new=Install):
+    # covers: 6.1, 6.4, 10.8, 10.10, 3.13, 2.7
+    a = install(new)
+    t, s = routine(a)
+    later(a, a.press, "close_task", occ(t, MONDAY))
+    mon, tue = occ(t, MONDAY), occ(t, TUESDAY)
+    # The glance (today and tomorrow) and the next task show the occurrences of their days.
+    assert [c[0] for c in glance_tasks(a)] == [mon]
+    assert [c[0] for c in glance_tasks(a, 1)] == [tue]
+    assert glance(a)["next"] == mon
+    assert next_line(a) == {"task": mon, "text": "Next: Morning routine"}
+    # A timer on tomorrow's occurrence, started from the glance: its `occ`, then the run.
+    later(a, a.press, "start_timer", tue)
+    assert last(a) == [occ_write(t, TUESDAY), ("r" + a.id, "run",
+                                               {"task": tue, "start": a.now()})]
+    assert glance(a)["running"]["task"] == tue and glance(a)["next"] is None
+    a.clock.advance(25 * 60_000)
+    later(a, a.press, "stop_timer")
+    # Measured minutes are the occurrence's own (6.4), not the series' or another day's.
+    assert [a.measured_minutes(x) for x in (tue, mon, t)] == [25, 0, 0]
+    later(a, a.press, "start_timer", mon)       # the first occurrence has its `occ`
+    assert last(a) == [("r" + a.id, "run", {"task": mon, "start": a.now()})]
+    a.clock.advance(5 * 60_000)
+    later(a, a.tick, mon)
+    assert a.measured_minutes(mon) == 5 and a.own_run() is None
+    assert glance(a)["next"] is None            # tomorrow's is no next task of today
+    # Setting a repeat on a plain task whose timer runs stops the timer (3.13, timer rule).
+    other = task(a, 2, "Read", MONDAY, 2)
+    later(a, a.press, "start_timer", other)
+    a.clock.advance(10 * 60_000)
+    later(a, a.press, "open_task", other)
+    later(a, a.press, "set_repeat", other, "day")
+    assert a.own_run() is None and last(a)[-1] == ("r" + a.id, "run", None)
+    assert a.measured_minutes(other) == 10 and a.measured_minutes(occ(other, MONDAY)) == 0
+    assert glance(a)["next"] == occ(other, MONDAY)
+
+
+def test_the_glance_on_rule_days(new=Install):
+    # covers: 10.8, 2.7
+    a = install(new, FRIDAY)
+    t = task(a, 1, "Stretch", FRIDAY, 1)
+    later(a, a.press, "open_task", t)
+    later(a, a.press, "set_repeat", t, "weekday")
+    assert [c[0] for c in glance_tasks(a)] == [occ(t, FRIDAY)]
+    assert glance_tasks(a, 1) == []             # Saturday is no rule day of "weekday"
+    later(a, a.press, "set_repeat", occ(t, FRIDAY), "day")
+    assert [c[0] for c in glance_tasks(a, 1)] == [occ(t, SATURDAY)]
+    later(a, a.press, "set_repeat", occ(t, FRIDAY), None)   # Never: Friday's is the last
+    assert [c[0] for c in glance_tasks(a)] == [occ(t, FRIDAY)] and glance_tasks(a, 1) == []
+
+
 # ---- 4.5: a task that repeats is not suggested (docs/PLAN.md D-R-17) ---------------
 
 def suggested(a):
@@ -583,6 +635,19 @@ class NextStepByTheSeriesSteps(Install):
         return [s for s in self.steps(task) if not self.value(s, "done")]
 
 
+class TimerGoesOnOnTheSeries(Install):
+    def _timer_rule(self, task, now):
+        if self.occurrence(task) is None and self.value(task, "place") is not None:
+            return []
+        return super()._timer_rule(task, now)
+
+
+class TimerOnTheSeries(Install):
+    def start_timer(self, task):
+        occ = self.occurrence(task)
+        return super().start_timer(task if occ is None else occ[0])
+
+
 class StoppedSeriesKeepsItsKey(Install):
     def still_repeats(self, series, today):
         return True
@@ -609,6 +674,9 @@ PLANTED = [
     (LenUndoOnFirstOnly, test_edits_of_the_series),
     (OccurrenceIdOfTheDayOnly, test_stop_and_change_the_repeat),
     (SeriesWithoutADay, test_a_rule_and_no_day_is_a_todo_task),
+    (TimerGoesOnOnTheSeries, test_timer_glance_and_next_task),
+    (TimerOnTheSeries, test_timer_glance_and_next_task),
+    (WeekdayIncludesSaturday, test_the_glance_on_rule_days),
 ]
 
 
@@ -625,7 +693,9 @@ def test_planted_bugs_are_caught(planted, test):
                                   test_edits_of_the_series, test_time_of_day,
                                   test_stop_and_change_the_repeat, test_move_to_next_day,
                                   test_a_repeating_task_is_not_suggested,
-                                  test_the_next_step_of_an_occurrence])
+                                  test_the_next_step_of_an_occurrence,
+                                  test_timer_glance_and_next_task,
+                                  test_the_glance_on_rule_days])
 def test_on_the_app(test):
     # covers: 2.7, 3.13
     test(App)
