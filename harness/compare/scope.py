@@ -568,10 +568,6 @@ M4_KNOWN_MISSES = dict(
             "find it",
         # Step icons (docs/PLAN.md D-I-5) changed the corpus: two plants the M4
         # corpus found it no longer finds within 1000 sequences.
-        "test_views.MoveFromTheFirstDay":
-            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
-            "step icons changed it): Move to next day from the panel of a day shown other "
-            "than the first; the whole comparison and test_views.py find it",
     })
 
 
@@ -624,10 +620,6 @@ M5_KNOWN_MISSES = dict(
             "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
             "the glance steps changed it): two tasks of one list with the same `pos` whose "
             "old key and id order differ; the whole comparison and test_hand_order.py find it",
-        "test_views.DeleteOnTheCard":
-            "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
-            "the glance steps changed it): Delete pressed for a card of the view whose "
-            "task view is not open; the whole comparison and test_views.py find it",
         # Repeating tasks merged with PR 77 (docs/PLAN.md D-R-18) changed the
         # M5 corpus.
         "test_repeat.NextStepByTheSeriesSteps": _SUGGESTED,

@@ -509,6 +509,7 @@
 "test_views.DayCountKeepsWhatIsOpen": 4,
 "test_views.DayTotalNeverTappable": 0,
 "test_views.DayTotalTappableWheneverOver": 6,
+"test_views.DeleteOnTheCard": 37,
 "test_views.DeletedLineOnlyInTheDayView": 6,
 "test_views.DeletedUndoOnlyInTheDayView": 25,
 "test_views.DragOfACardThatIsNotShown": 161,

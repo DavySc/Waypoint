@@ -462,6 +462,7 @@
 "test_views.MidnightDiscardsTheFields": 0,
 "test_views.MidnightMakesAnEdit": 0,
 "test_views.MoveBeforeAStepThatIsGone": 460,
+"test_views.MoveFromTheFirstDay": 795,
 "test_views.MoveInFolderUnavailableMode": 20,
 "test_views.MoveOfATaskThatIsNotOffered": 0,
 "test_views.MoveWithoutThePanel": 9,
