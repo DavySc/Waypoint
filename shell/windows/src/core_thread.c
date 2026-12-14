@@ -302,6 +302,16 @@ static bool open_core(state *st)
         wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_exit(s, wp_exit_message(s), st->seq));
         return false;
     }
+    if (st->t->device_name[0] != '\0') {
+        /* 1.15: not a user action; out of memory leaves it for the next start. */
+        wp_status n = wp_set_device_name(st->core, st->t->device_name);
+        if (ends(n)) {
+            wp_close(st->core);
+            st->core = NULL;
+            wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_exit(n, wp_exit_message(n), st->seq));
+            return false;
+        }
+    }
     st->last_pass = wpw_monotonic_ms();
     read_date(st, st->date);
     publish(st);

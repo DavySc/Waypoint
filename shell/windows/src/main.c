@@ -1229,6 +1229,21 @@ static void toggle_sidebar(void)
     InvalidateRect(g.hwnd, NULL, FALSE);
 }
 
+/* 1.15: the computer's name (its DNS host name) in WTF-8, or "" when the
+   system gives none; the core thread gives it to the core after wp_open. */
+static void device_name(char *out, size_t cap)
+{
+    out[0] = '\0';
+    WCHAR name[128];
+    DWORD n = (DWORD)(sizeof name / sizeof name[0]);
+    if (!GetComputerNameExW(ComputerNamePhysicalDnsHostname, name, &n) || n == 0 ||
+        (size_t)n * 3 >= cap) {
+        return;
+    }
+    size_t len = wpw_wtf8_from_utf16((const uint16_t *)name, (size_t)n, out);
+    out[len] = '\0';
+}
+
 /* The core shows 1 day for Day, 3 for 3 days, 14 for Agenda
    (wpw_days_view_count, wp_set_day_count; the shell keeps the choice and
    sets it after wp_open). */
@@ -1756,6 +1771,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     g.core.ms_to_next_date = wpw_host_win_ms_to_next_date;
     g.core.watch_folder = wpw_host_win_watch_folder;
     g.core.write_file = wpw_host_win_write_file;
+    device_name(g.core.device_name, sizeof g.core.device_name);
     g.core.ctx = g.host;
     g.core_running = wpw_core_thread_start(&g.core);
     if (!g.core_running) {

@@ -177,6 +177,18 @@ static void walk(cursor *c, wp_screen *s)
     s->damaged_lines = text(c, s->damaged_lines);
     s->clock_warning = text(c, s->clock_warning);
     s->folder_error = text(c, s->folder_error);
+    /* 1.15: this device, the other devices, the conflict copies. */
+    s->this_device = text(c, s->this_device);
+    const wp_device_line *devs = s->devices;
+    wp_device_line *ddst = array(c, devs, s->device_count, sizeof *devs);
+    for (size_t i = 0; i < s->device_count; i++) {
+        const char *line = text(c, devs[i].text);
+        if (ddst != NULL) {
+            ddst[i].text = line;
+        }
+    }
+    s->devices = ddst;
+    s->conflict_copies = text(c, s->conflict_copies);
     offer(c, &s->delete_undo);
 
     s->task = cards(c, s->task, s->task != NULL ? 1 : 0);

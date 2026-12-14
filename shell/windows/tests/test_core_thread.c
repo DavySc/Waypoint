@@ -92,6 +92,7 @@ int main(void)
     t.bridge = b;
     t.ms_to_next_date = far_away;
     t.watch_folder = watched;
+    strcpy(t.device_name, "Office PC"); /* 1.15: given after wp_open */
     CHECK(wpw_core_thread_start(&t));
 
     wpw_snapshot *s = screen_after(b, &w, 0);
@@ -101,7 +102,13 @@ int main(void)
     CHECK(s != NULL && strcmp(s->screen.days[0].date, "7 December 2026") == 0);
     wpw_snapshot_free(s);
 
-    uint64_t n = post(b, WPW_ACT_SHOW_VIEW, WP_VIEW_TODO);
+    uint64_t n = post(b, WPW_ACT_SHOW_VIEW, WP_VIEW_SETTINGS);
+    s = screen_after(b, &w, n);
+    CHECK(s != NULL && s->screen.this_device != NULL &&
+          strcmp(s->screen.this_device, "This device: Office PC") == 0);
+    wpw_snapshot_free(s);
+
+    n = post(b, WPW_ACT_SHOW_VIEW, WP_VIEW_TODO);
     s = screen_after(b, &w, n);
     CHECK(s != NULL && s->screen.view == WP_VIEW_TODO && s->seq == n);
     size_t before = 0;
