@@ -30,10 +30,8 @@ int wp_usually_round(const int64_t samples[3])
 
 wp_usually_note_kind wp_usually_note(int len, int kept, bool has_usual, int usual)
 {
-    if (len == 0)
-        return WP_USUALLY_NOTE_NONE;
-    if (!has_usual)
-        return WP_USUALLY_NOTE_GUESS;
+    if (!has_usual) /* "guess" only for a task with a length */
+        return len > 0 ? WP_USUALLY_NOTE_GUESS : WP_USUALLY_NOTE_NONE;
     int diff = usual - len;
     if (diff < 0)
         diff = -diff;

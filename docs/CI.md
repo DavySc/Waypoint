@@ -61,8 +61,8 @@ waiting time for someone, so the cuts are of minutes, never of checks:
   `actions_test` alone (735 s under the sanitizers).  `gen.py` now runs its generators on every
   core and works out the items generator's per-field candidate lists once instead of per row
   (77 s to 11 s in a 4-core container; the files are byte for byte the same, but `logname.tsv`,
-  which differs from run to run already).  `actions_test` runs its rows in four ctest entries
-  (`actions`, `actions-1of4` .. `actions-3of4`; vec.h `vec_parts`), side by side under `ctest -j`;
+  which differs from run to run already).  `actions_test` runs in five ctest entries
+  (`actions` the direct cases, `actions-1of5` .. `actions-4of5` the rows; vec.h `vec_parts`), side by side under `ctest -j`;
   every row still runs, under every compiler.  The Windows jobs now run `ctest -j 4` too (they ran
   one check at a time).
 - **After a train lands** it no longer dispatches the PR lane again on main (11 jobs, about 70

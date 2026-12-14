@@ -1,14 +1,15 @@
 #ifndef WP_SCREEN_H
 #define WP_SCREEN_H
 
-/* core/src/screen.h: the wp_screen of waypoint.h built from the state.
-   Later milestones add their parts here (M4: day line, panel, undo lines;
-   M5: timer controls, timer display, the question, next_change of 6.5;
-   M6: notes). */
+/* core/src/screen.h: the wp_screen of waypoint.h built from the state:
+   the views of M3, the day line, panel and undo lines of M4, the timer
+   controls and display, the question and its time in next_change of M5,
+   the notes of M6. */
 #include "fields.h"
 #include "undo.h"
 #include "folds.h"
 #include "suggest.h"
+#include "timer.h"
 #include "addsheet.h"
 
 /* What a screen is built from; every pointer is the caller's and is only
@@ -25,6 +26,7 @@ typedef struct wp_screen_in {
     wp_date today;
     int64_t today_start;             /* the start of today (0.1), for the To-do list (4.1) */
     const wp_suggest_state *suggest; /* 4.5: the page and the added tasks */
+    const wp_snooze *snooze;         /* 6.5; loaded by the caller */
     const wp_addsheet *add;          /* 3.12: the draft, read while ui->add_open */
 } wp_screen_in;
 

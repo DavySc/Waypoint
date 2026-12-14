@@ -180,9 +180,10 @@ static inline int vec_done(const char *name)
 }
 
 /* Parts of one long check (docs/CI.md): a check whose rows take minutes runs as several ctest
-   entries, each with a last argument "--part=I/N", so that `ctest -j` spreads it over cores.  Part I
-   takes the rows of vec_mine(row); everything else of the check (its direct cases) runs in part 0.
-   vec_parts() takes the argument away and returns the new argc; without it there is one part. */
+   entries, each with a last argument "--part=I/N", so that `ctest -j` spreads it over cores.  Part 0
+   runs everything of the check but its rows (its direct cases); parts 1 to N-1 deal out the rows
+   (vec_mine).  vec_parts() takes the argument away and returns the new argc; without it there is
+   one part, which runs everything. */
 static long vec_part = 0;
 static long vec_nparts = 1;
 
@@ -201,11 +202,13 @@ static inline int vec_parts(int argc, char **argv)
     return argc - 1;
 }
 
-/* Whether row `number` (counted from 1) is this part's: blocks of four rows are dealt out in turn,
-   so that rows a check treats by number modulo 4 or 20 spread over the parts too. */
+/* Whether row `number` (counted from 1) is this part's: blocks of four rows are dealt out in turn
+   to parts 1 to N-1, so that rows a check treats by number modulo 4 or 20 spread over them too. */
 static inline bool vec_mine(long number)
 {
-    return ((number - 1) / 4) % vec_nparts == vec_part;
+    if (vec_nparts == 1)
+        return true;
+    return vec_part > 0 && ((number - 1) / 4) % (vec_nparts - 1) == vec_part - 1;
 }
 
 /* Path of the vector file `name` given the directory in argv[1]. */

@@ -30,7 +30,7 @@ from harness.reference.steps import Steps
 from harness.reference.line import LIMIT, Invalid, equal, parse_line, write_line
 from harness.reference.merge import fold, greatest_lc, next_stamp
 from harness.reference.timer import Timer
-from harness.reference.usually import Usually
+from harness.reference.usually import Usually, title_key
 from harness.reference.views import Ui, Views
 from harness.reference.month import Month
 from harness.reference.add import AddSheet
@@ -115,6 +115,16 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
 
     def value(self, item, field):
         """The effective value (1.6)."""
+        memo = getattr(self, "_value_memo", None)
+        if memo is not None:
+            # Inside one screen() (screen.py), where nothing is written.
+            key = (item, field)
+            if key not in memo:
+                memo[key] = self._value(item, field)
+            return memo[key]
+        return self._value(item, field)
+
+    def _value(self, item, field):
         entry = self.cache().get((item, field))
         if entry is not None and items.allowed(item, field, entry[1].value):
             return entry[1].value
@@ -197,6 +207,8 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
         for item, field, value in kept:
             if items.kind_of(item) != "t" or field not in ("place", "len", "deleted"):
                 continue
+            if creating and field == "len":
+                continue                # 7.1: a `len` write made by 3.2 fills no slot
             was = before[item, field]
             if field == "place" and (creating or items.day_of(was) == items.day_of(value)):
                 slots.pop((item, field), None)
@@ -225,6 +237,11 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
     # ---- items -----------------------------------------------------------
 
     def task_ids(self):
+        memo = getattr(self, "_value_memo", None)
+        if memo is not None:
+            if "task_ids" not in memo:
+                memo["task_ids"] = sorted({i for i, _ in self.cache() if items.kind_of(i) == "t"})
+            return list(memo["task_ids"])
         return sorted({i for i, _ in self.cache() if items.kind_of(i) == "t"})
 
     def visible(self, task):
@@ -250,6 +267,9 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
                            {"day": day, "part": part, "start": None, "at": now}))
         if prio > 0:
             writes.append((task, "prio", prio))
+        usual = self.key_usually(title_key(title))     # 8.2: computed before the edit
+        if usual is not None:
+            writes.append((task, "len", usual))
         self._act(now, writes, creating=True)
         return task
 

@@ -286,9 +286,11 @@ class LengthNotCapped(Install):
 
 
 class SaveFillsUndo(Install):
-    """3.12: "no Undo"."""
+    """3.12: "no Undo".  (Not `creating`: a create's `len` write fills no
+    slot and its `place` write empties one (7.1, 3.2), so the plant fills
+    them as an edit of an existing task would.)"""
     def _act(self, now, writes, creating=False, fill_slots=True):
-        return super()._act(now, writes, creating, True)
+        return super()._act(now, writes, False, True)
 
 
 class StartKeptOnAnotherPart(Install):

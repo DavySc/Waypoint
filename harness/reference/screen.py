@@ -18,6 +18,9 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
          "date": "7 December 2026",
          "line": text,              5.2; tappable opens its panel (5.3)
          "moved": undo line | None, 7.5, the top of the day
+         "next": None, or on today while there is a next task      10.10
+            {"task": id, "text": "Next: <title>"}   its Start control
+                                    is start_timer(task)
          "parts": [{"heading": "Anytime", "cards": [card, ...],
                     "create": field}, ... four of them]},
      "next_days": None, or in the Day view the days after the first,
@@ -74,6 +77,20 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
                                   "<weekday> would ..." for a task on a day
      "question": None, or                                           6.5
         {"text": "Did you forget this timer?", "minutes_spent": field},
+     "glance": in every view                                         10.8
+        {"days": [{"day", "weekday", "date",   today, then the day after
+                                    (today alone on 9999-12-31)
+                   "line": text,    5.2, never tappable here
+                   "cards": [{"card": card, "part": 0-3,
+                              "start": time of day | None, "len": int},
+                             ...]}, ...],   the Day view's order
+         "running": card | None,    this install's running card (10.3),
+                                    wherever its task is
+         "run_start": int | None,   its run's `start`
+         "next": id | None},        the next task (10.10)
+        A card of the glance has "fold" None and "steps" all its
+        visible steps (4.3).  Its controls are tick, the tick of a step,
+        Start or Stop, and opening its task view; 0.1 finds them there.
      "next_change": None, or the clock time (0.1) at which this value
                     next changes with no event but time passing: see
                     `next_change()`}
@@ -124,6 +141,11 @@ def date_text(day):
     return "%d %s %04d" % (date.day, MONTHS[date.month - 1], date.year)
 
 
+def keep_text(length):
+    """8.5: "Keep N'", or "Keep no length" when `len` is 0."""
+    return "Keep " + (items.minutes_text(length) if length > 0 else "no length")
+
+
 def start_text(start):
     """10.7: `HH:MM`, 24-hour, two digits each."""
     return "%02d:%02d" % (start // 60, start % 60)
@@ -160,6 +182,15 @@ class Screen:
         """10.7: everything the card of a visible task shows, or None for
         a task that has no card.  `in_view` False: the card of the task
         view, which has no fold control and no steps."""
+        memo = getattr(self, "_card_memo", None)
+        if memo is not None:
+            if (task, in_view) not in memo:
+                memo[task, in_view] = self._shown_card(task, in_view)
+            card = memo[task, in_view]
+            return None if card is None else dict(card)
+        return self._shown_card(task, in_view)
+
+    def _shown_card(self, task, in_view):
         if not self.visible(task):
             return None
         fold = self.fold(task) if in_view else None
@@ -179,6 +210,41 @@ class Screen:
                            "ticked": self.value(s, "done"),
                            "icon": self.value(s, "icon")}          # 10.6, 1.6
                           for s in self.steps(task)] if fold == "unfolded" else []}
+
+    def glance_card(self, task):
+        """10.8: the card of `task` on the glance: no fold control, and
+        its visible steps in the order of 4.3 whether its card is folded
+        or not."""
+        shown = self.shown_card(task, in_view=False)
+        shown["steps"] = [{"step": s, "title": self.value(s, "title"),
+                           "ticked": self.value(s, "done"),
+                           "icon": self.value(s, "icon")} for s in self.steps(task)]
+        return shown
+
+    def _glance(self):
+        """10.8: the glance."""
+        days = []
+        for day in self.glance_days():
+            line, amber = self.day_line(day)
+            parts = self.day_parts(day)
+            days.append({"day": day, "weekday": items.weekday(day), "date": date_text(day),
+                         "line": text(line, AMBER if amber else PLAIN),
+                         "cards": [{"card": self.glance_card(t), "part": p,
+                                    "start": self.value(t, "place")["start"],
+                                    "len": self.value(t, "len")}
+                                   for p in range(4) for t in parts[p]]})
+        running = self.running_card()
+        return {"days": days,
+                "running": None if running is None else self.glance_card(running),
+                "run_start": None if running is None else self.own_run()["start"],
+                "next": self.next_task()}
+
+    def _next_line(self, day):
+        """10.10: the line of the next task on today in the Day view, or None."""
+        task = self.next_task() if day == self.today() else None
+        if task is None:
+            return None
+        return {"task": task, "text": "Next: " + self.value(task, "title")}
 
     def _slot_stamp(self, task, field, offered=True):
         """7.1: the stamp of an offer's slot as plain data, or None."""
@@ -206,6 +272,7 @@ class Screen:
                 "moved": self._undo_line(self.shown_moved_lines()[place]
                                          if self.ui.view == "day" else self.moved_line(day),
                                          "place"),
+                "next": self._next_line(day),
                 "parts": [{"heading": PART_HEADINGS[p],
                            "cards": [self.shown_card(t) for t in parts[p]],
                            "create": self.field(create_task(4 * place + p))}
@@ -260,7 +327,7 @@ class Screen:
         task, n = self.ui.note
         return {"task": task,
                 "use": "Use " + items.minutes_text(n),
-                "keep": "Keep " + items.minutes_text(self.value(task, "len")),
+                "keep": keep_text(self.value(task, "len")),
                 "minutes": n,
                 "lines": [text(words, colour) for words, colour in self.note_lines(task, n)]}
 
@@ -321,6 +388,19 @@ class Screen:
         if self.exit is not None:
             return {"exit": self.exit}
         self.refresh()
+        # Nothing changes while the screen is built: what it asks many
+        # times is computed once (speed only; no result changes).
+        self._value_memo = {}
+        self._sample_index = self.sample_index()
+        self._card_memo = {}
+        try:
+            return self._screen()
+        finally:
+            self._sample_index = None
+            self._card_memo = None
+            self._value_memo = None
+
+    def _screen(self):
         ui = self.ui
         return {"view": ui.view,
                 "banner": self.banner(),
@@ -340,4 +420,5 @@ class Screen:
                 "question": {"text": QUESTION,
                              "minutes_spent": self.field(MINUTES_SPENT)}
                             if self.question() else None,
+                "glance": self._glance(),
                 "next_change": self.next_change()}

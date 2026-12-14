@@ -1023,19 +1023,10 @@ KNOWN_MISSES = {
     # earlier corpus found late (sequences 360 and later) it finds later still;
     # measured again after the Done group of 4.1 (#52) and the To-do groups
     # always shown (#56), still missed.
-    "test_fields.SaveWithoutTheCommitBefore":
-        "reachable, rare (not within the first 1000 sequences since step icons changed "
-        "the corpus): Save of the question of 6.5 while a field of the task view is "
-        "dirty; test_fields.py finds it",
     "test_hand_order.PosOrdersTasksWithAStart":
         "reachable, rare (not within the first 1000 sequences since step icons changed "
         "the corpus): two tasks with a start time in one part whose `pos` and start "
         "order differ; the M4 scope and test_hand_order.py find it",
-    "test_views.ANoteOfAnyTaskInTheTaskView":
-        "reachable, rare (not within the first 1000 sequences since step icons changed "
-        "the corpus): a task view is open, another card has a note to tap, and the event "
-        "says that note was tapped in the task view (the \"stray\" step); test_views.py "
-        "finds it",
     "test_fields.TodoInputOfAnyName": _NO_SUCH_EVENT
         + " (the corpus names the four inputs of the To-do groups, \"todo0\" to \"todo3\", "
         "only; a core refuses any other index with WP_INVALID_ARGUMENT)",
@@ -1046,4 +1037,23 @@ KNOWN_MISSES = {
         "steps on cards and the step icons): an open note with a line of a day that the "
         "usual length would fill exactly (0 min free); test_usually.py and the vectors "
         "of api_ui4 (budget 170) find it",
+    # The glance, the next task and the usual length (docs/PLAN.md D-E-11)
+    # changed the corpus and what the reference shows in every view.
+    "test_values.StartWithAFraction":
+        "raises before it differs: the glance (10.8) shows the card of every task on "
+        "today and the next day in every view, so the first screen after a `start` with "
+        "a fraction is read formats it (a variant that only raises is not found); "
+        "test_values.py finds it",
+    "test_sim_plants.MoveActsWithoutAnOffer":
+        "reachable, rare (not within the first 1000 sequences of the corpus with the "
+        "glance steps): Move to next day pressed for a task the panel does not offer; "
+        "the simulator (layer 4) and test_sim_plants.py find it",
+    "test_usual_length.SuggestionKeepsItsOwnLength":
+        "reachable, rare: Add of a suggestion (3.11) whose key has a U (8.2), which "
+        "needs three timed done tasks of a key the suggestions of 4.5 offer; "
+        "test_usual_length.py and the api_ui_sug vectors find it",
+    "test_usual_length.SuggestionWithoutALength":
+        "reachable, rare: Add of a suggestion (3.11) whose key has a U (8.2), which "
+        "needs three timed done tasks of a key the suggestions of 4.5 offer; "
+        "test_usual_length.py and the api_ui_sug vectors find it",
 }

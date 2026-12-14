@@ -105,8 +105,6 @@ def test_card(new=Install):
 def test_card_texts(new=Install):
     # covers: 10.7, 4.4, 0.4
     a = install(new)
-    for n in (100, 101, 102):
-        sample(a, n, "report", 30)
     t = task(a, 1, "Report", MONDAY, 0)
     assert a.card_texts(t) == [] and a.card_line(t) == ""
     # 1: the start time text, `HH:MM`.
@@ -121,6 +119,8 @@ def test_card_texts(new=Install):
                           (35, "35 min"), (1440, "24 h")):
         later(a, a.set_length, t, length)
         assert texts(a, t)[0] == words, length
+    for n in (100, 101, 102):
+        sample(a, n, "report", 30)
     later(a, a.set_length, t, 35)
     assert a.card_texts(t) == [text("35 min")]  # usually 30 min: no note
     # 3: the note of 8.4, without its leading "· ".
@@ -144,7 +144,8 @@ def test_card_texts(new=Install):
     assert card(a, t)["texts"] == a.card_texts(t)
     # Each is there or not on its own.
     later(a, a.set_length, t, 0)
-    assert a.card_line(t) == "09:30 · 1/1"
+    # 8.4: with no length the note is still there, U being 10 or more away.
+    assert a.card_line(t) == "09:30 · usually 30 min · 1/1"
     later(a, a.untick_step, s2)
     later(a, a.delete_step, s2)
     later(a, a.set_length, t, 20)
@@ -200,7 +201,7 @@ def test_card_of_a_done_task_and_the_running_card(new=Install):
     assert texts(a, t) == ["09:30", "took 1 h 45", "0/1"]
     # Measured time is shown nowhere else: not on a task that is not done.
     later(a, a.press, "untick", t)
-    assert texts(a, t) == ["09:30", "0/1"]
+    assert texts(a, t) == ["09:30", "usually 30 min", "0/1"]      # 8.4: len 0, U 30
     later(a, a.press, "stop_timer")
     later(a, a.press, "tick", other)
     assert texts(a, other) == ["took 3 min"]
@@ -328,7 +329,8 @@ def test_the_whole_screen(new=Install):
         "texts": [text("09:30"), text("1 h 30"), text("usually 20 min", AMBER, True),
                   text("1/2")],
         "timer": "start", "timer_display": None,
-        "len_undo": "Changed from no length · Undo",
+        # 3.2: created with the U of its key, 20 min.
+        "len_undo": "Changed from 20 min · Undo",
         "len_undo_stamp": list(a.entry(report, "len")), "fold": "folded", "steps": []}
     call_card = {
         "task": call, "icon": "task", "title": "Call the bank", "ticked": False,
@@ -348,6 +350,7 @@ def test_the_whole_screen(new=Install):
             "day": MONDAY, "weekday": "Monday", "date": "7 December 2026",
             "line": text("40 min over", AMBER, True),
             "moved": undo_line(a, moved, "Moved Dentist to Tuesday · Undo"),
+            "next": None,           # 10.10: none while a card runs
             "parts": [
                 {"heading": "Anytime", "cards": [call_card], "create": field("")},
                 {"heading": "Morning", "cards": [report_card], "create": field("")},
@@ -360,8 +363,33 @@ def test_the_whole_screen(new=Install):
         "deleted": undo_line(a, gone, "Deleted Old idea · Undo"),
         "task": None, "panel_day": None, "panel": None, "note": None, "question": None,
         "month": None, "add": None,
+        # 10.8: the glance, below.
+        "glance": None,
         # 6.5: the question comes at T = 60 minutes of the running timer.
         "next_change": run + 60 * M}
+    # 10.8: the glance, today and Tuesday; its cards have no fold control
+    # and all their visible steps.
+    now = {"monday": text("40 min over", AMBER), "start": 570, "big": 400, "dentist": 3}
+
+    def glance():
+        report_steps = [{"step": sid(1), "title": "outline", "ticked": True, "icon": "task"},
+                        {"step": sid(2), "title": "draft", "ticked": False, "icon": "task"}]
+        dentist = {"task": moved, "icon": "task", "title": "Dentist", "ticked": False,
+                   "priority": None, "texts": [], "timer": "start", "timer_display": None,
+                   "len_undo": None, "len_undo_stamp": None, "fold": None, "steps": []}
+        return {"days": [
+            {"day": MONDAY, "weekday": "Monday", "date": "7 December 2026",
+             "line": now["monday"],
+             "cards": [{"card": dict(call_card), "part": 0, "start": None, "len": 30},
+                       {"card": dict(report_card, fold=None, steps=report_steps),
+                        "part": 1, "start": now["start"], "len": 90},
+                       {"card": dict(big_card), "part": 2, "start": None, "len": now["big"]}]},
+            {"day": TUESDAY, "weekday": "Tuesday", "date": "8 December 2026",
+             "line": text("8 h free"),
+             "cards": [{"card": dentist, "part": now["dentist"], "start": None, "len": 0}]}],
+            "running": dict(call_card), "run_start": run, "next": None}
+
+    expected["glance"] = glance()
     if not isinstance(a, App):
         assert a.screen() == expected
     shown = a.screen()
@@ -390,6 +418,8 @@ def test_the_whole_screen(new=Install):
               "lines": [text("Monday is still 50 min over", AMBER)], "primary": False}]
     later(a, a.set_start, report, None)
     report_card["texts"] = report_card["texts"][1:]
+    now.update(monday=text("2 h 20 over", AMBER), start=None, big=500, dentist=1)
+    expected["glance"] = glance()
     assert a.screen() == dict(expected, panel=panel, panel_day=MONDAY)
 
     # The task view with a note opened in it, and a dirty field.
@@ -427,6 +457,7 @@ def test_the_whole_screen(new=Install):
         card["len_undo"] = card["len_undo_stamp"] = None
     expected["day"]["moved"] = expected["deleted"] = None
     task_view["card"] = dict(report_card, fold=None)
+    expected["glance"] = glance()
     assert a.screen() == dict(expected, task=task_view, note=note, question=question)
     later(a, a.press, "show_view", "todo")
     todo = {"moved": None,
@@ -443,6 +474,9 @@ def test_the_whole_screen(new=Install):
             # 4.5: the report on today has one of its two steps done.
             "suggested": [{"title": "draft", "icon": "code",
                            "reason": "Next step of Write the report", "added": False}]}
+    report_card["title"] = "Write the report"   # committed on the way (0.7): a new key
+    report_card["texts"] = [text("1 h 30"), text("guess", GREY), text("1/2")]
+    expected["glance"] = glance()
     assert a.screen() == dict(expected, day=None, next_days=None, view="todo", todo=todo,
                               question=question)
     later(a, a.press, "show_view", "settings")

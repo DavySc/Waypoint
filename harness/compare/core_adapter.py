@@ -35,7 +35,9 @@ Open points for whoever builds the core:
 import ctypes
 import json
 import os
+import shutil
 import tempfile
+import weakref
 from ctypes import (
     CFUNCTYPE, POINTER, Structure, c_bool, c_char, c_char_p, c_int, c_int64,
     c_size_t, c_uint8, c_uint64, c_void_p)
@@ -172,7 +174,18 @@ class WpStep(Structure):
 class WpShownDay(Structure):
     _fields_ = [("day", WpDay), ("weekday", c_char_p), ("date", c_char_p),
                 ("day_line", WpText), ("parts", WpPart * PARTS),
-                ("move_undo", WpUndoOffer)]
+                ("move_undo", WpUndoOffer),
+                ("has_next", c_bool), ("next", WpId), ("next_text", c_char_p)]
+
+
+class WpGlanceCard(Structure):
+    _fields_ = [("card", WpCard), ("part", c_int), ("start", c_int), ("len", c_int)]
+
+
+class WpGlanceDay(Structure):
+    _fields_ = [("day", WpDay), ("weekday", c_char_p), ("date", c_char_p),
+                ("day_line", WpText), ("cards", POINTER(WpGlanceCard)),
+                ("card_count", c_size_t)]
 
 
 class WpOffer(Structure):
@@ -224,7 +237,10 @@ class WpScreen(Structure):
         ("next_change", c_int64),
         ("month", WpDay), ("month_title", c_char_p),
         ("month_days", POINTER(WpMonthDay)), ("month_day_count", c_size_t),
-        ("add", POINTER(WpAddSheet))]
+        ("add", POINTER(WpAddSheet)),
+        ("glance", WpGlanceDay * 2), ("glance_count", c_size_t),
+        ("running", POINTER(WpCard)), ("run_start", c_int64),
+        ("has_next", c_bool), ("next", WpId)]
 
 
 STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
@@ -236,7 +252,8 @@ STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
            "wp_step": WpStep,
            "wp_offer": WpOffer, "wp_suggestion": WpSuggestion,
            "wp_chip": WpChip, "wp_month_day": WpMonthDay, "wp_add_step": WpAddStep,
-           "wp_add_sheet": WpAddSheet, "wp_screen": WpScreen}
+           "wp_add_sheet": WpAddSheet,
+           "wp_glance_card": WpGlanceCard, "wp_glance_day": WpGlanceDay, "wp_screen": WpScreen}
 
 
 # ---- text ---------------------------------------------------------------------
@@ -487,9 +504,24 @@ def _shown_day(day):
     return {"day": day.day.text.decode("ascii"),
             "weekday": from_c_text(day.weekday), "date": from_c_text(day.date),
             "line": _text(day.day_line), "moved": _undo(day.move_undo),
+            "next": {"task": _id(day.next), "text": from_c_text(day.next_text)}
+            if day.has_next else None,
             "parts": [{"heading": from_c_text(part.heading),
                        "cards": _cards(part.cards, part.card_count),
                        "create": _input(part.create)} for part in day.parts]}
+
+
+def _glance(c):
+    """10.8: the glance of a `wp_screen`."""
+    days = [{"day": g.day.text.decode("ascii"), "weekday": from_c_text(g.weekday),
+             "date": from_c_text(g.date), "line": _text(g.day_line),
+             "cards": [{"card": _card(g.cards[i].card), "part": g.cards[i].part,
+                        "start": None if g.cards[i].start < 0 else g.cards[i].start,
+                        "len": g.cards[i].len} for i in range(g.card_count)]}
+            for g in (c.glance[k] for k in range(min(c.glance_count, 2)))]
+    return {"days": days, "running": _card(c.running[0]) if c.running else None,
+            "run_start": c.run_start if c.running else None,
+            "next": _id(c.next) if c.has_next else None}
 
 
 def screen_from_c(c):
@@ -499,7 +531,8 @@ def screen_from_c(c):
            "day": None, "next_days": None, "todo": None, "settings": None,
            "deleted": _undo(c.delete_undo), "task": None, "panel_day": None, "panel": None,
            "note": None, "question": None, "month": None, "add": None,
-           "next_change": None if c.next_change == NOTHING_DUE else c.next_change}
+           "next_change": None if c.next_change == NOTHING_DUE else c.next_change,
+           "glance": _glance(c)}
     if view == "day":
         days = [_shown_day(c.days[i]) for i in range(min(c.day_count, DAYS_MAX))]
         # A core that shows no day is compared as it is.
@@ -639,6 +672,9 @@ def screen_to_c(screen):
             out.weekday, out.date = text(each["weekday"]), text(each["date"])
             out.day_line = c_text(each["line"])
             out.move_undo = c_undo(each["moved"], 0)
+            if each.get("next"):
+                out.has_next, out.next = True, c_id(each["next"]["task"])
+                out.next_text = text(each["next"]["text"])
             for i, part in enumerate(each["parts"]):
                 cards = array(WpCard, [c_card(card) for card in part["cards"]])
                 out.parts[i] = WpPart(text(part["heading"]), cards, len(part["cards"]),
@@ -719,6 +755,24 @@ def screen_to_c(screen):
                                        for k in add["steps"]])
         made.step_count, made.can_save = len(add["steps"]), add["can_save"]
         c.add = array(WpAddSheet, [made])
+    glance = screen.get("glance")
+    if glance:
+        for k, each in enumerate(glance["days"]):
+            out = c.glance[k]
+            out.day = WpDay(each["day"].encode("ascii"))
+            out.weekday, out.date = text(each["weekday"]), text(each["date"])
+            out.day_line = c_text(each["line"])
+            out.cards = array(WpGlanceCard, [
+                WpGlanceCard(c_card(g["card"]), g["part"],
+                             -1 if g["start"] is None else g["start"], g["len"])
+                for g in each["cards"]])
+            out.card_count = len(each["cards"])
+        c.glance_count = len(glance["days"])
+        if glance["running"] is not None:
+            c.running = array(WpCard, [c_card(glance["running"])])
+            c.run_start = glance["run_start"]
+        if glance["next"] is not None:
+            c.has_next, c.next = True, c_id(glance["next"])
     return c, keep
 
 
@@ -1016,6 +1070,25 @@ class Core(Implementation):
                    ctypes.byref(text))
         return from_c_text(text.value)
 
+    def after_read_pass(self, now):
+        """wp_test_after_read_pass: the last step of a read pass (6.3)."""
+        self._test("wp_test_after_read_pass", c_int64(now))
+
+    def own_run(self):
+        """wp_test_own_run: None or {"task": id, "start": time} (2.4)."""
+        running, task, start = c_bool(), WpId(), c_int64()
+        self._test("wp_test_own_run", ctypes.byref(running), ctypes.byref(task),
+                   ctypes.byref(start))
+        if not running.value:
+            return None
+        return {"task": task.text.decode("ascii"), "start": start.value}
+
+    def measured_minutes(self, task):
+        """wp_test_measured_minutes: 6.4."""
+        minutes = c_int64()
+        self._test("wp_test_measured_minutes", id_to_c(task), ctypes.byref(minutes))
+        return minutes.value
+
     def edit(self, writes):
         """wp_test_edit: one edit of raw writes [(item, field, value)] as a
         user action at the clock's now; the outcome as
@@ -1275,6 +1348,34 @@ class CoreReplayInstall:
     def apply_line(self, line):
         return self.core.apply_line(line)
 
+    # ---- what harness/replay/timer_driver.py asks besides (H12c) -----------
+
+    @property
+    def log(self):
+        """The bytes of this install's own log (the one log of its folder:
+        other installs' lines come by apply_line)."""
+        own_log = getattr(self.core, "own_log", None)
+        if own_log is not None:         # a stand-in with no folder (harness/tests)
+            return own_log()
+        logs = [bytes(data) for folder in self.disk.folders.values()
+                for name, data in folder.files.items() if name.endswith(".log")]
+        if len(logs) > 1:
+            raise HarnessError("more than one log in the folder of a replay install")
+        return logs[0] if logs else b""
+
+    def after_read_pass(self, now):
+        return self.core.after_read_pass(now)
+
+    def own_run(self):
+        return self.core.own_run()
+
+    def measured_minutes(self, task):
+        return self.core.measured_minutes(task)
+
+    def question_shown(self):
+        """6.5: the question is on the screen."""
+        return self.core.screen()["question"] is not None
+
 
 for _name in USER_ACTIONS:
     setattr(CoreReplayInstall, _name, _user_action(_name))
@@ -1300,7 +1401,9 @@ def cache_file(private):
     FakePrivateStorage object, kept on the object itself (an id() can be
     used again by a later object, and that object would find a cache that
     is not its own).  The deletion of the cache, a fault of the fake,
-    removes the file too.  The files go when the test run ends."""
+    removes the file too.  The file goes with the storage object (a replay
+    or the timer driver makes one for every state it visits: kept until the
+    run ends they filled the disk), the rest when the test run ends."""
     global _CACHES
     path = getattr(private, "core_cache_file", None)
     if path is not None:
@@ -1316,6 +1419,7 @@ def cache_file(private):
         if os.path.exists(path):
             os.remove(path)
     private.delete_cache = delete_cache
+    weakref.finalize(private, shutil.rmtree, os.path.dirname(path), True)
     return path
 
 

@@ -15,6 +15,7 @@ from harness.tests.storage_kit import ID, OTHER, Device, valid_lines
 MONDAY = "2026-12-07"
 TUESDAY = "2026-12-08"
 WEDNESDAY = "2026-12-09"
+THURSDAY = "2026-12-10"
 SUNDAY = "2026-12-13"
 
 

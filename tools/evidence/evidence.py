@@ -326,7 +326,7 @@ def module_status(path: str, by_module: dict[str, list[str]]) -> str:
     else:
         drivers = next((d for p, d in DRIVEN_BY.items() if path.startswith(p)), [])
         keys = [d[:-3].replace("/", ".") for d in drivers]
-    # A C check split in parts (harness/ctests/CMakeLists.txt): NAME-1of4 ... are NAME's too.
+    # A C check split in parts (harness/ctests/CMakeLists.txt): NAME-1of5 ... are NAME's too.
     keys += [k for k in by_module if any(re.fullmatch(re.escape(m) + r"-\d+of\d+", k) for m in keys)]
     outcomes = [o for k in keys for o in by_module.get(k, [])]
     if not outcomes:
