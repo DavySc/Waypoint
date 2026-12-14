@@ -35,7 +35,9 @@
 #include "actions.h"
 #include "crc32.h"
 #include "hlc.h"
+#include "entries.h"
 #include "json.h"
+#include "line.h"
 #include "json_equal.h"
 #include "ownrun.h"
 #include "timer.h"
@@ -1182,9 +1184,10 @@ static void direct_start(run *r, const char *now)
    made no edit, the cache is rebuilt from the logs as after an edit, and nothing is left due. */
 static void test_read_error(void)
 {
-    static const char *names[] = {"put_on_day",  "set_start",       "create_step",
-                                  "move_step",   "change_budget",   "create_task",
-                                  "start_timer", "move_to_next_day"};
+    static const char *names[] = {
+        "put_on_day",   "set_start",    "create_step",      "move_step", "change_budget",
+        "create_task",  "start_timer",  "move_to_next_day", "set_title", "set_icon",
+        "set_priority", "tick_step_of", "set_repeat"};
     for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
         static run r;
         direct_start(&r, "1800000000000");
@@ -1215,8 +1218,18 @@ static void test_read_error(void)
                                        &res);
         else if (k == 6)
             e = wp_actions_start_timer(&a, &t, &res);
-        else
+        else if (k == 7)
             e = wp_actions_move_to_next_day(&a, &t, (wp_date){2026, 12, 9}, &res);
+        else if (k == 8)
+            e = wp_actions_set_title(&a, &t, (const uint8_t *)"new", 3, &res);
+        else if (k == 9)
+            e = wp_actions_set_icon(&a, &t, 1, &res);
+        else if (k == 10)
+            e = wp_actions_set_priority(&a, &t, 2, &res);
+        else if (k == 11) /* 2.7: whether T1 is an occurrence is read first */
+            e = wp_actions_tick_step_of(&a, &t, &s, true, &res);
+        else
+            e = wp_actions_set_repeat(&a, &t, WP_REPEAT_DAY, &res);
         vec_check(e == WP_ERR_OK && !res.edited, NULL, "1.9", "%s with a cache read error: %d %d",
                   names[k], (int)e, (int)res.edited);
         vec_check(own_len(&r) == before, NULL, "1.9", "%s with a cache read error wrote", names[k]);
@@ -1262,6 +1275,41 @@ static void test_unknown_items(void)
     e = wp_actions_set_start(&a, &missing, 5, &res);
     vec_check(e == WP_ERR_OK && !res.edited && own_len(&r) == before, NULL, "3.7",
               "set_start of a task with no place");
+    run_end(&r);
+}
+
+/* 3.13: Set the repeat does nothing for a task the snapshot lacks, for Never on a task that does
+   not repeat, or for a task of the To-do list (the shell shows no control for them). */
+static void test_repeat_nothing(void)
+{
+    static run r;
+    direct_start(&r, "1800000000000");
+    char w[256];
+    uint8_t line[512];
+    snprintf(w, sizeof w, "[\"t00000000000000f3\",\"title\",\"Listed\"]");
+    size_t n = make_line(line, sizeof line, 12, w);
+    bool valid = false;
+    wp_edit edit;
+    wp_arena_reset(r.arena);
+    if (wp_line_parse(line, n, r.arena, &valid, &edit) != WP_ERR_OK || !valid ||
+        wp_cache_begin(r.a.store.cache) != WP_ERR_OK ||
+        wp_entries_apply(r.a.store.cache, &edit) != WP_ERR_OK ||
+        wp_cache_commit(r.a.store.cache) != WP_ERR_OK)
+        vec_die("cannot apply the line of a To-do task");
+    wp_act a = mk_act(&r);
+    const wp_id missing = id_of("t00000000000dead0"), t = id_of(T1),
+                listed = id_of("t00000000000000f3");
+    const size_t before = own_len(&r);
+    wp_act_result res = {true, WP_EDITS_WRITTEN};
+    wp_err e = wp_actions_set_repeat(&a, &missing, WP_REPEAT_DAY, &res);
+    vec_check(e == WP_ERR_OK && !res.edited, NULL, "3.13", "Set the repeat of a missing task");
+    res = (wp_act_result){true, WP_EDITS_WRITTEN};
+    e = wp_actions_set_repeat(&a, &t, WP_REPEAT_NEVER, &res);
+    vec_check(e == WP_ERR_OK && !res.edited, NULL, "3.13", "Never on a task that does not repeat");
+    res = (wp_act_result){true, WP_EDITS_WRITTEN};
+    e = wp_actions_set_repeat(&a, &listed, WP_REPEAT_DAY, &res);
+    vec_check(e == WP_ERR_OK && !res.edited, NULL, "3.13", "Set the repeat of a To-do task");
+    vec_check(own_len(&r) == before, NULL, "3.13", "Set the repeat that does nothing wrote");
     run_end(&r);
 }
 
@@ -2171,6 +2219,7 @@ int main(int argc, char **argv)
     }
     vec_check(rows > 800, NULL, "3.2", "%ld rows", rows);
     test_read_error();
+    test_repeat_nothing();
     test_unknown_items();
 #ifdef WP_HAS_UNDO_SLOTS
     sweep_arena_rooms();

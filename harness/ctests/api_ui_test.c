@@ -4164,6 +4164,8 @@ CALL(r_icon_of, wp_set_icon(core, FIRST4, "run"))
 CALL(r_prio_of, wp_set_priority(core, FIRST4, 2))
 CALL(r_start_of, wp_set_start(core, FIRST4, 500))
 CALL(r_part_of, wp_put_on_day(core, FIRST4, day_of(DAY4), 3))
+CALL(r_move_of, wp_put_on_day(core, FIRST4, day_of(TOMORROW4), 2))
+CALL(r_done_of, wp_tick(core, FIRST4))
 CALL(r_icon_plain, wp_set_icon(core, id_of(N1), "run"))
 CALL(r_prio_plain, wp_set_priority(core, id_of(N1), 2))
 CALL(r_tick_plain, wp_tick_step_of(core, id_of(N1), id_of(RS2)))
@@ -4178,6 +4180,9 @@ static const rep_case rep_cases[] = {
     {"the priority from an occurrence", "-", true, r_prio_of},
     {"the start time from an occurrence", "-", true, r_start_of},
     {"the part from an occurrence", "-", true, r_part_of},
+    {"a step's tick on an occurrence's card of the glance", "settings," DAY4 ",-", true, r_tick_of},
+    {"an occurrence moved to tomorrow", "-", true, r_move_of},
+    {"an occurrence ticked", "-", true, r_done_of},
     {"the icon of a task", "day," DAY4 "," N1, false, r_icon_plain},
     {"the priority of a task", "day," DAY4 "," N1, false, r_prio_plain},
     {"a step's tick of a task", "day," DAY4 "," N1, false, r_tick_plain},
@@ -4192,7 +4197,7 @@ static void rep_setup(seq *q, const rep_case *c)
     char ui[64];
     wp_id first = FIRST4;
     snprintf(ui, sizeof ui, "day," DAY4 ",%s", first.text);
-    rep_series(q, ui);
+    rep_series(q, strcmp(c->ui, "-") == 0 ? ui : c->ui);
 }
 
 /* 0.1: every allocation failing in turn: the call gives WP_OK or WP_NO_MEMORY, and once it goes
@@ -4234,7 +4239,7 @@ static void test_repeat_memory(void)
 static void test_repeat_cache_read(void)
 {
     static seq q;
-    for (int loaded = 0; loaded < 2; loaded++) {
+    for (int loaded = 0; loaded < 3; loaded++) {
         for (size_t i = 0; i < COUNT(rep_cases); i++) {
             const rep_case *c = &rep_cases[i];
             rep_setup(&q, c);
@@ -4243,10 +4248,19 @@ static void test_repeat_cache_read(void)
                 spoil_loaded(&q);
             else
                 spoil_cache(q.core);
+            /* 2: and the cache cannot be deleted: the app ends (1.9). */
+            q.dev.fail_delete_cache = loaded == 2;
             wp_status st = c->call(q.core);
-            vec_check(st == WP_OK && q.core->store.exit == WP_OK && own_len(&q) == own0, NULL,
-                      "1.9", "%s with the cache unreadable (%s): status %d, own log %zu, was %zu",
-                      c->name, loaded ? "loaded before" : "not loaded", (int)st, own_len(&q), own0);
+            if (loaded == 2)
+                vec_check(st == WP_EXIT_NO_LOCAL_DATA &&
+                              q.core->store.exit == WP_EXIT_NO_LOCAL_DATA && own_len(&q) == own0,
+                          NULL, "1.9", "%s with the cache unreadable and undeletable: status %d",
+                          c->name, (int)st);
+            else
+                vec_check(
+                    st == WP_OK && q.core->store.exit == WP_OK && own_len(&q) == own0, NULL, "1.9",
+                    "%s with the cache unreadable (%s): status %d, own log %zu, was %zu", c->name,
+                    loaded ? "loaded before" : "not loaded", (int)st, own_len(&q), own0);
             seq_end(&q);
         }
     }
@@ -4313,6 +4327,53 @@ static void test_repeat_edges(void)
     }
     vec_check(text != NULL && has_first && !has_third, NULL, "12.2",
               "the export and the occurrences with no entry");
+    seq_end(&q);
+
+    /* 3.6, 3.7: the part of an occurrence that follows its series is the series'; the start time
+       set from it goes when the part changes to another. */
+    {
+        char ui[64];
+        const wp_id first = FIRST4;
+        snprintf(ui, sizeof ui, "day," DAY4 ",%s", first.text);
+        rep_series(&q, ui);
+    }
+    core = q.core;
+    vec_check(wp_put_on_day(core, FIRST4, day_of(DAY4), 1) == WP_OK &&
+                  wp_set_start(core, FIRST4, 500) == WP_OK &&
+                  wp_put_on_day(core, FIRST4, day_of(DAY4), 3) == WP_OK,
+              NULL, "3.6", "setup: the same part, a start, then another part");
+    load_items(&q);
+    {
+        const size_t s = wp_items_task(&core->items, (const uint8_t *)N1, 17);
+        vec_check(s != SIZE_MAX && core->items.tasks[s].place.part == 3 &&
+                      core->items.tasks[s].place.start == -1,
+                  NULL, "3.6", "the series' part and start after a part of the occurrence");
+    }
+    /* 7.5: Undo of the length from an occurrence's card is the series' slot. */
+    {
+        const wp_field f = {WP_FIELD_LENGTH, {{0}}, 0};
+        vec_check(wp_field_changed(core, f, "45", NULL) == WP_OK &&
+                      wp_field_enter(core, f) == WP_OK,
+                  NULL, "3.3", "setup: the length from an occurrence");
+        own = own_len(&q);
+        const wp_id series = id_of(N1);
+        const wp_undo_slot *slot = wp_undo_find(&core->undo, &series, WP_UNDO_LENGTH);
+        vec_check(slot != NULL && wp_undo(core, FIRST4, WP_UNDO_LENGTH, slot->stamp) == WP_OK &&
+                      own_len(&q) > own,
+                  NULL, "7.5", "Undo of the length from an occurrence's card");
+    }
+    seq_end(&q);
+    rep_start(&q, "day," DAY4 "," N1);
+    core = q.core;
+    {
+        const wp_field f = {WP_FIELD_LENGTH, {{0}}, 0};
+        vec_check(wp_field_changed(core, f, "45", NULL) == WP_OK &&
+                      wp_field_enter(core, f) == WP_OK,
+                  NULL, "3.3", "setup: the length of a task");
+        own = own_len(&q);
+        vec_check(undo_slot(core, N1, WP_UNDO_LENGTH) == WP_OK && own_len(&q) > own, NULL, "7.5",
+                  "Undo of the length of a task");
+    }
     seq_end(&q);
 
     /* 2.7: the series stops being one (its place null, written elsewhere): its occurrence is no
