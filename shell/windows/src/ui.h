@@ -101,6 +101,7 @@ typedef enum wpw_menu {
     WPW_MENU_PART,      /* Time of day: To-do or a part (3.6) */
     WPW_MENU_DATE,      /* a month of days (3.6) */
     WPW_MENU_PRIO,      /* 3.3 */
+    WPW_MENU_REPEAT,    /* Never, Every day, ... (wp_repeat) */
     WPW_MENU_STEP_ICON, /* 3.8: the icon of the step `menu_step` */
 } wpw_menu;
 

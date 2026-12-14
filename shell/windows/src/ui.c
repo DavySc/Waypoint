@@ -33,6 +33,10 @@ static const char *const S_CHANGE = "Change";
 static const char *const S_LENGTH = "Duration (min)";
 static const char *const S_PART = "Time of day";
 static const char *const S_DATE = "Date";
+static const char *const S_REPEAT = "Repeat";
+/* Davy's reference, in the order of wp_repeat. */
+static const char *const S_REPEATS[5] = {"Never", "Every day", "Every weekday", "Every week",
+                                         "Every month"};
 static const char *const S_NO_DATE = "No date";
 static const char *const S_MONTHS[12] = {"January",   "February", "March",    "April",
                                          "May",       "June",     "July",     "August",
@@ -404,6 +408,22 @@ static void tick(ctx *c, float x, float y, bool ticked, wp_id task, bool step)
     }
 }
 
+/* The tick of a step on a card of a repeating task: the step of that
+   card's occurrence (wp_tick_step_of). */
+static void step_tick_of(ctx *c, float x, float y, bool ticked, wp_id task, wp_id step)
+{
+    tick(c, x, y, ticked, step, true);
+    if (c->l->hit_count > 0 && c->s->can_edit) {
+        wpw_hit *h = &c->l->hits[c->l->hit_count - 1];
+        if (h->kind == WPW_HIT_ACTION &&
+            (h->action.kind == WPW_ACT_TICK_STEP || h->action.kind == WPW_ACT_UNTICK_STEP)) {
+            h->action.kind = ticked ? WPW_ACT_UNTICK_STEP_OF : WPW_ACT_TICK_STEP_OF;
+            h->action.id = task;
+            h->action.id2 = step;
+        }
+    }
+}
+
 /* Family of an icon, for its tint (Desktop.dc.html: code 1, run 2,
    cards 3, the rest 4). */
 int wpw_icon_family(const char *name)
@@ -604,7 +624,7 @@ static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open
        card's foot, beside the control (Davy's reference, 2026-12-10). */
     bool folds = steps && k->fold != WP_FOLD_NONE;
     size_t n = k->text_count - (steps ? 1 : 0);
-    bool sub = k->priority != NULL || n > 0;
+    bool sub = k->priority != NULL || n > 0 || k->repeat;
     float body = th + (sub ? 18 : 0) + (steps && !folds ? 22 : 0);
     float h = 8 + body + 8;
     if (h < 50) {
@@ -625,7 +645,12 @@ static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open
     text(c, (wpw_rect){tx, ty, tw, th}, k->title, WPW_F_BODY_BOLD,
          k->ticked ? WPW_C_MUTED : WPW_C_TEXT, WPW_TEXT_WRAP | (k->ticked ? WPW_TEXT_STRIKE : 0));
     if (sub) {
-        texts_line(c, tx, ty + th, tw, k, false, n);
+        /* A repeating task: the repeat glyph leads its texts line. */
+        float rw = k->repeat ? 18.0f : 0.0f;
+        if (k->repeat) {
+            icon(c, (wpw_rect){tx, ty + th + 3, 12, 12}, "repeat", WPW_C_MUTED);
+        }
+        texts_line(c, tx + rw, ty + th, tw - rw, k, false, n);
     }
     if (steps && !folds) {
         step_bar(c, tx, ty + th + (sub ? 18 : 0) + 4, k, done, all);
@@ -644,7 +669,13 @@ static float card(ctx *c, float x, float y, float w, const wp_card *k, bool open
              st->icon != NULL ? st->icon : "task", (wpw_colour)(WPW_C_T1F + 2 * (f - 1)));
         text(c, (wpw_rect){tx, sy, x + w - 44 - tx, WPW_CARD_STEP_H}, st->title, WPW_F_BODY_BOLD,
              st->ticked ? WPW_C_MUTED : WPW_C_TEXT, st->ticked ? WPW_TEXT_STRIKE : 0);
-        tick(c, x + w - 40, sy + (WPW_CARD_STEP_H - 36) / 2, st->ticked, st->step, true);
+        if (k->repeat) {
+            /* Occurrences share step ids: the step of this card's task. */
+            step_tick_of(c, x + w - 40, sy + (WPW_CARD_STEP_H - 36) / 2, st->ticked, k->task,
+                         st->step);
+        } else {
+            tick(c, x + w - 40, sy + (WPW_CARD_STEP_H - 36) / 2, st->ticked, st->step, true);
+        }
         sy += WPW_CARD_STEP_H;
     }
     if (folds) {
@@ -1644,6 +1675,20 @@ static float task_pane(ctx *c, float x, float y, float w)
     y += rh;
     line(c, x + 16, y, w - 32, 0, WPW_C_EDGE);
 
+    /* Repeat (docs/PLAN.md "Repeating tasks"), while the core shows it. */
+    if (s->task_has_repeat_control) {
+        row_label(c, x, y, rh, S_REPEAT);
+        int rv = (int)s->task_repeat;
+        const char *now = S_REPEATS[rv >= 0 && rv < 5 ? rv : 0];
+        wpw_rect r = row_pill(c, right, y, rh, now, true, menu == WPW_MENU_REPEAT);
+        menu_opener(c, r, WPW_MENU_REPEAT);
+        if (menu == WPW_MENU_REPEAT) {
+            opener = r;
+        }
+        y += rh;
+        line(c, x + 16, y, w - 32, 0, WPW_C_EDGE);
+    }
+
     row_label(c, x, y, rh, S_LENGTH);
     {
         wp_field len = {WP_FIELD_LENGTH, k->task, 0};
@@ -1833,6 +1878,17 @@ static float task_pane(ctx *c, float x, float y, float w)
             wp_day base = placed && part >= 0 ? day : st->last_day;
             float mb = date_menu(c, opener, x, x + w, base, placed ? part : 0, false) + 12;
             bottom = mb > bottom ? mb : bottom;
+        } else if (menu == WPW_MENU_REPEAT) {
+            wpw_rect box = menu_box(c, opener, x, x + w, 200, 5 * 36 + 12);
+            float oy = box.y + 6;
+            for (int r = 0; r < 5; r++) {
+                wpw_hit *h = menu_option(c, box, &oy, S_REPEATS[r], (int)s->task_repeat == r,
+                                         WPW_ACT_SET_REPEAT);
+                if (h != NULL) {
+                    h->action.n = r;
+                }
+            }
+            bottom = box.y + box.h + 12 > bottom ? box.y + box.h + 12 : bottom;
         } else if (menu == WPW_MENU_PRIO) {
             wpw_rect box = menu_box(c, opener, x, x + w, 200, 4 * 36 + 12);
             float oy = box.y + 6;

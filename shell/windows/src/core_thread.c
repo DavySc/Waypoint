@@ -145,6 +145,12 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
                                        a->text2 != NULL ? a->text2 : "");
     case WPW_ACT_SHOW_OTHER_SUGGESTIONS:
         return wp_show_other_suggestions(core);
+    case WPW_ACT_SET_REPEAT:
+        return wp_set_repeat(core, a->id, (wp_repeat)a->n);
+    case WPW_ACT_TICK_STEP_OF:
+        return wp_tick_step_of(core, a->id, a->id2);
+    case WPW_ACT_UNTICK_STEP_OF:
+        return wp_untick_step_of(core, a->id, a->id2);
     case WPW_ACT_FOLD_STEPS:
         return wp_fold_steps(core, a->id);
     case WPW_ACT_UNFOLD_STEPS:
