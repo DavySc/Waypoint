@@ -1234,6 +1234,42 @@ start time later than now, or one of a later part, in favour of an
 earlier untimed one (now strictly the order of 4.2)? (3) should a widget
 offer "Undo" of a length it shows (now not a glance control)?
 
+## Learning beyond the timer (edge batch 2)
+
+SPEC changes (commit f9185d4): 8.2, 8.3 and 8.6 (a "usually" from two
+samples, m the greater of the two; 8.6 line 1 "Last two times: a · b"),
+6.6 (time entered after the fact for a task untimed today), 2.3 (a
+segment's optional `"typed": true`), 6.1 (E ignores typed segments), 7.1,
+7.5 and U3 (Undo of a typed segment), 10.7 (text 5 "how long?") and 10.10
+(the next task skips tasks whose start is after the current time of day).
+`WaypointTimer.tla` is unchanged: typed segments are outside the model
+(spec section 6).  `waypoint.h` changes only additively.
+
+| # | Decision |
+|---|---|
+| D-L-1 | **Two samples.**  `wp_usually_round(samples, count)` takes 2 or 3; with two, m is the greater.  `wp_notes_key_usual` needs two (it was three), so 3.2 and 3.11 (a new task's length) and the note of 8.4 follow; `wp_notes_last` writes "Last three times: " or "Last two times: ". |
+| D-L-2 | **Untimed today** (`wp_notes_untimed`): visible, `done` not null and at or after the start of today, no segment of the task at all (any device's, typed or not: `wp_task_rec.timed`, set in `items.c measure`), and not the task of this install's run.  The `done` read is the raw value of the record, as 6.6 says, not the effective one of a running card. |
+| D-L-3 | **The field.**  `WP_FIELD_TYPED_MINUTES` is a number field of the task view (its `item` names the task view, as for the length field); shown while the open task is untimed today, never prefilled, discarded by 0.7 when it stops being shown (un-tick, a segment arrives, the date changes).  Enter in it does nothing; only Save commits it. |
+| D-L-4 | **Save** is `wp_save_typed_minutes(core, task, done)`: `done` is `wp_screen.typed_done`, the `done` the screen showed; 0.1 takes the press only while that task view is open, the task is untimed today and its `done` is still that one.  It commits the field (0.7); a value 1..1440 writes one new item `g…` with `seg` `{task, by, start: max(0, done − m·60000), end: done, typed: true}` (one random id, drawn only when the edit is made); a value that would make start equal to end writes nothing. |
+| D-L-5 | **E (6.1) ignores typed segments** (`items.c own_seg`), so a typed segment ending after the clock cannot move a timer's start into the future. |
+| D-L-6 | **Undo.**  The typed write fills one slot, field `WP_UNDO_SEGMENT` of the segment's item, before null (`act_mode.typed`); Undo writes `seg` null.  `wp_card.typed_undo` (at the end of `wp_card`) is "Saved N · Undo" (N in the text of 0.4) for the newest such slot on offer of the card's task; it is on every card of the task, the task view's included, and not a control of the glance.  `wp_undo` takes the segment's id as `task` with `WP_UNDO_SEGMENT` (anything else is `WP_INVALID_ARGUMENT`), with the slot stamp as for the other fields. |
+| D-L-7 | **10.10 by the clock.**  The current time of day is the minutes from the start of today to now, 0..1439 (on a day the clock changes this is not the wall-clock reading); 0 when today was replaced by 1970-01-01, 1439 by 9999-12-31 (`core.today_replaced`).  The next task is the first undone task of today through parts 0 to 3 whose start is null or not after it, else the first undone one; `next_change` gains `today_start + start·60000` of the least later start while there is no running card and today is not replaced (0.1). |
+| D-L-8 | **API** (additive): `WP_FIELD_TYPED_MINUTES` (end of `wp_field_kind`), `wp_save_typed_minutes`, `WP_UNDO_SEGMENT` (end of `wp_undo_field`), `wp_card.typed_undo`, and at the end of `wp_screen` `typed_label`, `typed_minutes`, `typed_done`.  Comment (D) of WO-3.01 amended (test_header_freeze `AMENDED`). |
+| D-L-9 | **Scopes.**  6.6 is M5's: the M3 and M4 references have no untimed task, their vocabularies leave the steps `typed` and `typed_undo`, the press and the field out, and their projections drop text 5, the task view's `typed` and `typed_undo` (which the core shows).  The later starts of 10.10 are in `next_change` on both sides of every scope.  M5 gains 6.6, the press, the two steps and test_learning. |
+| D-L-10 | **Checks.**  Reference: `usually.py`, `timer.py` (`untimed_today`, `save_typed`, `last_end`), `fields.py`, `views.py` (`next_task`, `later_starts`, `_control`), `screen.py`, `lists.py typed_undo_line`; `harness/tests/test_learning.py` (32 plants, every one found by its tests).  Core: `usually.c`, `notes.c`, `items.c`, `values.c`, `actions.c wp_actions_save_typed`, `undoline.c`, `screen.c`, `api_ui.c`.  Vectors (new phases last, TEST-11): `usually` `round2` rows; `api_ui4` `_a8_scripts`.  Layer 3: steps `typed` (weight 3) and `typed_undo` (weight 2).  Hints of every scope measured again.  Off `plants.KNOWN_MISSES`: `test_sim_plants.MoveActsWithoutAnOffer`, `test_usually.LinesSayNoneFree`.  On it, with reasons (CHECK-CHANGE for the first two, found before): `test_views.ANoteOfAnyTaskInTheTaskView`, `test_steps.RenameCutNotCleanedAgain`, and `test_learning` `EIncludesTypedSegments`, `NextSkipsTheCurrentMinute`, `NextAtTheEndsByTheClock`, `SecondSaveWritesADuplicate`, `TypedFalseAccepted`; on the M5 list `test_learning.LastThreeTimesWithTwo` (the note is M6's). |
+
+What a shell changes: nothing is required (new members at the ends of
+`wp_card` and `wp_screen`, new enum values at the ends).  To show the
+feature: the card draws its texts as before (text 5 comes as a grey
+text); the task view draws, while `typed_label` is set, the label, the
+number field `typed_minutes` (`WP_FIELD_TYPED_MINUTES`) and a "Save"
+button that calls `wp_save_typed_minutes(core, task, typed_done)`; a card
+draws `typed_undo` like `length_undo`, its Undo calling `wp_undo(core,
+typed_undo.task, WP_UNDO_SEGMENT, typed_undo.stamp)`.  The Android codec
+(the JNI copy of `wp_screen`) and the Windows snapshot (`shell/windows`)
+need no change now and lose nothing they show; to offer the feature they
+copy `typed_undo` of a card and the three task-view members.
+
 ## Quality evidence (agent-trust proposal, Davy, 2026-12-09)
 
 Waypoint is built almost entirely by agents. When a milestone gate or a
