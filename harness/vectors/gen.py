@@ -719,6 +719,15 @@ def value_candidates(rng):
         by = rng.choice(["0123456789abcdef", "0123456789ABCDEF", "x"])
         cand.append(('{"task":"t1","by":"%s","start":%d,"end":%d}' % (by, st, en)).encode())
         cand.append(('{"task":%s,"start":%d}' % (rng.choice(['"t1"', "1", "null"]), st)).encode())
+    # 2.1 `repeat` and `occ` (docs/PLAN.md D-R-1, D-R-5): an `until` or `every` of another
+    # type, a name that is no rule, a member missing.
+    for every in ('"day"', '"weekday"', '"week"', '"month"', '"year"', '5', 'null'):
+        for until in ('null', '"2026-12-01"', '"2026-13-01"', '5', '"x"'):
+            cand.append(('{"every":%s,"until":%s}' % (every, until)).encode())
+    cand += [b'{"every":"day"}', b'{"until":null}']
+    for task in ('"t0123456789abcdef"', '"s0123456789abcdef"', '5'):
+        for day in ('"2026-12-01"', '"2026-02-30"', '5'):
+            cand.append(('{"task":%s,"day":%s}' % (task, day)).encode())
     return cand
 
 
