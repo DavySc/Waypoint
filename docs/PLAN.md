@@ -1328,14 +1328,23 @@ Steps, in order (tick each here when done):
    `test_timer_glance_and_next_task` (an occurrence's timer and measured
    minutes, Set the repeat stopping a plain task's timer, the glance and
    the next task) and `test_the_glance_on_rule_days`, with three plants.
-3. [ ] Hints measured again for every scope (whole, M3, M4, M5) from
-   sequence 0; `WAYPOINT_SLOW=1` `test_compare.py` judges `KNOWN_MISSES`.  In progress
-   (2026-12-14): the hints of the merge's corpus all differ from those
-   committed (measured before the merge).  Runner, outside the repository:
-   `/home/claude/tools_tmp/hints_run.py WORKER 4 SECONDS
-   /home/claude/tools_tmp/hints.jsonl` from the repository root, four
-   workers in chunks of ~7 minutes; it appends (scope, plant, found_at or
-   partial) and resumes.  `ctest` passes on gcc after commit 8c82db4.
+3. [x] Hints measured again for every scope (whole, M3, M4, M5) from
+   sequence 0 (2026-12-14; the hints of the merged corpus all differed);
+   every slow test of `test_compare.py` passes (the known misses judged by
+   the same check, resumably).  Whole: `test_hand_order.PosThenId` and
+   `test_sim_plants.MoveActsWithoutAnOffer` are found again and leave
+   `plants.KNOWN_MISSES` (37 left).  M3 (156): gains the two timer plants
+   of `test_repeat` (`_TIMER_RULE`, `_TIMER`).  M4 (73): gains them and
+   `PosThenId` (now a plant of the scope, not within 1000); loses
+   `test_views.DeleteOnTheCard` (184) and `MoveFromTheFirstDay` (795).  M5
+   (42): gains `test_repeat.NextStepByTheSeriesSteps` (`_SUGGESTED`),
+   `test_card_steps.FoldForgottenWithoutSteps`,
+   `test_lists.DeletedLineOnlyWhenTheNewestIsOnOffer`,
+   `test_views.StartOnACardThatIsNotShown`; loses `DeleteOnTheCard` (37).
+   The scope lists no longer name `TickOnAFoldedCard`,
+   `ANoteOfAnyTaskInTheTaskView`, `DeleteOnAListedTaskNotShown`,
+   `DeleteOnlyInTheTaskView`: the whole comparison misses them, so they are
+   no plants of a scope (two checks of `test_compare.py` failed on it).
 4. [ ] Coverage gate: `harness/coverage/local.sh` with 0 gaps.
 5. [ ] `tools/ci-local`.
 
