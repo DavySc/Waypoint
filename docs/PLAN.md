@@ -1317,11 +1317,17 @@ Steps, in order (tick each here when done):
 1. [x] Conflicts resolved, builds, ctest passes; merge committed.  The
    snapshot (`items.c`) then loaded whole whenever a task had a `repeat`
    or an `occ`, or the window changed (stage 1).
-2. [ ] `items.c` stage 2: occurrences with the patches of #76 (the records
-   of the cache stay sorted in `task_buf`; the occurrences with no entry
-   are a tail after them, rebuilt at each change; a window change reads
-   nothing from the cache); `items_patch_test.c` with series, occurrences
-   and windows.
+2. [x] `items.c` stage 2: occurrences with the patches of #76 (the records
+   of the cache stay sorted in `task_buf`, each with its own values of
+   what an occurrence reads from its series (`wp_task_rec.own`); the
+   occurrences with no entry are a tail after them, rebuilt at each load,
+   patch and window change; a window change reads nothing from the cache;
+   a record whose key changes with its series is ordered again);
+   `items_patch_test.c` with rules, occurrence edits and segments, and
+   windows that change between gets (commit 0065824).  `test_repeat.py`:
+   `test_timer_glance_and_next_task` (an occurrence's timer and measured
+   minutes, Set the repeat stopping a plain task's timer, the glance and
+   the next task) and `test_the_glance_on_rule_days`, with three plants.
 3. [ ] Hints measured again for every scope (whole, M3, M4, M5) from
    sequence 0; `WAYPOINT_SLOW=1` `test_compare.py` judges `KNOWN_MISSES`.
 4. [ ] Coverage gate: `harness/coverage/local.sh` with 0 gaps.
