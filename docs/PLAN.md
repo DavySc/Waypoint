@@ -1345,7 +1345,16 @@ Steps, in order (tick each here when done):
    `ANoteOfAnyTaskInTheTaskView`, `DeleteOnAListedTaskNotShown`,
    `DeleteOnlyInTheTaskView`: the whole comparison misses them, so they are
    no plants of a scope (two checks of `test_compare.py` failed on it).
-4. [ ] Coverage gate: `harness/coverage/local.sh` with 0 gaps.
+4. [x] Coverage gate: `harness/coverage/local.sh` with 0 gaps (0 without
+   an entry, 0 entries that match nothing).  `uncovered.tsv` against
+   `origin/main`: 35 new reason rows (arena allocations of the snapshot's
+   tail and window, the outcomes that follow from them, and the
+   unreachable ones such as a today outside the clamped range); four
+   `act_edit` rows now name `act_edit_writes`; the stale `order_all` and
+   `sorted_refs` rows are gone.  New checks from the spec in
+   `api_ui_test.c` (test_repeat_*), `actions_test.c`
+   (test_repeat_nothing, read errors), `items_patch_test.c` (allocation
+   sweeps of a patch and of a whole load) and `repeat_test.c`.
 5. [ ] `tools/ci-local`.
 
 ### Progress (for a restarted agent)
