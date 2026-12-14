@@ -578,10 +578,11 @@ static wp_err device_name_put(sctx *c, const char id[17])
     size_t json_len = 0;
     wp_err e = wp_effective_value(c->in->store->cache, item, sizeof item, (const uint8_t *)"name",
                                   4, c->arena, &json, &json_len);
+    if (e != WP_ERR_OK)
+        return e;
     bool valid = false;
     wp_json_doc doc;
-    if (e == WP_ERR_OK)
-        e = wp_json_parse(json, json_len, c->arena, &valid, &doc);
+    e = wp_json_parse(json, json_len, c->arena, &valid, &doc);
     if (e != WP_ERR_OK)
         return e;
     WP_ASSERT(valid && doc.nodes[0].kind == WP_JSON_STRING);
