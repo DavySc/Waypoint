@@ -54,7 +54,8 @@ endif()
 find_package(Threads REQUIRED)
 add_library(wpa_native STATIC
   src/host_posix.c src/screen_codec.c
-  ${WPW_SRC}/bridge.c ${WPW_SRC}/snapshot.c ${WPW_SRC}/plat_thread.c ${WPW_SRC}/core_thread.c)
+  ${WPW_SRC}/bridge.c ${WPW_SRC}/snapshot.c ${WPW_SRC}/plat_thread.c ${WPW_SRC}/core_thread.c
+  ${WPW_SRC}/wtf8.c)
 target_include_directories(wpa_native PUBLIC src ${WPW_SRC} ${WAYPOINT_ROOT}/core/include)
 target_link_libraries(wpa_native PUBLIC ${WPA_CORE_LIB} Threads::Threads)
 

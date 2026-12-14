@@ -102,3 +102,31 @@ wp_err wp_fmt_damaged(wp_buf *out, int64_t n)
     }
     return wp_buf_append(out, s, len);
 }
+
+wp_err wp_fmt_conflicts(wp_buf *out, uint64_t n)
+{
+    char s[WP_FMT_MAX];
+    size_t len = put_decimal(s, 0, n);
+    len =
+        put_str(s, len, n == 1 ? " conflict copy in the folder" : " conflict copies in the folder");
+    return wp_buf_append(out, s, len);
+}
+
+wp_err wp_fmt_last_change(wp_buf *out, int64_t l, int64_t start)
+{
+    char s[WP_FMT_MAX];
+    size_t len = put_str(s, 0, "last change ");
+    if (l >= start) {
+        len = put_str(s, len, "today");
+    } else {
+        const uint64_t back = (uint64_t)(start - l);
+        const uint64_t days = (back + 86399999u) / 86400000u; /* >= 1 */
+        if (days == 1) {
+            len = put_str(s, len, "yesterday");
+        } else {
+            len = put_decimal(s, len, days);
+            len = put_str(s, len, " days ago");
+        }
+    }
+    return wp_buf_append(out, s, len);
+}

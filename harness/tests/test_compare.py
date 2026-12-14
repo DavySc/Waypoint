@@ -97,16 +97,16 @@ REACHED = Reach()
 for _n in range(300):
     record(generate.sequence(_n), reach=REACHED)
 
-OUTCOMES = {"written", "dropped", "behind", "refused", "failed", "rebuilt",
+# "disabled": the name of the device is given in the mode of 1.10 too
+# (1.15; the device_name step, docs/PLAN.md D-D-6), and no edit is made.
+OUTCOMES = {"written", "dropped", "behind", "refused", "failed", "rebuilt", "disabled",
             "last step: written", "last step: failed", "last step: rebuilt",
             "last step: refused"}
 # Never reached, and why:
-#   "disabled": in the mode of 1.10 the controls are disabled and dirty
-#     fields are dropped, so no event gets as far as an edit;
 #   "last step: behind", "last step: dropped": the last step of a pass
 #     runs right after the pass read the own log, and the rules of 6.3
 #     never write a value that is already there.
-NOT_REACHED = {"disabled", "last step: behind", "last step: dropped"}
+NOT_REACHED = {"last step: behind", "last step: dropped"}
 
 
 def test_every_step_and_event_runs():
@@ -116,8 +116,8 @@ def test_every_step_and_event_runs():
     controls = set(re.findall(r"([a-z_]+)\(", listed))
     # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
     # set_step_icon: D-I-4; suggestions: 3.11, 4.5; the Month view and the add sheet: D-MA-5;
-    # save_typed_minutes: D-L-4
-    assert len(controls) == 58 and OUTSIDE_THE_CORPUS <= controls
+    # save_typed_minutes: D-L-4; set_device_name (no control, the name of 1.15): D-D-6
+    assert len(controls) == 59 and OUTSIDE_THE_CORPUS <= controls
     assert {"press " + name for name in controls - OUTSIDE_THE_CORPUS} <= set(REACHED.events)
     assert not {"press " + name for name in OUTSIDE_THE_CORPUS} & set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
@@ -176,7 +176,8 @@ def test_every_part_of_the_screen_held_something():
                 "note.use", "note.keep", "panel.task", "question.text",
                 "question.minutes_spent.content", "settings.budgets.content",
                 "settings.damaged", "settings.clock_warning", "settings.folder_error",
-                "settings.folder"):
+                "settings.folder", "settings.this_device", "settings.devices",
+                "settings.conflict_copies"):
         assert any(k == key or k.startswith(key + " ") or k.startswith(key + ".")
                    for k in keys), key
 
@@ -384,7 +385,7 @@ LATER_CARD_KEYS = ("timer", "timer_display", "len_undo", "len_undo_stamp")
 
 
 def test_the_scope_names_controls_and_steps_that_exist():
-    assert M3.presses <= set(PRESSES) and len(M3.presses) == 17
+    assert M3.presses <= set(PRESSES) and len(M3.presses) == 18   # set_device_name: D-D-6
     assert M3.fields == {"minutes_spent", "typed_minutes"}
     assert M3.left_out < set(VOCABULARY)
     assert set(M3.vocabulary) == set(VOCABULARY) - M3.left_out
@@ -397,8 +398,10 @@ def test_a_step_left_out_makes_only_operations_of_later_milestones():
     # not allow; every other kind of the vocabulary makes one that it does
     # allow somewhere in the corpus.  The glance steps are left out for
     # another reason (scope.GLANCE_STEPS): they press controls of the
-    # glance, which the scope projects away.
-    for kind in sorted(M3.left_out - set(scope.GLANCE_STEPS)):
+    # glance, which the scope projects away; and so is the device_name
+    # step (scope.DEVICE_STEPS), whose name is given after a restart and
+    # whose lines the scope projects away.
+    for kind in sorted(M3.left_out - set(scope.GLANCE_STEPS) - set(scope.DEVICE_STEPS)):
         spec = VOCABULARY[kind][1]
         step = (kind,) + tuple("x" if a in ("t", "u") else 0 for a in spec)
         steps = [("create", 0, 0, "x"), ("open_task", 0, 0), step]
@@ -564,8 +567,12 @@ def test_the_scope_reaches_every_way_an_edit_ends():
     # reference's `end_after_read_pass` does nothing; core/src/store.h:
     # the last step is NULL until M5).  No edit is made there, so none
     # can end there.
+    # Nor "disabled": in the mode of 1.10 the controls are disabled and dirty
+    # fields are dropped, and the device_name step, which gives the name
+    # there, is left out of the scope (scope.DEVICE_STEPS).
     got = {name for name in SCOPED.outcomes if not name.startswith("user action")}
-    assert got == {name for name in OUTCOMES if not name.startswith("last step")}
+    assert got == {name for name in OUTCOMES
+                   if not name.startswith("last step") and name != "disabled"}
     assert {"behind", "refused", "failed", "rebuilt"} <= got
 
 

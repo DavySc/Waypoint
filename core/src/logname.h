@@ -8,6 +8,9 @@
 #include "buf.h"
 #include "err.h"
 
+/* The length of "<16 hex>.log" (1.2): a log of another length is a copy (1.15). */
+enum { WP_LOGNAME_OWN_LEN = 20 };
+
 /* 1.1: the name starts with 16 lowercase hex digits and ends with ".log". */
 bool wp_logname_is_log(const char *name);
 

@@ -136,7 +136,24 @@ private fun MainPage(s: Screen) {
     NavRow("folder", Words.FOLDER, s.folder?.substringAfterLast('/') ?: "", "settings:folder", plain = true) { page = Page.FOLDER }
     NavRow("book", Words.DATA, "", "settings:data", plain = true) { page = Page.DATA }
     Lines(s)
+    Devices(s)
 }
+
+/** 1.15: this device, a line per other device with its last change, and
+ *  the conflict copies, under the core's "Devices" heading. */
+@Composable
+private fun Devices(s: Screen) {
+    val me = s.thisDevice ?: return
+    Section(DEVICES_HEADING)
+    T(me, Theme.type.small, Theme.colours.text)
+    for (line in s.devices + listOfNotNull(s.conflictCopies)) {
+        Gap(4.dp)
+        T(line, Theme.type.small, Theme.colours.muted)
+    }
+}
+
+/** waypoint.h WP_DEVICES_HEADING. */
+private const val DEVICES_HEADING = "Devices"
 
 /** A bold section heading of the list (Tiimo's "Settings", "Profile"). */
 @Composable

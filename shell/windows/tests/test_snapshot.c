@@ -133,6 +133,33 @@ int main(void)
     }
     wpw_snapshot_free(e);
     memset(&empty, 0, sizeof empty);
+    /* 1.15: this device, the device lines and the conflict copies are copied. */
+    char me[] = "This device: Office PC";
+    char line[] = "Laptop \xc2\xb7 last change today";
+    char copies[] = "1 conflict copy in the folder";
+    wp_device_line dev = {line};
+    empty.view = WP_VIEW_SETTINGS;
+    empty.this_device = me;
+    empty.devices = &dev;
+    empty.device_count = 1;
+    empty.conflict_copies = copies;
+    e = wpw_snapshot_copy(&empty, 0);
+    me[0] = 'X';
+    line[0] = 'X';
+    copies[0] = 'X';
+    dev.text = NULL;
+    CHECK(e != NULL && e->screen.device_count == 1 && e->screen.devices != &dev);
+    if (e != NULL && e->screen.device_count == 1) {
+        CHECK(strcmp(e->screen.this_device, "This device: Office PC") == 0);
+        CHECK(strcmp(e->screen.devices[0].text, "Laptop \xc2\xb7 last change today") == 0);
+        CHECK(strcmp(e->screen.conflict_copies, "1 conflict copy in the folder") == 0);
+        inside(e, e->screen.this_device, 1 << 20);
+        inside(e, e->screen.devices, 1 << 20);
+        inside(e, e->screen.devices[0].text, 1 << 20);
+        inside(e, e->screen.conflict_copies, 1 << 20);
+    }
+    wpw_snapshot_free(e);
+    memset(&empty, 0, sizeof empty);
     /* The folder to watch lives in the block: the caller's text may go. */
     char folder[] = "D:\\Sync\\Waypoint";
     e = wpw_snapshot_copy_watch(&empty, 1, folder);

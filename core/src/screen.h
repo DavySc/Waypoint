@@ -36,7 +36,7 @@ typedef struct wp_screen_in {
    `arena` (the caller's, reset by the caller before; wp_screen_now uses
    core->shown): the screen points into no other memory, so it stays valid
    when the snapshot is reloaded or store->arena reset.  WP_ERR_CACHE:
-   reading N (1.9) or (L, C) (1.11) failed; WP_ERR_NO_MEMORY.  On error
+   reading N (1.9), (L, C) (1.11) or the devices (1.15) failed; WP_ERR_NO_MEMORY.  On error
    *out is unspecified. */
 wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out);
 

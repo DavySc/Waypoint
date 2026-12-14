@@ -65,6 +65,8 @@ wp_kind wp_id_kind(const uint8_t *id, size_t len)
             return WP_KIND_SEGMENT;
         case 'r':
             return WP_KIND_RUN;
+        case 'd':
+            return WP_KIND_DEVICE;
         default:
             break;
         }

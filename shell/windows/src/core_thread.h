@@ -28,6 +28,9 @@ typedef struct wpw_core_thread {
        carries it), replacing it; true when all were written.  May be NULL:
        every export then fails. */
     bool (*write_file)(void *ctx, const char *where, const char *data, size_t len);
+    /* 1.15: the device's name as the system gives it (WTF-8, NUL ended),
+       given to the core after each wp_open; empty: none is given. */
+    char device_name[256];
     void *ctx;
     wpw_thread thread;
 } wpw_core_thread;

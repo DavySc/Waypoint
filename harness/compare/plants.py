@@ -948,8 +948,6 @@ _NO_SUCH_EVENT = ("differs only for an argument no event carries: the fields and
                   "controls above it (fields.py, views.py) clean or refuse it first")
 KNOWN_MISSES = {
     # Plants written for the simulator (layer 4), which finds each of them.
-    "test_sim_plants.EditsInFolderUnavailableMode": _NO_SUCH_EVENT
-        + " (in the mode every control that edits is disabled)",
     "test_sim_plants.UndoWithoutAnOffer": _NO_SUCH_EVENT
         + " (the `stray` and `waited` steps press Undo where it is not on offer, and "
         "the control of 0.1 and 7.5 refuses it before 7.3 is reached)",
@@ -993,9 +991,6 @@ KNOWN_MISSES = {
     "test_values.StepTaskNull":
         "reads a step whose `task` is null as a step of the task \"null\", which is "
         "no task either: the step is on no task view in both",
-    "test_storage_unavailable.EditsInTheMode":
-        "edits in the mode of 1.10 only when an edit is attempted there; controls "
-        "are disabled and dirty fields dropped, so no event attempts one",
     "test_views.TimePassedDoesNothing":
         "the reference's screen() applies what time_passed applies (refresh), and "
         "the shell of the comparison, like a real one, asks for the screen after "
@@ -1051,10 +1046,6 @@ KNOWN_MISSES = {
         "reachable, rare (not within the first 1000 sequences of the corpus with the "
         "steps of 6.6; found before it): a note opened from a task view for another "
         "task's card; test_views.py finds it",
-    "test_steps.RenameCutNotCleanedAgain":
-        "reachable, rare (not within the first 1000 sequences of the corpus with the "
-        "steps of 6.6; found before it): a step renamed to a text whose first 200 "
-        "characters end in white space; test_steps.py finds it",
     "test_learning.EIncludesTypedSegments":
         "reachable, rare: a typed segment of this install that ends after the clock "
         "(a task ticked, then the clock set back, then its time typed and a timer "
@@ -1072,4 +1063,10 @@ KNOWN_MISSES = {
     "test_learning.TypedFalseAccepted":
         "no step writes a segment with \"typed\": false (2.3 allows only true); the "
         "`odd` step's values do not include it; test_learning.py finds it",
+    # The devices in Settings (docs/PLAN.md "Devices in Settings (sync health)",
+    # D-D-8): the device_name step changed the corpus.
+    "test_storage_edit.UndoEmptiesItsSlotWhateverHappened":
+        "reachable, rare (not within the first 1000 sequences of the corpus with the "
+        "device_name step; found before it at 581): an undo whose write 1.12 drops or "
+        "cannot make; test_storage_edit.py finds it",
 }

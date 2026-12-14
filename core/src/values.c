@@ -70,6 +70,7 @@ static const field_spec segment_fields[] = {{"seg", VT_SEG, "null"}};
 static const field_spec run_fields[] = {{"run", VT_RUN, "null"}};
 static const field_spec settings_fields[] = {
     {"budget", VT_BUDGET, "[480,480,480,480,480,480,480]"}};
+static const field_spec device_fields[] = {{"name", VT_TITLE, "\"\""}}; /* 2.5a */
 
 typedef struct kind_spec {
     wp_kind kind;
@@ -78,11 +79,10 @@ typedef struct kind_spec {
 } kind_spec;
 
 #define SPECS(a) a, sizeof(a) / sizeof((a)[0])
-static const kind_spec kind_specs[] = {{WP_KIND_TASK, SPECS(task_fields)},
-                                       {WP_KIND_STEP, SPECS(step_fields)},
-                                       {WP_KIND_SEGMENT, SPECS(segment_fields)},
-                                       {WP_KIND_RUN, SPECS(run_fields)},
-                                       {WP_KIND_SETTINGS, SPECS(settings_fields)}};
+static const kind_spec kind_specs[] = {
+    {WP_KIND_TASK, SPECS(task_fields)},         {WP_KIND_STEP, SPECS(step_fields)},
+    {WP_KIND_SEGMENT, SPECS(segment_fields)},   {WP_KIND_RUN, SPECS(run_fields)},
+    {WP_KIND_SETTINGS, SPECS(settings_fields)}, {WP_KIND_DEVICE, SPECS(device_fields)}};
 
 static bool name_is(const char *name, const uint8_t *s, size_t len)
 {

@@ -215,6 +215,10 @@ class WpAddSheet(Structure):
                 ("create_step", WpInput), ("can_save", c_bool)]
 
 
+class WpDeviceLine(Structure):
+    _fields_ = [("text", c_char_p)]
+
+
 class WpScreen(Structure):
     _fields_ = [
         ("view", c_int), ("banner", c_char_p), ("can_edit", c_bool),
@@ -242,7 +246,9 @@ class WpScreen(Structure):
         ("glance", WpGlanceDay * 2), ("glance_count", c_size_t),
         ("running", POINTER(WpCard)), ("run_start", c_int64),
         ("has_next", c_bool), ("next", WpId),
-        ("typed_label", c_char_p), ("typed_minutes", WpInput), ("typed_done", c_int64)]
+        ("typed_label", c_char_p), ("typed_minutes", WpInput), ("typed_done", c_int64),
+        ("this_device", c_char_p), ("devices", POINTER(WpDeviceLine)),
+        ("device_count", c_size_t), ("conflict_copies", c_char_p)]
 
 
 STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
@@ -255,7 +261,8 @@ STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
            "wp_offer": WpOffer, "wp_suggestion": WpSuggestion,
            "wp_chip": WpChip, "wp_month_day": WpMonthDay, "wp_add_step": WpAddStep,
            "wp_add_sheet": WpAddSheet,
-           "wp_glance_card": WpGlanceCard, "wp_glance_day": WpGlanceDay, "wp_screen": WpScreen}
+           "wp_glance_card": WpGlanceCard, "wp_glance_day": WpGlanceDay,
+           "wp_device_line": WpDeviceLine, "wp_screen": WpScreen}
 
 
 # ---- text ---------------------------------------------------------------------
@@ -565,7 +572,11 @@ def screen_from_c(c):
                            "folder": from_c_text(c.folder),
                            "folder_error": from_c_text(c.folder_error),
                            "damaged": from_c_text(c.damaged_lines),
-                           "clock_warning": from_c_text(c.clock_warning)}
+                           "clock_warning": from_c_text(c.clock_warning),
+                           "this_device": from_c_text(c.this_device),          # 1.15
+                           "devices": [from_c_text(c.devices[i].text)
+                                       for i in range(c.device_count)],
+                           "conflict_copies": from_c_text(c.conflict_copies)}
     if c.task:
         out["task"] = {"card": _card(c.task[0]), "title": _input(c.task_title),
                        "length": _input(c.task_length),
@@ -707,6 +718,10 @@ def screen_to_c(screen):
             c.budgets[i] = c_input(each)
         c.folder, c.folder_error = text(settings["folder"]), text(settings["folder_error"])
         c.damaged_lines, c.clock_warning = text(settings["damaged"]), text(settings["clock_warning"])
+        c.this_device = text(settings["this_device"])                          # 1.15
+        lines = [WpDeviceLine(text(t)) for t in settings["devices"]]
+        c.devices, c.device_count = array(WpDeviceLine, lines), len(lines)
+        c.conflict_copies = text(settings["conflict_copies"])
     task = screen["task"]
     c.task_start = -1
     if task:
@@ -860,6 +875,9 @@ PRESSES = {
     "still_working": ("wp_still_working", None),
     "stop_now": ("wp_stop_now", None),
     "save_minutes_spent": ("wp_save_minutes_spent", None),
+    # 1.15: no control; the shell gives the device's name after a start.
+    "set_device_name": ("wp_set_device_name", lambda name: (
+        name.encode("utf-8", "surrogatepass"),)),
     "save_typed_minutes": ("wp_save_typed_minutes", lambda task, done: (
         id_to_c(task), c_int64(done or 0))),
     "undo": ("wp_undo", lambda task, field, stamp: (

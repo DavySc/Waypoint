@@ -36,6 +36,15 @@ from harness.reference.month import Month
 from harness.reference.add import AddSheet
 
 UNDO_MS = 10000                 # 7.4: an undo slot lives this long past its stamp's l
+DAY_MS = 86400000               # 1.15: the days of "N days ago"
+
+
+def last_change_text(l, start):
+    """1.15: R, counted in days back from the start of today `start`."""
+    if l >= start:
+        return "today"
+    n = -((l - start) // DAY_MS)        # the least N >= 1 with l >= start - N days
+    return "yesterday" if n == 1 else "%d days ago" % n
 
 
 class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, TaskEdits, Steps,
@@ -393,6 +402,50 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
         self._act(self.now(), [(task, "place",
                                 {"day": place["day"], "part": part,
                                  "start": start, "at": place["at"]})])
+
+    # ---- devices (1.15) --------------------------------------------------
+
+    def set_device_name(self, text):
+        """1.15: the interface gives the device's name after a start.  Not
+        a user action: one edit with its own "now" when the cleaned name is
+        not empty and differs from the effective `name` of this install's
+        device item (2.5a); it fills no undo slot and closes nothing.  In
+        "Folder unavailable" mode `App.edit` makes no edit."""
+        name = items.clean_title(items.entered_text(text))
+        item = "d" + self.id
+        if name == "" or name == self.value(item, "name"):
+            return
+        self.edit(self.now(), [(item, "name", name)])
+
+    def device_name(self, install_id):
+        """1.15: the effective `name` of the device item of an install id,
+        or its first 8 characters when that is ""."""
+        return self.value("d" + install_id, "name") or install_id[:8]
+
+    def other_devices(self):
+        """1.15: the other devices, ordered by last change descending, then
+        id, as (install id, last change)."""
+        memo = getattr(self, "_value_memo", None)
+        if memo is not None and "other_devices" in memo:
+            return memo["other_devices"]
+        last = {}
+        for edit, _ in self.cache().values():
+            if edit.d != self.id and edit.l > last.get(edit.d, -1):
+                last[edit.d] = edit.l
+        out = sorted(last.items(), key=lambda dl: (-dl[1], dl[0].encode("ascii")))
+        if memo is not None:
+            memo["other_devices"] = out
+        return out
+
+    def last_change_text(self, l):
+        """1.15: R of a last change at `l`."""
+        return last_change_text(l, self.today_start())
+
+    def device_lines(self):
+        """1.15: "This device: <name>", then one line per other device."""
+        return ("This device: " + self.device_name(self.id),
+                ["%s · last change %s" % (self.device_name(d), self.last_change_text(l))
+                 for d, l in self.other_devices()])
 
     def change_budget(self, index, minutes):
         """3.9.  `index` 0 is Monday."""

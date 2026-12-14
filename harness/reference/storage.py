@@ -34,6 +34,7 @@ CLOCK_WARNING = "A device clock looks wrong"    # 1.14
 
 _LOG = re.compile(r"[0-9a-f]{16}.*\.log", re.DOTALL)
 _INSTALL_ID = re.compile(rb"[0-9a-f]{16}")
+_OWN_NAME = re.compile(r"[0-9a-f]{16}\.log")    # 1.15: a log that is no copy
 
 
 def is_log(name):
@@ -80,6 +81,7 @@ class App(Install):
                                         # and no read pass has read a log
                                         # since (1.9)
         self._rebuilding = False        # the read pass in progress rebuilds it
+        self.conflicts = 0              # 1.15: copies among the logs the last pass listed
         if not private.take_lock():                         # 1.13
             super().__init__(None, clock, rng, private)
             self.exit = ALREADY_RUNNING
@@ -250,6 +252,9 @@ class App(Install):
             logs = [name for name in folder.list() if is_log(name)]
         except FolderError:
             return False
+        # 1.15: the logs whose name is not exactly <16 hex>.log, among the
+        # files of the most recent pass that could list the folder.
+        self.conflicts = sum(1 for name in logs if _OWN_NAME.fullmatch(name) is None)
         own_id = [n for n in logs if n.startswith(self.id) and n != self.own]
         rest = [n for n in logs if not n.startswith(self.id)]
         order = [n for n in logs if n == self.own] + by_name(own_id) + by_name(rest)
@@ -406,6 +411,14 @@ class App(Install):
         if n == 0:
             return None
         return "1 damaged line skipped" if n == 1 else "%d damaged lines skipped" % n
+
+    def conflict_text(self):
+        """The Settings line of 1.15 on conflict copies, or None."""
+        n = self.conflicts
+        if n == 0:
+            return None
+        return "1 conflict copy in the folder" if n == 1 \
+            else "%d conflict copies in the folder" % n
 
     def _question(self, run, now):
         """6.5, 1.10: in "Folder unavailable" mode "the question of 6.5

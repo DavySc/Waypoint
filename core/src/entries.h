@@ -19,6 +19,19 @@ wp_err wp_entries_get(wp_cache *cache, const uint8_t *item, size_t item_len, con
 /* 1.11: (L, C), the greatest (l, c) of all entries; (0, 0) when none. */
 wp_err wp_entries_newest(wp_cache *cache, int64_t *l, int64_t *c);
 
+/* 1.15: an install id other than this install's that is the `d` of at least
+   one entry, and its last change, the greatest `l` among those entries. */
+typedef struct wp_entries_device {
+    char d[17]; /* 16 lowercase hex + NUL */
+    int64_t last;
+} wp_entries_device;
+
+/* 1.15: the other devices of install `own`, appended to `out` as
+   wp_entries_device, by last change descending, then id.  One read of
+   every entry: for Settings only.  WP_ERR_CACHE also when the file breaks
+   the schema's promises (MEM-4). */
+wp_err wp_entries_devices(wp_cache *cache, const char own[17], wp_buf *out);
+
 /* Every entry, in no particular order (wp_test_each_entry).  The
    pointers are valid during the callback only. */
 wp_err wp_entries_each(wp_cache *cache,

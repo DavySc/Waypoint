@@ -26,6 +26,7 @@
 #include "core_thread.h"
 #include "host_posix.h"
 #include "screen_codec.h"
+#include "wtf8.h"
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -199,9 +200,32 @@ static void copy_fixed(JNIEnv *env, jstring s, char *out, size_t cap)
     (*env)->ReleaseStringUTFChars(env, s, c);
 }
 
+/* 1.15: the device's name as UTF-16 from Java, in WTF-8 (wtf8.h: an
+   emoji stays one character, unlike GetStringUTFChars); "" when null, empty
+   or too long for the buffer. */
+static void copy_name(JNIEnv *env, jstring s, char *out, size_t cap)
+{
+    out[0] = '\0';
+    if (s == NULL) {
+        return;
+    }
+    jsize n = (*env)->GetStringLength(env, s);
+    if (n <= 0 || (size_t)n * 3 >= cap) {
+        return;
+    }
+    const jchar *c = (*env)->GetStringChars(env, s, NULL);
+    if (c == NULL) {
+        return;
+    }
+    size_t len = wpw_wtf8_from_utf16((const uint16_t *)c, (size_t)n, out);
+    out[len] = '\0';
+    (*env)->ReleaseStringChars(env, s, c);
+}
+
 JNIEXPORT jboolean JNICALL Java_app_waypoint_CoreBridge_nativeStart(JNIEnv *env, jclass cls,
                                                                     jstring dir,
-                                                                    jstring default_folder)
+                                                                    jstring default_folder,
+                                                                    jstring device_name)
 {
     if (g.started) {
         return JNI_TRUE;
@@ -231,6 +255,8 @@ JNIEXPORT jboolean JNICALL Java_app_waypoint_CoreBridge_nativeStart(JNIEnv *env,
         g.core_thread.watch_folder = wpa_host_watch_folder;
         g.core_thread.write_file = wpa_host_write_file;
         g.core_thread.ctx = g.host;
+        /* 1.15: the core thread gives it to the core after each wp_open. */
+        copy_name(env, device_name, g.core_thread.device_name, sizeof g.core_thread.device_name);
         ok = wpw_core_thread_start(&g.core_thread);
     }
     if (!ok) {

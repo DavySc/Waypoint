@@ -217,20 +217,29 @@ GLANCE_STEPS = ("glance_tick", "start_next")
 # D-L-9): of M5, left out of the M3 and M4 vocabularies, whose corpora stay.
 LEARNING_STEPS = ("typed", "typed_undo")
 
+# The device names and the devices in Settings (1.15, docs/PLAN.md D-D): of
+# no milestone's scope; the step and its call are left out of the M3, M4 and
+# M5 vocabularies, whose corpora stay, and their projections drop the lines
+# (both sides show them).
+DEVICE_STEPS = ("device_name",)
+DEVICE_LINES = (("settings", "this_device"), ("settings", "devices"),
+                ("settings", "conflict_copies"))
+
 M3 = Scope(
     "m3",
     presses=("move_to_next_day", "start_timer", "stop_timer", "still_working", "stop_now",
              "save_minutes_spent", "undo", "use_usual", "keep_length", "open_panel",
              "close_panel", "open_note", "close_note", "add_suggestion",
-             "take_back_suggestion", "show_other_suggestions", "save_typed_minutes"),
+             "take_back_suggestion", "show_other_suggestions", "save_typed_minutes",
+             "set_device_name"),
     fields=("minutes_spent", "typed_minutes"),
     steps=("minutes", "open_panel", "close_panel", "open_note", "close_note", "move",
            "start", "stop", "still", "stop_now", "save", "undo", "use", "keep")
-    + GLANCE_STEPS + LEARNING_STEPS,
+    + GLANCE_STEPS + LEARNING_STEPS + DEVICE_STEPS,
     app_off=_m3_app,
     drop=(("day", "line"), ("day", "moved"), ("todo", "moved"), ("todo", "suggested"),
           ("deleted",), ("panel",), ("panel_day",), ("note",), ("question",),
-          ("glance",), ("day", "next"), ("task", "typed")),
+          ("glance",), ("day", "next"), ("task", "typed")) + DEVICE_LINES,
     card_drop=("timer", "timer_display", "len_undo", "len_undo_stamp", "typed_undo"),
     # 0.7, 2.1-2.6, 3.1-3.9, 4.1-4.4, 10.2: the rules of M3 (docs/PLAN.md, gate after wave 5)
     rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 7)]
@@ -305,7 +314,7 @@ M4 = Scope(
     steps=tuple(k for k in M3.left_out if k not in _M4_STEPS),
     app_off=_m4_app,
     drop=(("note",), ("question",), ("todo", "suggested"), ("glance",), ("day", "next"),
-          ("task", "typed")),
+          ("task", "typed")) + DEVICE_LINES,
     card_drop=("timer", "timer_display", "typed_undo"),
     # The rules of M3, and 5.1-5.6, 7.1-7.5, 9.1 (docs/PLAN.md "M4 decomposition")
     rules=sorted(M3.rules) + ["5.%d" % i for i in range(1, 7)]
@@ -340,7 +349,7 @@ M5 = Scope(
     fields=(),
     steps=tuple(k for k in M4.left_out if k not in _M5_STEPS),
     app_off=_m5_app,
-    drop=(("note",), ("todo", "suggested")),
+    drop=(("note",), ("todo", "suggested")) + DEVICE_LINES,
     card_drop=(),
     # The rules of M4, and 6.1-6.5, 10.3-10.5 (docs/PLAN.md "M5 decomposition"), the
     # glance and the next task, 10.8 and 10.10 (docs/PLAN.md D-E-10), and time entered
