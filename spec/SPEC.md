@@ -1320,9 +1320,11 @@ month (10.2: going there shows the month of the Day view's first day).
 10.10 **Next task.** While there is no running card (10.3), the **next
 task** is the first visible task on today with `done` null, in the order
 of 4.2 through parts 0 to 3, whose `start` is null or not after the
-current time of day (the local time of the display's "now" (0.1) in
-whole minutes rounded down; 0 when today was replaced by 1970-01-01,
-1439 when replaced by 9999-12-31); when no
+current time of day (the whole minutes from the start of today (0.1)
+to the display's "now", rounded down and at most 1439, so on a day a
+clock change makes longer or shorter it can differ from the wall clock;
+0 when today was replaced by 1970-01-01, 1439 when replaced by
+9999-12-31); when no
 such task exists, the first visible task on today with `done` null in
 that order; otherwise there is none. Wherever the Day
 view shows today, that day has, when there is a next task, the line

@@ -912,6 +912,37 @@ static void test_note_sweep(void)
    run, else from T on; before that its time is in next_change, unless a clock cannot hold it (a
    stored snooze may name any minutes below 2^53).  A task of 60 minutes with this install's timer
    on it for 16 minutes, on the day shown and seen from the To-do view. */
+/* 10.10 and next_change: a later start of a task on today is in next_change only while the clock
+   reads in range (0.1; waypoint.h: INT64_MAX while it does not). */
+static void test_next_start_clock(void)
+{
+    static state s;
+    static char lines[2048];
+    lines[0] = '\0';
+    add_line(lines, sizeof lines, 1, "[\"t0000000000000001\",\"title\",\"Late\"]");
+    add_line(lines, sizeof lines, 2,
+             "[\"t0000000000000001\",\"place\",{\"day\":\"2026-12-08\",\"part\":3,\"start\":1439,"
+             "\"at\":1}]");
+    for (int in_range = 0; in_range < 2; in_range++) {
+        wp_screen_in in;
+        direct_state(&s, &in, lines, "day,2026-12-08,-");
+        in.time_of_day = 600;
+        in.clock_in_range = in_range != 0;
+        wp_arena *arena;
+        if (wp_arena_new(&arena) != WP_ERR_OK)
+            vec_die("out of memory");
+        wp_screen out;
+        garbage(&out);
+        wp_err e = wp_screen_build(&in, arena, &out);
+        const int64_t want = in_range ? in.today_start + INT64_C(1439) * 60000 : INT64_MAX;
+        vec_check(e == WP_ERR_OK && out.next_change == want, NULL, "10.10",
+                  "clock in range %d: error %d, next_change %lld, want %lld", in_range, (int)e,
+                  (long long)out.next_change, (long long)want);
+        wp_arena_free(arena);
+        state_close(&s);
+    }
+}
+
 static void test_question_time(void)
 {
     static char lines[4096];
@@ -1148,6 +1179,7 @@ int main(int argc, char **argv)
     test_month_add_sweep();
     test_newest_out_of_range();
     test_question_time();
+    test_next_start_clock();
 #ifndef _WIN32
     test_assert("day,2026-12-08,t00000000000000aa");
     test_assert("settings,2026-12-08,s0000000000000001");

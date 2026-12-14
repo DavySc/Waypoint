@@ -478,7 +478,7 @@ static wp_err next_find(sctx *c, wp_screen *out)
     }
     if (c->next == SIZE_MAX)
         c->next = first;
-    if (later < 1440 && !c->in->today_replaced) {
+    if (later < 1440 && !c->in->today_replaced && c->in->clock_in_range) {
         /* The first time put in next_change: the others are added after it. */
         WP_ASSERT(out->next_change == INT64_MAX);
         out->next_change = c->in->today_start + (int64_t)later * 60000;
