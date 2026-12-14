@@ -61,6 +61,7 @@ wp_status wp_open(const wp_host *host, wp_core **core)
     int year, month, day;
     c->store.host.clock.local_date(c->store.host.clock.ctx, &year, &month, &day);
     c->today = wp_day_today(year, month, day);
+    c->today_replaced = wp_day_replaced(year);
     c->today_start = wp_hlc_now(c->store.host.clock.today_start_ms(c->store.host.clock.ctx));
     wp_undo_init(&c->undo, c->today);
     wp_suggest_state_init(&c->suggest, c->today); /* 4.5 */

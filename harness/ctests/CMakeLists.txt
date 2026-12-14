@@ -111,12 +111,31 @@ foreach(src ${WP_CTESTS})
     add_executable(${name} ${src})
     # wp_fakes: the C fakes and, with scenario.h, the storage scenarios (H11).
     target_link_libraries(${name} PRIVATE waypoint_core wp_fakes)
-    add_test(NAME ${module} COMMAND ${name} ${WP_VECTORS})
-    set_tests_properties(${module} PROPERTIES FIXTURES_REQUIRED vectors TIMEOUT 600)
-    if(module STREQUAL "actions" OR module STREQUAL "api_ui")
-      # Every allocation of SQLite failing in turn (SQLite's lookaside is off), and in api_ui its
-      # statements interrupted in turn, take long under the sanitizers on a shared machine.
-      set_tests_properties(${module} PROPERTIES TIMEOUT 1800)
+    if(module STREQUAL "actions")
+      # Every allocation of SQLite failing in turn (SQLite's lookaside is off) takes long under the
+      # sanitizers on a shared machine: 12 minutes in one process, the long pole of every C job.
+      # So it runs in five parts (vec.h, vec_parts) that `ctest -j` runs side by side: `actions`
+      # the direct cases, actions-1of5 to actions-4of5 the rows dealt out in four (tools/wo-check
+      # and tools/evidence count them as the module's).
+      foreach(part RANGE 0 4)
+        if(part EQUAL 0)
+          set(test ${module})
+        else()
+          set(test ${module}-${part}of5)
+        endif()
+        add_test(NAME ${test} COMMAND ${name} ${WP_VECTORS} --part=${part}/5)
+        # COST: ctest -j starts the long checks first (a fresh build has no timings of its own).
+        set_tests_properties(${test} PROPERTIES FIXTURES_REQUIRED vectors TIMEOUT 1800 COST 150)
+      endforeach()
+    else()
+      add_test(NAME ${module} COMMAND ${name} ${WP_VECTORS})
+      set_tests_properties(${module} PROPERTIES FIXTURES_REQUIRED vectors TIMEOUT 600)
+      if(module STREQUAL "api_ui")
+        # Its statements interrupted in turn take long under the sanitizers on a shared machine.
+        set_tests_properties(${module} PROPERTIES TIMEOUT 1800 COST 240)
+      elseif(module STREQUAL "screen" OR module STREQUAL "test_entries")
+        set_tests_properties(${module} PROPERTIES COST 100)
+      endif()
     endif()
   endif()
 endforeach()

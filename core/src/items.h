@@ -32,8 +32,8 @@ typedef struct wp_items {
        entries.  0 days: none. */
     wp_items_range window[WP_ITEMS_RANGES];
     size_t window_count;
-    /* E of 6.1: the greatest `end` among the segments whose `by` is the
-       store's install id; 0 when there is none. */
+    /* E of 6.1: the greatest `end` among the segments that are not typed
+       (6.6) and whose `by` is the store's install id; 0 when there is none. */
     int64_t own_last_end;
     /* Private to items.c. */
     wp_arena *arena;   /* the records' strings and keys */

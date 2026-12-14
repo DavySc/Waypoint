@@ -33,6 +33,7 @@ struct wp_core {
     wp_addsheet add;          /* 3.12: the add sheet's draft while ui.add_open; memory only */
     wp_date today;            /* the local date read by the last wp_ui_refresh (0.1) */
     int64_t today_start;      /* the start of today read with it (0.1, wp_hlc_now) */
+    int today_replaced;       /* 0.1: -1 by 1970-01-01, 1 by 9999-12-31, 0 not replaced */
     wp_buf exported;          /* the last wp_export_text (12.2) */
 };
 

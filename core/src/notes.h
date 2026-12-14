@@ -38,6 +38,12 @@ bool wp_notes_usual(const wp_task_rec *tasks, size_t n, size_t x, int *usual);
    null), it is visible and its `done` is null. */
 bool wp_notes_running(const wp_task_rec *t, const uint8_t *run_task, size_t run_len);
 
+/* 6.6: `t` is untimed today: visible, done at or after `today_start`, no segment
+   names it (`timed`), and it is not the task of this install's run (`run_task`, `run_len`
+   bytes; NULL when the run is null). */
+bool wp_notes_untimed(const wp_task_rec *t, int64_t today_start, const uint8_t *run_task,
+                      size_t run_len);
+
 /* 8.4 as a card shows it: none on the running card (10.4) and none for
    a task that is not visible or is done.  *usual is set
    for the two "usually N" kinds. */
@@ -45,7 +51,7 @@ wp_usually_note_kind wp_notes_card(const wp_task_rec *tasks, size_t n, size_t x,
                                    int *usual);
 
 /* 8.6 line 1: appends "Last three times: a · b · c" for tasks[x], which
-   has a "usually".  On error `out` is as it was (CONV-4). */
+   has a "usually" ("Last two times: a · b" with two samples).  On error `out` is as it was (CONV-4). */
 wp_err wp_notes_last(wp_buf *out, const wp_task_rec *tasks, size_t n, size_t x);
 
 /* 8.6 line 2 for tasks[x], which is on a day, with the note's N

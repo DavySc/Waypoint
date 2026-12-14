@@ -27,6 +27,7 @@ typedef enum value_type {
     VT_PART, /* 0..3 */
     VT_PRIO, /* 0..3 */
     VT_BOOL,
+    VT_TRUE,   /* true only (2.3: "typed") */
     VT_PLACE,  /* null or object */
     VT_SEG,    /* object */
     VT_RUN,    /* null or object */
@@ -56,8 +57,11 @@ _Static_assert(sizeof(icon_names) / sizeof(icon_names[0]) == WP_ICON_COUNT,
 
 static const member_spec place_members[] = {
     {"day", VT_DAY}, {"part", VT_PART}, {"start", VT_TIME_OF_DAY_OR_NULL}, {"at", VT_TIME}};
-static const member_spec seg_members[] = {
-    {"task", VT_ANY_STRING}, {"by", VT_HEX16}, {"start", VT_TIME}, {"end", VT_TIME}};
+static const member_spec seg_members[] = {{"task", VT_ANY_STRING},
+                                          {"by", VT_HEX16},
+                                          {"start", VT_TIME},
+                                          {"end", VT_TIME},
+                                          {"typed", VT_TRUE}};
 static const member_spec run_members[] = {{"task", VT_ANY_STRING}, {"start", VT_TIME}};
 static const member_spec repeat_members[] = {{"every", VT_EVERY}, {"until", VT_DAY_OR_NULL}};
 static const member_spec occ_members[] = {{"task", VT_TASK_ID}, {"day", VT_DAY}};
@@ -185,7 +189,7 @@ static bool object_ok(const member_spec *spec, size_t count, const wp_json_doc *
     const wp_json_node *o = &doc->nodes[node];
     if (o->kind != WP_JSON_OBJECT || o->count != count)
         return false;
-    bool seen[4] = {false, false, false, false};
+    bool seen[5] = {false, false, false, false, false};
     size_t name = o->first;
     for (size_t m = 0; m < count; m++) {
         if (name == WP_JSON_NONE)
@@ -225,8 +229,11 @@ static bool place_ok(const wp_json_doc *doc, size_t node)
 
 static bool seg_ok(const wp_json_doc *doc, size_t node)
 {
-    size_t v[4];
-    if (!object_ok(seg_members, 4, doc, node, v))
+    /* 2.3: the four members, or the same with a fifth, "typed": true (6.6). */
+    size_t v[5];
+    const size_t count =
+        doc->nodes[node].kind == WP_JSON_OBJECT && doc->nodes[node].count == 5 ? 5 : 4;
+    if (!object_ok(seg_members, count, doc, node, v))
         return false;
     uint64_t start, end;
     return number_value(doc, v[2], (uint64_t)WP_INT_LIMIT, &start) &&
@@ -287,6 +294,8 @@ static bool value_ok(value_type type, const wp_json_doc *doc, size_t node)
         return number_value(doc, node, 4, &v);
     case VT_BOOL:
         return n->kind == WP_JSON_TRUE || n->kind == WP_JSON_FALSE;
+    case VT_TRUE:
+        return n->kind == WP_JSON_TRUE;
     case VT_PLACE:
         return n->kind == WP_JSON_NULL || place_ok(doc, node);
     case VT_SEG:

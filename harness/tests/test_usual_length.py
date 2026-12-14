@@ -31,8 +31,8 @@ def three(a, title="report", minutes=(30, 31, 29)):
 def test_create_writes_the_usual_length(new=Install):
     # covers: 3.2, 8.2, 8.3, 1.12
     a = install(new)
-    # No U: no length is written (two samples only).
-    three(a, minutes=(30, 31))
+    # No U: no length is written (one sample only).
+    three(a, minutes=(30,))
     t = task(a, 1, "Report", MONDAY, 1)
     assert [w[1] for w in last(a)] == ["created", "title", "place"]
     assert a.value(t, "len") == 0

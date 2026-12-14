@@ -42,12 +42,38 @@ the running train miss its fast-forward and start over.
 
 | lane | where | jobs |
 |---|---|---|
-| PR lane | every push of a PR; main after a train landed (dispatched with `light`) | `changes`, `core` (gcc, clang), `windows-wine`, `windows-msvc`, `android`, `coverage`, `check-drift`, `core-python` (checks), `selftest` (fast, when its inputs changed), `all-green`; and `windows-shell`, `android-shell` when their paths changed |
-| train lane | the train; a push to main from outside a train; nightly; by hand | the PR lane plus `selftest` slow 0/8 to 7/8 (when its inputs changed) and `core-python` replay 0/6 to 5/6 |
+| PR lane | every push of a PR (and by hand with `light`) | `changes`, `core` (gcc, clang), `windows-wine`, `windows-msvc`, `android`, `coverage`, `check-drift`, `core-python` (checks), `selftest` (fast, when its inputs changed), `all-green`; and `windows-shell`, `android-shell` when their paths changed |
+| train lane | the train; a push to main from outside a train; weekly (Sunday); by hand | the PR lane plus `selftest` slow 0/8 to 7/8 (when its inputs changed) and `core-python` replay 0/6 to 5/6 |
 
 The job `changes` decides the lane and hands the matrices to `selftest` and `core-python`.  The
 gate report (evidence.yml) reads a landed commit's train-lane results from the train's run: the
 train marks the commit with a status `train` that links it.
+
+## Where a PR's minutes go, and what was cut (2026-12-14)
+
+Measured 2026-12-13 over every job since 15:00 UTC: for hours GitHub ran **one or two of this
+account's jobs at a time** while 25-30 waited (no other repository of the account ran anything), so
+a PR waited 3-4 hours for jobs that take 10-15 minutes.  Under that limit every runner minute is
+waiting time for someone, so the cuts are of minutes, never of checks:
+
+- **The C checks**: `ctest` in `core`, `windows-wine`, `windows-msvc` and `coverage` was one long
+  pole: the vectors (`harness/vectors/gen.py`, 130 s, everything waits for it) and then
+  `actions_test` alone (735 s under the sanitizers).  `gen.py` now runs its generators on every
+  core and works out the items generator's per-field candidate lists once instead of per row
+  (77 s to 11 s in a 4-core container; the files are byte for byte the same, but `logname.tsv`,
+  which differs from run to run already).  `actions_test` runs in five ctest entries
+  (`actions` the direct cases, `actions-1of5` .. `actions-4of5` the rows; vec.h `vec_parts`), side by side under `ctest -j`;
+  every row still runs, under every compiler.  `windows-wine` now runs `ctest -j 4` too (14 to 10
+  min).  `windows-msvc` stays one check at a time: there, with `-j 4`, the SQLite-heavy checks ran
+  ten times slower each (api_ui 111 s alone, 1,515 s beside the others) and the job timed out.
+- **After a train lands** it no longer dispatches the PR lane again on main (11 jobs, about 70
+  runner minutes, on the exact commit the train just checked): it dispatches `evidence.yml` for
+  that commit, which reads the train's run (results and drift list).
+- **The scheduled full run** of `harness.yml` is weekly (Sunday 02:17 UTC), not nightly: every
+  commit on main has already run both lanes and the Hypothesis tests are derandomized, so the
+  nightly run repeated ~400 runner minutes on a commit that had passed them.
+- **`evidence.yml`** starts its six replay-coverage runners only in a full run (they used to start
+  after every landing only to print "not this time").
 
 ## Before the trains
 
@@ -66,7 +92,7 @@ replays, the comparison).  It does not load the C core: nothing sets
 |---|---|---|
 | `core` (gcc, clang) | every run | rule coverage, format, build with sanitizers, ctest, symbol check |
 | `windows-wine`, `windows-msvc` | every run | MinGW under Wine, MSVC natively |
-| `selftest` (fast, slow 0/8 to 7/8) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`, `fakes/c/`), `spec/`, `core/include/` or `harness.yml`, and a push to main that does; every night | `pytest harness/tests`, split over nine runners, each with pytest-xdist |
+| `selftest` (fast, slow 0/8 to 7/8) | a PR that touches `harness/` (other than `ctests/`, `vectors/`, `build_checks/`, `fakes/c/`), `spec/`, `core/include/` or `harness.yml`, and a push to main that does; every Sunday | `pytest harness/tests`, split over nine runners, each with pytest-xdist |
 | `android` | every run | the core and every C check built with NDK r27c for x86_64 and run on an API 34 emulator (`harness/build_checks/android_ctest.py`) |
 | `core-python` (checks, replay 0/6 to 5/6) | every run | the core as a shared library; the Python checks listed in `harness/build_checks/core_pytests.txt` against it (`WAYPOINT_CORE_LIB`). The `test_replay.py` ids run split over six runners (`WAYPOINT_REPLAY_SPLIT=i/6`): the model's states are dealt out as whole subtrees of a breadth-first spanning tree, balanced by step count, and each part takes the steps out of its own states, so together they take every step once and each about a sixth; the others run in part `checks` |
 | `coverage` | every run | `harness/coverage/local.sh`: the core with clang coverage under the C checks and the golden, comparison and simulator checks; fails if an outcome of `core/src` that no check reaches has no entry in `harness/coverage/uncovered.tsv`, or an entry matches nothing (docs/PLAN.md H19); about four minutes, beside `core` |
@@ -76,7 +102,7 @@ replays, the comparison).  It does not load the C core: nothing sets
 Merge on `all-green` (since 2026-12-13: label `train` on `all-green`; see the top).
 
 Nothing is checked less than before: each test still runs before a
-change to its inputs reaches main, and every night, and the slow tests now take one test per plant
+change to its inputs reaches main, and every Sunday, and the slow tests now take one test per plant
 (`test_compare.py`) so they spread over cores; what each asserts is the
 same.  `WAYPOINT_SHARD=i/n` (in `harness/tests/conftest.py`) deals the
 chosen tests out to n parts by their CI times in

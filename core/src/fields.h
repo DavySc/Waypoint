@@ -18,7 +18,7 @@ typedef struct wp_fields_slot {
     wp_buf content;
 } wp_fields_slot;
 
-/* One slot per create input and for the field of 6.5, and one for the
+/* One slot per create input and for the fields of 6.5 and 6.6, and one for the
    field that edits an existing value (TITLE, LENGTH, STEP_TITLE, BUDGET):
    0.7 allows at most one of those to be dirty at a time. */
 typedef struct wp_fields {
@@ -28,6 +28,7 @@ typedef struct wp_fields {
     wp_fields_slot create_step;
     wp_fields_slot minutes_spent;
     wp_fields_slot add_title, add_length, add_step; /* of the add sheet (3.12) */
+    wp_fields_slot typed_minutes;                   /* 6.6 */
 } wp_fields;
 
 void wp_fields_init(wp_fields *fields); /* nothing dirty; allocates nothing */
@@ -37,9 +38,10 @@ void wp_fields_free(wp_fields *fields); /* frees every slot's buffer */
 wp_err wp_fields_copy(wp_fields *copy, const wp_fields *fields);
 
 bool wp_fields_existing(wp_field_kind kind); /* TITLE, LENGTH, STEP_TITLE, BUDGET */
-bool wp_fields_number(wp_field_kind kind);   /* LENGTH, BUDGET, MINUTES_SPENT, ADD_LENGTH */
+/* LENGTH, BUDGET, MINUTES_SPENT, ADD_LENGTH, TYPED_MINUTES */
+bool wp_fields_number(wp_field_kind kind);
 /* The field as the core keys it: `item` and `index` zeroed where the kind
-   uses none; TITLE, LENGTH and CREATE_STEP named with the task of the
+   uses none; TITLE, LENGTH, CREATE_STEP and TYPED_MINUTES named with the task of the
    open task view get an all-zero item.  One named with another task keeps
    it, and is then never shown. */
 wp_field wp_fields_plain(wp_field field, const wp_ui *ui);
@@ -52,8 +54,10 @@ bool wp_fields_equal(wp_field a, wp_field b); /* kind, item bytes, index */
    when its step is a visible step of the open task's view (visible, and
    its task_index is the open task's index); MINUTES_SPENT when `question`
    (6.5; M3 passes false); ADD_TITLE, ADD_LENGTH, ADD_STEP while the add
-   sheet is open (3.12). */
-bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, bool question);
+   sheet is open (3.12); TYPED_MINUTES with an all-zero item when `typed`
+   (6.6: a task view is open and its task is untimed today). */
+bool wp_fields_shown(wp_field field, const wp_ui *ui, const wp_items *items, bool question,
+                     bool typed);
 
 /* Append what the (plain) field shows (0.7): its dirty content; else, for
    a field that edits an existing value, that value (a title as it is; a
@@ -96,12 +100,14 @@ bool wp_fields_existing_dirty(const wp_fields *fields, wp_field *field);
 void wp_fields_clean(wp_fields *fields, wp_field field);
 
 /* 0.7 discards. */
-void wp_fields_discard_task_view(wp_fields *fields); /* TITLE, LENGTH, STEP_TITLE, CREATE_STEP */
-void wp_fields_discard_all(wp_fields *fields);       /* entering "Folder unavailable" (1.10) */
-void wp_fields_discard_add(wp_fields *fields);       /* the add sheet closes (3.12) */
+/* TITLE, LENGTH, STEP_TITLE, CREATE_STEP, TYPED_MINUTES */
+void wp_fields_discard_task_view(wp_fields *fields);
+void wp_fields_discard_all(wp_fields *fields); /* entering "Folder unavailable" (1.10) */
+void wp_fields_discard_add(wp_fields *fields); /* the add sheet closes (3.12) */
 /* A dirty STEP_TITLE whose step is no longer a visible step of the open
-   task's view, and MINUTES_SPENT when not `question`. */
+   task's view, MINUTES_SPENT when not `question`, and TYPED_MINUTES when
+   not `typed` (as wp_fields_shown). */
 void wp_fields_discard_gone(wp_fields *fields, const wp_ui *ui, const wp_items *items,
-                            bool question);
+                            bool question, bool typed);
 
 #endif /* WP_FIELDS_H */

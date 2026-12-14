@@ -66,7 +66,12 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
          "has_repeat_control": bool, "repeat": as on a card,       3.13
          "steps": [{"step": id, "title": field, "ticked": bool,
                     "icon": name of 10.6}, ...],                     3.8
-         "create_step": field},
+         "create_step": field,
+         "typed": None, or for a task that is untimed today          6.6
+            {"text": "How long did it take?", "minutes": field,
+             "done": int}},     its "Save" is save_typed_minutes(task,
+                                done): the task's `done`, not drawn,
+                                which the press reports back (0.1)
      "panel_day": None, or the day of the open panel                5.3
      "panel": None, or the offers of the open panel                 5.3-5.5
         [{"task": id, "title": str, "length": str,
@@ -103,6 +108,10 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
             "timer_display": "M:SS" | None,                         10.4
             "len_undo": "Changed from ... · Undo" | None,           7.5
             "len_undo_stamp": stamp | None,
+            "typed_undo": None, or the offer of 7.5 for a typed segment
+                of the task (6.6)                                   7.5
+                {"item": segment id, "text": "Saved 30 min · Undo",
+                 "stamp": stamp}    its Undo is undo(item, "seg", stamp)
             "fold": "folded" | "unfolded" | None,                   10.7
             "steps": [{"step": id, "title": str, "ticked": bool,
                        "icon": name of 10.6}, ...],
@@ -123,15 +132,17 @@ and nothing else.
 
 from harness.reference import items
 from harness.reference.fields import (
-    CREATE_STEP, LENGTH, MINUTES_SPENT, TITLE, budget, create_task, step_title)
+    CREATE_STEP, LENGTH, MINUTES_SPENT, TITLE, TYPED_MINUTES, budget, create_task, step_title)
 from harness.reference.timer import MINUTE
-from harness.reference.usually import AMBER, PLAIN
+from harness.reference.usually import AMBER, GREY, PLAIN
 
 MONTHS = ("January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December")
 PART_HEADINGS = ("Anytime", "Morning", "Afternoon", "Evening")          # 10.2
 PRIORITIES = {3: "High", 2: "Medium", 1: "Low"}                         # 10.7
 QUESTION = "Did you forget this timer?"                                 # 6.5
+HOW_LONG = "how long?"                                                  # 10.7 text 5
+HOW_LONG_FIELD = "How long did it take?"                                # 6.6
 SEPARATOR = " · "                                                       # 10.7
 
 
@@ -159,8 +170,9 @@ class Screen:
 
     # ---- a card (10.3-10.7) ------------------------------------------------
 
-    def card_texts(self, task):
-        """10.7: the texts of a card, in order."""
+    def card_texts(self, task, typed=True):
+        """10.7: the texts of a card, in order.  `typed` False: without
+        text 5, as the task view shows them."""
         shown = self.card(task)                                     # 4.4
         texts = []
         if shown["start"] is not None:                              # text 1
@@ -180,12 +192,16 @@ class Screen:
         if steps:
             done = sum(1 for s in steps if self.step_ticked(task, s))
             texts.append(text("%d/%d" % (done, len(steps))))
+        if typed and self.untimed_today(task):                      # text 5
+            texts.append(text(HOW_LONG, GREY))
         return texts
 
     def shown_card(self, task, in_view=True):
         """10.7: everything the card of a visible task shows, or None for
         a task that has no card.  `in_view` False: the card of the task
-        view, which has no fold control and no steps."""
+        view, which has no fold control, no steps and no text 5;
+        "glance": a card of the glance before its steps (10.8), with no
+        fold control."""
         memo = getattr(self, "_card_memo", None)
         if memo is not None:
             if (task, in_view) not in memo:
@@ -197,18 +213,21 @@ class Screen:
     def _shown_card(self, task, in_view):
         if not self.visible(task):
             return None
-        fold = self.fold(task) if in_view else None
+        fold = self.fold(task) if in_view is True else None
+        typed = self.typed_undo_line(task)
         return {"task": task,
                 "icon": self.value(task, "icon"),                   # 10.6, 1.6
                 "title": self.value(task, "title"),
                 "ticked": self.value(task, "done") is not None,
                 "priority": PRIORITIES.get(self.value(task, "prio")),
-                "texts": self.card_texts(task),
+                "texts": self.card_texts(task, in_view is not False),
                 "timer": self.timer_control(task),
                 "timer_display": self.timer_display(task),
                 "len_undo": self.len_undo_line(task),
                 "len_undo_stamp": self._slot_stamp(
                     self.series_of(task), "len", self.len_undo_line(task) is not None),
+                "typed_undo": None if typed is None else dict(
+                    typed, stamp=self._slot_stamp(typed["item"], "seg")),  # 7.5
                 "fold": fold,
                 "steps": [{"step": s, "title": self.value(s, "title"),
                            "ticked": self.step_ticked(task, s),
@@ -220,7 +239,7 @@ class Screen:
         """10.8: the card of `task` on the glance: no fold control, and
         its visible steps in the order of 4.3 whether its card is folded
         or not."""
-        shown = self.shown_card(task, in_view=False)
+        shown = self.shown_card(task, in_view="glance")
         shown["steps"] = [{"step": s, "title": self.value(s, "title"),
                            "ticked": self.step_ticked(task, s),
                            "icon": self.value(s, "icon")} for s in self.steps(task)]
@@ -317,7 +336,10 @@ class Screen:
                            "ticked": self.step_ticked(task, s),
                            "icon": self.value(s, "icon")}
                           for s in self.steps(task)],
-                "create_step": self.field(CREATE_STEP)}
+                "create_step": self.field(CREATE_STEP),
+                "typed": {"text": HOW_LONG_FIELD, "minutes": self.field(TYPED_MINUTES),
+                          "done": self.value(task, "done")}
+                if self.untimed_today(task) else None}                # 6.6
 
     def _panel(self):
         out = []
@@ -358,7 +380,10 @@ class Screen:
         question of 6.5 comes ("elapsed minutes >= T", or the snooze),
         in Settings, the moment the warning of 1.14 goes ("more than
         600000 ahead"), and the moment the next undo slot is emptied
-        (7.4: its stamp's `l` + 10000).  Not in it, and left to the shell: the seconds of
+        (7.4: its stamp's `l` + 10000), and, while there is no running
+        card, the first moment the current time of day reaches the start
+        of a task of today that is not done (10.10: the next task can
+        change).  Not in it, and left to the shell: the seconds of
         a timer display, which with the running card's text change while
         that card is on the screen (10.4: the shell asks once a second),
         and the local date (9.1: the shell says when it changes,
@@ -379,6 +404,7 @@ class Screen:
         expiry = self.undo_expiry()
         if expiry is not None:
             due.append(expiry)          # 7.4: the next undo slot to go
+        due += self.later_starts()      # 10.10: a later start is reached
         return min(due) if due else None
 
     def time_passed(self):

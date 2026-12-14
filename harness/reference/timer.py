@@ -51,9 +51,20 @@ class Timer:
         return out
 
     def last_end(self):
-        """E of 6.1: the greatest `end` among this install's segments."""
-        return max((seg["end"] for seg in self.segments() if seg["by"] == self.id),
-                   default=0)
+        """E of 6.1: the greatest `end` among this install's segments that
+        are not typed (6.6)."""
+        return max((seg["end"] for seg in self.segments()
+                    if seg["by"] == self.id and not seg.get("typed")), default=0)
+
+    def segment_tasks(self):
+        """The `task` of every segment (2.3), typed or not, of any install."""
+        memo = getattr(self, "_value_memo", None)
+        if memo is not None:
+            # Inside one screen() (screen.py), where nothing is written.
+            if "segment_tasks" not in memo:
+                memo["segment_tasks"] = frozenset(seg["task"] for seg in self.segments())
+            return memo["segment_tasks"]
+        return frozenset(seg["task"] for seg in self.segments())
 
     # 2.4: `run.task` may be any string; one that is not the id of a
     # visible task falls under 6.3.  A string that is not a task id has no
@@ -243,6 +254,34 @@ class Timer:
         if m is None or not 0 <= m <= self._elapsed(run, now):
             return
         self._act(now, self._end_writes(run, now, run["start"] + m * MINUTE))
+
+    # ---- time entered after the fact (6.6) -------------------------------
+
+    def untimed_today(self, task):
+        """6.6: visible, done since the start of today, no segment of any
+        install has it as `task`, and it is not the task of this install's
+        run."""
+        if not self._task_visible(task):
+            return False
+        done = self.value(task, "done")
+        if done is None or done < self.today_start() or task in self.segment_tasks():
+            return False
+        run = self.own_run()
+        return run is None or run["task"] != task
+
+    def save_typed(self, task, m):
+        """6.6, "Save": `m` is the value of the field "How long did it
+        take?" (0.7), or None when it is empty.  One edit writes a typed
+        segment that ends at the task's `done`."""
+        if m is None or not 1 <= m <= 1440 or not self.untimed_today(task):
+            return
+        done = self.value(task, "done")
+        start = max(0, done - m * MINUTE)
+        if start == done:
+            return
+        self._act(self.now(), [("g" + self.rng.bytes(8).hex(), "seg",
+                                {"task": task, "by": self.id, "start": start, "end": done,
+                                 "typed": True})])
 
     # ---- what is shown (10.3-10.5) ---------------------------------------
 

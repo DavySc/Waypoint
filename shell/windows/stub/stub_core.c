@@ -822,6 +822,7 @@ static char *field_text(wp_core *c, wp_field f)
     case WP_FIELD_ADD_STEP:
         return c->add_open ? c->add_step_text : NULL;
     case WP_FIELD_MINUTES_SPENT:
+    case WP_FIELD_TYPED_MINUTES: /* 6.6: the stub keeps no times */
         return NULL;
     }
     return NULL;
@@ -910,6 +911,7 @@ wp_status wp_field_enter(wp_core *c, wp_field f)
         break;
     case WP_FIELD_STEP_TITLE:
     case WP_FIELD_MINUTES_SPENT:
+    case WP_FIELD_TYPED_MINUTES:
     case WP_FIELD_ADD_LENGTH:
         break;
     }
@@ -1360,6 +1362,14 @@ wp_status wp_stop_now(wp_core *c)
 wp_status wp_save_minutes_spent(wp_core *c)
 {
     (void)c;
+    return WP_OK;
+}
+
+wp_status wp_save_typed_minutes(wp_core *c, wp_id task, int64_t done)
+{
+    (void)c;
+    (void)task;
+    (void)done;
     return WP_OK;
 }
 

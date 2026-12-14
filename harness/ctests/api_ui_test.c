@@ -1,4 +1,4 @@
-// covers: 0.1, 0.7, 2.6, 2.7, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7, 3.12, 3.13, 10.8, 10.9, 10.10
+// covers: 0.1, 0.7, 2.6, 2.7, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7, 3.12, 3.13, 10.8, 10.9, 10.10, 6.6, 7.5
 /* Checks of WO-3.12 (core/src/api_ui.c, and the control tests of api_store.c) on the C fakes of H11:
    every control of waypoint.h, wp_time_passed and wp_screen_now of the real core (wp_open), with
    harness/vectors api_ui.tsv from reference/views.py and reference/storage.py App under the M3
@@ -90,7 +90,7 @@ static bool ma_file;
 
 static const char *kind_name[] = {"title",       "length",      "step_title",  "budget",
                                   "create_task", "create_todo", "create_step", "minutes_spent",
-                                  "add_title",   "add_length",  "add_step"};
+                                  "add_title",   "add_length",  "add_step",    "typed_minutes"};
 
 static char *dup_text(const char *s)
 {
@@ -146,7 +146,7 @@ static wp_field parse_field(const char *text)
     wp_field f;
     memset(&f, 0, sizeof f);
     bool found = false;
-    for (int k = 0; k < 11; k++)
+    for (int k = 0; k < 12; k++)
         if (strcmp(kind, kind_name[k]) == 0) {
             f.kind = (wp_field_kind)k;
             found = true;
@@ -177,7 +177,7 @@ static int cmp_str(const void *a, const void *b)
 /* The dirty fields as the tsv writes them (sorted, ';'); free() it. */
 static char *dump(const wp_fields *f)
 {
-    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 6 };
+    enum { SLOTS = WP_DAYS_MAX * WP_PART_COUNT + WP_PRIO_COUNT + 7 };
     const wp_fields_slot *slots[SLOTS];
     size_t count = 0;
     slots[count++] = &f->existing;
@@ -190,6 +190,7 @@ static char *dump(const wp_fields *f)
     slots[count++] = &f->add_title;
     slots[count++] = &f->add_length;
     slots[count++] = &f->add_step;
+    slots[count++] = &f->typed_minutes;
     char *rows[SLOTS];
     size_t n = 0, total = 2;
     for (size_t i = 0; i < count; i++) {
@@ -354,8 +355,13 @@ static void seq_open(seq *q, const char *own_hex, const char *lines_hex, int64_t
     }
 }
 
+/* test_time_of_day_held: the host's start of today, when set. */
+static int64_t (*today_start_override)(void *ctx);
+
 static void seq_start(seq *q)
 {
+    if (today_start_override)
+        q->dev.host.clock.today_start_ms = today_start_override;
     wp_status s = wp_open(wp_fake_host(&q->dev), &q->core);
     if (s != WP_OK || !q->core)
         vec_die("wp_open gave status %d on a fresh device", (int)s);
@@ -496,6 +502,7 @@ static int undo_field_of(const char *s)
 {
     return strcmp(s, "place") == 0 ? WP_UNDO_PLACE
            : strcmp(s, "len") == 0 ? WP_UNDO_LENGTH
+           : strcmp(s, "seg") == 0 ? WP_UNDO_SEGMENT
                                    : WP_UNDO_DELETED;
 }
 
@@ -603,6 +610,8 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
         st = wp_stop_now(core);
     else if (IS("save_minutes_spent"))
         st = wp_save_minutes_spent(core);
+    else if (IS("save_typed_minutes")) /* 6.6 */
+        st = wp_save_typed_minutes(core, id_of(a[0]), (int64_t)strtoll(a[1], NULL, 10));
     else if (IS("undo")) {
         wp_stamp stamp;
         memset(&stamp, 0, sizeof stamp);
@@ -1225,6 +1234,14 @@ static void test_invalid_arguments(void)
     memset(no_nul.d, 'a', sizeof no_nul.d); /* 17 bytes, none of them NUL */
     b.n = 0;
     BAD(wp_undo(core, t1, WP_UNDO_LENGTH, no_nul));
+    /* WP_UNDO_SEGMENT names a segment id (6.6): one with no NUL, a task id, a bad one. */
+    wp_id seg_no_nul;
+    memset(seg_no_nul.text, 'g', sizeof seg_no_nul.text);
+    BAD(wp_undo(core, seg_no_nul, WP_UNDO_SEGMENT, stamp));
+    BAD(wp_undo(core, id_of("g000000000000000G"), WP_UNDO_SEGMENT, stamp));
+    BAD(wp_undo(core, id_of("g0000000000000001"), WP_UNDO_PLACE, stamp));
+    BAD(wp_save_typed_minutes(core, seg_no_nul, 0));
+    BAD(wp_save_typed_minutes(core, id_of("g0000000000000001"), 0));
     BAD(wp_change_folder(core, NULL));
     free(b.before.dirty);
 
@@ -1620,8 +1637,22 @@ CALL(c_enter_add_title, wp_field_enter(core, (wp_field){WP_FIELD_ADD_TITLE, {{0}
 CALL(c_enter_add_step, wp_field_enter(core, (wp_field){WP_FIELD_ADD_STEP, {{0}}, 0}))
 CALL(c_open_add, wp_open_add(core, NULL, 0))
 CALL(c_show_month, wp_show_view(core, WP_VIEW_MONTH))
+/* 6.6, 7.3: what type_in left (TYPE_TYPED, TYPE_SAVED): the `done` the task view showed and the
+   offer of the typed segment. */
+static int64_t typed_done_seen;
+static wp_undo_offer typed_offer_seen;
+CALL(c_save_typed, wp_save_typed_minutes(core, ID1, typed_done_seen))
+CALL(c_undo_typed, wp_undo(core, typed_offer_seen.task, WP_UNDO_SEGMENT, typed_offer_seen.stamp))
 
-typedef enum { TYPE_NONE, TYPE_TITLE, TYPE_BUDGET, TYPE_ADD, TYPE_ADD_TODO } typed_in;
+typedef enum {
+    TYPE_NONE,
+    TYPE_TITLE,
+    TYPE_BUDGET,
+    TYPE_ADD,
+    TYPE_ADD_TODO,
+    TYPE_TYPED, /* 6.6: T1 ticked now, its task view open, "25" in "How long did it take?" */
+    TYPE_SAVED  /* and saved: a typed segment on offer (7.5) */
+} typed_in;
 
 typedef struct ocase {
     const char *name;
@@ -1637,7 +1668,22 @@ static void type_in(wp_core *core, typed_in t)
         wp_field_changed(core, (wp_field){WP_FIELD_TITLE, {{0}}, 0}, "New title", NULL);
     else if (t == TYPE_BUDGET)
         wp_field_changed(core, (wp_field){WP_FIELD_BUDGET, {{0}}, 3}, "120", NULL);
-    else if (t == TYPE_ADD || t == TYPE_ADD_TODO) {
+    else if (t == TYPE_TYPED || t == TYPE_SAVED) {
+        wp_tick(core, ID1);
+        wp_open_task(core, ID1);
+        wp_field_changed(core, (wp_field){WP_FIELD_TYPED_MINUTES, {{0}}, 0}, "25", NULL);
+        const wp_screen *s = wp_screen_now(core);
+        typed_done_seen = s ? s->typed_done : 0;
+        if (t == TYPE_SAVED) {
+            wp_save_typed_minutes(core, ID1, typed_done_seen);
+            s = wp_screen_now(core);
+            memset(&typed_offer_seen, 0, sizeof typed_offer_seen);
+            if (s && s->task)
+                typed_offer_seen = s->task->typed_undo;
+            vec_check(typed_offer_seen.text != NULL && typed_offer_seen.field == WP_UNDO_SEGMENT,
+                      NULL, "7.5", "setup: no \"Saved 25 min\" offer after the Save");
+        }
+    } else if (t == TYPE_ADD || t == TYPE_ADD_TODO) {
         /* 3.12: a draft with a title, a length, a start time and two steps (on the To-do list:
            the title alone), and a third step typed but not entered. */
         const wp_day d = day_of("2026-12-08");
@@ -1760,6 +1806,188 @@ static void sweep_case(const ocase *c)
     outcome_free(&clean);
 }
 
+/* 10.10: the time of day of a clock read before the start of today the host gives, or more than
+   1439 minutes after it (a day of 25 hours where the clocks go back, or midnight passing between
+   the two reads): held to 0..1439, the screen still drawn. */
+static int64_t today_start_shift;
+static int64_t shifted_today_start(void *ctx)
+{
+    const wp_fake *f = ctx;
+    return f->now_ms / 86400000 * 86400000 + today_start_shift; /* the fake's offset is 0 */
+}
+
+static void test_time_of_day_held(void)
+{
+    static seq q;
+    const int64_t shifts[] = {9 * 3600000LL, -25 * 3600000LL};
+    for (size_t i = 0; i < COUNT(shifts); i++) {
+        today_start_shift = shifts[i];
+        today_start_override = shifted_today_start;
+        api_start(&q, "day,2026-12-08,-");
+        today_start_override = NULL;
+        const wp_screen *s = wp_screen_now(q.core);
+        vec_check(s != NULL && screen_unset(s) == NULL, NULL, "10.10",
+                  "no screen with the start of today %lld ms from midnight", (long long)shifts[i]);
+        seq_end(&q);
+    }
+}
+
+/* 6.6, 7.3, 7.5: the Undo of a typed segment of T1 while its card is not shown does nothing; a
+   segment another install wrote over is not offered and T1 is untimed again; a second Save offers
+   its own segment, whatever the order of the two ids; the controls do nothing while the folder is
+   unavailable (1.10). */
+static const char *typed_line(wp_core *core)
+{
+    const wp_screen *s = wp_screen_now(core);
+    return s && s->task ? s->task->typed_undo.text : NULL;
+}
+
+static void test_typed_offers(void)
+{
+    static seq q;
+    api_start(&q, "day,2026-12-08," T1);
+    wp_core *core = q.core;
+    type_in(core, TYPE_TYPED);
+    const uint8_t high[8] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xf0};
+    const uint8_t mid[8] = {0x80, 0, 0, 0, 0, 0, 0, 1};
+    const uint8_t low[8] = {0, 0, 0, 0, 0, 0, 0, 1};
+    clear_forced(&q.dev);
+    wp_fake_force(&q.dev, high, sizeof high);
+    vec_check(wp_save_typed_minutes(core, ID1, typed_done_seen) == WP_OK && typed_line(core), NULL,
+              "6.6", "setup: Save of 25 minutes offers no Undo");
+    const wp_undo_offer first = wp_screen_now(core)->task->typed_undo;
+    size_t own = own_len(&q);
+
+    /* Not on the card shown: Settings. */
+    vec_check(wp_show_view(core, WP_VIEW_SETTINGS) == WP_OK &&
+                  wp_undo(core, first.task, WP_UNDO_SEGMENT, first.stamp) == WP_OK &&
+                  own_len(&q) == own,
+              NULL, "7.5", "Undo of a typed segment whose card is not shown did something");
+    vec_check(wp_show_view(core, WP_VIEW_DAY) == WP_OK, NULL, "10.1", "setup: the day");
+
+    /* The field is not there with no task view open (Settings closed it). */
+    wp_field_changed(core, (wp_field){WP_FIELD_TYPED_MINUTES, {{0}}, 0}, "40", NULL);
+    vec_check(!core->fields.typed_minutes.dirty && wp_open_task(core, ID1) == WP_OK, NULL, "6.6",
+              "the typed field changed with no task view open");
+
+    /* Another install writes the segment over, later: no offer, the field is back. */
+    char w[256];
+    uint8_t buf[512];
+    snprintf(w, sizeof w, "[\"%s\",\"seg\",null]", first.task.text);
+    const size_t n = make_line(buf, sizeof buf, q.dev.now_ms + 600000, w);
+    wp_fake_file *f = wp_fake_file_find(wp_fake_folder_find(&q.dev, ROOT), OTHER_LOG);
+    uint8_t *all = malloc(f->len + n);
+    if (!all)
+        vec_die("out of memory");
+    memcpy(all, f->data, f->len);
+    memcpy(all + f->len, buf, n);
+    wp_fake_deliver(wp_fake_folder_find(&q.dev, ROOT), OTHER_LOG, all, f->len + n);
+    free(all);
+    vec_check(wp_folder_changed(core) == WP_OK && typed_line(core) == NULL &&
+                  wp_screen_now(core)->typed_label != NULL,
+              NULL, "7.5", "a typed segment written over by another install is still offered");
+
+    /* T3 ticked on the To-do list and saved, its segment's id before every other: each card
+       offers its own, T3's an older segment before a newer one of T1 in the slots. */
+    vec_check(wp_show_view(core, WP_VIEW_TODO) == WP_OK && wp_tick(core, id_of(T3)) == WP_OK &&
+                  wp_open_task(core, id_of(T3)) == WP_OK &&
+                  wp_field_changed(core, (wp_field){WP_FIELD_TYPED_MINUTES, {{0}}, 0}, "10",
+                                   NULL) == WP_OK,
+              NULL, "6.6", "setup: T3 ticked, its task view open, 10 typed");
+    clear_forced(&q.dev);
+    wp_fake_force(&q.dev, low, sizeof low);
+    vec_check(wp_save_typed_minutes(core, id_of(T3), wp_screen_now(core)->typed_done) == WP_OK &&
+                  typed_line(core) &&
+                  strcmp(wp_screen_now(core)->task->typed_undo.task.text + 1, "0000000000000001") ==
+                      0,
+              NULL, "7.5", "T3's typed segment is not the one offered on its card");
+    vec_check(wp_show_view(core, WP_VIEW_DAY) == WP_OK && wp_open_task(core, ID1) == WP_OK, NULL,
+              "6.6", "setup: T1's task view again");
+
+    /* A second Save, its id before the first's (the slots are kept in the order of the ids). */
+    wp_field_changed(core, (wp_field){WP_FIELD_TYPED_MINUTES, {{0}}, 0}, "40", NULL);
+    clear_forced(&q.dev);
+    wp_fake_force(&q.dev, mid, sizeof mid);
+    const int64_t done = wp_screen_now(core)->typed_done;
+    vec_check(wp_save_typed_minutes(core, ID1, done) == WP_OK && typed_line(core) &&
+                  strcmp(wp_screen_now(core)->task->typed_undo.task.text, first.task.text) != 0,
+              NULL, "7.5", "the second typed segment is not the one offered");
+    vec_check(wp_show_view(core, WP_VIEW_TODO) == WP_OK && wp_open_task(core, id_of(T3)) == WP_OK &&
+                  typed_line(core) &&
+                  strcmp(wp_screen_now(core)->task->typed_undo.task.text + 1, "0000000000000001") ==
+                      0,
+              NULL, "7.5", "T3's typed segment is not offered on its card after T1's");
+
+    /* 1.10: unavailable, the Save does nothing. */
+    own = own_len(&q);
+    wp_fake_folder_find(&q.dev, ROOT)->available = false;
+    vec_check(wp_folder_changed(core) == WP_OK && core->store.unavailable &&
+                  wp_save_typed_minutes(core, ID1, done) == WP_OK && own_len(&q) == own,
+              NULL, "1.10", "Save of typed minutes did something in Folder unavailable mode");
+    seq_end(&q);
+}
+
+/* 1.9 at every place Save of the typed minutes, or the screen with that field typed in, reads
+   the cache (6.6): the statement running there is interrupted, at each instruction of SQLite in
+   turn.  The cache is remade and the app goes on (the screen drawn), or, when the cache cannot be
+   deleted, ends; or the first allocation after the interrupt fails, and the next screen is drawn. */
+static void fail_next_allocation(void)
+{
+    wp_buf_fail_after(0);
+}
+
+static void test_typed_cache_interrupted(void)
+{
+    static seq q;
+    for (int what = 0; what < 6; what++) {
+        const bool ends = what == 2 || what == 3, oom = what >= 4, save = what % 2 == 0;
+        const char *name = save ? "Save" : "screen";
+        long exits = 0;
+        bool fired = true;
+        for (long k = 0; fired; k++) {
+            if (k > 60000)
+                vec_die("typed: more than 60000 instructions");
+            api_start(&q, "day,2026-12-08,-");
+            type_in(q.core, TYPE_TYPED);
+            sqlite3 *db = wp_cache_db(q.core->store.cache);
+            const uint64_t serial = q.core->store.cache_serial;
+            q.dev.fail_delete_cache = ends;
+            sqh_on_fire = oom ? fail_next_allocation : NULL;
+            sqh_arm(db, SQH_INTERRUPT, k);
+            const wp_screen *s = NULL;
+            wp_status st = WP_OK;
+            if (save)
+                st = wp_save_typed_minutes(q.core, ID1, typed_done_seen);
+            else
+                s = wp_screen_now(q.core);
+            fired = sqh_fired();
+            sqh_on_fire = NULL;
+            wp_buf_fail_after(-1);
+            if (q.core->store.cache != NULL && q.core->store.cache_serial == serial)
+                sqh_unarm(db);
+            else
+                sqh_left = -1;
+            q.dev.fail_delete_cache = false;
+            if (!save)
+                st = s != NULL || oom ? WP_OK : q.core->store.exit;
+            else if (oom && st == WP_NO_MEMORY)
+                st = WP_OK; /* the core stays usable */
+            vec_check(st == q.core->store.exit &&
+                          (st == WP_OK || (ends && fired && st == WP_EXIT_NO_LOCAL_DATA)),
+                      NULL, "1.9", "typed (%s), instruction %ld interrupted: status %d, exit %d",
+                      name, k, (int)st, (int)q.core->store.exit);
+            if (st != WP_OK)
+                exits++;
+            vec_check((st == WP_OK) == (wp_screen_now(q.core) != NULL), NULL, "1.9",
+                      "typed (%s), instruction %ld interrupted: status %d and the screen", name, k,
+                      (int)st);
+            seq_end(&q);
+        }
+        vec_check(!ends || exits > 0, NULL, "1.9", "typed (%s): no interrupted run ended the app",
+                  name);
+    }
+}
+
 static void test_out_of_memory(void)
 {
     const char *day = "day,2026-12-08,-", *day_t1 = "day,2026-12-08," T1,
@@ -1825,6 +2053,10 @@ static void test_out_of_memory(void)
         {"wp_field_enter in the add sheet's step input", day, c_enter_add_step, TYPE_ADD, false},
         {"wp_open_add", day, c_open_add, TYPE_NONE, false},
         {"wp_show_view month", day_t1, c_show_month, TYPE_NONE, false},
+        /* 6.6, 7.3: Save of the typed minutes writes one segment; its Undo writes `seg` null. */
+        {"wp_save_typed_minutes", day, c_save_typed, TYPE_TYPED, false},
+        {"wp_save_typed_minutes, the cache fails", day, c_save_typed, TYPE_TYPED, true},
+        {"wp_undo of a typed segment", day, c_undo_typed, TYPE_SAVED, false},
         {"wp_add_save, the cache fails", day, c_add_save, TYPE_ADD, true},
         /* 1.9: the cache fails at step 6 of an edit; the rebuild runs after it (and may run out of
            memory): the edit stays made. */
@@ -1843,9 +2075,9 @@ static void test_out_of_memory(void)
    NULL the state shown is as it was and the next call gives the screen. */
 static void test_screen_out_of_memory(void)
 {
-    const char *states[] = {"day,2026-12-08,-",  ("day,2026-12-08," T1),
-                            "todo,2026-12-08,-", "settings,2026-12-08,-",
-                            "month (10.9)",      "the add sheet (3.12)"};
+    const char *states[] = {"day,2026-12-08,-",      ("day,2026-12-08," T1), "todo,2026-12-08,-",
+                            "settings,2026-12-08,-", "month (10.9)",         "the add sheet (3.12)",
+                            "typed (6.6)",           "saved (6.6, 7.5)"};
     static seq q;
     for (size_t i = 0; i < COUNT(states); i++) {
         api_start(&q, i < 4 ? states[i] : "day,2026-12-08,-");
@@ -1855,6 +2087,8 @@ static void test_screen_out_of_memory(void)
             vec_check(wp_show_view(core, WP_VIEW_MONTH) == WP_OK, NULL, "10.9", "setup: month");
         if (i == 5)
             type_in(core, TYPE_ADD);
+        if (i >= 6)
+            type_in(core, i == 6 ? TYPE_TYPED : TYPE_SAVED);
         wp_buf clean;
         wp_buf_init(&clean);
         const wp_screen *s = wp_screen_now(core);
@@ -4483,6 +4717,9 @@ int main(int argc, char **argv)
     test_change_folder_view();
     test_screen_not_an_action();
     test_out_of_memory();
+    test_time_of_day_held();
+    test_typed_offers();
+    test_typed_cache_interrupted();
 #ifdef WP_HAS_M4_CONTROLS
     test_m4_out_of_memory();
 #endif

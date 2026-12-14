@@ -150,8 +150,9 @@ def segments(fold):
 
 
 def last_end(fold, install_id):
-    """E of 6.1."""
-    return max((s["end"] for s in segments(fold) if s["by"] == install_id), default=0)
+    """E of 6.1: of the segments that are not typed (6.6)."""
+    return max((s["end"] for s in segments(fold) if s["by"] == install_id and not s.get("typed")),
+               default=0)
 
 
 def newer_run(fold, install_id):

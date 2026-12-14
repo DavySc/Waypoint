@@ -329,7 +329,7 @@
 "test_screen.PanelWithoutTheLength": 4,
 "test_screen.PartHeadingsInCapitals": 0,
 "test_screen.PartsAsATuple": 0,
-"test_screen.PriorityAsANumber": 3,
+"test_screen.PriorityAsANumber": 4,
 "test_screen.PriorityShownForZero": 0,
 "test_screen.QuestionInOtherWords": 1,
 "test_screen.QuestionOnlyInTheDayView": 3,

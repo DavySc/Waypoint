@@ -65,8 +65,13 @@ wp_err wp_ui_still_working(wp_core *core);
 /* 6.5 "Stop now": while the question is shown, the timer ends (6.2,
    x = now) as a user action.  Otherwise nothing (*result says no edit). */
 wp_err wp_ui_stop_now(wp_core *core, wp_act_result *result);
-/* wp_fields_shown for the (plain) field with the question of 6.5 as it is
-   now (asked only for the field of 6.5). */
+/* 6.6: *typed is true when a task view is open and its task is untimed
+   today (notes.h, core->today_start, this install's run).  On a cache read
+   error 1.9 is applied here and *typed is false. */
+wp_err wp_ui_typed(wp_core *core, bool *typed);
+/* wp_fields_shown for the (plain) field with the question of 6.5 and
+   whether the task view's task is untimed today (6.6) as they are now
+   (asked only for those two fields). */
 wp_err wp_ui_field_shown(wp_core *core, wp_field field, bool *shown);
 /* 6.3: the last step of a read pass, as wp_store.last_step (ctx is the
    wp_core).  wp_open sets it. */

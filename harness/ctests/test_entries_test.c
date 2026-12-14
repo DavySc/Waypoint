@@ -1259,6 +1259,7 @@ static wp_undo_field e4_field(const char *name)
 {
     return strcmp(name, "place") == 0 ? WP_UNDO_PLACE
            : strcmp(name, "len") == 0 ? WP_UNDO_LENGTH
+           : strcmp(name, "seg") == 0 ? WP_UNDO_SEGMENT
                                       : WP_UNDO_DELETED;
 }
 

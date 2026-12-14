@@ -78,6 +78,20 @@ class Lists:
             return "Changed from no length · Undo"
         return "Changed from %s · Undo" % items.minutes_text(before)
 
+    def typed_undo_line(self, task):
+        """7.5: the line on the card of a visible task for the typed
+        segment (6.6) of `task` on offer with the greatest slot stamp:
+        {"item": segment id, "text": "Saved N · Undo"}, or None.  Its Undo
+        is `undo(item, "seg")`."""
+        if not self.visible(task):
+            return None
+        mine = [o for o in self._offers("seg") if o[3]["task"] == task]
+        if not mine:
+            return None
+        _, item, _, after = max(mine, key=lambda o: o[0])
+        return {"item": item, "text": "Saved %s · Undo"
+                % items.minutes_text((after["end"] - after["start"]) // 60000)}
+
     def _offers(self, field):
         """(slot stamp, task, before, after) of every offer for a field."""
         return [(stamp, task, before, after)

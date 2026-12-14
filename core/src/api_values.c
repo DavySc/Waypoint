@@ -34,6 +34,15 @@ bool wp_api_values_step_id(const wp_id *id)
     return wp_id_kind((const uint8_t *)id->text, len) == WP_KIND_STEP;
 }
 
+bool wp_api_values_segment_id(const wp_id *id)
+{
+    size_t len = 0;
+    if (!wp_api_text_length(id->text, sizeof id->text, &len)) {
+        return false;
+    }
+    return wp_id_kind((const uint8_t *)id->text, len) == WP_KIND_SEGMENT;
+}
+
 bool wp_api_values_day(const wp_day *day, wp_date *out)
 {
     size_t len = 0;

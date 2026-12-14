@@ -214,12 +214,42 @@ wp_err wp_ui_stop_now(wp_core *core, wp_act_result *result)
     return wp_actions_stop_timer(&act, result);
 }
 
+wp_err wp_ui_typed(wp_core *core, bool *typed)
+{
+    *typed = false;
+    wp_store *store = &core->store;
+    const wp_ui *ui = &core->ui;
+    /* Every caller comes after a refresh (wp_ui_refresh), which closes a task view of a task
+       that is gone, with the store not exited. */
+    WP_ASSERT(store->exit == WP_OK);
+    if (!ui->task_open)
+        return WP_ERR_OK;
+    const size_t x =
+        wp_items_task(&core->items, (const uint8_t *)ui->task.text, strlen(ui->task.text));
+    WP_ASSERT(x != SIZE_MAX);
+    /* The run is read only for a task that is untimed today but for it. */
+    if (!wp_notes_untimed(&core->items.tasks[x], core->today_start, NULL, 0))
+        return WP_ERR_OK;
+    bool running = false;
+    const uint8_t *run_task = NULL;
+    size_t run_len = 0;
+    int64_t start = 0;
+    wp_err e = wp_ownrun_get(store, store->arena, &running, &run_task, &run_len, &start);
+    if (e != WP_ERR_OK)
+        return ui_cache_error(core, e);
+    *typed = wp_notes_untimed(&core->items.tasks[x], core->today_start, running ? run_task : NULL,
+                              run_len);
+    return WP_ERR_OK;
+}
+
 wp_err wp_ui_field_shown(wp_core *core, wp_field field, bool *shown)
 {
-    bool question = false;
+    bool question = false, typed = false;
     wp_err e = field.kind == WP_FIELD_MINUTES_SPENT ? wp_ui_question(core, &question) : WP_ERR_OK;
+    if (e == WP_ERR_OK && field.kind == WP_FIELD_TYPED_MINUTES)
+        e = wp_ui_typed(core, &typed);
     *shown = e == WP_ERR_OK && core->store.exit == WP_OK &&
-             wp_fields_shown(field, &core->ui, &core->items, question);
+             wp_fields_shown(field, &core->ui, &core->items, question, typed);
     return e;
 }
 
@@ -273,6 +303,7 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok)
     int year, month, day;
     store->host.clock.local_date(store->host.clock.ctx, &year, &month, &day);
     core->today = wp_day_today(year, month, day); /* 9.1 */
+    core->today_replaced = wp_day_replaced(year);
     core->today_start = wp_hlc_now(store->host.clock.today_start_ms(store->host.clock.ctx));
     wp_undo_expire(&core->undo, core->today); /* 7.4 */
     wp_undo_expire_old(&core->undo, wp_hlc_now(store->host.clock.now_ms(store->host.clock.ctx)));
@@ -337,7 +368,16 @@ wp_err wp_ui_refresh(wp_core *core, bool *ok)
             return e;
         }
     }
-    wp_fields_discard_gone(&core->fields, ui, &core->items, question);
+    /* 6.6: and the field of the task view when its task is not untimed today. */
+    bool typed = false;
+    if (core->fields.typed_minutes.dirty) {
+        e = wp_ui_typed(core, &typed);
+        if (e != WP_ERR_OK || store->exit != WP_OK) {
+            *ok = false;
+            return e;
+        }
+    }
+    wp_fields_discard_gone(&core->fields, ui, &core->items, question, typed);
     wp_ui_add_sync(core);
     return WP_ERR_OK;
 }
@@ -456,6 +496,9 @@ wp_err wp_ui_commit(wp_core *core, wp_field field, bool *stopped)
     case WP_FIELD_MINUTES_SPENT: /* 6.5 "Save"; the caller tested the question */
         e = wp_actions_save_minutes(&act, value, &r);
         break;
+    case WP_FIELD_TYPED_MINUTES: /* 6.6 "Save"; the caller tested its control */
+        e = wp_actions_save_typed(&act, &ui->task, value, &r);
+        break;
     case WP_FIELD_ADD_TITLE: /* Enter in it is "Save" (3.12) */
         e = ui_add_save(core, &r);
         break;
@@ -500,7 +543,7 @@ wp_err wp_ui_action(wp_core *core, const wp_field *field, bool *go_on)
 
 bool wp_ui_field_valid(const wp_field *field)
 {
-    if ((unsigned)field->kind > (unsigned)WP_FIELD_ADD_STEP)
+    if ((unsigned)field->kind > (unsigned)WP_FIELD_TYPED_MINUTES)
         return false;
     switch (field->kind) {
     case WP_FIELD_BUDGET:
@@ -514,6 +557,7 @@ bool wp_ui_field_valid(const wp_field *field)
     case WP_FIELD_TITLE:
     case WP_FIELD_LENGTH:
     case WP_FIELD_CREATE_STEP:
+    case WP_FIELD_TYPED_MINUTES:
         return field->item.text[0] == '\0' || wp_api_values_task_id(&field->item);
     default:
         return true;

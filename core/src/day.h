@@ -20,6 +20,9 @@ void wp_day_format(wp_date d, char out[11]); /* "YYYY-MM-DD" + NUL */
    ints, also an impossible date (MEM-4): month and day out of range clamp
    to the nearest real date of that month. */
 wp_date wp_day_today(int year, int month, int day);
+/* 0.1: -1 when the local year is before 1970 (today replaced by 1970-01-01), 1 when after
+   9999 (by 9999-12-31), else 0. */
+int wp_day_replaced(int year);
 int wp_day_weekday(wp_date d);             /* 0 Monday .. 6 Sunday */
 int wp_day_month_length(wp_date d);        /* the days of d's month, 28..31 */
 bool wp_day_next(wp_date d, wp_date *out); /* false on 9999-12-31 */

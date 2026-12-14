@@ -37,13 +37,19 @@ static void act_nothing(wp_act_result *result)
 typedef struct act_mode {
     bool fills;    /* false: fills no slot (Undo itself) */
     bool creating; /* true: wp_actions_create_task */
+    bool typed;    /* true: the segment write of 6.6, which fills the slot of its `seg` */
 } act_mode;
 
 /* The undo field a write is for, or false when it is for none (7.1; a
    `len` write made by 3.2 is for none). */
 static bool act_slot_field(const act_write *w, act_mode mode, wp_undo_field *field)
 {
-    if (wp_id_kind((const uint8_t *)w->item.text, w->item_len) != WP_KIND_TASK)
+    const wp_kind kind = wp_id_kind((const uint8_t *)w->item.text, w->item_len);
+    if (kind == WP_KIND_SEGMENT && mode.typed) {
+        *field = WP_UNDO_SEGMENT; /* 7.1: the `seg` of a segment written by 6.6 */
+        return true;
+    }
+    if (kind != WP_KIND_TASK)
         return false;
     if (strcmp(w->field, "place") == 0)
         *field = WP_UNDO_PLACE;
@@ -256,7 +262,7 @@ static wp_err act_one(const wp_act *a, const wp_id *item, const char *field, con
                       wp_act_result *result)
 {
     act_write w = {*item, 17, field, {0, vals->len}};
-    return act_edit(a, &w, 1, vals, (act_mode){true, false}, result);
+    return act_edit(a, &w, 1, vals, (act_mode){true, false, false}, result);
 }
 
 static wp_err act_read(const wp_act *a, wp_act_result *result, bool *ok)
@@ -450,7 +456,7 @@ static wp_err act_end_writes(const wp_act *a, const act_run *run, int64_t x, boo
         act_new_id(a, 'g', &seg);
         w[*n] = (act_write){seg, 17, "seg", {vals->len, 0}};
         e = wp_timer_seg_json(vals, run->task, run->task_len, a->store->install_id, run->start,
-                              *end);
+                              *end, false);
         w[*n].value.len = vals->len - w[*n].value.off;
         (*n)++;
     }
@@ -489,7 +495,7 @@ static wp_err act_one_and_rule(const wp_act *a, const wp_id *task, const char *f
     w[n++] = (act_write){*task, 17, field, {0, vals->len}};
     e = act_timer_rule(a, &run, task, w, &n, vals);
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, n, vals, (act_mode){true, false}, result);
+        e = act_edit(a, w, n, vals, (act_mode){true, false, false}, result);
     return e;
 }
 
@@ -550,7 +556,7 @@ wp_err wp_actions_create_task(const wp_act *a, const uint8_t *text, size_t len, 
         w[n].value.len = vals.len - w[n].value.off;
         n++;
     }
-    e = act_edit(a, w, n, &vals, (act_mode){true, true}, result);
+    e = act_edit(a, w, n, &vals, (act_mode){true, true, false}, result);
 done:
     wp_buf_free(&clean);
     wp_buf_free(&vals);
@@ -588,7 +594,7 @@ wp_err wp_actions_add_suggestion(const wp_act *a, const uint8_t *title, size_t t
         e = wp_json_write_int(&vals, len);
     w[3].value.len = vals.len - w[3].value.off;
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, 4, &vals, (act_mode){false, true}, result);
+        e = act_edit(a, w, 4, &vals, (act_mode){false, true, false}, result);
     wp_buf_free(&vals);
     return e;
 }
@@ -661,7 +667,7 @@ wp_err wp_actions_add_save(const wp_act *a, const wp_addsheet *d, const uint8_t 
         act_put_end(x, &vals);
     }
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, n, &vals, (act_mode){false, true}, result);
+        e = act_edit(a, w, n, &vals, (act_mode){false, true, false}, result);
     wp_buf_free(&vals);
     return e;
 }
@@ -692,7 +698,7 @@ wp_err wp_actions_delete_tasks(const wp_act *a, const wp_id *tasks, size_t n, wp
         }
     }
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, m, &vals, (act_mode){true, false}, result);
+        e = act_edit(a, w, m, &vals, (act_mode){true, false, false}, result);
     wp_buf_free(&vals);
     return e;
 }
@@ -826,7 +832,7 @@ wp_err wp_actions_start_timer(const wp_act *a, const wp_id *task, wp_act_result 
         n++;
     }
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, n, &vals, (act_mode){true, false}, result);
+        e = act_edit(a, w, n, &vals, (act_mode){true, false, false}, result);
     wp_buf_free(&vals);
     return e;
 }
@@ -858,7 +864,7 @@ wp_err wp_actions_stop_timer(const wp_act *a, wp_act_result *result)
         act_nothing(result);
         return WP_ERR_OK;
     }
-    return act_end(a, &run, a->now, (act_mode){true, false}, result);
+    return act_end(a, &run, a->now, (act_mode){true, false, false}, result);
 }
 
 wp_err wp_actions_save_minutes(const wp_act *a, int64_t minutes, wp_act_result *result)
@@ -872,7 +878,45 @@ wp_err wp_actions_save_minutes(const wp_act *a, int64_t minutes, wp_act_result *
         act_nothing(result);
         return WP_ERR_OK;
     }
-    return act_end(a, &run, run.start + minutes * 60000, (act_mode){true, false}, result);
+    return act_end(a, &run, run.start + minutes * 60000, (act_mode){true, false, false}, result);
+}
+
+wp_err wp_actions_save_typed(const wp_act *a, const wp_id *task, int64_t minutes,
+                             wp_act_result *result)
+{
+    bool ok = false;
+    wp_err e = act_read(a, result, &ok);
+    if (!ok)
+        return e;
+    act_run run;
+    e = act_own_run(a, &run, result, &ok);
+    if (!ok)
+        return e;
+    const size_t t = wp_items_task(a->items, (const uint8_t *)task->text, 17);
+    if (t == SIZE_MAX || minutes < 1 || minutes > 1440 ||
+        !wp_notes_untimed(&a->items->tasks[t], a->today_start, run.running ? run.task : NULL,
+                          run.task_len)) {
+        act_nothing(result);
+        return WP_ERR_OK;
+    }
+    const int64_t done = a->items->tasks[t].done_at;
+    const int64_t start = done > minutes * 60000 ? done - minutes * 60000 : 0;
+    if (start == done) {
+        act_nothing(result);
+        return WP_ERR_OK;
+    }
+    wp_id seg;
+    act_new_id(a, 'g', &seg);
+    wp_buf vals;
+    wp_buf_init(&vals);
+    e = wp_timer_seg_json(&vals, (const uint8_t *)task->text, 17, a->store->install_id, start, done,
+                          true);
+    if (e == WP_ERR_OK) {
+        act_write w = {seg, 17, "seg", {0, vals.len}};
+        e = act_edit(a, &w, 1, &vals, (act_mode){true, false, true}, result);
+    }
+    wp_buf_free(&vals);
+    return e;
 }
 
 wp_err wp_actions_after_read_pass(const wp_act *a, wp_act_result *result)
@@ -896,7 +940,7 @@ wp_err wp_actions_after_read_pass(const wp_act *a, wp_act_result *result)
         if (e != WP_ERR_OK || !found)
             return e;
     }
-    return act_end(a, &run, x, (act_mode){false, false}, result);
+    return act_end(a, &run, x, (act_mode){false, false, false}, result);
 }
 
 /* The cards target `to` shows (3.6): the whole To-do list (4.1) or one part of a day (4.2), as
@@ -976,7 +1020,7 @@ static wp_err act_hand(const wp_act *a, const wp_id *task, const wp_actions_targ
         m++;
     }
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, m, &vals, (act_mode){true, false}, result);
+        e = act_edit(a, w, m, &vals, (act_mode){true, false, false}, result);
     wp_buf_free(&vals);
     return e;
 }
@@ -996,7 +1040,7 @@ static wp_err act_place_and_pos0(const wp_act *a, const wp_id *task, const wp_pl
         e = wp_buf_append_byte(&vals, '0');
     w[1].value.len = vals.len - w[1].value.off;
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, 2, &vals, (act_mode){true, false}, result);
+        e = act_edit(a, w, 2, &vals, (act_mode){true, false, false}, result);
     wp_buf_free(&vals);
     return e;
 }
@@ -1135,7 +1179,7 @@ wp_err wp_actions_create_step(const wp_act *a, const wp_id *task, const uint8_t 
     if ((e = wp_json_write_int(&vals, pos)) != WP_ERR_OK)
         goto done;
     w[2].value.len = vals.len - w[2].value.off;
-    e = act_edit(a, w, 3, &vals, (act_mode){true, false}, result);
+    e = act_edit(a, w, 3, &vals, (act_mode){true, false, false}, result);
 done:
     wp_buf_free(&clean);
     wp_buf_free(&vals);
@@ -1279,7 +1323,7 @@ wp_err wp_actions_set_repeat(const wp_act *a, const wp_id *task, wp_repeat every
     if (e == WP_ERR_OK)
         e = act_timer_rule(a, &run, task, w, &n, &vals);
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, n, &vals, (act_mode){true, false}, result);
+        e = act_edit(a, w, n, &vals, (act_mode){true, false, false}, result);
     wp_buf_free(&vals);
     return e;
 }
@@ -1331,7 +1375,7 @@ wp_err wp_actions_move_step(const wp_act *a, const wp_id *step, const wp_id *bef
         w[j].value.len = vals.len - w[j].value.off;
     }
     if (e == WP_ERR_OK)
-        e = act_edit(a, w, n, &vals, (act_mode){true, false}, result);
+        e = act_edit(a, w, n, &vals, (act_mode){true, false, false}, result);
     wp_buf_free(&vals);
     return e;
 }
@@ -1354,7 +1398,7 @@ wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
         memset(&settings, 0, sizeof settings);
         memcpy(settings.text, "settings", 8);
         act_write w = {settings, 8, "budget", {0, vals.len}};
-        e = act_edit(a, &w, 1, &vals, (act_mode){true, false}, result);
+        e = act_edit(a, &w, 1, &vals, (act_mode){true, false, false}, result);
     }
     wp_buf_free(&vals);
     return e;
@@ -1434,7 +1478,7 @@ wp_err wp_actions_undo(const wp_act *a, const wp_id *task, wp_undo_field field,
                   : wp_buf_append(&vals, slot->value.data, slot->before_len);
     if (e == WP_ERR_OK) {
         act_write w = {*task, 17, wp_undo_field_name(field), {0, vals.len}};
-        e = act_edit(a, &w, 1, &vals, (act_mode){false, false}, result);
+        e = act_edit(a, &w, 1, &vals, (act_mode){false, false, false}, result);
         if (result->edited &&
             (result->outcome == WP_EDITS_WRITTEN || result->outcome == WP_EDITS_DROPPED))
             wp_undo_remove(a->undo, task, field);

@@ -19,6 +19,7 @@ import datetime
 import re
 
 from harness.reference import items
+from harness.reference.screen import HOW_LONG
 from harness.reference.line import LIMIT, Invalid, Number, crc32, parse_line, write_line
 
 REMOTE = "00000000000000ee"             # an install that is only lines
@@ -222,6 +223,10 @@ VOCABULARY = {
     # covers: 0.1, 10.8, 10.10
     "glance_tick": (4, ("d", 8, 4)),
     "start_next": (3, ("d",)),
+    # time entered after the fact and its Undo (docs/PLAN.md D-L)
+    # covers: 0.1, 0.7, 6.6, 7.1, 7.3, 7.5, 8.2, 8.3
+    "typed": (3, ("d", 8, "u", 4)),
+    "typed_undo": (2, ("d", 8)),
 }
 
 
@@ -281,6 +286,8 @@ def shown_fields(screen):
     if screen.get("task"):
         out += [("title", None), ("length", None), ("create_step", None)]
         out += [("step_title", step["step"]) for step in screen["task"]["steps"]]
+        if screen["task"].get("typed"):
+            out.append(("typed_minutes", None))                 # 6.6
     if screen.get("settings"):
         out += [("budget", i) for i in range(7)]
     out += [("create_task", p) for p in range(4 * len(shown_days(screen)))]
@@ -290,7 +297,7 @@ def shown_fields(screen):
 
 
 def is_number(field):
-    return field[0] in ("length", "budget", "minutes_spent")
+    return field[0] in ("length", "budget", "minutes_spent", "typed_minutes")
 
 
 class Resolver:
@@ -937,6 +944,63 @@ class Resolver:
         if glance and glance["next"] is not None:
             self.timed[d] = glance["next"]
             yield ("press", d, "start_timer", glance["next"])
+
+    def _typed(self, d, n, number, m):
+        """6.6: "How long did it take?" in the task view of the n-th card
+        that shows "how long?" (when none does, of any card, ticked first
+        unless m is 3), opened first unless a task view is open (m 3:
+        always).  The minutes are typed,
+        then for m 0 "Save"; 1 Enter, then "Save"; 2 for even n the task
+        un-ticked and ticked again before "Save" names the `done` the
+        screen showed, for odd n a "Save" with another `done` (0.1, 0.7);
+        3 "Save" pressed at once."""
+        screen = self.screens[d]
+        if not screen.get("task") or m == 3:
+            cards = all_cards(screen)
+            card = pick([c for c in cards if any(t["text"] == HOW_LONG for t in c["texts"])], n)
+            if card is None:                # none: a card ticked now is untimed today
+                card = pick(cards, n)
+                if card is None:
+                    return
+                if not card["ticked"] and m != 3:
+                    yield ("press", d, "tick", card["task"])
+            yield ("press", d, "open_task", card["task"])
+        view = self.screens[d].get("task")
+        if not view:
+            return
+        task, typed = view["card"]["task"], view.get("typed")
+        if typed is None:
+            if m == 2:                      # a Save that is not shown (0.1)
+                yield ("press", d, "save_typed_minutes", task, 0)
+            return
+        field = ("typed_minutes", None)
+        self.typed[d] = field
+        yield ("field_changed", d, field, number)
+        if m == 1:                          # Enter is not "Save" (6.6)
+            yield ("field_enter", d, field)
+        done = typed["done"]
+        if m == 2 and n % 2:                # a Save of an older screen (0.1)
+            done -= 1
+        elif m == 2:
+            yield ("press", d, "untick", task)
+            yield ("press", d, "tick", task)
+        yield ("press", d, "save_typed_minutes", task, done)
+
+    def _typed_undo(self, d, n):
+        """7.3, 7.5: Undo of "Saved N" on the n-th card that offers it (when
+        none does, after a "Save" of 6.6 as `typed` makes it); for odd n
+        with a stale stamp, as a press that waited (0.1)."""
+        card = self._card(d, n, lambda c: c.get("typed_undo") is not None)
+        if card is None or card.get("typed_undo") is None:
+            yield from self._typed(d, n, NUMBERS[n % len(NUMBERS)], 0)
+            card = self._card(d, n, lambda c: c.get("typed_undo") is not None)
+        if card is None or card.get("typed_undo") is None:
+            return
+        offer = card["typed_undo"]
+        stamp = offer["stamp"]
+        if n % 2:
+            stamp = [stamp[0], stamp[1] + 1, stamp[2]]
+        yield ("press", d, "undo", offer["item"], "seg", stamp)
 
     def _stop(self, d):
         yield self.stop_press(d)

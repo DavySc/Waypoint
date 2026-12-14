@@ -12,7 +12,7 @@ import datetime
 import pytest
 
 from harness.reference import items
-from harness.reference.fields import TITLE, create_task
+from harness.reference.fields import TITLE, TYPED_MINUTES, create_task
 from harness.reference.install import Install
 from harness.reference.storage import App
 from harness.tests.lists_kit import (
@@ -158,7 +158,8 @@ def test_an_occurrence_keeps_its_own(new=Install):
     assert last(a) == [(tue, s[0], True)]           # `occ` is there: dropped
     assert [x["ticked"] for x in card(a, tue)["steps"]] == [True, False]
     assert [x["ticked"] for x in card(a, wed)["steps"]] == [False, False]
-    assert card(a, tue)["texts"][-1]["text"] == "1/2"
+    # Ticked today: untimed today, so text 5 of 10.7 (6.6) follows k/n.
+    assert [x["text"] for x in card(a, tue)["texts"]][-2:] == ["1/2", "how long?"]
     # 0.1: the tick control of another occurrence's card is not this one's.
     n = count(a)
     later(a, a.press, "untick_step_of", wed, s[0])
@@ -412,6 +413,43 @@ def test_timer_glance_and_next_task(new=Install):
     assert glance(a)["next"] == occ(other, MONDAY)
 
 
+def test_time_entered_after_the_fact(new=Install):
+    # covers: 6.6, 7.5, 8.2, 10.10, 2.7
+    a = install(new)                            # Monday 09:00
+    t, s = routine(a, "day")
+    later(a, a.press, "close_task", occ(t, MONDAY))
+    mon, tue, wed = occ(t, MONDAY), occ(t, TUESDAY), occ(t, WEDNESDAY)
+    # 10.10: an occurrence whose start (the series' time of day) is after now is skipped.
+    other = task(a, 2, "Other", MONDAY, 2)
+    assert next_line(a)["task"] == mon
+    later(a, a.set_start, mon, 600)             # the series': every occurrence at 10:00
+    assert next_line(a)["task"] == other
+    later(a, a.set_start, mon, 540)
+    assert next_line(a)["task"] == mon
+    # 6.6: tomorrow's occurrence ticked now is untimed today; the series and the others not.
+    later(a, a.tick, tue)
+    assert a.untimed_today(tue)
+    assert not any(a.untimed_today(x) for x in (t, mon, wed))
+    later(a, a.press, "open_task", tue)
+    a.field_changed(TYPED_MINUTES, "30")
+    later(a, a.press, "save_typed_minutes", tue, a.value(tue, "done"))
+    item, field, value = last(a)[-1]
+    done = a.value(tue, "done")
+    assert field == "seg" and value == {"task": tue, "by": a.id, "start": done - 30 * 60_000,
+                                        "end": done, "typed": True}
+    assert not a.untimed_today(tue) and a.screen()["task"]["typed"] is None
+    # Its Undo is on the cards of that occurrence only (7.5).
+    assert card(a, tue)["typed_undo"]["item"] == item
+    assert card(a, wed)["typed_undo"] is None and card(a, mon)["typed_undo"] is None
+    # 8.2: the typed minutes of two occurrences are two samples of the series' title.
+    later(a, a.press, "close_task", tue)
+    later(a, a.tick, wed)
+    later(a, a.press, "open_task", wed)
+    a.field_changed(TYPED_MINUTES, "52")
+    later(a, a.press, "save_typed_minutes", wed, a.value(wed, "done"))
+    assert a.usually(occ(t, THURSDAY)) == 50
+
+
 def test_the_glance_on_rule_days(new=Install):
     # covers: 10.8, 2.7
     a = install(new, FRIDAY)
@@ -648,6 +686,12 @@ class TimerOnTheSeries(Install):
         return super().start_timer(task if occ is None else occ[0])
 
 
+class TypedOnTheSeries(Install):
+    def save_typed(self, task, m):
+        occ = self.occurrence(task)
+        return super().save_typed(task if occ is None else occ[0], m)
+
+
 class StoppedSeriesKeepsItsKey(Install):
     def still_repeats(self, series, today):
         return True
@@ -677,6 +721,7 @@ PLANTED = [
     (TimerGoesOnOnTheSeries, test_timer_glance_and_next_task),
     (TimerOnTheSeries, test_timer_glance_and_next_task),
     (WeekdayIncludesSaturday, test_the_glance_on_rule_days),
+    (TypedOnTheSeries, test_time_entered_after_the_fact),
 ]
 
 
@@ -695,7 +740,8 @@ def test_planted_bugs_are_caught(planted, test):
                                   test_a_repeating_task_is_not_suggested,
                                   test_the_next_step_of_an_occurrence,
                                   test_timer_glance_and_next_task,
-                                  test_the_glance_on_rule_days])
+                                  test_the_glance_on_rule_days,
+                                  test_time_entered_after_the_fact])
 def test_on_the_app(test):
     # covers: 2.7, 3.13
     test(App)

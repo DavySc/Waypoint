@@ -336,7 +336,7 @@ def _string(s):
 # The object values of section 2, their members in the order it lists them
 # (2.1 `place`, 2.3 `seg`, 2.4 `run`).
 OBJECT_ORDERS = (("day", "part", "start", "at"), ("task", "by", "start", "end"),
-                 ("task", "start"))
+                 ("task", "by", "start", "end", "typed"), ("task", "start"))
 
 
 def value_text(value):

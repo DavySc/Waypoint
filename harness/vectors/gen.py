@@ -976,6 +976,14 @@ def gen_usually(rows):
                 kind, text = note(length, kept, u)
                 rows.append(("note", str(length), str(kept), flag(u is not None),
                              str(u if u is not None else 0), kind, text))
+    # Two samples (8.3, edge batch 2): m the greater of the two, in both orders.  New phase, last.
+    pairs = [(a, a) for a in values] + [(1, m) for m in values]
+    pairs += [(rng.choice(values), rng.choice(values)) for _ in range(100)]
+    pairs += [(rng.randrange(1, 2000), rng.randrange(1, 2000)) for _ in range(200)]
+    for a, b in pairs:
+        for p in sorted({(a, b), (b, a)}):
+            rows.append(("round2", str(p[0]), str(p[1]),
+                         str(usually.round_usual(sorted(p)[1]))))
 
 
 # ---- notes: 8.2-8.4 over records, 10.4, 8.6 ------------------------------------
@@ -1020,7 +1028,7 @@ def gen_notes(rows):
                           and r["key"] == recs[x]["key"]),
                          key=lambda i: (-recs[i]["done_at"], recs[i]["id"].encode()))[:3]
         usual = usually.round_usual(sorted(recs[i]["measured"] for i in samples)[1]) \
-            if len(samples) == 3 else None
+            if len(samples) >= 2 else None   # 8.3: the middle of three, the greater of two
         if usual is not None and rng.random() < 0.4:   # kept = U: the grey note
             recs[x]["kept"] = usual
         run = rng.choice([None, None, ids[x], ids[x], ids[0], "t-not-a-task"])
@@ -1040,7 +1048,7 @@ def gen_notes(rows):
             kind = "none"
         else:
             kind = "grey" if xr["kept"] == usual else "amber"
-        last = "Last three times: " + " \u00b7 ".join(mt(recs[i]["measured"]) for i in samples)
+        last = ("Last three times: " if len(samples) == 3 else "Last two times: ") + " \u00b7 ".join(mt(recs[i]["measured"]) for i in samples)
         after, amber = "-", False
         if xr["day"] is not None:
             day = xr["day"]
@@ -1058,7 +1066,7 @@ def gen_notes(rows):
                       and r["key"] == xr["key"]),
                      key=lambda i: (-recs[i]["done_at"], recs[i]["id"].encode()))[:3]
         new_usual = usually.round_usual(sorted(recs[i]["measured"] for i in new)[1]) \
-            if len(new) == 3 else -1
+            if len(new) >= 2 else -1
         rows.append(("case", str(x), run or "-", ",".join(map(str, budget)), str(minutes),
                      ",".join(map(str, samples)) or "-", str(-1 if usual is None else usual),
                      kind, str(usual if kind in ("amber", "grey") else 0), last, after,
@@ -1790,6 +1798,36 @@ def _items_dump(inst):
     return (";".join(trecs) or "-", ";".join(srecs) or "-", budget)
 
 
+_ITEMS_POOLS = {}
+
+
+def _items_pools(cand):
+    """The candidates each field of a task and of a step allows, by kind and field.  The same for
+    every row of one candidate list, so worked out once: it parses every candidate for every
+    field (half a minute when done per row)."""
+    if cand not in _ITEMS_POOLS:
+        parsed = []
+        for v in cand:
+            try:
+                parsed.append((v, ref_parse(v)))
+            except ref_line.Invalid:
+                pass
+        by_kind = {"t": {}, "s": {}}
+        for kind, fs in (("t", items.FIELDS["t"]), ("s", items.FIELDS["s"])):
+            for f in fs:
+                ok = []
+                for v, x in parsed:
+                    try:
+                        if items.allowed("t0123456789abcdef" if kind == "t" else
+                                         "s0123456789abcdef", f, x):
+                            ok.append(v)
+                    except ref_line.Invalid:
+                        pass
+                by_kind[kind][f] = ok
+        _ITEMS_POOLS[cand] = by_kind
+    return _ITEMS_POOLS[cand]
+
+
 def _items_lines(rng, cand):
     """Random lines of tasks, steps, settings, other kinds and ids, allowed and not."""
     import json as pyjson
@@ -1799,18 +1837,7 @@ def _items_lines(rng, cand):
     for t in ITEMS_TASKS:
         step_tasks += [t, t, t + "\u0000", t + "0", t[:-1], t.upper()]
     step_tasks += ["", "settings", "x", "s0123456789abcdef", "t" * 40, "g0123456789abcdef"]
-    by_kind = {"t": {}, "s": {}}
-    for kind, fs in (("t", items.FIELDS["t"]), ("s", items.FIELDS["s"])):
-        for f in fs:
-            ok = []
-            for v in cand:
-                try:
-                    if items.allowed("t0123456789abcdef" if kind == "t" else "s0123456789abcdef",
-                                     f, ref_parse(v)):
-                        ok.append(v)
-                except ref_line.Invalid:
-                    pass
-            by_kind[kind][f] = ok
+    by_kind = _items_pools(tuple(cand))
     lines = []
     for _ in range(rng.randrange(4, 14)):
         ws, seen = [], set()
@@ -2341,11 +2368,12 @@ def _a_text_token(text):
 
 def _a_slots_text(app):
     """The undo slots of `app` (7.1) as "task,field,before,after,l,c,d" joined by ';', the
-    values as hex of their JSON text, in the order task, place/len/deleted ("-" for none)."""
+    values as hex of their JSON text, in the order task, place/len/deleted/seg ("-" for
+    none)."""
     slots = app._slots()
     out = []
     for task in sorted({t for t, _ in slots}):
-        for f in UNDO_FIELDS:
+        for f in UNDO_FIELDS + ("seg",):
             if (task, f) in slots:
                 before, after, stamp = slots[task, f]
                 out.append(",".join((task, f, hx(ref_line.value_text(before).encode()),
@@ -2594,9 +2622,64 @@ def gen_actions(rows):
     # The timer (M5, docs/PLAN.md D-M5-10): 6.1, 6.2, the timer rule of 3.4 and 3.5, 6.3 at the
     # read passes, "Save" of 6.5.
     _t_rows(rows, random.Random(506))
-    # The usual length of a new task (3.2, 7.1; docs/PLAN.md "Glance, next task, usual length"):
-    # last (TEST-11).
+    # The usual length of a new task (3.2, 7.1; docs/PLAN.md "Glance, next task, usual length").
     _l_rows(rows, random.Random(4066))
+    # Time entered after the fact and its Undo (6.6, 7.1, 7.3; docs/PLAN.md "Learning beyond
+    # the timer (edge batch 2)"): last (TEST-11).
+    _y_rows(rows, random.Random(4067))
+
+
+Y_MINUTES = [-1, 0, 1, 1, 25, 25, 90, 1439, 1440, 1441, 2 ** 40]
+
+
+def _y_rows(rows, rng):
+    """6.6 on states of tasks done today, before today or at 0, with segments of this install
+    and of another (typed or not), this install's run on one of them, a missing task; minutes in
+    and out of 1..1440; the faults of 1.12.  Then its Undo (7.3) after a Save of the same
+    install (`pre`), with a stale and a missing segment id."""
+    today_start = W3_NOW // 86_400_000 * 86_400_000
+    for n in range(260):
+        writes = []
+        for k, t in enumerate(W3_TASKS):
+            writes.append((t, "title", "T%d" % k))
+            if rng.random() < 0.85:
+                writes.append((t, "done", rng.choice([W3_NOW - 600_000, W3_NOW - 600_000,
+                                                      today_start, today_start - 1, 0, 60_000,
+                                                      W3_NOW + 60_000])))
+            if rng.random() < 0.06:
+                writes.append((t, "deleted", True))
+            if rng.random() < 0.25:
+                writes.append(("g%016x" % (0x71 + k), "seg", dict(
+                    {"task": t, "by": rng.choice([W3_INSTALL, W3_OTHER]),
+                     "start": W3_NOW - 3_600_000, "end": W3_NOW - 1_800_000},
+                    **({"typed": True} if rng.random() < 0.5 else {}))))
+        if rng.random() < 0.15:
+            writes.append(("r" + W3_INSTALL, "run", {"task": rng.choice(W3_TASKS),
+                                                     "start": W3_NOW - 60_000}))
+        lines, _ = _w3_lines(writes)
+        task = rng.choice(W3_TASKS + W3_TASKS + [W3_MISSING_TASK])
+        m = rng.choice(Y_MINUTES)
+        fault = rng.choice([None] * 6 + W3_FAULTS[:-1])
+        _a_row(rows, "save_typed", [task, m], [task, str(m)], lines, None, W3_NOW, fault,
+               rng.randbytes(8))
+    for n in range(60):
+        task = W3_TASKS[n % 2]
+        writes = [(task, "title", "T"), (task, "done", W3_NOW - 600_000)]
+        lines, _ = _w3_lines(writes)
+        seg = "g" + "%016x" % (0x0900 + n)
+        m = rng.choice([1, 25, 90])
+        pre = [("act", "save_typed", [task, m], bytes.fromhex(seg[1:]), [task, str(m)])]
+        item = rng.choice([seg, seg, seg, "g%016x" % 0x0999])
+        fault = rng.choice([None] * 4 + [f for f in W3_FAULTS[:-1] if f != "unavailable"])
+        _a_row(rows, "undo", [item, "seg"], [item, "seg"], lines, None, W3_NOW, fault, b"",
+               pre=pre)
+    # On 1970-01-01 (today starts at 0): a segment that would start before 0 starts at 0, and
+    # none is written for a task done at 0 (it would last no time).
+    for done in (0, 60_000, 1_800_000):
+        lines, _ = _w3_lines([(W3_TASKS[0], "title", "T"), (W3_TASKS[0], "done", done)])
+        for m in (1, 25, 90):
+            _a_row(rows, "save_typed", [W3_TASKS[0], m], [W3_TASKS[0], str(m)], lines, None,
+                   3_600_000, None, bytes(8))
 
 
 L_TITLES = ["Report", "  report ", "REPORT", "Report", "report", "Reports", "re port", "x"]
@@ -3108,6 +3191,8 @@ def _f_text(field):
         return "budget:-:%d" % which
     if kind in ("add_title", "add_length", "add_step"):       # the add sheet (3.12)
         return "%s:-:0" % kind
+    if kind == "typed_minutes":                                # 6.6
+        return "typed_minutes:-:0"
     return "minutes_spent:-:0"
 
 
@@ -3123,6 +3208,8 @@ def _f_parse(text):
         return ("step_title", item)
     if kind in ("title", "length", "create_step"):
         return (kind, None if item == "-" else item)
+    if kind == "typed_minutes":
+        return ("typed_minutes", None)
     return ("minutes_spent", None)
 
 
@@ -3961,7 +4048,7 @@ def _a_args(name, rng, q):
         st = step()
         a = [st, before(st)]
     elif name == "undo":
-        a = [task(), rng.choice(views.UNDO_FIELDS), rng.choice(A_STAMPS)]
+        a = [task(), rng.choice(views.UNDO_FIELDS[:3]), rng.choice(A_STAMPS)]
     elif name == "use_usual":
         a = [task(), rng.choice([5, 7, 30, 480])]
     else:
@@ -4918,6 +5005,9 @@ def _s4_card(c):
     out["len_undo_stamp"] = c["len_undo_stamp"]
     out["timer"] = c["timer"]                   # 10.3 (D-M5-10)
     out["timer_display"] = c["timer_display"]   # 10.4
+    u = c["typed_undo"]                         # 6.6, 7.5 (docs/PLAN.md D-L-6)
+    out["typed_undo"] = None if u is None else {"stamp": u["stamp"], "task": u["item"],
+                                                "text": u["text"]}
     return out
 
 
@@ -4960,7 +5050,8 @@ def _project4(s):
         out["task"] = {"card": _s4_card(t["card"]), "title": t["title"], "length": t["length"],
                        "start": t["start"], "has_start_control": t["has_start_control"],
                        "has_repeat_control": t["has_repeat_control"], "repeat": t["repeat"],
-                       "steps": t["steps"], "create_step": t["create_step"]}
+                       "steps": t["steps"], "create_step": t["create_step"],
+                       "typed": t["typed"]}           # 6.6
     return out
 
 
@@ -5452,7 +5543,7 @@ def _a4_press_args(rng, q, name):
             else:
                 stamp = rng.choice(A_STAMPS)
             return [task, field, stamp]
-        return [rng.choice(ids), rng.choice(views.UNDO_FIELDS), rng.choice(A_STAMPS)]
+        return [rng.choice(ids), rng.choice(views.UNDO_FIELDS[:3]), rng.choice(A_STAMPS)]
     if name == "put_on_day":
         return [rng.choice(ids), rng.choice([ui.day, ui.day, _o_shift(app.today(), 1),
                                               _o_shift(app.today(), 2), app.today()]),
@@ -5987,7 +6078,116 @@ def gen_api_ui4(rows):
     _a5_scripts(rows, 2000)     # steps on cards (docs/PLAN.md D-S-5): after them (TEST-11)
     _a6_scripts(rows, 2100)     # step icons (docs/PLAN.md "Step icons")
     _a7_scripts(rows, 2200)     # glance, next task, usual length (edge batch)
-    _a8_scripts(rows, 2300)     # repeating tasks (docs/PLAN.md D-R-14): last (TEST-11)
+    _a8_scripts(rows, 2300)     # time entered after the fact, later starts (edge batch 2)
+    _a9_scripts(rows, 2400)     # repeating tasks (docs/PLAN.md D-R-14): last (TEST-11)
+
+
+def _a8_scripts(rows, number):
+    """Time entered after the fact (6.6: "how long?", the field, its Save, 0.1, 0.7, 1.10), its
+    Undo (7.1, 7.3, 7.5), two samples (8.3, 8.6) and the next task by the clock (10.10);
+    docs/PLAN.md "Learning beyond the timer (edge batch 2)"."""
+    today, yesterday = "2027-01-15", "2027-01-14"
+    a1, a2, a3, a4, a5, a6 = M4_IDS[:6]
+    g4, g5, g6 = "g%016x" % 0xe4, "g%016x" % 0xe5, "g%016x" % 0xe6
+    t0 = W3_NOW                                            # 08:00 on today
+    mi = 60_000
+
+    def place(day, part, start=None):
+        return {"day": day, "part": part, "start": start, "at": 1}
+
+    def seg(task, start, end, by=W3_OTHER, **extra):
+        return dict({"task": task, "by": by, "start": start, "end": end}, **extra)
+    writes = [(a1, "title", "Walk"), (a1, "place", place(today, 1, 420)), (a1, "len", 30),
+              (a1, "done", t0 - 10 * mi),                  # untimed today
+              (a2, "title", "Walk"), (a2, "place", place(yesterday, 1)), (a2, "done", t0 - 1440 * mi),
+              (a3, "title", "Read"), (a3, "place", place(today, 2, 900)), (a3, "len", 45),
+              (a4, "title", "Walk"), (a4, "place", place(today, 1, 300)), (a4, "done", t0 - 60 * mi),
+              (g4, "seg", seg(a4, t0 - 100 * mi, t0 - 60 * mi)),           # timed: no "how long?"
+              (a5, "title", "Walk"), (a5, "done", t0 - 5 * 1440 * mi),
+              (g5, "seg", seg(a5, t0 - 5 * 1440 * mi - 20 * mi, t0 - 5 * 1440 * mi, typed=True)),
+              (a6, "title", "Late"), (a6, "place", place(today, 1, 600))]
+    q = _Api4Seq(rows, number + 1, _m4_lines(writes), None, "day", today, None)
+    q.stamps = []
+    k = [0]
+
+    def press(name, *args):
+        k[0] += 1
+        q.press(name, list(args), list(args), t0 + k[0], bytes([k[0]]) * 8)
+
+    q.screen(t0)                                           # "how long?" on a1 only; next a6
+    assert q.app.untimed_today(a1) and not q.app.untimed_today(a4)
+    assert not q.app.untimed_today(a2) and not q.app.untimed_today(a5)
+    done1 = t0 - 10 * mi
+    press("save_typed_minutes", a1, done1)                 # no task view: nothing
+    press("open_task", a1)
+    q.screen(t0 + k[0])
+    q.ent(("typed_minutes", None), t0 + k[0], b"\x20" * 8)   # Enter: nothing (6.6)
+    q.chg(("typed_minutes", None), "25", None, t0 + k[0], b"\x21" * 8)
+    q.ent(("typed_minutes", None), t0 + k[0], b"\x22" * 8)
+    press("save_typed_minutes", a1, done1 - 1)             # another done: nothing (0.1)
+    press("save_typed_minutes", a4, done1)                 # not the open task: nothing
+    q.fault("unavail")
+    q.pass_(t0 + k[0])
+    press("save_typed_minutes", a1, done1)                 # 1.10: nothing
+    q.screen(t0 + k[0])
+    q.fault("unavail")
+    q.thirty(t0 + k[0])                                    # 1.10: the attempt that ends it
+    assert not q.app.unavailable
+    q.chg(("typed_minutes", None), "25", None, t0 + k[0], b"\x27" * 8)
+    press("save_typed_minutes", a1, done1)                 # the segment of 25 min
+    assert not q.app.untimed_today(a1)
+    q.screen(t0 + k[0])
+    line = q.app.typed_undo_line(a1)
+    item = line["item"]
+    stamp = tuple(q.app._slots()[item, "seg"][2])
+    press("undo", g4, "seg", stamp)                        # another segment: no slot of it
+    press("undo", item, "seg", (1, 2, "0123456789abcdef"))   # stale: nothing
+    press("close_task", a1)
+    q.screen(t0 + k[0])                                    # "Saved 25 min · Undo" on the card
+    press("undo", item, "seg", stamp)                      # the seg null: untimed again
+    assert q.app.untimed_today(a1)
+    press("undo", item, "seg", stamp)                      # emptied: nothing
+    q.screen(t0 + k[0])
+    # Clipping (6.6): more minutes than since the start of time; 1440; out of range.
+    press("open_task", a1)
+    q.chg(("typed_minutes", None), "0", None, t0 + k[0], b"\x23" * 8)
+    press("save_typed_minutes", a1, done1)                 # 0: not allowed, nothing
+    q.chg(("typed_minutes", None), "1441", None, t0 + k[0], b"\x24" * 8)
+    press("save_typed_minutes", a1, done1)
+    q.chg(("typed_minutes", None), "1440", None, t0 + k[0], b"\x25" * 8)
+    press("save_typed_minutes", a1, done1)
+    q.screen(t0 + k[0])                                    # gone: the task is timed
+    # 0.7: the field is dropped when it stops being shown (untick).
+    press("untick", a1)
+    press("tick", a1)
+    q.screen(t0 + k[0])
+    q.chg(("typed_minutes", None), "7", None, t0 + k[0], b"\x26" * 8)
+    press("untick", a1)
+    q.screen(t0 + k[0])
+    # 10.10: the next task by the clock: a6 (10:00) and a3 (15:00) later; at 10:00, a6.
+    press("close_task", a1)
+    q.screen(t0 + 2 * 60 * mi)
+    q.screen(t0 + 2 * 60 * mi - 1)
+    q.screen(t0 + 7 * 60 * mi + 30 * mi)
+    q.end()
+
+    # 8.3, 8.6: two samples give a "usually" (the greater) and "Last two times".
+    writes = [(a1, "title", "Walk"), (a1, "done", t0 - 2 * 1440 * mi),
+              (g4, "seg", seg(a1, t0 - 2 * 1440 * mi - 20 * mi, t0 - 2 * 1440 * mi)),
+              (a2, "title", "walk"), (a2, "done", t0 - 1440 * mi),
+              (g5, "seg", seg(a2, t0 - 1440 * mi - 50 * mi, t0 - 1440 * mi, typed=True)),
+              (a3, "title", "Walk"), (a3, "len", 20), (a3, "place", place(today, 1))]
+    q = _Api4Seq(rows, number + 2, _m4_lines(writes), None, "day", today, None)
+    q.stamps = []
+    k[0] = 0
+    q.screen(t0)
+    assert q.app.usually(a3) == 50
+    press("open_note", a3, False)
+    q.screen(t0 + k[0])
+    q.chg(("create_task", 1), "WALK", None, t0 + k[0], b"\x31" * 8)
+    q.ent(("create_task", 1), t0 + k[0], b"\x32" * 8)   # 3.2: len = U of two samples
+    q.screen(t0 + k[0])
+    q.end()
 
 
 def _a7_scripts(rows, number):
@@ -6109,7 +6309,7 @@ def _a7_scripts(rows, number):
 
 
 
-def _a8_scripts(rows, number):
+def _a9_scripts(rows, number):
     """Repeating tasks (2.7, 3.13, 0.1, 1.10; docs/PLAN.md D-R-1 to D-R-12): a task made to
     repeat from its task view, its occurrences on the days shown, what each keeps of its own
     (tick, a step's tick, delete, a move, Move to next day) and what goes to the series (icon,
@@ -7104,19 +7304,40 @@ def main(argv):
     out = argv[1]
     os.makedirs(out, exist_ok=True)
     wanted = argv[2:] or sorted(GENERATORS)
-    for module in wanted:
-        rows = []
-        GENERATORS[module](rows)
-        path = os.path.join(out, module + ".tsv")
-        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-            f.write("# generated by harness/vectors/gen.py; do not edit\n")
-            for row in rows:
-                for field in row:
-                    if "\t" in field or "\n" in field:
-                        raise SystemExit(f"{module}: a field holds a tab or newline: {field!r}")
-                f.write("\t".join(row) + "\n")
-        os.replace(path + ".tmp", path)
+    # Each generator seeds its own random source, so they run apart: on every core where the
+    # system can fork (the C checks wait for these files; one after another they took two minutes
+    # of the core job), one after another elsewhere (Windows).  Longest first, from earlier runs.
+    import multiprocessing
+    jobs = min(len(wanted), os.cpu_count() or 1)
+    if jobs > 1 and "fork" in multiprocessing.get_all_start_methods():
+        order = sorted(wanted, key=lambda m: -_SLOW.get(m, 0))
+        with multiprocessing.get_context("fork").Pool(jobs) as pool:
+            for _ in pool.imap_unordered(_write, [(out, m) for m in order]):
+                pass
+    else:
+        for module in wanted:
+            _write((out, module))
     return 0
+
+
+# Seconds each slow generator took (2026-12-13, one core): the order in which they start.
+_SLOW = {"api_ui_sug": 11, "actions": 6, "api_ui": 3, "screen": 3, "lists": 3, "api_ui_ma": 2}
+
+
+def _write(job):
+    out, module = job
+    rows = []
+    GENERATORS[module](rows)
+    path = os.path.join(out, module + ".tsv")
+    with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+        f.write("# generated by harness/vectors/gen.py; do not edit\n")
+        for row in rows:
+            for field in row:
+                if "\t" in field or "\n" in field:
+                    # Not SystemExit: a worker of the pool would die without telling the pool.
+                    raise ValueError(f"{module}: a field holds a tab or newline: {field!r}")
+            f.write("\t".join(row) + "\n")
+    os.replace(path + ".tmp", path)
 
 
 if __name__ == "__main__":

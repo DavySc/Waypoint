@@ -296,6 +296,30 @@ class SmokeTest {
         until("Settings comes") { it.view == View.SETTINGS }
         shot("05-settings")
 
+        // One tap on a card starts its timer (10.3); Focus shows the running
+        // task (Tiimo's ring); its Stop ends the run.  The stub has no timer.
+        rule.onNodeWithTag("tab:1").performClick()
+        until("the Day view for the timer") { it.view == View.DAY && it.task == null }
+        val timed = allCards(screen!!).firstOrNull { it.timer == Timer.START }
+        if (timed != null) {
+            tap("start:${timed.task}")
+            until("the timer runs") { s -> allCards(s).any { it.task == timed.task && it.timer == Timer.STOP } }
+            rule.onNodeWithTag("done:${timed.task}").assertExists()
+            rule.onNodeWithTag("tab:2").performClick()
+            until("Focus opens the running task") { it.task?.card?.task == timed.task }
+            rule.onNodeWithTag("focus:ring").assertExists()
+            shot("15-timer")
+            tap("focus:stop")
+            until("the timer stops") { s -> allCards(s).none { it.timer == Timer.STOP } }
+            rule.onNodeWithTag("tab:1").performClick()
+            tap("taskview:close")
+            until("the task view closes after the timer") { it.task == null }
+            // 10.10: with no timer running, today's next task has its Start line.
+            if (screen!!.days.firstOrNull()?.nextText != null) {
+                rule.onNodeWithTag("next").performScrollTo().assertIsDisplayed()
+            }
+        }
+
         rule.onNodeWithTag("tab:2").performClick()
         until("Focus shows the Day view's today") { it.view == View.DAY }
         shot("06-focus")
