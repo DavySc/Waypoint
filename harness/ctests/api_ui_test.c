@@ -4096,11 +4096,13 @@ static void test_add_sheet_edges(void)
 
 #define RS1 "s00000000000000e1"
 #define RS2 "s00000000000000e2"
+#define RS3 "s00000000000000e3"
+#define RS4 "s00000000000000e4"
 
 /* A line of the other writer, applied to the cache as a read pass does. */
 static void rep_apply(seq *q, const char *writes)
 {
-    static int64_t l = 1800000000100;
+    static int64_t l = 1800001000000; /* after the stamps of the own edits of a test */
     uint8_t line[2048];
     size_t n = make_line(line, sizeof line, l++, writes);
     bool valid = false;
@@ -4124,7 +4126,8 @@ static wp_id occ_of(const char *series, const char *day)
     return out;
 }
 
-/* N1 "Report" on today with two steps, Wake (ticked) and Dress; the view and task view given. */
+/* N1 "Report" on today with three steps, Wake (ticked), Dress and Shoes; N2 on the To-do list with
+   the step Draft; the view and task view given. */
 static void rep_start(seq *q, const char *ui)
 {
     api_device5(q);
@@ -4132,6 +4135,9 @@ static void rep_start(seq *q, const char *ui)
     rep_apply(q, "[\"" RS1 "\",\"task\",\"" N1 "\"],[\"" RS1 "\",\"title\",\"Wake\"],[\"" RS1
                  "\",\"pos\",1],[\"" RS1 "\",\"done\",true],[\"" RS2 "\",\"task\",\"" N1
                  "\"],[\"" RS2 "\",\"title\",\"Dress\"],[\"" RS2 "\",\"pos\",2]");
+    rep_apply(q,
+              "[\"" RS3 "\",\"task\",\"" N1 "\"],[\"" RS3 "\",\"title\",\"Shoes\"],[\"" RS3
+              "\",\"pos\",3],[\"" RS4 "\",\"task\",\"" N2 "\"],[\"" RS4 "\",\"title\",\"Draft\"]");
     put_ui(q->core, ui);
     load_items(q);
 }
@@ -4266,6 +4272,36 @@ static void test_repeat_cache_read(void)
     }
 }
 
+/* 1.9 at the read of the running card: a step's tick of a task neither shown nor on the glance
+   reads the own run (10.8), and the cache cannot be read. */
+static void test_repeat_run_read(void)
+{
+    static seq q;
+    rep_start(&q, "settings," DAY4 ",-");
+    const size_t own0 = own_len(&q);
+    spoil_loaded(&q);
+    wp_status st = wp_tick_step_of(q.core, id_of(N2), id_of(RS4));
+    vec_check(st == WP_OK && q.core->store.exit == WP_OK && own_len(&q) == own0, NULL, "1.9",
+              "the tick of a step not shown with the cache unreadable: status %d", (int)st);
+    seq_end(&q);
+}
+
+/* 0.1: the screen with a series in the window, every allocation failing in turn. */
+static void test_repeat_screen_memory(void)
+{
+    static seq q;
+    bool done = false;
+    for (long k = 0; k < 4000 && !done; k++) {
+        rep_series(&q, "todo," DAY4 ",-");
+        wp_buf_fail_after(k);
+        const wp_screen *sc = wp_screen_now(q.core);
+        wp_buf_fail_after(-1);
+        done = sc != NULL;
+        seq_end(&q);
+    }
+    vec_check(done, NULL, "0.1", "the screen with a series still failing after 4000 allocations");
+}
+
 static void test_repeat_edges(void)
 {
     static seq q;
@@ -4316,9 +4352,14 @@ static void test_repeat_edges(void)
               "3.13", "the repeat control of an occurrence on the To-do list wrote nothing");
     /* 12.2: the export has the occurrences the cache has an entry for, not those of the days
        shown that have none. */
+    /* 4.5: the next step of an occurrence is its first unticked one, Dress before Shoes. */
+    sc = wp_screen_now(core);
+    vec_check(sc != NULL, NULL, "4.5", "no screen with the suggestions");
+    put_ui(core, "day,2027-01-22,-"); /* a rule day of Every week */
+    load_items(&q);
     size_t len = 0;
     const char *text = wp_export_text(core, &len);
-    const wp_id third = occ_of(N1, "2027-01-17");
+    const wp_id third = occ_of(N1, "2027-01-22");
     const wp_id first = FIRST4;
     bool has_first = false, has_third = false;
     for (size_t k = 0; text != NULL && k + 17 <= len; k++) {
@@ -4461,6 +4502,8 @@ int main(int argc, char **argv)
     test_screen_out_of_memory();
     test_add_sheet_edges();
     test_repeat_edges();
+    test_repeat_run_read();
+    test_repeat_screen_memory();
     test_repeat_cache_read();
     test_repeat_memory();
     test_session();

@@ -40,6 +40,7 @@
 #include "line.h"
 #include "json_equal.h"
 #include "ownrun.h"
+#include "repeat.h"
 #include "timer.h"
 #include "values.h"
 #ifdef WP_HAS_UNDO_SLOTS
@@ -1310,6 +1311,24 @@ static void test_repeat_nothing(void)
     e = wp_actions_set_repeat(&a, &listed, WP_REPEAT_DAY, &res);
     vec_check(e == WP_ERR_OK && !res.edited, NULL, "3.13", "Set the repeat of a To-do task");
     vec_check(own_len(&r) == before, NULL, "3.13", "Set the repeat that does nothing wrote");
+    /* 2.7: an item whose `occ` names it as an occurrence of a task that is no series (a line from
+       elsewhere) is no occurrence the actions write as one: a step's tick goes to the step. */
+    wp_id occ;
+    wp_repeat_occ_id(&listed, (wp_date){2026, 12, 8}, &occ);
+    snprintf(w, sizeof w,
+             "[\"%s\",\"occ\",{\"task\":\"t00000000000000f3\",\"day\":\"2026-12-08\"}]", occ.text);
+    n = make_line(line, sizeof line, 13, w);
+    wp_arena_reset(r.arena);
+    if (wp_line_parse(line, n, r.arena, &valid, &edit) != WP_ERR_OK || !valid ||
+        wp_cache_begin(r.a.store.cache) != WP_ERR_OK ||
+        wp_entries_apply(r.a.store.cache, &edit) != WP_ERR_OK ||
+        wp_cache_commit(r.a.store.cache) != WP_ERR_OK)
+        vec_die("cannot apply the line of an occurrence");
+    const wp_id s1 = id_of(S1);
+    res = (wp_act_result){false, WP_EDITS_WRITTEN};
+    e = wp_actions_tick_step_of(&a, &occ, &s1, true, &res);
+    vec_check(e == WP_ERR_OK && res.edited && own_len(&r) > before, NULL, "2.7",
+              "a step's tick on an occurrence of no series");
     run_end(&r);
 }
 

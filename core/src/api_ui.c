@@ -1000,9 +1000,9 @@ wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp
         if (shown) {
             /* 7.5: the length offer of an occurrence is its series' slot (2.7). */
             const wp_task_rec *t = field == WP_UNDO_LENGTH ? ui_task(core, &task) : NULL;
-            const wp_id slot = t != NULL && t->occurrence && t->series_index != SIZE_MAX
-                                   ? core->items.tasks[t->series_index].id
-                                   : task;
+            wp_id slot = task;
+            if (t != NULL && t->occurrence && t->series_index != SIZE_MAX)
+                slot = core->items.tasks[t->series_index].id;
             const wp_act act = wp_ui_act(core);
             wp_act_result result;
             e = wp_actions_undo(&act, &slot, field, &result);

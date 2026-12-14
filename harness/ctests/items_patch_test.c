@@ -403,22 +403,44 @@ static void run(const char *db_path, int tasks, int steps, int segs, long rounds
         if (pick(25) == 0) {
             /* Every allocation failing in turn: an error leaves the snapshot empty and not
                loaded, and the next get is right again. */
-            /* Each time from a loaded snapshot, so that the patch is what runs out. */
-            for (long f = 0;; f++) {
-                if (f > 4000)
-                    vec_die("get still fails with allocation %ld failing", f);
+            /* Each time from a loaded snapshot, so that the patch is what runs out.  A patch
+               that runs out is followed by a whole load, which then goes well (the failure is
+               one allocation), so every allocation of the patch is tried in turn. */
+            for (long f = 0; f < 60; f++) {
                 if (wp_items_get(&items, &store) != WP_ERR_OK)
                     vec_die("get failed before allocation %ld failed", f);
                 make_line(&line, tasks, steps, segs, false);
                 apply_line(store.cache, &line, arena, true);
+                if (pick(3) == 0)
+                    new_window(&items);
                 wp_buf_fail_after(f);
                 wp_err e = wp_items_get(&items, &store);
                 wp_buf_fail_after(-1);
+                vec_check(e == WP_ERR_OK ||
+                              (e == WP_ERR_NO_MEMORY && !items.loaded && items.task_count == 0),
+                          NULL, "1.6", "round %ld, allocation %ld failing: error %d, loaded %d", r,
+                          f, (int)e, items.loaded);
+                if (e != WP_ERR_OK && wp_items_get(&items, &store) != WP_ERR_OK)
+                    vec_die("get failed after allocation %ld failed", f);
+                compare(db_path, r, &items, &store);
+            }
+            /* A whole load, every allocation failing in turn: an error leaves it empty. */
+            for (long f = 0;; f++) {
+                if (f > 4000)
+                    vec_die("a load still fails with allocation %ld failing", f);
+                wp_items fresh;
+                wp_items_init(&fresh);
+                wp_items_window(&fresh, items.window, items.window_count);
+                wp_buf_fail_after(f);
+                wp_err e = wp_items_get(&fresh, &store);
+                wp_buf_fail_after(-1);
+                vec_check(e == WP_ERR_OK ||
+                              (e == WP_ERR_NO_MEMORY && !fresh.loaded && fresh.task_count == 0),
+                          NULL, "1.6", "round %ld, a load with allocation %ld failing: error %d", r,
+                          f, (int)e);
+                wp_items_free(&fresh);
                 if (e == WP_ERR_OK)
                     break;
-                vec_check(e == WP_ERR_NO_MEMORY && !items.loaded && items.task_count == 0, NULL,
-                          "1.6", "round %ld, allocation %ld failing: error %d, loaded %d", r, f,
-                          (int)e, items.loaded);
             }
         } else if (wp_items_get(&items, &store) != WP_ERR_OK) {
             vec_die("get failed in round %ld", r);
