@@ -1,5 +1,5 @@
 /* Checks of WO-1.13 (core/src/fmt.h) against harness/vectors fmt.tsv. */
-// covers: 0.4, 1.9, 10.4, 10.7
+// covers: 0.4, 1.9, 1.15, 10.4, 10.7
 #include "buf.h"
 #include "fmt.h"
 #include "vec.h"
@@ -30,14 +30,22 @@ int main(int argc, char **argv)
         } else if (strcmp(kind, "damaged") == 0) {
             rules = "1.9";
             e = wp_fmt_damaged(&b, (int64_t)n);
+        } else if (strcmp(kind, "conflicts") == 0) {
+            rules = "1.15";
+            e = wp_fmt_conflicts(&b, (uint64_t)n);
+        } else if (strcmp(kind, "last_change") == 0) {
+            /* l, then the start of today; the text in the column after them. */
+            rules = "1.15";
+            e = wp_fmt_last_change(&b, (int64_t)n, (int64_t)vec_int(&v, 2));
         } else {
             vec_die("%s:%ld: unknown vector kind %s", v.path, v.number, kind);
         }
         if (e != WP_ERR_OK || wp_buf_terminate(&b) != WP_ERR_OK)
             vec_die("out of memory");
         const char *got = (const char *)b.data;
-        vec_check(got[0] == '>' && strcmp(got + 1, vec_str(&v, 2)) == 0, &v, rules,
-                  "%s(%lld) gave \"%s\", want \"%s\"", kind, n, got + 1, vec_str(&v, 2));
+        const char *want = vec_str(&v, strcmp(kind, "last_change") == 0 ? 3 : 2);
+        vec_check(got[0] == '>' && strcmp(got + 1, want) == 0, &v, rules,
+                  "%s(%lld) gave \"%s\", want \"%s\"", kind, n, got + 1, want);
     }
     wp_buf_free(&b);
     return vec_done("fmt");

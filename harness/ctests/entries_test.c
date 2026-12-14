@@ -2,7 +2,7 @@
    entries.tsv: sequences of valid lines applied to a fresh cache in two
    orders must leave the entries and (L, C) of the reference's merge.fold
    and greatest_lc (1.5, 1.6, 1.11, S1, S2).  The cache lives in memory. */
-// covers: 1.5, 1.6, 1.11, S1, S2
+// covers: 1.5, 1.6, 1.11, 1.15, S1, S2
 #include <inttypes.h>
 
 #include "buf.h"
@@ -340,6 +340,14 @@ static void test_broken_rows(wp_arena *arena)
         /* newest reads l and c only: a bad d is not its business */
         vec_check(i < 4 ? (e == WP_ERR_CACHE && l == 7 && cc == 7) : e == WP_ERR_OK, NULL, "1.11",
                   "newest with %s: error %d", rows[i].label, (int)e);
+        /* devices reads d and l only: a bad c is not its business (1.15) */
+        wp_buf devs;
+        wp_buf_init(&devs);
+        e = wp_entries_devices(c, "fedcba9876543210", &devs);
+        vec_check((i < 2 || i >= 4) ? (e == WP_ERR_CACHE && devs.len == 0)
+                                    : (e == WP_ERR_OK && devs.len == sizeof(wp_entries_device)),
+                  NULL, "1.15", "devices with %s: error %d", rows[i].label, (int)e);
+        wp_buf_free(&devs);
         vec_check(apply_edit(c, &edit) == WP_ERR_CACHE, NULL, "1.5", "apply over %s",
                   rows[i].label);
         wp_cache_close(c);
@@ -406,13 +414,36 @@ static wp_err op_each(wp_cache *c, wp_arena *arena, bool *good, sweep_kind kind,
     return e;
 }
 
+/* 1.15: the other devices of the cache (the row's d is not the own id given). */
+static wp_err op_devices(wp_cache *c, wp_arena *arena, bool *good, sweep_kind kind, long k,
+                         bool *fired)
+{
+    (void)arena;
+    wp_buf rows;
+    wp_buf_init(&rows);
+    arm(wp_cache_db(c), kind, k);
+    wp_err e = wp_entries_devices(c, "fedcba9876543210", &rows);
+    *fired = disarm(wp_cache_db(c), kind);
+    wp_entries_device row;
+    memset(&row, 0, sizeof row);
+    if (rows.len == sizeof row)
+        memcpy(&row, rows.data, sizeof row);
+    *good = rows.len == sizeof row && row.last == 5 && memcmp(row.d, ID, 16) == 0;
+    wp_buf_free(&rows);
+    return e;
+}
+
 /* Every operation with SQLite failing in turn: an error, never a wrong answer. */
 static void test_sqlite_errors(wp_arena *arena)
 {
     static const struct {
         entry_op op;
         const char *name;
-    } ops[] = {{op_apply, "apply"}, {op_get, "get"}, {op_newest, "newest"}, {op_each, "each"}};
+    } ops[] = {{op_apply, "apply"},
+               {op_get, "get"},
+               {op_newest, "newest"},
+               {op_each, "each"},
+               {op_devices, "devices"}};
     for (size_t o = 0; o < sizeof ops / sizeof *ops; o++) {
         for (int kind = 0; kind < SW_COUNT; kind++) {
             for (long k = 0; k < SWEEP_MAX; k++) {
@@ -520,7 +551,7 @@ static void test_utf16(wp_arena *arena, const char *dir)
     static const struct {
         entry_op op;
         const char *name;
-    } ops[] = {{op_apply, "apply"}, {op_get, "get"}, {op_each, "each"}};
+    } ops[] = {{op_apply, "apply"}, {op_get, "get"}, {op_each, "each"}, {op_devices, "devices"}};
     for (size_t o = 0; o < sizeof ops / sizeof *ops; o++) {
         for (long k = 0; k < SWEEP_MAX; k++) {
             wp_cache *c = utf16_cache(path, "x'61', x'62', 5, 0, '" ID "', x'31'");

@@ -1,5 +1,5 @@
 /* Checks of WO-1.15 (core/src/id.h) against harness/vectors id.tsv. */
-// covers: 0.3, 1.2, 2.1
+// covers: 0.3, 1.2, 2.1, 2.5a
 #include "id.h"
 #include "vec.h"
 
@@ -16,6 +16,8 @@ static const char *kind_name(wp_kind k)
         return "run";
     case WP_KIND_SETTINGS:
         return "settings";
+    case WP_KIND_DEVICE:
+        return "device";
     case WP_KIND_OTHER:
         return "other";
     }

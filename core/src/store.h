@@ -29,6 +29,9 @@ typedef struct wp_store {
     bool in_last_step;      /* inside the last step of a read pass (1.8) */
     wp_store_due due;
     bool folder_error; /* "Cannot use this folder" is shown (3.10) */
+    /* 1.15: the logs whose name is not exactly "<16 hex>.log" among the files of the most
+       recent read pass that could list the folder; 0 before the first. */
+    size_t conflict_copies;
     /* The last step of a read pass (1.8, 6.3): wp_open sets it (ui.c
        wp_ui_last_step); NULL in a store without a core.  It sets
        last_step_no_memory when it ran out of memory: the pass then

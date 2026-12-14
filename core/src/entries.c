@@ -223,6 +223,36 @@ wp_err wp_entries_newest(wp_cache *cache, int64_t *l, int64_t *c)
     return err;
 }
 
+wp_err wp_entries_devices(wp_cache *cache, const char own[17], wp_buf *out)
+{
+    sqlite3_stmt *st = NULL;
+    wp_err err = prepare(cache, "SELECT d, max(l) FROM entries GROUP BY d ORDER BY 2 DESC, 1", &st);
+    while (err == WP_ERR_OK) {
+        int rc = sqlite3_step(st);
+        if (rc == SQLITE_DONE)
+            break;
+        if (rc != SQLITE_ROW) {
+            err = rc_err(rc);
+            break;
+        }
+        const unsigned char *d = sqlite3_column_text(st, 0);
+        const int n = sqlite3_column_bytes(st, 0);
+        wp_entries_device row;
+        memset(&row, 0, sizeof row);
+        row.last = sqlite3_column_int64(st, 1);
+        if (d == NULL || n != WP_ENTRIES_D_LEN || !in_range(row.last)) {
+            err = WP_ERR_CACHE;
+            break;
+        }
+        if (memcmp(d, own, WP_ENTRIES_D_LEN) == 0)
+            continue; /* this device */
+        memcpy(row.d, d, WP_ENTRIES_D_LEN);
+        err = wp_buf_append(out, &row, sizeof row);
+    }
+    sqlite3_finalize(st);
+    return err;
+}
+
 static wp_err each_row(wp_cache *cache, const uint8_t *only, size_t only_len,
                        void (*each)(void *arg, const uint8_t *item, size_t item_len,
                                     const uint8_t *field, size_t field_len, const wp_stamp *stamp,
