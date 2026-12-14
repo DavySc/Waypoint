@@ -121,7 +121,27 @@ static void walk(cursor *c, wp_screen *s)
             winput(c, &part->create);
         }
         offer(c, &sd->move_undo);
+        sd->next_text = text(c, sd->next_text); /* 10.9 */
     }
+
+    /* 10.8: the glance, in every view. */
+    for (size_t d = 0; d < 2; d++) {
+        wp_glance_day *gd = &s->glance[d];
+        gd->weekday = text(c, gd->weekday);
+        gd->date = text(c, gd->date);
+        wtext(c, &gd->day_line);
+        const wp_glance_card *gsrc = gd->cards;
+        wp_glance_card *gcdst = array(c, gsrc, gd->card_count, sizeof *gsrc);
+        for (size_t i = 0; i < gd->card_count; i++) {
+            wp_glance_card gc = gsrc[i];
+            card(c, &gc.card);
+            if (gcdst != NULL) {
+                gcdst[i] = gc;
+            }
+        }
+        gd->cards = gcdst;
+    }
+    s->running = cards(c, s->running, s->running != NULL ? 1 : 0);
 
     const wp_group *groups = s->groups;
     wp_group *gdst = array(c, groups, s->group_count, sizeof *groups);

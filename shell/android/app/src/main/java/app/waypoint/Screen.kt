@@ -113,6 +113,9 @@ data class ShownDay(
     val parts: List<Part>,
     /** 7.5, the top of the day. */
     val moveUndo: UndoOffer,
+    /** 10.9, on today only: the next task's id and the line "Next: <title>", or null. */
+    val next: String? = null,
+    val nextText: String? = null,
 )
 
 data class Step(val step: String, val title: Input, val ticked: Boolean, val icon: String)

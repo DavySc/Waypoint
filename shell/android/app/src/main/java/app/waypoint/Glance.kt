@@ -47,7 +47,7 @@ data class Glance(
     val running: GlanceTask?,
     /** The running timer's start (ms since 1970), 0 when none. */
     val runStart: Long,
-    /** 10.9: the next task of today while no timer runs, or null. */
+    /** 10.10: the next task of today while no timer runs, or null. */
     val next: String? = null,
 ) {
     val today: GlanceDay? get() = days.firstOrNull()

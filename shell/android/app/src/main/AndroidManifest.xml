@@ -51,11 +51,8 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
-        <!-- Off until the screen codec carries the glance (spec 10.8):
-             without it the widget has nothing to show. -->
         <receiver
             android:name=".widget.TodayWidget"
-            android:enabled="false"
             android:label="@string/widget_today"
             android:exported="true">
             <intent-filter>
