@@ -59,19 +59,21 @@ private const val TAB_FOCUS = 2
 fun App(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
     val p = Theme.colours
     var focus by remember { mutableStateOf(false) }
-    // The running card (10.3) of the Day view, for Focus.
-    val running = s.parts.flatMap { it.cards }.firstOrNull { it.timer == Timer.STOP }
+    // The running card (10.3) for Focus: the glance's, wherever its task is
+    // (10.8), else the Day view's.
+    val running = s.glance.running?.task
+        ?: s.parts.flatMap { it.cards }.firstOrNull { it.timer == Timer.STOP }?.task
     if (s.view != View.DAY && focus) focus = false
     // The widget or a reminder opened the app on today (MainActivity.ACTION_OPEN, ACTION_ADD): leave Focus.
     LaunchedEffect(app.waypoint.MainActivity.opened) {
         if (app.waypoint.MainActivity.opened > 0) focus = false
     }
-    LaunchedEffect(focus, running?.task, s.task?.card?.task) {
-        if (focus && running != null && s.task?.card?.task != running.task && !CoreBridge.waiting) {
-            CoreBridge.post(Act.OPEN_TASK, running.task)
+    LaunchedEffect(focus, running, s.task?.card?.task) {
+        if (focus && running != null && s.task?.card?.task != running && !CoreBridge.waiting) {
+            CoreBridge.post(Act.OPEN_TASK, running)
         }
     }
-    val focusTask = s.task?.takeIf { focus && it.card.task == running?.task }
+    val focusTask = s.task?.takeIf { focus && it.card.task == running }
     val drag = remember { DragState() }
     val scroll = rememberScrollState()
     // Scrolls while a lifted card is held at the top or bottom of the view.

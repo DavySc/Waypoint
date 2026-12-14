@@ -108,6 +108,12 @@ fun DayView(s: Screen) {
     Gap(16.dp)
     WeekStrip(s)
     Gap(16.dp)
+    // 10.10, on today: "Next: <title>" with one-tap Start (Tiimo's "Start now").
+    val today = s.days.firstOrNull()
+    if (today?.next != null && today.nextText != null) {
+        NextLine(today.nextText, today.next, s.canEdit)
+        Gap()
+    }
     if (s.panelOpen) {
         Panel(s)
         Gap()
@@ -154,6 +160,38 @@ fun DayView(s: Screen) {
             }
         }
         Gap()
+    }
+}
+
+/** The next task's line (10.10) and its Start: one tap starts its timer. */
+@Composable
+fun NextLine(text: String, task: String, enabled: Boolean) {
+    val p = Theme.colours
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Size.cardRadius))
+            .background(p.card)
+            .border(1.dp, p.edge, RoundedCornerShape(Size.cardRadius))
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+            .testTag("next"),
+    ) {
+        T(text, Theme.type.bodyBold, p.text, Modifier.weight(1f), maxLines = 1)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .heightIn(min = 36.dp)
+                .clip(RoundedCornerShape(Size.pillRadius))
+                .background(p.well)
+                .clickable(enabled = enabled) { CoreBridge.post(Act.START_TIMER, task) }
+                .testTag("next:start")
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            T(Labels.START_TIMER, Theme.type.bodyBold, p.text)
+            Spacer(Modifier.width(6.dp))
+            Icon("play", p.text, size = 14.dp)
+        }
     }
 }
 
@@ -487,32 +525,74 @@ fun FocusView(s: Screen, t: TaskView?) {
         T(Labels.NOTHING_RUNNING, Theme.type.heading, p.text, Modifier.fillMaxWidth(), align = TextAlign.Center)
         Gap(8.dp)
         T(Labels.START_ONE, Theme.type.body, p.muted, Modifier.fillMaxWidth(), align = TextAlign.Center)
+        val today = s.days.firstOrNull()
+        if (today?.next != null && today.nextText != null && s.day == today.day) {
+            Gap(24.dp)
+            NextLine(today.nextText, today.next, s.canEdit)
+        }
         return
     }
     val card = t.card
-    CardTexts(card, s, inTaskView = true, plain = p.muted)
-    T(card.title, Theme.type.heading, p.text, Modifier.testTag("focus:title"))
-    Gap(8.dp)
+    // Tiimo's running timer (Mobbin, Tiimo "Focus"): the title and its texts
+    // centred, a wide ring around the task's icon, the time large below it,
+    // then the controls as pills.
+    T(card.title, Theme.type.heading, p.text, Modifier.fillMaxWidth().testTag("focus:title"), align = TextAlign.Center)
+    Gap(4.dp)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        CardTexts(card, s, inTaskView = true, plain = p.muted)
+    }
+    Gap(12.dp)
     // The ring: the share of the length still left while the display counts down.
     val display = card.timerDisplay ?: ""
     val secs = Regex("""^(\d+):(\d\d)$""").find(display)?.let { it.groupValues[1].toLong() * 60 + it.groupValues[2].toLong() }
     val len = t.length.content.toLongOrNull() ?: 0L
     val down = len > 0 && secs != null && secs <= len * 60 && card.texts.any { it.text.endsWith("left") }
     val frac = if (down) secs!!.toFloat() / (len * 60) else 1f
+    val family = iconFamily(card.icon)
     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Canvas(Modifier.size(240.dp).testTag("focus:ring")) {
-            val w = 16.dp.toPx()
-            val inset = w / 2 + 6.dp.toPx()
+        Canvas(Modifier.size(250.dp).testTag("focus:ring")) {
+            val w = 26.dp.toPx()
+            val inset = w / 2
             val arcSize = androidx.compose.ui.geometry.Size(size.width - 2 * inset, size.height - 2 * inset)
             val tl = androidx.compose.ui.geometry.Offset(inset, inset)
-            drawArc(p.card, 0f, 360f, false, tl, arcSize, style = Stroke(w))
+            drawArc(p.accent.copy(alpha = 0.16f), 0f, 360f, false, tl, arcSize, style = Stroke(w))
             drawArc(p.accent, -90f, 360f * frac, false, tl, arcSize, style = Stroke(w, cap = StrokeCap.Round))
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            T(display, Theme.type.title.copy(fontSize = Theme.type.title.fontSize * 1.45f, fontFamily = Theme.type.bodyBold.fontFamily, fontWeight = Theme.type.bodyBold.fontWeight), p.text)
-            if (down) T(Labels.MINUTES_LEFT, Theme.type.body, p.muted)
-        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(150.dp).clip(CircleShape).background(p.tintBg[family]),
+        ) { Icon(card.icon, p.tintFg[family], size = 64.dp) }
     }
+    Gap(4.dp)
+    T(
+        display,
+        Theme.type.title.copy(fontSize = Theme.type.title.fontSize * 1.8f),
+        p.text, Modifier.fillMaxWidth().testTag("focus:time"), align = TextAlign.Center,
+    )
+    if (down) T(Labels.MINUTES_LEFT, Theme.type.body, p.muted, Modifier.fillMaxWidth(), align = TextAlign.Center)
+    Gap(12.dp)
+    // Done is the primary control (the tick of 3.4, which ends the run too);
+    // Stop is Tiimo's dark pause pill.
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Button(Labels.DONE, { CoreBridge.post(Act.TICK, card.task) }, Modifier.width(132.dp),
+            enabled = s.canEdit && !card.ticked, filled = true, tag = "focus:done")
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .heightIn(min = Size.button)
+                .width(88.dp)
+                .clip(RoundedCornerShape(Size.pillRadius))
+                .background(p.text)
+                .clickable(enabled = s.canEdit) { CoreBridge.post(Act.STOP_TIMER, card.task) }
+                .semantics { contentDescription = Labels.STOP }
+                .testTag("focus:stop"),
+        ) { Icon("stop", p.bg, size = 16.dp) }
+    }
+    Gap(16.dp)
     UndoLine(card.lengthUndo, tag = "undo:${card.task}")
     Gap()
     for (step in t.steps) {
@@ -540,13 +620,6 @@ fun FocusView(s: Screen, t: TaskView?) {
             )
         }
         Gap(8.dp)
-    }
-    Gap(4.dp)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(Labels.DONE, { CoreBridge.post(Act.TICK, card.task) }, Modifier.weight(2f),
-            enabled = s.canEdit && !card.ticked, filled = true, tag = "focus:done")
-        Button(Labels.STOP, { CoreBridge.post(Act.STOP_TIMER, card.task) }, Modifier.weight(1f),
-            enabled = s.canEdit, tag = "focus:stop")
     }
 }
 
