@@ -39,7 +39,7 @@ import os
 import re
 import sys
 
-RULE = re.compile(r"^(\d{1,2}\.\d{1,2}) ")
+RULE = re.compile(r"^(\d{1,2}\.\d{1,2}[a-z]?) ")
 GUARANTEE = re.compile(r"^\| ([SMTU]\d[a-z]?) \|")
 COVERS = re.compile(r"^\s*(?:#|//)\s*covers:\s*(.+)$")
 SOURCE_SUFFIXES = (".py", ".c", ".h")

@@ -57,7 +57,12 @@ The shape, with `text` = {"text": str, "colour": "plain" | "amber" |
          "folder": absolute path,
          "folder_error": "Cannot use this folder" | None,           3.10
          "damaged": "N damaged lines skipped" | None,               1.9
-         "clock_warning": "A device clock looks wrong" | None},     1.14
+         "clock_warning": "A device clock looks wrong" | None,      1.14
+         "this_device": "This device: <name>",   1.15, under the heading
+                                    "Devices", then
+         "devices": ["<name> · last change today", ...],   the other
+                                    devices, by last change descending
+         "conflict_copies": "N conflict copies in the folder" | None},  1.15
      "deleted": undo line | None,   7.5, the bottom of the screen
      "task": None, or the open task view                            10.7
         {"card": card, "title": field, "length": field,
@@ -311,11 +316,15 @@ class Screen:
                               for s in self.shown_suggestions()]}
 
     def _settings(self):
+        this_device, devices = self.device_lines()                  # 1.15
         return {"budgets": [self.field(budget(i)) for i in range(7)],
                 "folder": self.folder_path,
                 "folder_error": self.ui.folder_error,
                 "damaged": self.damaged_text(),
-                "clock_warning": self.clock_warning()}
+                "clock_warning": self.clock_warning(),
+                "this_device": this_device,
+                "devices": devices,
+                "conflict_copies": self.conflict_text()}
 
     def _task_view(self):
         task = self.ui.task
@@ -362,6 +371,9 @@ class Screen:
         return None
 
     def clock_warning(self):
+        return None
+
+    def conflict_text(self):
         return None
 
     # ---- time ---------------------------------------------------------------

@@ -484,7 +484,10 @@ def test_the_whole_screen(new=Install):
     later(a, a.press, "show_view", "settings")
     settings = {"budgets": [field("480")] * 7,
                 "folder": "/private/logs" if isinstance(a, App) else None,
-                "folder_error": None, "damaged": None, "clock_warning": None}
+                "folder_error": None, "damaged": None, "clock_warning": None,
+                # 1.15: no name given, no other device, no copy.
+                "this_device": "This device: " + a.id[:8], "devices": [],
+                "conflict_copies": None}
     assert a.screen() == dict(expected, day=None, next_days=None, todo=None, view="settings",
                               settings=settings, question=question)
     assert a.value(report, "title") == "Write the report"   # committed on the way
@@ -498,7 +501,9 @@ def test_settings_lines(new=App):
     later(a, a.press, "show_view", "settings")
     shown = a.screen()["settings"]
     assert shown == {"budgets": [field("480")] * 7, "folder": "/private/logs",
-                     "folder_error": None, "damaged": None, "clock_warning": None}
+                     "folder_error": None, "damaged": None, "clock_warning": None,
+                     "this_device": "This device: " + a.id[:8], "devices": [],
+                     "conflict_copies": None}
     # The budgets, Monday first.
     later(a, a.change_budget, 0, 60)
     later(a, a.change_budget, 6, 0)
