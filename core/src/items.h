@@ -20,7 +20,9 @@ typedef struct wp_items {
     /* For the callers.  Valid until the next wp_items_get on this
        wp_items (which may reload) or wp_items_free. */
     const wp_task_rec *tasks; /* every task item (kind t, section 2) the cache has
-                                 an entry for, by id ascending (bytes) */
+                                 an entry for, by id ascending (bytes); then the
+                                 occurrences of the window that have none (2.7,
+                                 `unwritten`), by id ascending */
     size_t task_count;
     const wp_step_rec *steps; /* every step item (kind s), by id ascending */
     size_t step_count;
@@ -39,12 +41,13 @@ typedef struct wp_items {
     wp_arena *rows;    /* one item's entries while it is reread; reset per item */
     wp_buf task_buf;   /* the arrays behind tasks and steps */
     wp_buf step_buf;
-    wp_buf seg_buf;    /* the segments whose `seg` is not null, by segment id */
-    wp_buf sample_buf; /* the tasks' `samples` lists, one after another (record.h) */
-    wp_buf by_key;     /* every task's index, by key (8.1) then id: the order of key_rank */
-    wp_buf spare;      /* room for the next by_key while it is merged; and the marks of a patch */
-    wp_json_work json; /* the parser's buffers, reused per value */
-    bool has_repeat; /* 2.7: a task has a `repeat` or an `occ`: no patching (stage 1) */
+    wp_buf seg_buf;      /* the segments whose `seg` is not null, by segment id */
+    wp_buf sample_buf;   /* the tasks' `samples` lists, one after another (record.h) */
+    wp_buf by_key;       /* every task's index, by key (8.1) then id: the order of key_rank */
+    wp_buf spare;        /* room for the next by_key while it is merged; and the marks of a patch */
+    wp_json_work json;   /* the parser's buffers, reused per value */
+    size_t raw_count;    /* the first records of task_buf: those of the cache's items */
+    bool window_changed; /* since the occurrences were last worked out */
     bool loaded;
     wp_store_token token; /* the store's token when loaded or patched */
     uint64_t seen;        /* wp_cache_changes when loaded or patched */
@@ -75,7 +78,8 @@ wp_err wp_items_get(wp_items *items, wp_store *store);
    the last, docs/PLAN.md D-R-5; the days of the glance, 10.8; the Month
    view's grid, 10.9) are in the snapshot from the next wp_items_get on.
    The occurrences of other days are there only when the cache has an
-   entry for them. */
+   entry for them.  A window that changed reads nothing from the cache:
+   the occurrences are worked out again from the records. */
 void wp_items_window(wp_items *items, const wp_items_range *ranges, size_t n);
 
 /* 4.3 on an occurrence (2.7): the task whose steps the task at `task`
@@ -85,7 +89,7 @@ size_t wp_items_step_owner(const wp_items *items, size_t task);
 bool wp_items_step_ticked(const wp_items *items, size_t task, size_t step);
 
 /* Binary search by id (bytes, `len` of them): the index in items->tasks
-   or items->steps, or SIZE_MAX. */
+   (in its two runs) or items->steps, or SIZE_MAX. */
 size_t wp_items_task(const wp_items *items, const uint8_t *id, size_t len);
 size_t wp_items_step(const wp_items *items, const uint8_t *id, size_t len);
 

@@ -121,6 +121,7 @@ static void make_empty(wp_items *items)
     wp_buf_clear(&items->by_key);
     wp_record_budget_init(items->budget);
     items->own_last_end = 0;
+    items->raw_count = 0;
     items->loaded = false;
 }
 
@@ -149,7 +150,7 @@ void wp_items_window(wp_items *items, const wp_items_range *ranges, size_t n)
     for (size_t k = 0; k < n; k++)
         items->window[k] = ranges[k];
     items->window_count = n;
-    items->loaded = false;
+    items->window_changed = true;
 }
 
 /* The day at `d` of range `r` of the window is in no earlier range: each
@@ -267,8 +268,14 @@ static wp_err fill_task(wp_items *items, entry *const *group, size_t n, wp_task_
             return err;
     }
     task->ticks = ticks;
-    /* 2.6 for a task that has nothing of 2.7; resolve_task decides for the others. */
-    task->visible = task->title_len > 0 && !task->deleted;
+    task->own.title = task->title;
+    task->own.title_len = task->title_len;
+    task->own.created = task->created;
+    task->own.icon = task->icon;
+    task->own.prio = task->prio;
+    task->own.len = task->len;
+    task->own.kept = task->kept;
+    task->own.place = task->place;
     return WP_ERR_OK;
 }
 
@@ -289,41 +296,88 @@ static bool occ_names_itself(const wp_task_rec *t)
     return memcmp(id.text, t->id.text, 17) == 0;
 }
 
-/* 2.7: the occurrence of the task at `i` on `day`, when that task is a
-   series and `day` one of its rule days: the record with its id among the
-   first `n` (those of the cache, sorted) becomes that occurrence unless it
-   is one by its `occ`; with no such record one is added at the end. */
-static wp_err add_occurrence(wp_items *items, size_t i, size_t n, wp_date day)
+/* ---- Occurrences (2.7) ---------------------------------------------------
+
+   task_buf holds the records of the cache's items first, sorted by id
+   (`raw_count` of them: what load and reread keep, each with its own
+   values), then the occurrences of the window's rule days that have no
+   entry (the tail, `unwritten`), sorted by id.  Everything an occurrence
+   has from its series, which record is a series, and the tail are worked
+   out here from the records alone, at each load, patch and change of the
+   window, so the indexes of the cache's records hold while none is
+   added. */
+
+/* A record of the cache as its own entries make it: no occurrence but by
+   its `occ`, a series when it repeats and is on a day. */
+static void own_task(wp_task_rec *t)
+{
+    t->title = t->own.title;
+    t->title_len = t->own.title_len;
+    t->created = t->own.created;
+    t->icon = t->own.icon;
+    t->prio = t->own.prio;
+    t->len = t->own.len;
+    t->kept = t->own.kept;
+    t->place = t->own.place;
+    t->occurrence = occ_names_itself(t);
+    t->rule_day = t->occ_day;
+    t->series = !t->occurrence && t->repeat.every != WP_REPEAT_NEVER && t->place.on_day;
+    t->series_index = SIZE_MAX;
+    t->repeat_shown = WP_REPEAT_NEVER;
+}
+
+/* 2.7: the occurrence of the series at `i` on `day`, when `day` is one of
+   its rule days: the record of the cache with its id becomes that
+   occurrence unless it is one by its `occ`; with no such record one is
+   added to the tail. */
+static wp_err add_occurrence(wp_items *items, size_t i, wp_date day)
 {
     const wp_task_rec *s = &task_array(items)[i];
-    if (!s->series || !wp_repeat_rule_day(&s->repeat, s->place.day, day))
+    if (!wp_repeat_rule_day(&s->repeat, s->place.day, day))
         return WP_ERR_OK;
     wp_id id;
     wp_repeat_occ_id(&s->id, day, &id);
-    size_t k = find((const uint8_t *)id.text, 17, n, sizeof(wp_task_rec),
+    size_t k = find((const uint8_t *)id.text, 17, items->raw_count, sizeof(wp_task_rec),
                     (const char *)items->task_buf.data);
-    wp_task_rec made;
-    wp_task_rec *rec = &made;
     if (k != SIZE_MAX) {
-        rec = &task_array(items)[k];
-        if (rec->occurrence)
-            return WP_ERR_OK;
-    } else {
-        wp_record_task_init(rec, id.text);
-        rec->unwritten = true;
+        wp_task_rec *rec = &task_array(items)[k];
+        if (!rec->occurrence) {
+            /* The id is occ(S, day): that occurrence, whatever its `occ`. */
+            rec->occurrence = true;
+            rec->series_index = i;
+            rec->rule_day = day;
+        }
+        return WP_ERR_OK;
     }
-    /* The id is occ(S, day): that occurrence, entries or not. */
-    rec->occurrence = true;
-    rec->occ_task = s->id;
-    rec->rule_day = day;
-    return k == SIZE_MAX ? wp_buf_append(&items->task_buf, &made, sizeof made) : WP_ERR_OK;
+    wp_task_rec made;
+    wp_record_task_init(&made, id.text);
+    made.unwritten = true;
+    made.occurrence = true;
+    made.occ_task = s->id;
+    made.series_index = i;
+    made.rule_day = day;
+    return wp_buf_append(&items->task_buf, &made, sizeof made);
 }
 
-/* The task records: those of the cache, then the occurrences of the
-   window's rule days that have no entry (2.7), sorted by id again. */
+/* The tail: the occurrences of the window's rule days that have no entry. */
 static wp_err add_window(wp_items *items)
 {
-    const size_t n = items->task_count;
+    /* The series, once: their indexes in items->rows. */
+    const size_t n = items->raw_count;
+    size_t count = 0;
+    for (size_t i = 0; i < n; i++)
+        if (items->tasks[i].series)
+            count++;
+    if (count == 0)
+        return WP_ERR_OK;
+    wp_arena_reset(items->rows);
+    size_t *series = wp_arena_alloc(items->rows, count * sizeof *series);
+    if (series == NULL)
+        return WP_ERR_NO_MEMORY;
+    count = 0;
+    for (size_t i = 0; i < n; i++)
+        if (items->tasks[i].series)
+            series[count++] = i;
     for (size_t r = 0; r < items->window_count; r++) {
         wp_date day = items->window[r].first;
         for (size_t d = 0; d < items->window[r].days; d++) {
@@ -331,39 +385,47 @@ static wp_err add_window(wp_items *items)
                 break;
             if (!window_first_time(items, r, day))
                 continue;
-            for (size_t i = 0; i < n; i++) {
-                wp_err err = add_occurrence(items, i, n, day);
+            for (size_t k = 0; k < count; k++) {
+                wp_err err = add_occurrence(items, series[k], day);
                 if (err != WP_ERR_OK)
                     return err;
             }
         }
     }
-    publish(items);
-    if (items->task_count > n)
-        qsort(task_array(items), items->task_count, sizeof(wp_task_rec), compare_tasks);
+    const size_t all = items->task_buf.len / sizeof(wp_task_rec);
+    if (all > n + 1)
+        qsort(task_array(items) + n, all - n, sizeof(wp_task_rec), compare_tasks);
     return WP_ERR_OK;
 }
 
-/* Whether a task record has anything of 2.7 of its own. */
-static bool repeats(const wp_task_rec *t)
+/* Note in `changed` (when not NULL) a record of the cache whose key (8.1)
+   is no longer `key`: its place in the order by key is found again. */
+static wp_err rekey(wp_task_rec *t, const uint8_t *key, size_t key_len, wp_buf *changed)
 {
-    return t->repeat.every != WP_REPEAT_NEVER || t->has_occ;
+    wp_err err = WP_ERR_OK;
+    if (changed != NULL && !t->unwritten && compare_bytes(t->key, t->key_len, key, key_len) != 0)
+        err = wp_buf_append(changed, t->id.text, 17);
+    t->key = key;
+    t->key_len = key_len;
+    return err;
 }
 
 /* 2.7: an occurrence's fields from its series, its derived place, and
    whether it is visible; a series is not visible (2.6). */
-static void resolve_task(wp_items *items, wp_task_rec *t)
+static wp_err resolve_task(wp_items *items, wp_task_rec *t, wp_buf *changed)
 {
     if (!t->occurrence) {
         t->visible = t->title_len > 0 && !t->deleted && !t->series;
-        return;
+        return rekey(t, t->own.key, t->own.key_len, changed);
     }
-    t->series_index = wp_items_task(items, (const uint8_t *)t->occ_task.text, 17);
+    if (t->series_index == SIZE_MAX) /* by its `occ`; of the window: known */
+        t->series_index = find((const uint8_t *)t->occ_task.text, 17, items->raw_count,
+                               sizeof(wp_task_rec), (const char *)items->task_buf.data);
     const wp_task_rec *s = t->series_index == SIZE_MAX ? NULL : &items->tasks[t->series_index];
     if (s == NULL || !s->series) {
         t->series_index = SIZE_MAX;
         t->visible = false;
-        return;
+        return rekey(t, t->own.key, t->own.key_len, changed);
     }
     t->title = s->title;
     t->title_len = s->title_len;
@@ -382,33 +444,26 @@ static void resolve_task(wp_items *items, wp_task_rec *t)
     t->repeat_shown = s->repeat.has_until && wp_day_compare(s->repeat.until, t->rule_day) <= 0
                           ? WP_REPEAT_NEVER
                           : s->repeat.every;
+    return rekey(t, s->own.key, s->own.key_len, changed);
 }
 
-/* 2.7: occurrences by their `occ`, series, then those of the window; each
-   occurrence's fields from its series. */
-static wp_err occurrences(wp_items *items)
+/* 2.7 over every record: which are occurrences and series, the tail of
+   the window, and each occurrence's fields from its series.  Needs the own
+   key of every record of the cache (keys).  The ids of the cache's records
+   whose key changed by it are added to `changed` (NULL: not wanted). */
+static wp_err occurrences(wp_items *items, wp_buf *changed)
 {
+    items->task_buf.len = items->raw_count * sizeof(wp_task_rec); /* the old tail goes */
+    publish(items);
     wp_task_rec *recs = task_array(items);
-    items->has_repeat = false;
-    for (size_t k = 0; k < items->task_count; k++) {
-        wp_task_rec *rec = &recs[k];
-        if (repeats(rec))
-            items->has_repeat = true;
-        if (occ_names_itself(rec)) {
-            rec->occurrence = true;
-            rec->rule_day = rec->occ_day;
-        } else {
-            /* 2.7: a series repeats and is on a day (its first day). */
-            rec->series = rec->repeat.every != WP_REPEAT_NEVER && rec->place.on_day;
-        }
-    }
+    for (size_t k = 0; k < items->raw_count; k++)
+        own_task(&recs[k]);
     wp_err err = add_window(items);
-    if (err != WP_ERR_OK)
-        return err;
+    publish(items);
     recs = task_array(items);
-    for (size_t k = 0; k < items->task_count; k++)
-        resolve_task(items, &recs[k]);
-    return WP_ERR_OK;
+    for (size_t k = 0; err == WP_ERR_OK && k < items->task_count; k++)
+        err = resolve_task(items, &recs[k], changed);
+    return err;
 }
 
 static wp_err fill_step(wp_items *items, entry *const *group, size_t n, wp_step_rec *step)
@@ -486,21 +541,25 @@ static size_t find_in(const wp_task_rec *tasks, const size_t *list, size_t k, co
     return SIZE_MAX;
 }
 
-/* 6.4: the measured minutes of the tasks marked in `want` (every task when
-   `want` is NULL), from every kept segment.  The others keep theirs. */
-static wp_err measure(wp_items *items, const bool *want)
+/* 6.4: the measured minutes of the tasks from index `lo` to before `hi`
+   (one run of items->tasks, so by id) that are marked in `want` (all of
+   them when `want` is NULL), from every kept segment.  The others keep
+   theirs. */
+static wp_err measure(wp_items *items, const bool *want, size_t lo, size_t hi)
 {
+    if (lo == hi)
+        return WP_ERR_OK;
     size_t n;
     seg_entry *segs = seg_array(items, &n);
     wp_task_rec *tasks = task_array(items);
     wp_arena_reset(items->rows);
     const wp_seg_rec **by_task = wp_arena_alloc(items->rows, n * sizeof *by_task);
     wp_interval *iv = wp_arena_alloc(items->rows, n * sizeof *iv);
-    size_t *wanted = wp_arena_alloc(items->rows, items->task_count * sizeof *wanted);
+    size_t *wanted = wp_arena_alloc(items->rows, (hi - lo) * sizeof *wanted);
     if (by_task == NULL || iv == NULL || wanted == NULL)
         return WP_ERR_NO_MEMORY;
     size_t k_wanted = 0;
-    for (size_t t = 0; t < items->task_count; t++) {
+    for (size_t t = lo; t < hi; t++) {
         if (want == NULL || want[t]) {
             tasks[t].measured = 0;
             wanted[k_wanted++] = t;
@@ -508,7 +567,7 @@ static wp_err measure(wp_items *items, const bool *want)
     }
     size_t m = 0;
     for (size_t k = 0; k < n; k++) {
-        /* Only a 17-byte `task` can be a task id (2.4).  The tasks wanted are by id, as all are. */
+        /* Only a 17-byte `task` can be a task id (2.4).  The tasks wanted are by id, as the run is. */
         if (segs[k].seg.task_len == 17 &&
             find_in(tasks, wanted, k_wanted, segs[k].seg.task) != SIZE_MAX)
             by_task[m++] = &segs[k].seg;
@@ -527,30 +586,31 @@ static wp_err measure(wp_items *items, const bool *want)
     return WP_ERR_OK;
 }
 
-/* 8.1: the task's key, in the arena. */
+/* 8.1: the key of the task's own title, in the arena. */
 static wp_err task_key(wp_items *items, wp_task_rec *task, wp_buf *b)
 {
     wp_buf_clear(b);
-    wp_err err = wp_key(b, task->title, task->title_len);
+    wp_err err = wp_key(b, task->own.title, task->own.title_len);
     if (err == WP_ERR_OK && b->len > 0) {
         uint8_t *p = wp_arena_alloc(items->arena, b->len);
         if (p == NULL)
             return WP_ERR_NO_MEMORY;
         memcpy(p, b->data, b->len);
-        task->key = p;
-        task->key_len = b->len;
+        task->own.key = p;
+        task->own.key_len = b->len;
     }
     return err;
 }
 
-/* 8.1: the keys of the tasks marked in `want` (every task when NULL). */
+/* 8.1: the own keys of the cache's records marked in `want` (all of them
+   when NULL); `occurrences` then gives each task its key. */
 static wp_err keys(wp_items *items, const bool *want)
 {
     wp_buf b;
     wp_buf_init(&b);
     wp_err err = WP_ERR_OK;
     wp_task_rec *tasks = task_array(items);
-    for (size_t t = 0; err == WP_ERR_OK && t < items->task_count; t++)
+    for (size_t t = 0; err == WP_ERR_OK && t < items->raw_count; t++)
         if (want == NULL || want[t])
             err = task_key(items, &tasks[t], &b);
     wp_buf_free(&b);
@@ -559,8 +619,9 @@ static wp_err keys(wp_items *items, const bool *want)
 
 /* The steps' owners and visibility (2.6), and the owners' step counts,
    for every step.  The owner is looked up for every step when `all`, else
-   only for the steps that have none (made or reread since, or ownerless):
-   the others keep theirs, which holds while no task was added. */
+   only for the steps that have none (made or reread since, or ownerless)
+   or whose owner was in the tail (2.7): the others keep theirs, which
+   holds while no record of the cache was added. */
 static void link_steps(wp_items *items, bool all)
 {
     wp_task_rec *task_recs = task_array(items);
@@ -571,7 +632,7 @@ static void link_steps(wp_items *items, bool all)
     }
     for (size_t k = 0; k < items->step_count; k++) {
         wp_step_rec *step = &step_recs[k];
-        if (all || step->task_index == SIZE_MAX)
+        if (all || step->task_index >= items->raw_count) /* SIZE_MAX too */
             step->task_index = wp_items_task(items, step->task, step->task_len);
         wp_task_rec *owner = step->task_index == SIZE_MAX ? NULL : &task_recs[step->task_index];
         /* 2.6: of a visible task, or of a series with a title, not deleted. */
@@ -672,15 +733,22 @@ static wp_err order_all(wp_items *items)
     return WP_ERR_OK;
 }
 
-/* by_key and every key_rank after a patch: the tasks marked in `want` (those reread, and the
-   ones added) leave the old order and go back in at their place, the others keep theirs.
-   `added` marks the tasks that were not there before; when there are any, the old order's
-   indexes are moved up past them first. */
-static wp_err order_patch(wp_items *items, const bool *want, const bool *added, bool any_added)
+/* by_key and every key_rank after a patch: the tasks marked in `want` (those reread, the
+   ones added, those whose key changed with their series, and the whole tail) leave the old
+   order and go back in at their place, the others keep theirs.  The old order's indexes from
+   `old_raw` on were the old tail: they go.  `added` marks the cache's records that were not
+   there before; when there are any, the old order's indexes are moved up past them first. */
+static wp_err order_patch(wp_items *items, const bool *want, const bool *added, bool any_added,
+                          size_t old_raw)
 {
     const size_t n = items->task_count;
-    const size_t old_count = items->by_key.len / sizeof(size_t);
+    size_t old_count = items->by_key.len / sizeof(size_t);
     size_t *old = (size_t *)(void *)items->by_key.data;
+    size_t kept = 0;
+    for (size_t k = 0; k < old_count; k++)
+        if (old[k] < old_raw)
+            old[kept++] = old[k];
+    old_count = kept;
     if (any_added) {
         /* Old index o became the o-th task that was not added. */
         wp_buf_clear(&items->spare);
@@ -689,7 +757,7 @@ static wp_err order_patch(wp_items *items, const bool *want, const bool *added, 
             return err;
         size_t *map = (size_t *)(void *)items->spare.data;
         size_t o = 0;
-        for (size_t t = 0; t < n; t++)
+        for (size_t t = 0; t < items->raw_count; t++)
             if (!added[t])
                 map[o++] = t;
         for (size_t k = 0; k < old_count; k++)
@@ -819,15 +887,18 @@ static void own_last_end(wp_items *items, const char *install_id)
 /* The derived values once every record is in (requirements 2 to 5). */
 static wp_err finish(wp_items *items, const char *install_id)
 {
+    items->raw_count = items->task_buf.len / sizeof(wp_task_rec);
     publish(items);
     own_last_end(items, install_id);
-    wp_err err = occurrences(items);
+    wp_err err = keys(items, NULL);
+    if (err == WP_ERR_OK)
+        err = occurrences(items, NULL);
     if (err != WP_ERR_OK)
         return err;
     link_steps(items, true);
-    err = measure(items, NULL);
+    err = measure(items, NULL, 0, items->raw_count);
     if (err == WP_ERR_OK)
-        err = keys(items, NULL);
+        err = measure(items, NULL, items->raw_count, items->task_count);
     if (err == WP_ERR_OK)
         err = order_all(items);
     return err == WP_ERR_OK ? sample_lists(items) : err;
@@ -1090,9 +1161,6 @@ static void marks(const wp_items *items, const wp_buf *ids, bool *out)
    them all. */
 static wp_err patch(wp_items *items, wp_cache *cache, const char *install_id, uint64_t upto)
 {
-    /* 2.7: a snapshot with a series or an occurrence is loaded whole. */
-    if (items->has_repeat)
-        return WP_ERR_NO_MEMORY;
     wp_buf changed, added, flags;
     wp_buf_init(&changed);
     wp_buf_init(&added);
@@ -1101,6 +1169,9 @@ static wp_err patch(wp_items *items, wp_cache *cache, const char *install_id, ui
     const uint8_t *last = NULL;
     size_t last_len = 0;
     bool own_rescan = false;
+    /* The tail goes (2.7): reread puts records among the cache's. */
+    const size_t old_raw = items->raw_count;
+    items->task_buf.len = old_raw * sizeof(wp_task_rec);
     for (uint64_t k = items->seen; err == WP_ERR_OK && k < upto; k++) {
         const uint8_t *id = NULL;
         size_t len = 0;
@@ -1112,13 +1183,23 @@ static wp_err patch(wp_items *items, wp_cache *cache, const char *install_id, ui
         last = id;
         last_len = len;
     }
+    items->raw_count = items->task_buf.len / sizeof(wp_task_rec);
     publish(items);
-    for (size_t t = 0; err == WP_ERR_OK && t < items->task_count; t++)
-        if (repeats(&items->tasks[t]))
-            err = WP_ERR_NO_MEMORY; /* 2.7: loaded whole */
     if (own_rescan)
         own_last_end(items, install_id);
+    /* The own keys of the records reread, then 2.7 over all of them: the
+       tail, and the tasks whose key changed with their series. */
+    if (err == WP_ERR_OK)
+        err = wp_buf_reserve(&flags, items->raw_count * sizeof(bool) + 1);
+    if (err == WP_ERR_OK) {
+        bool *reread_now = (bool *)(void *)flags.data;
+        marks(items, &changed, reread_now);
+        err = keys(items, reread_now);
+    }
+    if (err == WP_ERR_OK)
+        err = occurrences(items, &changed);
     const size_t n = items->task_count;
+    wp_buf_clear(&flags);
     if (err == WP_ERR_OK)
         err = wp_buf_reserve(&flags, 2 * n * sizeof(bool) + 1);
     if (err == WP_ERR_OK) {
@@ -1126,13 +1207,16 @@ static wp_err patch(wp_items *items, wp_cache *cache, const char *install_id, ui
         bool *is_new = want + n;
         marks(items, &changed, want);
         marks(items, &added, is_new);
-        /* Tasks are never taken out: none added means every index held. */
+        for (size_t t = items->raw_count; t < n; t++)
+            want[t] = true;
+        /* The cache's records are never taken out: none added means every
+           index of theirs held. */
         link_steps(items, added.len > 0);
-        err = keys(items, want);
+        err = measure(items, want, 0, items->raw_count);
         if (err == WP_ERR_OK)
-            err = measure(items, want);
+            err = measure(items, NULL, items->raw_count, n);
         if (err == WP_ERR_OK)
-            err = order_patch(items, want, is_new, added.len > 0);
+            err = order_patch(items, want, is_new, added.len > 0, old_raw);
         if (err == WP_ERR_OK)
             err = sample_lists(items);
     }
@@ -1145,7 +1229,7 @@ static wp_err patch(wp_items *items, wp_cache *cache, const char *install_id, ui
 wp_err wp_items_get(wp_items *items, wp_store *store)
 {
     wp_store_token now = wp_store_token_now(store);
-    if (items->loaded && wp_store_token_equal(now, items->token))
+    if (items->loaded && !items->window_changed && wp_store_token_equal(now, items->token))
         return WP_ERR_OK;
     WP_ASSERT(store->cache != NULL);
     uint64_t upto = wp_cache_changes(store->cache);
@@ -1157,6 +1241,7 @@ wp_err wp_items_get(wp_items *items, wp_store *store)
         patch(items, store->cache, store->install_id, upto) == WP_ERR_OK) {
         items->token = now;
         items->seen = upto;
+        items->window_changed = false;
         return WP_ERR_OK;
     }
     wp_err err = load(items, store);
@@ -1167,6 +1252,7 @@ wp_err wp_items_get(wp_items *items, wp_store *store)
         return err;
     }
     items->loaded = true;
+    items->window_changed = false;
     items->token = now;
     items->seen = upto;
     return WP_ERR_OK;
@@ -1208,7 +1294,14 @@ bool wp_items_step_ticked(const wp_items *items, size_t task, size_t step)
 
 size_t wp_items_task(const wp_items *items, const uint8_t *id, size_t len)
 {
-    return find(id, len, items->task_count, sizeof(wp_task_rec), (const char *)items->tasks);
+    /* The cache's records, then the tail (2.7): each by id. */
+    const size_t raw = items->raw_count < items->task_count ? items->raw_count : items->task_count;
+    size_t at = find(id, len, raw, sizeof(wp_task_rec), (const char *)items->tasks);
+    if (at != SIZE_MAX || raw == items->task_count)
+        return at;
+    at = find(id, len, items->task_count - raw, sizeof(wp_task_rec),
+              (const char *)(items->tasks + raw));
+    return at == SIZE_MAX ? SIZE_MAX : raw + at;
 }
 
 size_t wp_items_step(const wp_items *items, const uint8_t *id, size_t len)

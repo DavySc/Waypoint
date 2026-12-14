@@ -143,6 +143,11 @@ void wp_record_task_init(wp_task_rec *task, const char id[18])
     task->tick_count = 0;
     task->key = (const uint8_t *)"";
     task->key_len = 0;
+    memset(&task->own, 0, sizeof task->own);
+    task->own.title = task->title;
+    task->own.icon = task->icon;
+    task->own.place = task->place;
+    task->own.key = task->key;
     task->measured = 0;
     task->samples = NULL;
     task->sample_count = 0;

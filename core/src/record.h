@@ -58,8 +58,24 @@ typedef struct wp_task_rec {
     const wp_id *ticks;     /* of an occurrence: the steps ticked on it (its own
                               fields named by a step id that hold true), by id */
     size_t tick_count;
-    const uint8_t *key; /* 8.1, key_len bytes in the items arena; init: "" */
+    const uint8_t *key; /* 8.1, key_len bytes in the items arena; init: ""; of an
+                           occurrence its series' */
     size_t key_len;
+    /* Set by items.c: the record's own values of what an occurrence reads
+       from its series (2.7), kept so that it can be worked out again when
+       the series changes without rereading the item. */
+    struct {
+        const uint8_t *title;
+        size_t title_len;
+        int64_t created;
+        const char *icon;
+        int prio;
+        int len;
+        int kept;
+        wp_place place;
+        const uint8_t *key; /* 8.1 of its own title */
+        size_t key_len;
+    } own;
     int64_t measured; /* 6.4: measured minutes, from every segment of the task */
     /* Set by items.c (docs/PERF.md); init: NULL and 0.  The tasks that count as samples
        (8.2: visible, done, measured >= 1) with this task's key, as indexes, in the order of
