@@ -4284,6 +4284,23 @@ static void test_repeat_run_read(void)
     vec_check(st == WP_OK && q.core->store.exit == WP_OK && own_len(&q) == own0, NULL, "1.9",
               "the tick of a step not shown with the cache unreadable: status %d", (int)st);
     seq_end(&q);
+    /* And SQLite running out of memory there, each of its allocations in turn. */
+    long clean = 0, failed = 0;
+    for (long k = 0; k < 4000 && clean < 3; k++) {
+        rep_start(&q, "settings," DAY4 ",-");
+        sq_fail_after(k);
+        st = wp_tick_step_of(q.core, id_of(N2), id_of(RS4));
+        const bool fired = sq_countdown < 0;
+        sq_fail_after(-1);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                  "the tick of a step not shown, SQLite's allocation %ld failing: status %d", k,
+                  (int)st);
+        failed += st == WP_NO_MEMORY;
+        clean = fired ? 0 : clean + 1;
+        seq_end(&q);
+    }
+    vec_check(clean == 3 && failed > 0, NULL, "0.1",
+              "the tick of a step not shown under SQLite's failures: %ld failed", failed);
 }
 
 /* 0.1: the screen with a series in the window, every allocation failing in turn. */
