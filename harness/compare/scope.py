@@ -572,11 +572,6 @@ M4_KNOWN_MISSES = dict(
             "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
             "step icons changed it): Move to next day from the panel of a day shown other "
             "than the first; the whole comparison and test_views.py find it",
-        "test_views.DeleteOnTheCard":
-            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
-            "step icons changed it): Delete pressed for a card of the view whose task view "
-            "is not open (a press that waited while its task view closed); the whole "
-            "comparison and test_views.py find it",
     })
 
 
