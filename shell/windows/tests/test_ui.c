@@ -442,7 +442,9 @@ int main(void)
     CHECK(l.pane.w == WPW_PANE_W);
     /* Closed menus: their four openers (icon, time of day, date,
        priority), none of their choices. */
-    CHECK(count(&l, WPW_HIT_MENU, 0) == 4 + s->step_count); /* and each step's icon */
+    /* And Repeat while the core shows it, and each step's icon. */
+    CHECK(s->task_has_repeat_control);
+    CHECK(count(&l, WPW_HIT_MENU, 0) == 5 + s->step_count);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_ICON) == 0);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_PRIORITY) == 0);
     CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_PUT_ON_DAY) == 0);
@@ -465,6 +467,16 @@ int main(void)
             CHECK(l.hits[i].arg != NULL && l.hits[i].action.text == NULL && l.hits[i].in_menu);
             CHECK(at_centre(&l, &l.hits[i]) == &l.hits[i]);
         }
+    }
+    /* Repeat: Never, Every day, Every weekday, Every week, Every month. */
+    st.menu = WPW_MENU_REPEAT;
+    wpw_layout_build(&l, s, &st, W, H, &M);
+    sound(&l, W, H);
+    CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_SET_REPEAT) == 5);
+    for (int r = 0; r < 5; r++) {
+        const wpw_hit *h = find(&l, WPW_ACT_SET_REPEAT, r);
+        CHECK(h != NULL && h->in_menu && at_centre(&l, h) == h);
+        CHECK(h != NULL && strcmp(h->action.id.text, s->task->task.text) == 0);
     }
     /* A step's icon (3.8): the icons of 10.6, for that step. */
     st.menu = WPW_MENU_STEP_ICON;
@@ -575,6 +587,45 @@ int main(void)
             }
         }
         CHECK(wp_fold_steps(core, folded) == WP_OK);
+        s = wp_screen_now(core);
+    }
+
+    /* A repeating task's card: the repeat glyph; unfolded, its steps'
+       ticks are those of that occurrence (wp_tick_step_of). */
+    {
+        const wp_card *rk = NULL;
+        for (int p = 0; p < WP_PART_COUNT; p++) {
+            for (size_t i = 0; i < s->days[0].parts[p].card_count; i++) {
+                if (s->days[0].parts[p].cards[i].repeat) {
+                    rk = &s->days[0].parts[p].cards[i];
+                }
+            }
+        }
+        CHECK(rk != NULL && rk->fold == WP_FOLD_FOLDED);
+        wp_id rid = rk != NULL ? rk->task : (wp_id){{0}};
+        wpw_layout_build(&l, s, &st, W, 2 * H, &M);
+        size_t glyphs = 0;
+        for (size_t i = 0; i < l.op_count; i++) {
+            glyphs += l.ops[i].kind == WPW_OP_ICON && strcmp(l.ops[i].text, "repeat") == 0;
+        }
+        CHECK(glyphs >= 1);
+        CHECK(count(&l, WPW_HIT_ACTION, WPW_ACT_TICK_STEP_OF) == 0);
+        CHECK(wp_unfold_steps(core, rid) == WP_OK);
+        s = wp_screen_now(core);
+        wpw_layout_build(&l, s, &st, W, 2 * H, &M);
+        sound(&l, W, 2 * H);
+        size_t of = 0;
+        for (size_t i = 0; i < l.hit_count; i++) {
+            const wpw_hit *h = &l.hits[i];
+            if (h->kind == WPW_HIT_ACTION && (h->action.kind == WPW_ACT_TICK_STEP_OF ||
+                                              h->action.kind == WPW_ACT_UNTICK_STEP_OF)) {
+                CHECK(strcmp(h->action.id.text, rid.text) == 0);
+                CHECK(h->action.id2.text[0] == 's' && at_centre(&l, h) == h);
+                of++;
+            }
+        }
+        CHECK(of == 2);
+        CHECK(wp_fold_steps(core, rid) == WP_OK);
         s = wp_screen_now(core);
     }
 

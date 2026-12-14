@@ -526,10 +526,10 @@ int main(int argc, char **argv)
     /* The task view of the task with steps, with each of its menus open,
        then the "+" between two cards on hover and its field once clicked. */
     {
-        static const char *const menus[5] = {"task-steps", "menu-icon", "menu-time", "menu-date",
-                                             "menu-prio"};
+        static const char *const menus[6] = {"task-steps", "menu-icon", "menu-time",
+                                             "menu-date",  "menu-prio", "menu-repeat"};
         st.days_view = WPW_DAYS_ONE;
-        for (int k = 0; k < 5; k++) {
+        for (int k = 0; k < 6; k++) {
             st.menu = k;
             const wp_screen *s = wp_screen_now(core);
             wpw_layout_build(&l, s, &st, W, H, &m);

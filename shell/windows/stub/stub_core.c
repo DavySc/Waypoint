@@ -285,13 +285,17 @@ static void seed(wp_core *c)
     t = add(c, d, 2, "All-caps [ID] names", "code", 90, -1, 0);
     t->usual = 130;
     t->runs = "2 h 5" WP_TEXT_SEPARATOR "2 h 20" WP_TEXT_SEPARATOR "2 h 10";
-    add(c, d, 3, "Anki reviews", "cards", 15, -1, 0);
+    t = add(c, d, 3, "Anki reviews", "cards", 15, -1, 0);
+    t->repeat = WP_REPEAT_DAY; /* a repeating task with steps (3.13) */
+    add_step(c, t, "New cards", false);
+    add_step(c, t, "Due cards", false);
     add(c, d + 1, 1, "Day job", "task", 180, 540, 0);
     add(c, d + 1, 1, "Intervals, 6 \xC3\x97 800 m", "run", 60, 720, 0);
     t = add(c, d + 1, 2, "Diagnostics: undercurl face", "code", 30, -1, 0);
     t->usual = 50;
     t->runs = "45 min" WP_TEXT_SEPARATOR "55 min" WP_TEXT_SEPARATOR "50 min";
-    add(c, d + 1, 3, "Anki reviews", "cards", 15, -1, 0);
+    t = add(c, d + 1, 3, "Anki reviews", "cards", 15, -1, 0);
+    t->repeat = WP_REPEAT_DAY;
     add(c, -1, 0, "Extension empties the document when bombus dies", "code", 60, -1, 3);
     t = add(c, -1, 0, "-- fmt: offset is read as fmt: off", "code", 45, -1, 2);
     add_step(c, t, "Write a failing test", false);

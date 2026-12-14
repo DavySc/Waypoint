@@ -83,6 +83,10 @@ typedef enum wpw_action_kind {
     WPW_ACT_ADD_DELETE_STEP, /* n = the draft step's key */
     WPW_ACT_ADD_SAVE,
     WPW_ACT_ADD_CANCEL,
+    /* Repeating tasks (docs/PLAN.md "Repeating tasks"). */
+    WPW_ACT_SET_REPEAT,     /* id, n = wp_repeat */
+    WPW_ACT_TICK_STEP_OF,   /* id = the card's task, id2 = step */
+    WPW_ACT_UNTICK_STEP_OF, /* id = the card's task, id2 = step */
     /* Host events, not user actions. */
     WPW_ACT_FOLDER_CHANGED, /* a file in the folder changed (1.8) */
     WPW_ACT_TIME_PASSED,    /* the date, zone or clock changed */
