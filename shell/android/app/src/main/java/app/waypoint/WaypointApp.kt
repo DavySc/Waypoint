@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
-import android.provider.Settings
 
 /**
  * The process: starts the core thread once (it lives as long as the app,
@@ -14,10 +13,9 @@ import android.provider.Settings
  * the clock changes (waypoint.h, wp_time_passed).
  */
 class WaypointApp : Application() {
-    /** 1.15: the name the user gave the phone, else its model. */
-    private fun deviceName(): String? =
-        runCatching { Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) }
-            .getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL
+    /** 1.15: the device's model name (not the name the user gave the phone,
+     *  which is often a personal name and would sync to every device). */
+    private fun deviceName(): String? = Build.MODEL
 
     override fun onCreate() {
         super.onCreate()

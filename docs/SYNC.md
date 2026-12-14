@@ -44,6 +44,9 @@ other device.
   (for example both rename it), the later change wins on both devices
   (spec 1.5). A device whose clock is far ahead makes its changes win; the
   app warns with "A device clock looks wrong" in Settings (spec 1.14).
+- Settings › Devices lists every device that has written to the folder,
+  with "last change today / yesterday / N days ago": a device whose last
+  change is older than you expect has not synced.
 - A conflict copy Syncthing makes (`….sync-conflict-….log`) is read like
   any log; it does no harm and can be deleted once both devices have read
   it.

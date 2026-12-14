@@ -48,6 +48,12 @@ Drive never gets a copy of your data.
   folder chosen in Settings. Each line is a JSON text with a checksum
   (spec/SPEC.md 1.3): readable with any text editor, and yours to copy,
   back up or delete.
+- **This device's name** (on Windows the computer name, on Android the
+  device's model name) is written into your own log after a start when it
+  has changed (spec 1.15), so every device that shares the folder shows it
+  under "Devices" in Settings. It stays in the log's history after the
+  computer is renamed. It never leaves the folder through Waypoint; your
+  sync tool copies it like the rest of your plans.
 - **App-private storage** holds the install id, the path of the folder,
   the timer snooze, a lock file, a cache rebuilt from the folder, the
   default folder `logs` and, on Windows, the window position (SPEC.md 1.2).

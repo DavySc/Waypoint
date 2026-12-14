@@ -210,7 +210,7 @@ class ScreenCodecTest {
         assertEquals(45, g.running?.len)
         assertEquals(1765090000000L, g.runStart)
         assertEquals("t00000000000000a2", g.next)
-        // 1.15 (v9)
+        // 1.15 (v10)
         assertEquals("This device: Office PC", s.thisDevice)
         assertEquals(
             listOf("Pixel 8 \u00b7 last change today", "\ud83d\ude00 laptop \u00b7 last change 3 days ago"),
