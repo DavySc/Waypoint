@@ -402,6 +402,7 @@
 "test_steps.PosFromTheRawValue": 35,
 "test_steps.PosIsTheNumberOfSteps": 16,
 "test_steps.PosNotCapped": 218,
+"test_steps.RenameCutNotCleanedAgain": 154,
 "test_steps.RenameNotCleaned": 62,
 "test_steps.RenameRenamesTheTask": 1,
 "test_steps.StepDeleteEmptiesTheTitle": 1,
