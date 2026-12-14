@@ -386,23 +386,31 @@ time.
 Windows the computer name, on Android the device's model name) after
 each start. The core cleans it (0.3, 3.1); if the result is not empty
 and differs from the effective `name` of this install's device item
-(2.5a), one edit writes it. That edit is not a user action: it fills no
-undo slot, closes nothing, and in "Folder unavailable" mode (1.10) it is
-not made (the name is given again at the next start). The **other
-devices** are the install ids, other than this install's, that are the
-`d` of the stamp of at least one cache entry. For each, its **last
-change** is the greatest `l` among the stamps of entries with that `d`.
-Settings shows, under the heading "Devices", first "This device: <name>"
-and then one line per other device, ordered by last change descending,
-then id: "<name> · last change <R>", where <name> is the effective
-`name` of the device item of that id, or, when it is `""`, the first 8
-characters of the id; and R is "today" when the local date of the last
-change is today or later, "yesterday" when it is the day before today,
-otherwise "N days ago" (N whole calendar days between the two local
-dates; N ≥ 2). When the folder holds at least one log whose name is not
-exactly `<16 hex>.log` (a conflict copy, 1.1), Settings also shows "1
-conflict copy in the folder" or "N conflict copies in the folder",
-counting the logs seen by the most recent read pass.
+(2.5a), one edit (1.12) writes it, with its own "now" (one clock
+reading, 0.1). That edit is not a user action: it fills and empties no
+undo slot, commits no field (0.7), closes nothing, and in "Folder
+unavailable" mode (1.10) it is not made. When it is not made, or 1.12
+stops or fails, nothing more is done for it: the name is given again at
+the next start. The **other devices** are the install ids, other than
+this install's, that are the `d` of the stamp of at least one entry of
+the cache (an `(item, field)` with its winning write, 1.5). For each,
+its **last change** is the greatest `l` among the stamps of entries
+with that `d`. Settings shows, under the heading "Devices", first
+"This device: <name>" for this install and then one line per other
+device, ordered by last change descending, then id: "<name> · last
+change <R>". <name> is the effective `name` of the device item of that
+install id, or, when it is `""`, the first 8 characters of the install
+id. R counts days back from the start of today S (0.1), as the app
+knows no other local midnight: "today" when the last change is at or
+after S (also when it is later than now); otherwise, with N the least
+integer ≥ 1 for which the last change is at or after S − N × 86400000,
+"yesterday" when N = 1 and "N days ago" when N ≥ 2. Settings also
+shows "1 conflict copy in the folder" or "N conflict copies in the
+folder" when N ≥ 1, N being the number of logs (1.1) whose name is not
+exactly `<16 hex>.log` (the conflict copies of a sync tool, and the
+copies made by 3.10) among the files listed by the most recent read pass
+that could list the folder (0 before the first; a pass that cannot list
+it changes nothing).
 
 | | Guarantee | |
 |---|---|---|
@@ -479,9 +487,9 @@ Known limits.
 
 ## 2. Items
 
-The kind of an item is decided by its whole id: `t`, `s`, `g` or `r`
-followed by exactly 16 lowercase hex digits is a task, step, segment or
-run; exactly `settings` is the settings item. Items with any other id, and
+The kind of an item is decided by its whole id: `t`, `s`, `g`, `r` or
+`d` followed by exactly 16 lowercase hex digits is a task, step,
+segment, run or device; exactly `settings` is the settings item. Items with any other id, and
 fields not listed for an item's kind, are kept in the cache and never
 used. For each field the table gives the allowed values and the default
 (1.6).
