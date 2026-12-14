@@ -113,6 +113,9 @@ data class ShownDay(
     val parts: List<Part>,
     /** 7.5, the top of the day. */
     val moveUndo: UndoOffer,
+    /** 10.9, on today only: the next task's id and the line "Next: <title>", or null. */
+    val next: String? = null,
+    val nextText: String? = null,
 )
 
 data class Step(val step: String, val title: Input, val ticked: Boolean, val icon: String)
@@ -226,6 +229,8 @@ data class Screen(
     val monthDays: List<MonthDay> = emptyList(),
     /** 3.12: the add sheet, or null when closed. */
     val add: AddSheet? = null,
+    /** 10.8: today and tomorrow, in every view (the widget and the reminders). */
+    val glance: Glance = Glance.EMPTY,
 ) {
     /* The phone shows one day (wp_set_day_count is never called, so the
        core shows 1): these read the first. */

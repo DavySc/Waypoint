@@ -4391,8 +4391,8 @@ static void test_repeat_edges(void)
        set from it goes when the part changes to another. */
     {
         char ui[64];
-        const wp_id first = FIRST4;
-        snprintf(ui, sizeof ui, "day," DAY4 ",%s", first.text);
+        const wp_id series = FIRST4;
+        snprintf(ui, sizeof ui, "day," DAY4 ",%s", series.text);
         rep_series(&q, ui);
     }
     core = q.core;

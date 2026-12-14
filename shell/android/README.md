@@ -47,6 +47,41 @@ refuses an APK without this app's key. Local and pull request builds
 (tag "dev") never check. The real download is not run in CI (GitHub's API
 limits); the first proof is a phone on a release picking up the next one.
 
+## Widget and reminders
+
+Davy asked for a home-screen widget and reminder notifications
+(2026-12-12), with Tiimo as the example; he chose app-wide rules in
+Settings over a reminder time per task. Both draw the **glance** of the
+screen (spec 10.8): today and tomorrow, the running card and its start,
+and the next task (10.10), in every view, so they never depend on the day
+the app shows.
+
+- **Widget** (`widget/TodayWidget.kt`, `res/layout/widget_*.xml`): the
+  day's name and day line, a top card with the running task (Now, its
+  timer counting down then up as 10.4) or the next one (Next), with Start
+  or Stop, Done and the first steps when the widget is tall enough, then
+  the day's other open tasks under their parts, as many as fit
+  (`WidgetPick.kt`, unit tested). RemoteViews, not Glance: Glance is only
+  on Google's Maven and cannot be checked in the cloud container. Colours
+  are the app's palette (`ui/Colours.kt`) and follow the app's own light or
+  dark choice. Its controls post the app's actions; each new screen
+  redraws it. "+" opens the app on today with the "+" sheet.
+- **Reminders** (`Reminders.kt` rules, unit tested; `Reminding.kt`):
+  before a task with a start time (5 to 60 min, default 10), at its
+  start, when a running timer reaches the task's length, and morning,
+  afternoon and evening nudges listing that part's open tasks (08:00,
+  13:00, 18:00). All on by default; Settings > Reminders turns each off.
+  One exact alarm for the next reminder or local midnight; the alarm, a
+  restart of the phone or an app update starts the process, which tells
+  the core that time passed, waits for the screen and posts what fell due
+  since the last check (nothing older than 15 minutes). Notifications
+  have Start, Done and Stop, and Start next after the time is up.
+  Android 13 and later ask once, at the first start, whether the app may
+  notify; the smoke test installs with `-g` so the question never shows.
+- **Settings** is laid out as Tiimo's (Davy, 2026-12-12): rows with an
+  icon, value and chevron in groups, each opening a page with a back
+  button: Day budgets, Reminders, Theme and Folder (`ui/SettingsPages.kt`).
+
 ## Which core
 
 The app runs on the real core (`core/`, the default since the end of M3,

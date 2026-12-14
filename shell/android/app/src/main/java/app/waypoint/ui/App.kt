@@ -62,6 +62,10 @@ fun App(s: Screen, onChangeFolder: () -> Unit, onExport: () -> Unit = {}) {
     // The running card (10.3) of the Day view, for Focus.
     val running = s.parts.flatMap { it.cards }.firstOrNull { it.timer == Timer.STOP }
     if (s.view != View.DAY && focus) focus = false
+    // The widget or a reminder opened the app on today (MainActivity.ACTION_OPEN, ACTION_ADD): leave Focus.
+    LaunchedEffect(app.waypoint.MainActivity.opened) {
+        if (app.waypoint.MainActivity.opened > 0) focus = false
+    }
     LaunchedEffect(focus, running?.task, s.task?.card?.task) {
         if (focus && running != null && s.task?.card?.task != running.task && !CoreBridge.waiting) {
             CoreBridge.post(Act.OPEN_TASK, running.task)
