@@ -120,6 +120,7 @@ static const wpw_action_kind KINDS[] = {
     WPW_ACT_ADD_DELETE_STEP,
     WPW_ACT_ADD_SAVE,
     WPW_ACT_ADD_CANCEL,
+    WPW_ACT_SAVE_TYPED_MINUTES,
 };
 
 /* ---- The core thread's side ------------------------------------------------ */
