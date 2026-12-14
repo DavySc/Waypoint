@@ -260,7 +260,9 @@ jobs:
           cmake -S . -B build/msvc
           cmake --build build/msvc --config Debug
           New-Item -ItemType Directory -Force results/windows-msvc | Out-Null
-          ctest --test-dir build/msvc -C Debug --output-on-failure -j 4 --output-junit "$env:GITHUB_WORKSPACE/results/windows-msvc/ctest.xml"
+          # One check at a time: with -j 4 on this runner the SQLite-heavy checks ran ten times
+          # slower each (api_ui 111 s alone, 1,515 s beside others; PR 82, 2026-12-14).
+          ctest --test-dir build/msvc -C Debug --output-on-failure --output-junit "$env:GITHUB_WORKSPACE/results/windows-msvc/ctest.xml"
       - name: Keep the test results for the gate report (docs/PLAN.md H17)
         if: always()
         uses: actions/upload-artifact@v4

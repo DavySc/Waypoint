@@ -63,8 +63,9 @@ waiting time for someone, so the cuts are of minutes, never of checks:
   (77 s to 11 s in a 4-core container; the files are byte for byte the same, but `logname.tsv`,
   which differs from run to run already).  `actions_test` runs in five ctest entries
   (`actions` the direct cases, `actions-1of5` .. `actions-4of5` the rows; vec.h `vec_parts`), side by side under `ctest -j`;
-  every row still runs, under every compiler.  The Windows jobs now run `ctest -j 4` too (they ran
-  one check at a time).
+  every row still runs, under every compiler.  `windows-wine` now runs `ctest -j 4` too (14 to 10
+  min).  `windows-msvc` stays one check at a time: there, with `-j 4`, the SQLite-heavy checks ran
+  ten times slower each (api_ui 111 s alone, 1,515 s beside the others) and the job timed out.
 - **After a train lands** it no longer dispatches the PR lane again on main (11 jobs, about 70
   runner minutes, on the exact commit the train just checked): it dispatches `evidence.yml` for
   that commit, which reads the train's run (results and drift list).
