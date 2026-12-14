@@ -770,8 +770,10 @@ class Checker:
                 continue
             key = (w.item, w.field)
             before = view.eff(fold, w.item, w.field)
-            if w.field == "place" and (name == "create"
-                                       or view.day_of(before) == view.day_of(w.value)):
+            if (name == "create" and w.field == "len") or (
+                    w.field == "place" and (name == "create"
+                                            or view.day_of(before) == view.day_of(w.value))):
+                # 7.1: the `len` of 3.2 (the usual length) fills no slot.
                 b.changes.pop(key, None)
                 want = False
             else:
