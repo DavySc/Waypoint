@@ -39,6 +39,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -105,6 +107,7 @@ object Labels {
     const val MOVE = "Move"
     const val DONE = "Done"
     const val STOP = "Stop"
+    const val START_TIMER = "Start"
     const val STILL_WORKING = "Still working"
     const val STOP_NOW = "Stop now"
     const val SAVE = "Save"
@@ -390,6 +393,55 @@ fun IconDot(name: String, family: String = name, ring: Color? = null) {
     }
 }
 
+/**
+ * A card's timer control (10.3), one tap: a soft round play while it can
+ * start, a dark round stop on the running card (Tiimo's pause pill); none
+ * on a done task.
+ */
+@Composable
+fun CardTimer(card: Card, enabled: Boolean) {
+    val p = Theme.colours
+    val run = card.timer == Timer.STOP
+    if (card.timer != Timer.START && !run) return
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(Size.button)
+            .clip(CircleShape)
+            .clickable(enabled = enabled) {
+                CoreBridge.post(if (run) Act.STOP_TIMER else Act.START_TIMER, card.task)
+            }
+            .semantics { contentDescription = if (run) Labels.STOP else Labels.START_TIMER }
+            .testTag(if (run) "stop:${card.task}" else "start:${card.task}"),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(if (run) p.text else p.card)
+                .let { if (run) it else it.border(1.dp, p.edge, CircleShape) },
+        ) { Icon(if (run) "stop" else "play", if (run) p.bg else p.text, size = 14.dp) }
+    }
+}
+
+/** The running card's tick (3.4) as the primary "Done": it ends the run too. */
+@Composable
+fun DonePill(card: Card, enabled: Boolean) {
+    val p = Theme.colours
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .padding(end = 8.dp)
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(Size.pillRadius))
+            .background(p.accent)
+            .clickable(enabled = enabled) { CoreBridge.post(Act.TICK, card.task) }
+            .testTag("done:${card.task}")
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    ) { T(Labels.DONE, Theme.type.bodyBold, p.onAccent) }
+}
+
 /** The tick control (3.4): a ring, filled when ticked. */
 @Composable
 fun Tick(card: Card, enabled: Boolean) {
@@ -618,7 +670,10 @@ fun CardRow(card: Card, s: Screen, from: DragFrom, zone: Zone, order: List<Strin
                 )
                 CardTexts(card, s, inTaskView = false, plain = if (running) p.accent else p.muted)
             }
-            Tick(card, s.canEdit)
+            // One tap starts or stops the timer (10.3); the running card's
+            // tick is a primary "Done", which also ends its run (3.4).
+            CardTimer(card, s.canEdit)
+            if (running) DonePill(card, s.canEdit) else Tick(card, s.canEdit)
         }
         val inset = Modifier.padding(start = 60.dp, end = 12.dp, bottom = 8.dp)
         if (steps != null) StepsBar(steps.first, steps.second, inset, card)
