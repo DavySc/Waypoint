@@ -1030,13 +1030,6 @@ KNOWN_MISSES = {
     "test_fields.TodoInputOfAnyName": _NO_SUCH_EVENT
         + " (the corpus names the four inputs of the To-do groups, \"todo0\" to \"todo3\", "
         "only; a core refuses any other index with WP_INVALID_ARGUMENT)",
-    # The steps on cards and the step icons with the note's lines of 8.6 (#62)
-    # in one corpus: found at sequence 629 without the steps of PR 57.
-    "test_usually.LinesSayNoneFree":
-        "reachable, rare (not within the first 1000 sequences of the corpus with the "
-        "steps on cards and the step icons): an open note with a line of a day that the "
-        "usual length would fill exactly (0 min free); test_usually.py and the vectors "
-        "of api_ui4 (budget 170) find it",
     # The glance, the next task and the usual length (docs/PLAN.md D-E-11)
     # changed the corpus and what the reference shows in every view.
     "test_values.StartWithAFraction":
@@ -1044,16 +1037,39 @@ KNOWN_MISSES = {
         "today and the next day in every view, so the first screen after a `start` with "
         "a fraction is read formats it (a variant that only raises is not found); "
         "test_values.py finds it",
-    "test_sim_plants.MoveActsWithoutAnOffer":
-        "reachable, rare (not within the first 1000 sequences of the corpus with the "
-        "glance steps): Move to next day pressed for a task the panel does not offer; "
-        "the simulator (layer 4) and test_sim_plants.py find it",
     "test_usual_length.SuggestionKeepsItsOwnLength":
         "reachable, rare: Add of a suggestion (3.11) whose key has a U (8.2), which "
-        "needs three timed done tasks of a key the suggestions of 4.5 offer; "
+        "needs two timed done tasks of a key the suggestions of 4.5 offer; "
         "test_usual_length.py and the api_ui_sug vectors find it",
     "test_usual_length.SuggestionWithoutALength":
         "reachable, rare: Add of a suggestion (3.11) whose key has a U (8.2), which "
-        "needs three timed done tasks of a key the suggestions of 4.5 offer; "
+        "needs two timed done tasks of a key the suggestions of 4.5 offer; "
         "test_usual_length.py and the api_ui_sug vectors find it",
+    # Learning beyond the timer (docs/PLAN.md "Learning beyond the timer (edge batch
+    # 2)", D-L-10): the typed and typed_undo steps changed the corpus.
+    "test_views.ANoteOfAnyTaskInTheTaskView":
+        "reachable, rare (not within the first 1000 sequences of the corpus with the "
+        "steps of 6.6; found before it): a note opened from a task view for another "
+        "task's card; test_views.py finds it",
+    "test_steps.RenameCutNotCleanedAgain":
+        "reachable, rare (not within the first 1000 sequences of the corpus with the "
+        "steps of 6.6; found before it): a step renamed to a text whose first 200 "
+        "characters end in white space; test_steps.py finds it",
+    "test_learning.EIncludesTypedSegments":
+        "reachable, rare: a typed segment of this install that ends after the clock "
+        "(a task ticked, then the clock set back, then its time typed and a timer "
+        "started); test_learning.py finds it",
+    "test_learning.NextSkipsTheCurrentMinute":
+        "reachable, rare: the next line read in the very minute a task's start names "
+        "(the starts of the corpus are fixed times, its clock moves by fixed steps); "
+        "test_learning.py and the api_ui4 vectors find it",
+    "test_learning.NextAtTheEndsByTheClock":
+        "reachable, rare: a later start on 1970-01-01 or 9999-12-31 with the next line "
+        "shown, where the time of day stays at 0 or 1439; test_learning.py finds it",
+    "test_learning.SecondSaveWritesADuplicate": _NO_SUCH_EVENT
+        + " (the control of 0.1 refuses Save once the task is timed, so the check of "
+        "6.6 inside Save is never reached by a press; test_learning.py calls it)",
+    "test_learning.TypedFalseAccepted":
+        "no step writes a segment with \"typed\": false (2.3 allows only true); the "
+        "`odd` step's values do not include it; test_learning.py finds it",
 }
