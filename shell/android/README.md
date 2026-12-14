@@ -53,7 +53,7 @@ Davy asked for a home-screen widget and reminder notifications
 (2026-12-12), with Tiimo as the example; he chose app-wide rules in
 Settings over a reminder time per task. Both draw the **glance** of the
 screen (spec 10.8): today and tomorrow, the running card and its start,
-and the next task (10.9), in every view, so they never depend on the day
+and the next task (10.10), in every view, so they never depend on the day
 the app shows.
 
 - **Widget** (`widget/TodayWidget.kt`, `res/layout/widget_*.xml`): the

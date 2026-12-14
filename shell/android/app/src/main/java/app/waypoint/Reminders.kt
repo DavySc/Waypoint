@@ -48,7 +48,7 @@ data class Reminder(
     val task: String?,
     val title: String,
     val text: String,
-    /** For TIME_UP: the task "Start next" starts (10.9), or null. */
+    /** For TIME_UP: the task "Start next" starts (10.10), or null. */
     val next: String? = null,
 )
 
@@ -107,7 +107,7 @@ object ReminderPlan {
                 g.runStart + running.len * 60_000L, ReminderKind.TIME_UP,
                 "up:${running.task}:${g.runStart}:${running.len}", running.task,
                 running.title, "Time is up · ${minutes(running.len)}",
-                // "Start next": the first open task of today after it (4.2 order, as 10.9).
+                // "Start next": the first open task of today after it (4.2 order, as 10.10).
                 g.today?.tasks?.firstOrNull { !it.ticked && it.task != running.task }?.task,
             )
         }

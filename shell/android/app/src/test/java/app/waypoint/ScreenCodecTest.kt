@@ -169,6 +169,41 @@ class ScreenCodecTest {
             ),
             s.add,
         )
+
+        // 10.9 and 10.8.
+        assertEquals("t00000000000000a2", s.days[0].next)
+        assertEquals("Next: Day job", s.days[0].nextText)
+        assertNull(s.days[1].next)
+        val g = s.glance
+        assertEquals(listOf("2026-12-07", "2026-12-08"), g.days.map { it.day })
+        assertEquals("Monday", g.today?.weekday)
+        assertEquals("7 December 2026", g.today?.date)
+        assertEquals(WpText("40 min over", Colour.AMBER, false), g.today?.dayLine)
+        assertEquals(WpText("8 h free", Colour.PLAIN, false), g.days[1].dayLine)
+        assertTrue(g.days[1].tasks.isEmpty())
+        val first = g.today!!.tasks[0]
+        assertEquals("t00000000000000a1", first.task)
+        assertEquals("Run 🏃 café", first.title)
+        assertEquals(1, first.part)
+        assertEquals(540, first.start)
+        assertEquals(45, first.len)
+        assertEquals(Timer.STOP, first.timer)
+        assertEquals("09:00 · 45 min · usually 50", first.line)
+        assertEquals(
+            listOf(
+                GlanceStep("s00000000000000c1", "Warm up", "run", true),
+                GlanceStep("s00000000000000c2", "Intervals", "task", false),
+            ),
+            first.steps,
+        )
+        val second = g.today!!.tasks[1]
+        assertEquals(-1, second.start)
+        assertEquals(180, second.len)
+        assertTrue(second.steps.isEmpty())
+        assertEquals("t00000000000000a1", g.running?.task)
+        assertEquals(45, g.running?.len)
+        assertEquals(1765090000000L, g.runStart)
+        assertEquals("t00000000000000a2", g.next)
     }
 
     @Test
