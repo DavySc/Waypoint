@@ -176,7 +176,13 @@ AMENDED = {
           # The add sheet (docs/PLAN.md, "Month view and add sheet").
           (" a NULL text where text is asked for; ",
            " a NULL text where text is asked for, a draft step `key` below 1"
-           " (wp_add_delete_step); ")],
+           " (wp_add_delete_step); "),
+          # Time entered after the fact (docs/PLAN.md, "Learning beyond the timer (edge batch
+          # 2)"): the typed field and the segment id of wp_undo.
+          (" (WP_FIELD_TITLE, WP_FIELD_LENGTH, WP_FIELD_CREATE_STEP). ",
+           " (WP_FIELD_TITLE, WP_FIELD_LENGTH, WP_FIELD_CREATE_STEP, WP_FIELD_TYPED_MINUTES);"
+           " for wp_undo, a `task` that is not a segment id (`g` and 16 lowercase hex digits)"
+           " with WP_UNDO_SEGMENT, or not a task id with another field. ")],
 }
 
 

@@ -29,7 +29,9 @@ before, if it was not dropped at the end, are still visible steps of the task;
 a drop of a task at a position (3.6) only if the task it was dropped
 before, if it was not dropped at the end, is still a visible task on the
 target, in that part of that day or on the To-do list;
-a "Use N" control (8.5) only with the same N; the Start control of the
+a "Use N" control (8.5) only with the same N; the "Save" of 6.6 only
+while that task's task view is open and the task's effective `done` is
+the one it had when the control was used; the Start control of the
 next line (10.10) only while the next task is the same task; a control
 of a glance card (10.8) only while the glance still shows that task's
 card with that control; the control of a
@@ -89,7 +91,7 @@ ordinary text field would then have, with every character that is not a
 digit removed, cut to its first four characters. Its value is that decimal number; an empty
 field has no value, and an action that needs the value then does nothing.
 A field that edits an existing number of minutes (a length, a budget)
-shows it in plain decimal digits ("480"; a length of 0 shows "0"). Lengths (3.3), budgets (3.9) and the `m` of 6.5 are
+shows it in plain decimal digits ("480"; a length of 0 shows "0"). Lengths (3.3), budgets (3.9) and the `m` of 6.5 and 6.6 are
 entered in number fields. Titles (3.2, 3.3, 3.8) are entered in text
 fields.
 
@@ -117,11 +119,11 @@ input changes its content until it is committed or discarded; input that
 leaves the content as it was does not make it dirty. A field that
 edits an existing value (title, step title, length, budget) and is not
 dirty shows that value as it is at every refresh; the inputs that create
-a task or a step and the field of 6.5 are empty whenever they are not
+a task or a step and the fields of 6.5 and 6.6 are empty whenever they are not
 dirty. A dirty field keeps its content, whatever a read pass brings.
 
-A field is **committed** when the user presses Enter in it; the field of
-6.5 instead by its "Save" control (Enter in it does nothing). In addition, a dirty field that edits
+A field is **committed** when the user presses Enter in it; the fields of
+6.5 and 6.6 instead by their "Save" controls (Enter in it does nothing). In addition, a dirty field that edits
 an existing value is committed immediately before any other user action:
 using any other control, input in another field (also input that leaves
 its content as it was), going to
@@ -505,7 +507,9 @@ time (4.2); it is written only by 3.6 and 5.6.
 
 2.3 **Segment**, id `g` + 16 hex. One field `seg`: an object
 `{"task": string, "by": 16 hex, "start": time, "end": time}` with
-`end > start`. Default `null` (no segment). Written once, never changed.
+`end > start`, or the same object with a fifth member `"typed": true`
+(a **typed** segment, 6.6). Default `null` (no segment). Written once, never changed,
+except by an Undo (7.3) of a typed segment.
 "A segment" in section 6 means a segment item whose effective `seg` is not
 `null`.
 
@@ -856,7 +860,7 @@ another task, that timer is ended (6.2, `x` = now) in the same edit: the
 edit then holds the segment write of 6.2, if there is one, and a single
 `run` write, the new run (6.2's `run = null` is left out). The new run is
 `{task: X, start: max(now, E)}` where `E` is the greatest `end` among
-segments whose `by` is this install id, including the one written by this
+segments that are not typed and whose `by` is this install id, including the one written by this
 edit if there is one (0 if none). The timer
 keeps running while the app is closed.
 
@@ -916,19 +920,45 @@ is a later timer with the same `start`); otherwise it is treated as
 If the timer ends another way while the question shows, the question is
 dismissed.
 
+6.6 **Time entered after the fact.** A task is **untimed today** when it
+is visible, its `done` is not null and not before the start of today, no
+segment (typed or not, of any install) has its id as `task`, and it is
+not the task of this install's run. The task view of such a task shows
+a number field labelled "How long did it take?" with a "Save" control;
+the field is empty whenever it is not dirty and is committed only by
+"Save" (Enter in it does nothing), as the field of 6.5. On "Save", if
+the field has a value `m` (0.7) with 1 ≤ `m` ≤ 1440 and the task is
+still untimed today: one edit writes a new segment item (generated id)
+`seg = {task: X, by: install id, start: max(0, done − m × 60000), end:
+done, typed: true}`, with `done` the task's effective `done`; when that
+`start` equals `done` no edit is made. Otherwise no edit is made; the
+field is then empty (0.7). The field is never prefilled, and it is
+discarded when it stops being shown (its task view closes, or the task
+stops being untimed today, by a read pass or a date change too). The
+question of 6.5 and this field can both be shown; each has its own
+"Save". Un-ticking leaves a typed segment as it is; a task that has a
+segment is never untimed today again, unless an Undo (7.3) empties it. A typed segment counts
+in measured minutes (6.4) like any other; it is not a timer and T1–T7
+are about the segments that are not typed (a typed segment may overlap
+one of the same install).
+
 | | Guarantee | |
 |---|---|---|
 | T1 | No install that can make edits times a task it knows to be done (rule 1 of 6.3 and the timer rule of 3.4; rule 2, visibility, is not in the model) | checked, also with clocks that jump (two installs, one tick) |
-| T2 | Every segment has positive length | checked, also with clocks that jump |
-| T2b | Every segment ends in its install's past. Every timer end uses exactly the `x` of the 6.2 table: a timer ended by rule 1 of 6.3 does not run past the `done` time, one ended by rule 3 not past the other run's `start`, one ended by a correction not past `run.start + m` minutes; rule 3 fires only for a run with a greater stamp, rule 1 only when the task is done in the cache | checked for clocks that do not jump (rule 2 is not in the model and ends at now) |
-| T3 | One install's segments never overlap (except after the known limit on lost own lines in section 1) | checked, also with tick, un-tick, start again, and with switching tasks. The `max(now, E)` of 6.1 matters only when the clock goes back; that is checked in the three one-install configs with jumping clocks (start again, un-tick, switch) and, for a timer ended by rule 3 or rule 1 of 6.3, in `_jumpsR` and `_jumpsD` |
-| T4 | For each install and task: recorded time + time taken off by a correction or by an event from another device = time its timer ran (see the known limit on a cache rebuild below and the one on lost own lines in section 1). So an install never records time its timer did not run | checked for clocks that do not jump |
+| T2 | Every segment that is not typed has positive length (a typed one has by 2.3; not in the model) | checked, also with clocks that jump |
+| T2b | Every segment that is not typed ends in its install's past. Every timer end uses exactly the `x` of the 6.2 table: a timer ended by rule 1 of 6.3 does not run past the `done` time, one ended by rule 3 not past the other run's `start`, one ended by a correction not past `run.start + m` minutes; rule 3 fires only for a run with a greater stamp, rule 1 only when the task is done in the cache | checked for clocks that do not jump (rule 2 is not in the model and ends at now) |
+| T3 | One install's segments that are not typed never overlap (except after the known limit on lost own lines in section 1) | checked, also with tick, un-tick, start again, and with switching tasks. The `max(now, E)` of 6.1 matters only when the clock goes back; that is checked in the three one-install configs with jumping clocks (start again, un-tick, switch) and, for a timer ended by rule 3 or rule 1 of 6.3, in `_jumpsR` and `_jumpsD` |
+| T4 | For each install and task, counting segments that are not typed: recorded time + time taken off by a correction or by an event from another device = time its timer ran (see the known limit on a cache rebuild below and the one on lost own lines in section 1). So an install never records time its timer did not run | checked for clocks that do not jump |
 | T4b | In purely local use (timers ended only by stopping or ticking here) recorded time is exactly the time the timer ran (same two known limits as T4) | checked for clocks that do not jump |
 | T5 | An install's `run` entry always matches its real timer | holds because ending is one edit (S5); checked as a model sanity check |
 | T6 | Once every install has read every other install's latest `run` and can make edits, at most one timer is running | checked, also with clocks that jump |
-| T7 | When device clocks agree, measured minutes of a task never exceed the time a timer really ran on it, even if two devices timed it at once | checked with equal clocks |
+| T7 | When device clocks agree, measured minutes of a task counting only segments that are not typed never exceed the time a timer really ran on it, even if two devices timed it at once | checked with equal clocks |
 
 **[assumed]** for T2b, T4, T4b, T7: a device's clock does not jump.
+
+Typed segments (6.6) are not in the model: 6.1's `E` and 6.3 never read
+them. Installs of an earlier version read a typed segment as `null`
+(1.6) and show measured minutes and "usually" without it.
 
 None of T1–T7 is claimed for an install after the known limit on lost own
 lines in section 1, nor T6 for the installs that read its lines, nor T7
@@ -976,8 +1006,9 @@ Known limits.
 ## 7. Undo (`WaypointUndo.tla`)
 
 7.1 There is one undo slot per task for each of the fields `place`, `len`
-and `deleted`. A slot is empty or holds `{before, after, stamp}`. When an
-edit made by a user action of section 3, 5.6 or 8.5 on this install writes
+and `deleted`, and one for the field `seg` of each segment item written
+by 6.6 on this install (its `before` is `null`). A slot is empty or holds `{before, after, stamp}`. When an
+edit made by a user action of section 3, 5.6, 6.6 or 8.5 on this install writes
 one of these fields (the write survived 1.12 step 1), the slot is set to
 `before` = the field's effective value just before the edit, `after` = the
 value written, `stamp` = the edit's stamp. One exception: a `place` write
@@ -1015,13 +1046,15 @@ left, "Moved <title> to <weekday of the new day, or 'To-do'> · Undo"; if severa
 stamp. `deleted`, only when `before` is `false`: one line at the bottom of
 the screen, "Deleted <title> · Undo", for the delete on offer with the greatest
 slot stamp. This line is about a task that is not visible; it uses the
-task's effective `title`.
+task's effective `title`. `seg`, only while its task is visible: on the
+task's card, "Saved N · Undo" (N = the minutes of `after`, `(end −
+start) / 60000` rounded down, as text, 0.4).
 
 | | Guarantee | |
 |---|---|---|
 | U1 | Undo is on offer only for the user's own latest change of that field, while the field still holds exactly that write. Not after an edit to that field failed in step 5 or 6 of 1.12 and its line, once in the log, could later not be read (the known limit on lost own lines in section 1) | checked, including another write with the same stamp |
 | U2 | An Undo whose edit was written and applied (steps 5 and 6 of 1.12 succeeded), or whose write step 1 dropped, restores exactly the value before that change, touches no other field, and is then no longer on offer | checked, except an Undo whose write step 1 dropped, which the model cannot reach; the model also checks that every Undo on offer in it can be taken, up to the model's write limit, and then changes something (`UndoLive`), which is a check on the model and not a guarantee about the app: there 7.5, 0.1, 0.7, 1.10 and 1.12 decide whether an offered Undo can be used |
-| U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit was written and applied (steps 5 and 6 of 1.12 succeeded), Undo for it is on offer. Creating a task (3.2, 3.11), `place` changes within a day and the hand order (`pos`, 3.6) give no Undo | checked, except creating a task, which is not in the model |
+| U3 | Right after a user action other than Undo changes `len` or `deleted`, or moves an existing task to another day or to or from the To-do list, and its edit was written and applied (steps 5 and 6 of 1.12 succeeded), Undo for it is on offer. The same for the typed segment of 6.6. Creating a task (3.2, 3.11), `place` changes within a day and the hand order (`pos`, 3.6) give no Undo | checked, except creating a task, which is not in the model |
 | U4 | After the app closes or the date changes, no Undo is on offer | checked; the model also checks that closing or a date change empties something whenever a slot is filled (`ExpireLive`), a check on the model |
 
 ## 8. "Usually"
@@ -1037,13 +1070,14 @@ synced.
 
 8.2 Samples for a task X: visible tasks other than X with the same key,
 `done` not null, and measured minutes ≥ 1; ordered by `done` descending,
-then id; the first three. With fewer than three, X has no "usually".
+then id; the first three. With fewer than two, X has no "usually".
 The samples and the `U` of a key K are those of a task with key K that
 is not one of its own samples (so of a task that does not exist yet:
 3.2, 3.11).
 
-8.3 Otherwise sort the three samples' measured minutes; `m` is the middle
-one. "Usually" `U = min(1440, max(5, floor((m + 2) / 5) × 5))`.
+8.3 Otherwise sort the samples' measured minutes; with three, `m` is the
+middle one; with two, `m` is the greater (people underestimate more often
+than they overestimate). "Usually" `U = min(1440, max(5, floor((m + 2) / 5) × 5))`.
 
 8.4 Note on a card, only for a visible task with `done` null:
 
@@ -1064,8 +1098,9 @@ becomes the running card.
 8.6 The opened note shows two lines above "Use N" and "Keep N'", in this
 order:
 
-1. "Last three times: a · b · c" in grey: the measured minutes (6.4) of
-   the three samples of 8.2, in the order of 8.2, each as text (0.4).
+1. "Last three times: a · b · c" (three samples) or "Last two times:
+   a · b" (two) in grey: the measured minutes (6.4) of the samples of
+   8.2, in the order of 8.2, each as text (0.4).
 2. Only for a task on a day D, with W the weekday of D and
    `r = free(D) − (N − len)` (5.1): `r > 0` "W would have r free" in
    grey; `r = 0` "W would fit exactly" in grey; `r < 0` "W would be −r
@@ -1183,7 +1218,8 @@ The note of 8.4 is not shown on this card while the timer runs.
 10.5 **Measured time.** On the card of a visible task whose `done` is not
 null and whose measured minutes (6.4) are N ≥ 1, text 2 of 10.7 is:
 if `len > 0`, the length text followed by " · took N"; if `len = 0`,
-"took N". Measured minutes are shown nowhere else.
+"took N". Measured minutes are shown nowhere else. A task that is untimed
+today (6.6) has text 5 of 10.7.
 
 10.6 **Icons.** The allowed `icon` values, of a task and of a step, are exactly: `task`, `code`,
 `cards`, `ask`, `run`, `home`, `mail`, `phone`, `shop`, `book`, `health`,
@@ -1203,6 +1239,9 @@ below, in this order, joined by " · " when more than one is present:
 3. the note of 8.4, written as 8.4 gives it without its leading "· ";
 4. the **step text**, when the task has at least one visible step:
    "k/n", `n` = its visible steps, `k` = those with `done` true.
+5. "how long?" in grey, on the card of a task that is untimed today
+   (6.6); it is not a control (a tap on the card opens the task view,
+   where the field of 6.6 is).
 
 **Steps on a card.** The card of a task with at least one visible step
 is **folded** or **unfolded**, and has a control that unfolds a folded
@@ -1220,7 +1259,8 @@ unfolds a card, and every start of the app shows every card folded
 they stay enabled in "Folder unavailable" mode, 1.10) and open or close
 nothing.
 
-The task view shows everything the task's card shows (the texts above,
+The task view shows everything the task's card shows (the texts above
+except text 5,
 the tick control, the timer control of 10.3, the large timer display, and
 the `len` line of 7.5), except the fold controls and the steps of an
 unfolded card, and in addition controls for 3.3 (title, icon,
@@ -1279,7 +1319,14 @@ month (10.2: going there shows the month of the Day view's first day).
 
 10.10 **Next task.** While there is no running card (10.3), the **next
 task** is the first visible task on today with `done` null, in the order
-of 4.2 through parts 0 to 3; otherwise there is none. Wherever the Day
+of 4.2 through parts 0 to 3, whose `start` is null or not after the
+current time of day (the whole minutes from the start of today (0.1)
+to the display's "now", rounded down and at most 1439, so on a day a
+clock change makes longer or shorter it can differ from the wall clock;
+0 when today was replaced by 1970-01-01, 1439 when replaced by
+9999-12-31); when no
+such task exists, the first visible task on today with `done` null in
+that order; otherwise there is none. Wherever the Day
 view shows today, that day has, when there is a next task, the line
 "Next: <title>" with a Start control (6.1 on that task), below the line
 of 7.5 if any. It is recomputed at every refresh and nothing is kept.

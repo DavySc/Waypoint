@@ -102,7 +102,7 @@ wp_err wp_timer_snooze_store(wp_snooze *snooze, const wp_private *storage, int64
 }
 
 wp_err wp_timer_seg_json(wp_buf *out, const uint8_t *task, size_t task_len, const char *by,
-                         int64_t start, int64_t end)
+                         int64_t start, int64_t end, bool typed)
 {
     wp_err e = wp_buf_append_str(out, "{\"task\":");
     if (e == WP_ERR_OK)
@@ -119,6 +119,8 @@ wp_err wp_timer_seg_json(wp_buf *out, const uint8_t *task, size_t task_len, cons
         e = wp_buf_append_str(out, ",\"end\":");
     if (e == WP_ERR_OK)
         e = wp_json_write_int(out, end);
+    if (e == WP_ERR_OK && typed)
+        e = wp_buf_append_str(out, ",\"typed\":true");
     if (e == WP_ERR_OK)
         e = wp_buf_append_byte(out, '}');
     return e;

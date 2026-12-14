@@ -175,6 +175,7 @@ wp_status wp_test_clone(const wp_core *core, const wp_host *host, wp_core **copy
     c->store.last_step_ctx = c; /* 6.3 on the copy */
     c->today = core->today;
     c->today_start = core->today_start;
+    c->today_replaced = core->today_replaced;
     wp_undo_init(&c->undo, core->today);
     wp_suggest_state_init(&c->suggest, core->today);
     wp_addsheet_init(&c->add);
@@ -529,7 +530,9 @@ wp_status wp_test_undo_offered(wp_core *core, wp_id task, wp_undo_field field, b
     wp_store *store = &core->store;
     if (store->exit != WP_OK)
         return store->exit;
-    if (!wp_api_values_task_id(&task) || (unsigned)field > (unsigned)WP_UNDO_DELETED)
+    if ((unsigned)field > (unsigned)WP_UNDO_SEGMENT ||
+        !(field == WP_UNDO_SEGMENT ? wp_api_values_segment_id(&task)
+                                   : wp_api_values_task_id(&task)))
         return WP_INVALID_ARGUMENT;
     bool go;
     wp_status status = test_ui_start(core, &go);
@@ -730,7 +733,7 @@ static bool ua_read(const wp_json_doc *doc, const wp_json_node *node, ua_kind ki
                      : -1;
         return out->n >= 0;
     case UA_UNDO_FIELD:
-        for (int f = WP_UNDO_PLACE; f <= WP_UNDO_DELETED && node->kind == WP_JSON_STRING; f++) {
+        for (int f = WP_UNDO_PLACE; f <= WP_UNDO_SEGMENT && node->kind == WP_JSON_STRING; f++) {
             const char *name = wp_undo_field_name((wp_undo_field)f);
             if (strlen(name) == node->text.len &&
                 memcmp(name, doc->strings + node->text.off, node->text.len) == 0) {

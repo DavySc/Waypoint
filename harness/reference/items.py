@@ -127,6 +127,11 @@ def _is_place(v):
 
 
 def _is_seg(v):
+    """2.3: the four members, or the same with a fifth, `"typed": true`."""
+    if isinstance(v, dict) and set(v) == {"task", "by", "start", "end", "typed"}:
+        if v["typed"] is not True:
+            return False
+        v = {k: v[k] for k in ("task", "by", "start", "end")}
     return (isinstance(v, dict) and set(v) == {"task", "by", "start", "end"}
             and isinstance(v["task"], str)
             and isinstance(v["by"], str) and bool(HEX16.fullmatch(v["by"]))

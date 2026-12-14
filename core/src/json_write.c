@@ -15,11 +15,13 @@ typedef struct json_template {
 
 static const char *const json_place_names[] = {"day", "part", "start", "at"};
 static const char *const json_seg_names[] = {"task", "by", "start", "end"};
+static const char *const json_typed_names[] = {"task", "by", "start", "end", "typed"}; /* 2.3 */
 static const char *const json_run_names[] = {"task", "start"};
 
 static const json_template json_templates[] = {
     {json_place_names, sizeof json_place_names / sizeof json_place_names[0]},
     {json_seg_names, sizeof json_seg_names / sizeof json_seg_names[0]},
+    {json_typed_names, sizeof json_typed_names / sizeof json_typed_names[0]},
     {json_run_names, sizeof json_run_names / sizeof json_run_names[0]},
 };
 

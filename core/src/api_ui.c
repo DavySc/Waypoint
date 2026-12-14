@@ -862,6 +862,28 @@ wp_status wp_save_minutes_spent(wp_core *core)
     return ui_question_control(core, UI_SAVE);
 }
 
+wp_status wp_save_typed_minutes(wp_core *core, wp_id task, int64_t done)
+{
+    bool go;
+    wp_status status = ui_start(core, wp_api_values_task_id(&task), &go);
+    if (!go)
+        return status;
+    /* 6.6; 0.1: only while that task's task view is open, its task is untimed today (the
+       control is shown) and its `done` is still the one shown.  The refresh of ui_start discards
+       the field when its task is not untimed today, and every field in Folder unavailable mode
+       (wp_ui_refresh): the field dirty, it is shown. */
+    const wp_task_rec *t = core->fields.typed_minutes.dirty && ui_open_task_is(core, &task)
+                               ? ui_task(core, &task)
+                               : NULL;
+    wp_err e = WP_ERR_OK;
+    if (t != NULL && t->done_at == done) {
+        const wp_field field = {WP_FIELD_TYPED_MINUTES, {{0}}, 0};
+        bool stopped;
+        e = wp_ui_commit(core, field, &stopped);
+    }
+    return ui_leave(core, e);
+}
+
 /* 7.5: the line `field` of `task` would show now, in store->arena; for
    `place` the line in place `where` of ui_moved_places. */
 static wp_err ui_undo_line(wp_core *core, const wp_id *task, wp_undo_field field, size_t where,
@@ -893,6 +915,14 @@ static wp_err ui_undo_line(wp_core *core, const wp_id *task, wp_undo_field field
     case WP_UNDO_DELETED:
         e = wp_undoline_deleted(&core->undo, store->cache, &core->items, store->arena, line);
         break;
+    case WP_UNDO_SEGMENT: {
+        /* On the card of the segment's task (`task` is the segment's id). */
+        size_t t = SIZE_MAX;
+        e = wp_undoline_typed_task(&core->undo, task, &core->items, store->arena, &t);
+        if (e == WP_ERR_OK && t != SIZE_MAX && ui_card_shown(core, &core->items.tasks[t].id))
+            e = wp_undoline_typed(&core->undo, store->cache, &core->items, t, store->arena, line);
+        break;
+    }
     }
     if (e == WP_ERR_CACHE) {
         store->due = WP_DUE_REBUILD;
@@ -903,8 +933,9 @@ static wp_err ui_undo_line(wp_core *core, const wp_id *task, wp_undo_field field
 
 wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp)
 {
-    const bool valid = wp_api_values_task_id(&task) &&
-                       (unsigned)field <= (unsigned)WP_UNDO_DELETED &&
+    const bool valid = (unsigned)field <= (unsigned)WP_UNDO_SEGMENT &&
+                       (field == WP_UNDO_SEGMENT ? wp_api_values_segment_id(&task)
+                                                 : wp_api_values_task_id(&task)) &&
                        (stamp.d[0] == '\0' ||
                         (wp_id_is_hex16((const uint8_t *)stamp.d, 16) && stamp.d[16] == '\0'));
     bool go;
@@ -1258,6 +1289,16 @@ static bool ui_screen_failed(const wp_core *core, wp_err e)
     return e != WP_ERR_OK || core->store.exit != WP_OK;
 }
 
+/* 10.10: the current time of day, the minutes from the start of today to `now`, 0..1439; 0
+   when today was replaced by 1970-01-01, 1439 when by 9999-12-31 (0.1). */
+static int ui_time_of_day(const wp_core *core, int64_t now)
+{
+    if (core->today_replaced != 0)
+        return core->today_replaced < 0 ? 0 : 1439;
+    const int64_t minutes = (now - core->today_start) / 60000;
+    return minutes < 0 ? 0 : minutes > 1439 ? 1439 : (int)minutes;
+}
+
 const wp_screen *wp_screen_now(wp_core *core)
 {
     wp_store *store = &core->store;
@@ -1283,6 +1324,8 @@ const wp_screen *wp_screen_now(wp_core *core)
                              .undo = &core->undo,
                              .today = core->today,
                              .today_start = core->today_start,
+                             .today_replaced = core->today_replaced != 0,
+                             .time_of_day = ui_time_of_day(core, now),
                              .suggest = &core->suggest,
                              .snooze = &core->snooze,
                              .add = &core->add};

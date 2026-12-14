@@ -316,6 +316,7 @@ static wp_err measure(wp_items *items, const bool *want)
     for (size_t t = 0; t < items->task_count; t++) {
         if (want == NULL || want[t]) {
             tasks[t].measured = 0;
+            tasks[t].timed = false;
             wanted[k_wanted++] = t;
         }
     }
@@ -334,8 +335,9 @@ static wp_err measure(wp_items *items, const bool *want)
             j++;
         for (size_t k = i; k < j; k++)
             iv[k - i] = (wp_interval){by_task[k]->start, by_task[k]->end};
-        tasks[wp_items_task(items, by_task[i]->task, by_task[i]->task_len)].measured =
-            wp_measured_minutes(iv, j - i);
+        wp_task_rec *t = &tasks[wp_items_task(items, by_task[i]->task, by_task[i]->task_len)];
+        t->measured = wp_measured_minutes(iv, j - i);
+        t->timed = true;
     }
     return WP_ERR_OK;
 }
@@ -594,11 +596,11 @@ static wp_err add_group(wp_items *items, entry *const *group, size_t n)
     return fill_budget(items, group, n);
 }
 
-/* E of 6.1: whether `seg` is the store's own (its `by` is the install id; an allowed `by` is
-   16 characters, 2.3). */
+/* E of 6.1: whether `seg` counts for E: the store's own (its `by` is the install id; an
+   allowed `by` is 16 characters, 2.3) and not typed (6.6). */
 static bool own_seg(const wp_seg_rec *seg, const char *install_id)
 {
-    return memcmp(seg->by, install_id, 16) == 0;
+    return !seg->typed && memcmp(seg->by, install_id, 16) == 0;
 }
 
 /* E of 6.1 from every kept segment. */

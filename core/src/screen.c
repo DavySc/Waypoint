@@ -144,8 +144,21 @@ static wp_err card_note(sctx *c, size_t index, wp_text *out, size_t *count)
     return WP_ERR_OK;
 }
 
-/* `in_view`: a card of the days shown or the To-do list, not the task view's (10.7). */
-static wp_err card_make(sctx *c, size_t index, bool in_view, wp_card *card)
+/* Where a card is shown (10.7, 10.8). */
+typedef enum card_where {
+    CARD_VIEW,      /* the days shown or the To-do list: fold control and steps */
+    CARD_TASK_VIEW, /* the task view's: no fold control, no steps, no text 5 */
+    CARD_GLANCE     /* the glance's: no fold control; glance_card_make adds the steps */
+} card_where;
+
+/* 6.6: tasks[index] is untimed today. */
+static bool card_untimed(const sctx *c, size_t index)
+{
+    return wp_notes_untimed(&c->in->items->tasks[index], c->in->today_start,
+                            c->running ? c->run_task : NULL, c->run_len);
+}
+
+static wp_err card_make(sctx *c, size_t index, card_where where, wp_card *card)
 {
     const wp_task_rec *t = &c->in->items->tasks[index];
     memset(card, 0, sizeof *card);
@@ -205,12 +218,24 @@ static wp_err card_make(sctx *c, size_t index, bool in_view, wp_card *card)
             return e;
         card->text_count++;
     }
+    /* Text 5: "how long?" on the card of a task that is untimed today (6.6); not in the task
+       view, which shows the field of 6.6 instead.  With no note (the task is done), at most
+       four texts. */
+    if (where != CARD_TASK_VIEW && card_untimed(c, index)) {
+        WP_ASSERT(card->text_count < sizeof card->texts / sizeof card->texts[0]);
+        card->texts[card->text_count] = (wp_text){WP_LABEL_HOW_LONG, WP_COLOUR_GREY, false};
+        card->text_count++;
+    }
     wp_undoline u;
     e = wp_undoline_length(c->in->undo, c->in->store->cache, c->in->items, index, c->arena, &u);
     if (e != WP_ERR_OK)
         return e;
     card->length_undo = undo_offer(&u);
-    return in_view ? card_steps_make(c, index, card) : WP_ERR_OK;
+    e = wp_undoline_typed(c->in->undo, c->in->store->cache, c->in->items, index, c->arena, &u);
+    if (e != WP_ERR_OK)
+        return e;
+    card->typed_undo = undo_offer(&u); /* 7.5: "Saved N · Undo" */
+    return where == CARD_VIEW ? card_steps_make(c, index, card) : WP_ERR_OK;
 }
 
 /* The cards of the tasks `index[0..count)`, in one array (MEM-1). */
@@ -220,7 +245,7 @@ static wp_err cards_make(sctx *c, const size_t *index, size_t count, const wp_ca
     if (!cards)
         return WP_ERR_NO_MEMORY;
     for (size_t i = 0; i < count; i++) {
-        wp_err e = card_make(c, index[i], true, &cards[i]);
+        wp_err e = card_make(c, index[i], CARD_VIEW, &cards[i]);
         if (e != WP_ERR_OK)
             return e;
     }
@@ -363,7 +388,7 @@ static wp_err days_make(sctx *c, wp_screen *out)
 /* 10.8: the card of tasks[index] on the glance: no fold control, every visible step. */
 static wp_err glance_card_make(sctx *c, size_t index, wp_card *card)
 {
-    wp_err e = card_make(c, index, false, card);
+    wp_err e = card_make(c, index, CARD_GLANCE, card);
     if (e != WP_ERR_OK || c->in->items->tasks[index].steps_visible == 0)
         return e; /* no steps: skip the scan of every step (PERF-2) */
     return card_steps_list(c, index, card);
@@ -423,20 +448,40 @@ static wp_err glance_make(sctx *c, wp_screen *out)
     return e;
 }
 
-/* 10.10: the first visible task on today with `done` null, through parts 0 to 3 (4.2), while
-   there is no running card. */
-static wp_err next_find(sctx *c)
+/* 10.10, while there is no running card: the first visible task on today with `done` null,
+   through parts 0 to 3 (4.2), whose `start` is null or not after the current time of day;
+   when there is none, the first with `done` null.  And the first moment (as the clock is
+   read) a later `start` of such a task is reached, in next_change (the next task can change
+   then), unless today was replaced (its time of day stays). */
+static wp_err next_find(sctx *c, wp_screen *out)
 {
     const wp_items *items = c->in->items;
     wp_lists_part parts[WP_PART_COUNT];
     if (c->running_card != SIZE_MAX)
         return WP_ERR_OK;
+    const int now = c->in->time_of_day;
+    size_t first = SIZE_MAX;
+    int later = 1440; /* the least start after now */
     wp_err e = wp_lists_day(items->tasks, items->task_count, c->in->today, c->arena, parts);
-    for (int p = 0; e == WP_ERR_OK && p < WP_PART_COUNT && c->next == SIZE_MAX; p++) {
-        for (size_t i = 0; i < parts[p].count && c->next == SIZE_MAX; i++) {
-            if (!items->tasks[parts[p].task[i]].done)
-                c->next = parts[p].task[i];
+    for (int p = 0; e == WP_ERR_OK && p < WP_PART_COUNT; p++) {
+        for (size_t i = 0; i < parts[p].count; i++) {
+            const wp_task_rec *t = &items->tasks[parts[p].task[i]];
+            if (t->done)
+                continue;
+            if (first == SIZE_MAX)
+                first = parts[p].task[i];
+            if (t->place.start <= now && c->next == SIZE_MAX)
+                c->next = parts[p].task[i]; /* -1, no start, is not after now either */
+            else if (t->place.start > now && t->place.start < later)
+                later = t->place.start;
         }
+    }
+    if (c->next == SIZE_MAX)
+        c->next = first;
+    if (later < 1440 && !c->in->today_replaced && c->in->clock_in_range) {
+        /* The first time put in next_change: the others are added after it. */
+        WP_ASSERT(out->next_change == INT64_MAX);
+        out->next_change = c->in->today_start + (int64_t)later * 60000;
     }
     return e;
 }
@@ -550,8 +595,8 @@ static wp_err settings_make(sctx *c, wp_screen *out)
         return e;
     if (wp_hlc_clock_wrong(big_l, c->in->now)) {
         out->clock_warning = WP_LABEL_CLOCK_WRONG;
-        if (c->in->clock_in_range)
-            out->next_change = big_l - 600000;
+        if (c->in->clock_in_range && big_l - 600000 < out->next_change)
+            out->next_change = big_l - 600000; /* the least of the times (10.10 may be earlier) */
     }
     if (store->folder_error)
         out->folder_error = WP_LABEL_FOLDER_ERROR;
@@ -617,10 +662,18 @@ static wp_err task_view_make(sctx *c, wp_screen *out)
     wp_card *card = wp_arena_alloc(c->arena, sizeof *card);
     if (!card)
         return WP_ERR_NO_MEMORY;
-    wp_err e = card_make(c, index, false, card);
+    wp_err e = card_make(c, index, CARD_TASK_VIEW, card);
     if (e != WP_ERR_OK)
         return e;
     out->task = card;
+    if (card_untimed(c, index)) { /* 6.6 */
+        const wp_field typed = {WP_FIELD_TYPED_MINUTES, {{0}}, 0};
+        out->typed_label = WP_LABEL_HOW_LONG_FIELD;
+        out->typed_done = t->done_at;
+        e = input_make(c, typed, &out->typed_minutes);
+        if (e != WP_ERR_OK)
+            return e;
+    }
     wp_field title = {WP_FIELD_TITLE, {{0}}, 0};
     wp_field length = {WP_FIELD_LENGTH, {{0}}, 0};
     wp_field create = {WP_FIELD_CREATE_STEP, {{0}}, 0};
@@ -808,7 +861,7 @@ wp_err wp_screen_build(const wp_screen_in *in, wp_arena *arena, wp_screen *out)
         if (t != SIZE_MAX && in->items->tasks[t].visible && !in->items->tasks[t].done)
             c.running_card = t;
     }
-    e = next_find(&c);
+    e = next_find(&c, out);
     if (e == WP_ERR_OK && in->ui->view == WP_VIEW_DAY)
         e = days_make(&c, out);
     if (e == WP_ERR_OK && in->ui->view == WP_VIEW_MONTH)

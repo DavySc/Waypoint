@@ -1,7 +1,7 @@
 /* Checks of core/src/notes.h against harness/vectors notes.tsv: the samples of 8.2 over records,
    U (8.3), the note of a card (8.4, none on the running card of 10.4) and the lines of the
    opened note (8.6). */
-// covers: 8.2, 8.3, 8.4, 8.6, 10.4, 3.2
+// covers: 8.2, 8.3, 8.4, 8.6, 10.4, 3.2, 6.6
 #include <stdlib.h>
 #include <string.h>
 
@@ -178,5 +178,25 @@ int main(int argc, char **argv)
         }
     }
     clear_tasks();
+    /* 6.6: untimed today, condition by condition. */
+    wp_task_rec t;
+    memset(&t, 0, sizeof t);
+    memcpy(t.id.text, "t0000000000000001", 18);
+    t.visible = t.done = true;
+    t.done_at = 1000;
+    const uint8_t *own = (const uint8_t *)"t0000000000000001",
+                  *other = (const uint8_t *)"t0000000000000002";
+    vec_check(wp_notes_untimed(&t, 1000, NULL, 0) && wp_notes_untimed(&t, 1000, other, 17) &&
+                  !wp_notes_untimed(&t, 1000, own, 17) && wp_notes_untimed(&t, 1000, own, 16),
+              NULL, "6.6", "untimed today with or without a run");
+    t.visible = false;
+    vec_check(!wp_notes_untimed(&t, 1000, NULL, 0), NULL, "6.6", "an invisible task untimed");
+    t.visible = true;
+    t.timed = true;
+    vec_check(!wp_notes_untimed(&t, 1000, NULL, 0), NULL, "6.6", "a timed task untimed");
+    t.timed = false;
+    vec_check(!wp_notes_untimed(&t, 1001, NULL, 0), NULL, "6.6", "a task done before today");
+    t.done = false;
+    vec_check(!wp_notes_untimed(&t, 0, NULL, 0), NULL, "6.6", "a task not done untimed");
     return vec_done("notes");
 }

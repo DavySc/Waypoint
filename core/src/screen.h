@@ -25,6 +25,8 @@ typedef struct wp_screen_in {
     const wp_undo_slots *undo;
     wp_date today;
     int64_t today_start;             /* the start of today (0.1), for the To-do list (4.1) */
+    bool today_replaced;             /* today was replaced by 1970-01-01 or 9999-12-31 (0.1) */
+    int time_of_day;                 /* 10.10: the current time of day, 0..1439 */
     const wp_suggest_state *suggest; /* 4.5: the page and the added tasks */
     const wp_snooze *snooze;         /* 6.5; loaded by the caller */
     const wp_addsheet *add;          /* 3.12: the draft, read while ui->add_open */

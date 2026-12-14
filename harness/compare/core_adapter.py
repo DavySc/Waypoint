@@ -51,10 +51,10 @@ VIEWS = ("day", "todo", "settings", "month")
 COLOURS = ("plain", "amber", "grey")
 TIMERS = (None, "start", "stop")
 FOLDS = (None, "folded", "unfolded")             # wp_fold
-UNDO_FIELDS = ("place", "len", "deleted")
+UNDO_FIELDS = ("place", "len", "deleted", "seg")
 FIELD_KINDS = ("title", "length", "step_title", "budget", "create_task",
                "create_todo", "create_step", "minutes_spent",
-               "add_title", "add_length", "add_step")
+               "add_title", "add_length", "add_step", "typed_minutes")
 OK, EXIT_ALREADY_RUNNING, EXIT_NO_LOCAL_DATA, RESTART, NO_MEMORY, INVALID_ARGUMENT = range(6)
 NOTHING_DUE = 2 ** 63 - 1             # INT64_MAX: wp_screen.next_change
 EXITS = {EXIT_ALREADY_RUNNING: "already running",
@@ -149,7 +149,8 @@ class WpCard(Structure):
                 ("texts", WpText * 4), ("text_count", c_size_t),
                 ("timer", c_int), ("timer_display", c_char_p),
                 ("length_undo", WpUndoOffer),
-                ("fold", c_int), ("steps", POINTER(WpCardStep)), ("step_count", c_size_t)]
+                ("fold", c_int), ("steps", POINTER(WpCardStep)), ("step_count", c_size_t),
+                ("typed_undo", WpUndoOffer)]
 
 
 class WpGroup(Structure):
@@ -240,7 +241,8 @@ class WpScreen(Structure):
         ("add", POINTER(WpAddSheet)),
         ("glance", WpGlanceDay * 2), ("glance_count", c_size_t),
         ("running", POINTER(WpCard)), ("run_start", c_int64),
-        ("has_next", c_bool), ("next", WpId)]
+        ("has_next", c_bool), ("next", WpId),
+        ("typed_label", c_char_p), ("typed_minutes", WpInput), ("typed_done", c_int64)]
 
 
 STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
@@ -493,7 +495,10 @@ def _card(card):
             "fold": FOLDS[card.fold],
             "steps": [{"step": _id(card.steps[i].step), "title": from_c_text(card.steps[i].title),
                        "ticked": bool(card.steps[i].ticked),
-                       "icon": from_c_text(card.steps[i].icon)} for i in range(card.step_count)]}
+                       "icon": from_c_text(card.steps[i].icon)} for i in range(card.step_count)],
+            "typed_undo": None if card.typed_undo.text is None else {  # 6.6, 7.5
+                "item": _id(card.typed_undo.task), "text": from_c_text(card.typed_undo.text),
+                "stamp": _stamp(card.typed_undo.stamp)}}
 
 
 def _cards(pointer, count):
@@ -571,7 +576,10 @@ def screen_from_c(c):
                                   "ticked": bool(c.steps[i].ticked),
                                   "icon": from_c_text(c.steps[i].icon)}
                                  for i in range(c.step_count)],
-                       "create_step": _input(c.create_step)}
+                       "create_step": _input(c.create_step),
+                       "typed": None if c.typed_label is None else {      # 6.6
+                           "text": from_c_text(c.typed_label),
+                           "minutes": _input(c.typed_minutes), "done": c.typed_done}}
     if c.panel_open:
         out["panel_day"] = c.panel_day.text.decode("ascii")
         out["panel"] = [{"task": _id(o.task), "title": from_c_text(o.title),
@@ -653,6 +661,9 @@ def screen_to_c(screen):
                                                       s["ticked"], text(s["icon"]))
                                            for s in card["steps"]])
         out.step_count = len(card["steps"])
+        typed = card.get("typed_undo")
+        out.typed_undo = c_undo(None, 0) if typed is None else c_undo(
+            dict(typed, task=typed["item"]), 3)
         return out
 
     def array(kind, values):
@@ -708,6 +719,10 @@ def screen_to_c(screen):
                                         text(s["icon"]))
                                  for s in task["steps"]])
         c.step_count = len(task["steps"])
+        if task.get("typed"):                                               # 6.6
+            c.typed_label = text(task["typed"]["text"])
+            c.typed_minutes = c_input(task["typed"]["minutes"])
+            c.typed_done = task["typed"]["done"]
     if screen["panel"] is not None:
         offers = []
         for offer in screen["panel"]:
@@ -845,6 +860,8 @@ PRESSES = {
     "still_working": ("wp_still_working", None),
     "stop_now": ("wp_stop_now", None),
     "save_minutes_spent": ("wp_save_minutes_spent", None),
+    "save_typed_minutes": ("wp_save_typed_minutes", lambda task, done: (
+        id_to_c(task), c_int64(done or 0))),
     "undo": ("wp_undo", lambda task, field, stamp: (
         WpId(task.encode("ascii")), c_int(UNDO_FIELDS.index(field)), stamp_to_c(stamp))),
     # N is 5 or more (8.3); 0 is the N of no note.

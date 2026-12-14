@@ -51,7 +51,7 @@ def title_key(title):
 
 
 def round_usual(m):
-    """8.3: U from the middle sample."""
+    """8.3: U from `m`, the middle of three samples or the greater of two."""
     return min(1440, max(5, (m + 2) // 5 * 5))
 
 
@@ -62,7 +62,7 @@ class Usually:
 
     def samples(self, task):
         """8.2: the tasks whose measured minutes count for `task`, at most
-        three."""
+        three (with fewer than two, no "usually")."""
         return self.key_samples(self.key(task), task)
 
     def key_samples(self, key, task=None):
@@ -100,8 +100,10 @@ class Usually:
         """8.2, 8.3: the U of key `key` (for a task that is not one of
         its samples), or None."""
         samples = self.key_samples(key, task)
-        if len(samples) < 3:
+        if len(samples) < 2:
             return None
+        # 8.3: with three the middle one, with two the greater: either way
+        # the second smallest.
         return round_usual(sorted(self.measured_minutes(t) for t in samples)[1])
 
     def note(self, task):
@@ -123,10 +125,11 @@ class Usually:
 
     def note_lines(self, task, n):
         """8.6: the lines of the opened note of `task` with N `n`, as
-        [(text, colour), ...]: "Last three times", then for a task on a
-        day what the day would have after "Use N"."""
+        [(text, colour), ...]: "Last three times" (or "Last two times"),
+        then for a task on a day what the day would have after "Use N"."""
         samples = self.samples(task)
-        lines = [("Last three times: " + " \u00b7 ".join(
+        lines = [(("Last three times: " if len(samples) == 3 else "Last two times: ")
+                  + " \u00b7 ".join(
             items.minutes_text(self.measured_minutes(t)) for t in samples), GREY)]
         place = self.value(task, "place")
         if place is not None:

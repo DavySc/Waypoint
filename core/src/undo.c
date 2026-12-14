@@ -128,6 +128,8 @@ const char *wp_undo_field_name(wp_undo_field field)
         return "place";
     case WP_UNDO_LENGTH:
         return "len";
+    case WP_UNDO_SEGMENT:
+        return "seg";
     case WP_UNDO_DELETED:
         break;
     }

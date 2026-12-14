@@ -112,6 +112,11 @@ void wp_day_format(wp_date d, char out[11])
     out[10] = '\0';
 }
 
+int wp_day_replaced(int year)
+{
+    return year < WP_DAY_FIRST_YEAR ? -1 : year > WP_DAY_LAST_YEAR ? 1 : 0;
+}
+
 wp_date wp_day_today(int year, int month, int day)
 {
     wp_date d = {WP_DAY_FIRST_YEAR, 1, 1};

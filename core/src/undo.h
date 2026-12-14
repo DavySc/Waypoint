@@ -45,7 +45,7 @@ void wp_undo_expire_old(wp_undo_slots *undo, int64_t now);
    no slot. */
 int64_t wp_undo_next_expiry(const wp_undo_slots *undo);
 
-/* "place", "len", "deleted": the field's name in the log. */
+/* "place", "len", "deleted", "seg": the field's name in the log. */
 const char *wp_undo_field_name(wp_undo_field field);
 
 /* 7.1 for one write that step 1 of 1.12 kept in an edit that was written

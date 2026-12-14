@@ -115,8 +115,9 @@ def test_every_step_and_event_runs():
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
     # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
-    # set_step_icon: D-I-4; suggestions: 3.11, 4.5; the Month view and the add sheet: D-MA-5
-    assert len(controls) == 57 and OUTSIDE_THE_CORPUS <= controls
+    # set_step_icon: D-I-4; suggestions: 3.11, 4.5; the Month view and the add sheet: D-MA-5;
+    # save_typed_minutes: D-L-4
+    assert len(controls) == 58 and OUTSIDE_THE_CORPUS <= controls
     assert {"press " + name for name in controls - OUTSIDE_THE_CORPUS} <= set(REACHED.events)
     assert not {"press " + name for name in OUTSIDE_THE_CORPUS} & set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
@@ -127,7 +128,7 @@ def test_every_step_and_event_runs():
                   "fault read_only", "fault unreadable_own", "fault gone", "fault back"):
         assert REACHED.events[event] > 0, event
     for kind in ("create_task", "title", "length", "create_step", "step_title", "budget",
-                 "minutes_spent"):
+                 "minutes_spent", "typed_minutes"):
         assert REACHED.events["field_changed " + kind] > 0, kind
         assert REACHED.events["field_enter " + kind] > 0, kind
 
@@ -383,8 +384,8 @@ LATER_CARD_KEYS = ("timer", "timer_display", "len_undo", "len_undo_stamp")
 
 
 def test_the_scope_names_controls_and_steps_that_exist():
-    assert M3.presses <= set(PRESSES) and len(M3.presses) == 16
-    assert M3.fields == {"minutes_spent"}
+    assert M3.presses <= set(PRESSES) and len(M3.presses) == 17
+    assert M3.fields == {"minutes_spent", "typed_minutes"}
     assert M3.left_out < set(VOCABULARY)
     assert set(M3.vocabulary) == set(VOCABULARY) - M3.left_out
     assert M3.rules >= {"0.7", "2.1", "3.9", "4.4", "10.2"}
@@ -708,7 +709,7 @@ def m4_reach():
 def test_the_m4_scope_adds_move_undo_and_the_panel_to_m3():
     assert M4.presses == M3.presses - {"move_to_next_day", "undo", "open_panel", "close_panel"}
     assert {"start_timer", "use_usual", "open_note", "save_minutes_spent"} <= M4.presses
-    assert M4.fields == {"minutes_spent"}
+    assert M4.fields == {"minutes_spent", "typed_minutes"}
     assert M4.left_out == M3.left_out - {"open_panel", "close_panel", "move", "undo"}
     assert M4.rules == M3.rules | {"5.1", "5.2", "5.3", "5.4", "5.5", "5.6", "7.1", "7.2",
                                    "7.3", "7.4", "7.5", "9.1"}
@@ -868,7 +869,7 @@ M5_PLANTS = [(n, cls) for n, cls in EVERY
              if M5.has_plant(n, cls) and n not in plants.KNOWN_MISSES]
 M5_MISSES = scope.M5_KNOWN_MISSES
 M5_REACHED = 400                        # sequences of the M5 corpus the reach test looks at
-M5_ADDED_PRESSES = {"start_timer", "stop_timer", "still_working", "stop_now",
+M5_ADDED_PRESSES = {"start_timer", "stop_timer", "still_working", "stop_now", "save_typed_minutes",
                     "save_minutes_spent"}
 
 
@@ -877,9 +878,9 @@ def test_the_m5_scope_adds_the_timer_and_the_question_to_m4():
     assert {"use_usual", "keep_length", "open_note", "add_suggestion"} <= M5.presses
     assert M5.fields == frozenset()
     assert M5.left_out == M4.left_out - {"minutes", "start", "stop", "still", "stop_now", "save",
-                                         "glance_tick", "start_next"}
+                                         "glance_tick", "start_next", "typed", "typed_undo"}
     assert M5.rules == M4.rules | {"6.1", "6.2", "6.3", "6.4", "6.5", "10.3", "10.4", "10.5",
-                                   "10.8", "10.10"}
+                                   "10.8", "10.10", "6.6"}
     assert M5.allows(("press", 0, "start_timer", "t" + "0" * 16))
     assert M5.allows(("press", 0, "stop_now"))
     assert M5.allows(("field_changed", 0, ("minutes_spent", None), "5"))

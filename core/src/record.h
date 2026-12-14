@@ -40,6 +40,7 @@ typedef struct wp_task_rec {
     const uint8_t *key;   /* 8.1, key_len bytes in the items arena; init: "" */
     size_t key_len;
     int64_t measured; /* 6.4: measured minutes, from every segment of the task */
+    bool timed;       /* 6.6: some segment (typed or not, of any install) names the task */
     /* Set by items.c (docs/PERF.md); init: NULL and 0.  The tasks that count as samples
        (8.2: visible, done, measured >= 1) with this task's key, as indexes, in the order of
        8.2, this task itself included when it counts; NULL: not worked out (notes.c then
@@ -58,6 +59,7 @@ typedef struct wp_seg_rec {
     const uint8_t *by; /* the install that wrote it; as `task` */
     size_t by_len;
     int64_t start, end; /* end > start */
+    bool typed;         /* 2.3: the fifth member `"typed": true` (6.6) */
 } wp_seg_rec;
 
 typedef struct wp_step_rec {

@@ -28,7 +28,7 @@ from harness.compare.steps import VOCABULARY
 
 class Scope:
     def __init__(self, name, presses, fields, steps, app_off, drop, card_drop,
-                 rules, plant_files, card_notes=False):
+                 rules, plant_files, card_notes=False, how_long=False):
         self.name = name
         self.rules = frozenset(rules)           # the rules of the milestone (SPEC.md)
         self.plant_files = frozenset(plant_files)   # test files whose plants are of its rules
@@ -41,6 +41,9 @@ class Scope:
         # The note of 8.4 among a card's texts: the core shows it from M6 on
         # (pulled forward), a scope of an earlier milestone drops it.
         self.card_notes = card_notes
+        # Text 5 of 10.7 ("how long?", 6.6) among a card's texts: a scope
+        # before M5 drops it (docs/PLAN.md D-L-9).
+        self.how_long = how_long
         self.vocabulary = {k: v for k, v in VOCABULARY.items() if k not in self.left_out}
         self.kinds = tuple(k for k, (weight, _) in self.vocabulary.items()
                            for _ in range(weight))
@@ -101,6 +104,8 @@ class Scope:
                     card.pop(key, None)
                 if self.card_notes and isinstance(card.get("texts"), list):
                     card["texts"] = [t for t in card["texts"] if not _a_note(t)]
+                if self.how_long and isinstance(card.get("texts"), list):
+                    card["texts"] = [t for t in card["texts"] if not _how_long(t)]
         return screen
 
     def observe(self, observation):
@@ -128,6 +133,12 @@ def _a_note(text):
     are plain or (on the running card) amber."""
     return isinstance(text, dict) and (text.get("tappable") is True or (
         text.get("colour") == "grey" and text.get("text") == "guess"))
+
+
+def _how_long(text):
+    """Text 5 of 10.7: "how long?" in grey (6.6)."""
+    return isinstance(text, dict) and text.get("colour") == "grey" and \
+        text.get("text") == "how long?"
 
 
 def _cards(screen):
@@ -185,6 +196,13 @@ def _m3_app(new_app):
 
         def own_run(self):              # no timer: no question time in next_change
             return None
+
+        # Time entered after the fact (6.6) is M5's (docs/PLAN.md D-L-9): no
+        # task is untimed today, and the projection drops text 5, the field
+        # and the Undo of a typed segment, which the core shows.  The later
+        # starts of 10.10 stay in next_change: both sides have them.
+        def untimed_today(self, task):
+            return False
     WithoutLaterFeatures.__name__ = new_app.__name__
     return WithoutLaterFeatures
 
@@ -195,21 +213,25 @@ def _m3_app(new_app):
 # vocabularies, so that their corpora (and hints) stay what they were.
 GLANCE_STEPS = ("glance_tick", "start_next")
 
+# The steps of time entered after the fact (6.6) and its Undo (docs/PLAN.md
+# D-L-9): of M5, left out of the M3 and M4 vocabularies, whose corpora stay.
+LEARNING_STEPS = ("typed", "typed_undo")
+
 M3 = Scope(
     "m3",
     presses=("move_to_next_day", "start_timer", "stop_timer", "still_working", "stop_now",
              "save_minutes_spent", "undo", "use_usual", "keep_length", "open_panel",
              "close_panel", "open_note", "close_note", "add_suggestion",
-             "take_back_suggestion", "show_other_suggestions"),
-    fields=("minutes_spent",),
+             "take_back_suggestion", "show_other_suggestions", "save_typed_minutes"),
+    fields=("minutes_spent", "typed_minutes"),
     steps=("minutes", "open_panel", "close_panel", "open_note", "close_note", "move",
            "start", "stop", "still", "stop_now", "save", "undo", "use", "keep")
-    + GLANCE_STEPS,
+    + GLANCE_STEPS + LEARNING_STEPS,
     app_off=_m3_app,
     drop=(("day", "line"), ("day", "moved"), ("todo", "moved"), ("todo", "suggested"),
           ("deleted",), ("panel",), ("panel_day",), ("note",), ("question",),
-          ("glance",), ("day", "next")),
-    card_drop=("timer", "timer_display", "len_undo", "len_undo_stamp"),
+          ("glance",), ("day", "next"), ("task", "typed")),
+    card_drop=("timer", "timer_display", "len_undo", "len_undo_stamp", "typed_undo"),
     # 0.7, 2.1-2.6, 3.1-3.9, 4.1-4.4, 10.2: the rules of M3 (docs/PLAN.md, gate after wave 5)
     rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 7)]
     + ["3.%d" % i for i in range(1, 10)] + ["4.%d" % i for i in range(1, 5)],
@@ -217,6 +239,7 @@ M3 = Scope(
                  "test_tasks", "test_values", "test_hand_order", "test_card_steps",
                  "test_step_icons", "test_usual_length"),
     card_notes=True,
+    how_long=True,
 )
 
 
@@ -263,6 +286,10 @@ def _m4_app(new_app):
                 return super().offers(day)
             finally:
                 self._offering = False
+
+        # As in M3 (D-L-9): no untimed task; the later starts stay.
+        def untimed_today(self, task):
+            return False
     WithoutLaterFeatures.__name__ = new_app.__name__
     return WithoutLaterFeatures
 
@@ -274,16 +301,18 @@ _M4_STEPS = ("open_panel", "close_panel", "move", "undo")
 M4 = Scope(
     "m4",
     presses=tuple(p for p in M3.presses if p not in _M4_PRESSES),
-    fields=("minutes_spent",),
+    fields=("minutes_spent", "typed_minutes"),
     steps=tuple(k for k in M3.left_out if k not in _M4_STEPS),
     app_off=_m4_app,
-    drop=(("note",), ("question",), ("todo", "suggested"), ("glance",), ("day", "next")),
-    card_drop=("timer", "timer_display"),
+    drop=(("note",), ("question",), ("todo", "suggested"), ("glance",), ("day", "next"),
+          ("task", "typed")),
+    card_drop=("timer", "timer_display", "typed_undo"),
     # The rules of M3, and 5.1-5.6, 7.1-7.5, 9.1 (docs/PLAN.md "M4 decomposition")
     rules=sorted(M3.rules) + ["5.%d" % i for i in range(1, 7)]
     + ["7.%d" % i for i in range(1, 6)] + ["9.1"],
     plant_files=M3.plant_files,
     card_notes=True,
+    how_long=True,
 )
 
 
@@ -300,8 +329,10 @@ def _m5_app(new_app):
 
 
 # The operations M5 adds to M4: the timer (6.1, 6.2) and the question (6.5).
-_M5_PRESSES = ("start_timer", "stop_timer", "still_working", "stop_now", "save_minutes_spent")
-_M5_STEPS = ("minutes", "start", "stop", "still", "stop_now", "save") + GLANCE_STEPS
+_M5_PRESSES = ("start_timer", "stop_timer", "still_working", "stop_now", "save_minutes_spent",
+               "save_typed_minutes")
+_M5_STEPS = ("minutes", "start", "stop", "still", "stop_now", "save") + GLANCE_STEPS \
+    + LEARNING_STEPS
 
 M5 = Scope(
     "m5",
@@ -311,11 +342,13 @@ M5 = Scope(
     app_off=_m5_app,
     drop=(("note",), ("todo", "suggested")),
     card_drop=(),
-    # The rules of M4, and 6.1-6.5, 10.3-10.5 (docs/PLAN.md "M5 decomposition"), and
-    # the glance and the next task, 10.8 and 10.10 (docs/PLAN.md D-E-10)
-    rules=sorted(M4.rules) + ["6.%d" % i for i in range(1, 6)]
+    # The rules of M4, and 6.1-6.5, 10.3-10.5 (docs/PLAN.md "M5 decomposition"), the
+    # glance and the next task, 10.8 and 10.10 (docs/PLAN.md D-E-10), and time entered
+    # after the fact, 6.6 (docs/PLAN.md D-L-9)
+    rules=sorted(M4.rules) + ["6.%d" % i for i in range(1, 7)]
     + ["10.3", "10.4", "10.5", "10.8", "10.10"],
-    plant_files=tuple(M4.plant_files) + ("test_timer_on_folder", "test_glance_next"),
+    plant_files=tuple(M4.plant_files) + ("test_timer_on_folder", "test_glance_next",
+                                         "test_learning"),
     card_notes=True,
 )
 
@@ -517,7 +550,6 @@ KNOWN_MISSES = {
     # note of a task with no length is M6, and a step's tick on a folded card
     # is now taken from the glance for a task of today or the next day.
     "test_fields.SaveWithoutTheCommitBefore": _QUESTION,
-    "test_views.ANoteOfAnyTaskInTheTaskView": _NOTE,
     "test_usual_length.NoNoteWithoutALength": _NOTE,
     "test_usual_length.GuessWithoutALength": _NOTE,
     "test_usual_length.KeepZeroMinutes": _NOTE,
@@ -580,6 +612,7 @@ _M5_NOTE_PLANTS = (
     "test_screen.NoteNotTappable", "test_screen.NoteOnTheRunningCard",
     "test_screen.NoteWithItsLeadingDot", "test_screen.NoteWithoutItsTask",
     "test_screen.StepTextBeforeTheNote", "test_screen.UseShowsTheLengthOfTheTask",
+    "test_learning.LastThreeTimesWithTwo",
     "test_values.KeptWithAFraction",
     "test_views.ANoteInTheTaskViewClosesIt", "test_views.ANoteOnACardKeepsTheTaskView",
     "test_views.ANoteOnTheCardOfTheOpenTaskKeepsItsTaskView",
@@ -592,7 +625,7 @@ _M5_NOTE_PLANTS = (
     "test_views.OpeningThePanelKeepsTheNote", "test_views.TheOpenCardClosesTheNote",
     "test_views.TheOpenNoteClosesWhenTappedAgain",
     "test_views.TheOpenNoteClosesWhenTappedOnTheCard", "test_views.UseOfAnyN",
-    "test_views.ANoteOfAnyTaskInTheTaskView", "test_usual_length.NoNoteWithoutALength",
+    "test_usual_length.NoNoteWithoutALength",
     "test_usual_length.GuessWithoutALength", "test_usual_length.KeepZeroMinutes")
 M5_KNOWN_MISSES = dict(
     {name: _M5_NOTE for name in _M5_NOTE_PLANTS},

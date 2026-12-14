@@ -277,8 +277,8 @@ class CardStepsInCreationOrder(Install):
 
 
 class StepTextGoesWhenUnfolded(Install):
-    def card_texts(self, task):
-        texts = super().card_texts(task)
+    def card_texts(self, task, typed=True):
+        texts = super().card_texts(task, typed)
         if self.steps(task) and task in self.ui.unfolded:
             texts = texts[:-1]
         return texts

@@ -66,10 +66,12 @@ bool wp_notes_key_usual(const wp_task_rec *tasks, size_t n, size_t via, const ui
                         size_t key_len, size_t not_x, int *usual)
 {
     size_t s[3];
-    if (wp_notes_key_samples(tasks, n, via, key, key_len, not_x, s) < 3)
+    const size_t count = wp_notes_key_samples(tasks, n, via, key, key_len, not_x, s);
+    if (count < 2) /* 8.3: two samples are enough */
         return false;
-    const int64_t m[3] = {tasks[s[0]].measured, tasks[s[1]].measured, tasks[s[2]].measured};
-    *usual = wp_usually_round(m);
+    const int64_t m[3] = {tasks[s[0]].measured, tasks[s[1]].measured,
+                          count == 3 ? tasks[s[2]].measured : 0};
+    *usual = wp_usually_round(m, count);
     return true;
 }
 
@@ -82,6 +84,14 @@ bool wp_notes_running(const wp_task_rec *t, const uint8_t *run_task, size_t run_
 {
     return run_task != NULL && t->visible && !t->done &&
            same_bytes(run_task, run_len, (const uint8_t *)t->id.text, strlen(t->id.text));
+}
+
+bool wp_notes_untimed(const wp_task_rec *t, int64_t today_start, const uint8_t *run_task,
+                      size_t run_len)
+{
+    return t->visible && t->done && t->done_at >= today_start && !t->timed &&
+           (run_task == NULL ||
+            !same_bytes(run_task, run_len, (const uint8_t *)t->id.text, strlen(t->id.text)));
 }
 
 wp_usually_note_kind wp_notes_card(const wp_task_rec *tasks, size_t n, size_t x, bool running,
@@ -101,7 +111,7 @@ wp_err wp_notes_last(wp_buf *out, const wp_task_rec *tasks, size_t n, size_t x)
     size_t start = out->len;
     size_t s[3];
     size_t count = wp_notes_samples(tasks, n, x, s);
-    wp_err e = wp_buf_append_str(out, "Last three times: ");
+    wp_err e = wp_buf_append_str(out, count == 3 ? "Last three times: " : "Last two times: ");
     for (size_t i = 0; e == WP_ERR_OK && i < count; i++) {
         if (i > 0)
             e = wp_buf_append_str(out, WP_TEXT_SEPARATOR);
