@@ -47,7 +47,11 @@ named after the draft core API (`wp_tick` is "tick"):
     move_to_next_day(task)                                      (5.6)
     start_timer(task)   stop_timer(task)                        (6.1, 6.2)
     still_working()   stop_now()   save_minutes_spent()         (6.5)
-    undo(task, field, stamp)        "place", "len" or "deleted" (7.3)
+    save_typed_minutes(task, done)  the "Save" of the open task view's
+                                    "How long did it take?", with the
+                                    task's `done` as shown       (6.6)
+    undo(task, field, stamp)        "place", "len" or "deleted"; "seg"
+                                    with a segment id as `task`  (7.3)
     use_usual(task, n)   keep_length(task)   of the note of `task`,
                                     "Use N" with its N           (8.5)
     add_suggestion(title, reason)   take_back_suggestion(title, reason)
@@ -88,6 +92,7 @@ import datetime
 from harness.reference import items
 from harness.reference.fields import OF_THE_ADD_SHEET, OF_THE_TASK_VIEW
 from harness.reference.month import month_after, month_before, month_of
+from harness.reference.timer import MINUTE
 
 VIEWS = ("day", "todo", "settings")
 # 10.2: with the Month view (10.9).  VIEWS stays the three of before, so
@@ -95,7 +100,7 @@ VIEWS = ("day", "todo", "settings")
 ALL_VIEWS = VIEWS + ("month",)
 LISTED = ("day", "todo", "month")         # the views with the To-do list
 DAY_COUNTS = (1, 3, 14)                     # 10.2: the days the Day view shows
-UNDO_FIELDS = ("place", "len", "deleted")
+UNDO_FIELDS = ("place", "len", "deleted", "seg")
 
 # The controls that make an edit: disabled in "Folder unavailable" mode
 # (1.10).  The others move between views, open or close something, or
@@ -105,7 +110,7 @@ EDITING = frozenset((
     "put_on_todo", "put_on_day", "drop_on_todo", "drop_on_day", "set_start", "clear_start", "tick_step",
     "untick_step", "delete_step", "set_step_icon", "move_step", "move_to_next_day",
     "start_timer", "stop_timer", "still_working", "stop_now",
-    "save_minutes_spent", "undo", "use_usual", "keep_length",
+    "save_minutes_spent", "save_typed_minutes", "undo", "use_usual", "keep_length",
     "add_suggestion", "take_back_suggestion", "add_save"))
 # The controls of the add sheet (3.12) other than "Save".
 ADD_CONTROLS = ("add_set_icon", "add_set_priority", "add_put_on_todo", "add_put_on_day",
@@ -230,14 +235,37 @@ class Views:
         return task is not None and task in self.glance_tasks()
 
     def next_task(self):
-        """10.10: the next task, or None."""
+        """10.10: the next task, or None: the first task of today not done
+        whose start is not after the current time of day, else the first
+        task of today not done, in the order of 4.2."""
         if self.running_card() is not None:
             return None
+        now = self.time_of_day()
+        first = None
         for part in self.day_parts(self.today()):
             for task in part:
-                if self.value(task, "done") is None:
+                if self.value(task, "done") is not None:
+                    continue
+                start = self.value(task, "place")["start"]
+                if start is None or start <= now:
                     return task
-        return None
+                if first is None:
+                    first = task
+        return first
+
+    def later_starts(self):
+        """10.10: the clock times (0.1) at which the start of a task of
+        today not done is reached, for the starts after the current time
+        of day; none while there is a running card (there is no next
+        task then) or while today was replaced (the time of day stays)."""
+        if self.running_card() is not None or not self.date_in_range():
+            return []
+        now = self.time_of_day()
+        return [self.today_start() + start * MINUTE
+                for part in self.day_parts(self.today()) for task in part
+                if self.value(task, "done") is None
+                for start in (self.value(task, "place")["start"],)
+                if start is not None and start > now]
 
     def question(self):
         """6.5: "Did you forget this timer?" is shown (with a folder, not
@@ -494,6 +522,12 @@ class Views:
                 and self.timer_control(task) == "stop"
         if name in ("still_working", "stop_now", "save_minutes_spent"):
             return self.question()
+        if name == "save_typed_minutes":
+            # 6.6; 0.1: "only while that task's task view is open and the
+            # task's effective `done` is the one it had when the control
+            # was used".
+            return task is not None and task == ui.task and self.untimed_today(task) \
+                and self.value(task, "done") == args[1]
         if name == "undo":
             # 0.1: "an 'Undo' control only with the same slot stamp".
             stamp = self._undo_control(task, args[1])
@@ -525,6 +559,13 @@ class Views:
         elif field == "place":
             shown = any(line is not None and line["task"] == task
                         for line in self.shown_moved_lines())
+        elif field == "seg":
+            # 7.5: on the card of the segment's task (`task` is the
+            # segment's id).
+            after = self._slots().get((task, field), (None, None))[1]
+            line = None if after is None or not self.card_shown(after["task"]) \
+                else self.typed_undo_line(after["task"])
+            shown = line is not None and line["item"] == task
         else:
             line = self.deleted_line()
             shown = line is not None and line["task"] == task
@@ -533,6 +574,7 @@ class Views:
     # The controls whose last argument can be left out of a press: the
     # control is then the one the screen shows at that moment.
     SHORT = {"stop_timer": (0,), "undo": (2,), "use_usual": (0, 1), "keep_length": (0,),
+             "save_typed_minutes": (1,),
              "close_task": (0,), "close_note": (0,), "open_panel": (0,)}
 
     def _complete(self, name, args):
@@ -552,6 +594,9 @@ class Views:
             return (ui.task,)
         if name == "open_panel":
             return (ui.day,)
+        if name == "save_typed_minutes":
+            return (args[0], self.value(args[0], "done") if isinstance(args[0], str)
+                    and items.kind_of(args[0]) == "t" else None)
         task = args[0] if args else ui.note[0] if ui.note is not None else None
         if name == "use_usual":
             return (task, ui.note[1] if ui.note is not None and ui.note[0] == task else None)
@@ -575,6 +620,7 @@ class Views:
                   "clear_start": 1, "tick_step": 1, "untick_step": 1,
                   "delete_step": 1, "set_step_icon": 2, "move_step": 2, "change_folder": 1,
                   "move_to_next_day": 1, "start_timer": 1, "stop_timer": 1,
+                  "save_typed_minutes": 2,
                   "undo": 3, "use_usual": 2, "keep_length": 1, "close_task": 1,
                   "close_note": 1, "set_day_count": 1, "open_panel": 1,
                   "fold_steps": 1, "unfold_steps": 1,
@@ -704,6 +750,9 @@ class Views:
             return result
         if name == "move_to_next_day":
             return self.move(args[0], ui.panel)
+        if name == "save_typed_minutes":
+            # 6.6, "Save": the commit of the field "How long did it take?".
+            return self._commit(("typed_minutes", None))
         rule = {"delete_task": self.delete, "save_minutes_spent": self._save,
                 "clear_start": lambda task: self.set_start(task, None)}
         return (rule[name] if name in rule else getattr(self, name))(*args)

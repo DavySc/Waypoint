@@ -113,6 +113,20 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
                     items.FIRST_DAY.toordinal()), items.LAST_DAY.toordinal()))
         return items.to_day(date)
 
+    def date_in_range(self):
+        """False when today was replaced by 1970-01-01 or 9999-12-31 (0.1)."""
+        day = items.FIRST_DAY.toordinal() + self.clock.local_day()
+        return items.FIRST_DAY.toordinal() <= day <= items.LAST_DAY.toordinal()
+
+    def time_of_day(self):
+        """10.10: the current time of day, the local time of now in whole
+        minutes rounded down: the minutes since the start of today, at
+        most 1439; 0 when today was replaced by 1970-01-01, 1439 when by
+        9999-12-31."""
+        if not self.date_in_range():
+            return 0 if self.clock.local_day() < 0 else 1439
+        return min(1439, max(0, (self.now() - self.today_start()) // 60000))
+
     def value(self, item, field):
         """The effective value (1.6)."""
         memo = getattr(self, "_value_memo", None)
@@ -205,6 +219,10 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
         if not fill_slots:
             return outcome
         for item, field, value in kept:
+            if items.kind_of(item) == "g" and field == "seg" and value.get("typed") is True:
+                # 7.1: the `seg` of a segment written by 6.6; before null.
+                slots[item, field] = (None, value, stamp)
+                continue
             if items.kind_of(item) != "t" or field not in ("place", "len", "deleted"):
                 continue
             if creating and field == "len":

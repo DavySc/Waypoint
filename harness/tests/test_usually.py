@@ -162,11 +162,13 @@ def test_samples(new=Install):
     raw(a, s[1], "done", a.value(s[3], "done"))
     raw(a, s[0], "done", a.value(s[3], "done"))
     assert a.samples(x) == [s[0], s[1], s[3]] and a.usually(x) == 20
-    # With fewer than three there is no "usually".
+    # With two the greater; with fewer than two there is no "usually".
     later(a, a.untick, s[0])
     assert a.samples(x) == [s[1], s[3], s[2]] and a.usually(x) == 30
     later(a, a.untick, s[1])
-    assert a.samples(x) == [s[3], s[2]] and a.usually(x) is None
+    assert a.samples(x) == [s[3], s[2]] and a.usually(x) == 40
+    later(a, a.untick, s[3])
+    assert a.samples(x) == [s[2]] and a.usually(x) is None
     assert a.usually(tid(99)) is None
 
 
@@ -217,13 +219,13 @@ def test_note(new=Install):
     assert a.note(x) == usual(AMBER)
     # Not for a done task, nor for one that is not visible.
     later(a, a.tick, x)
-    assert a.note(x) is None and texts(a, x) == ["24 h"]
+    assert a.note(x) is None and texts(a, x) == ["24 h", "how long?"]
     later(a, a.untick, x)
     assert a.note(x) == usual(AMBER)
     later(a, a.delete, x)
     assert a.note(x) is None
     # No "usually": a guess, grey, not tappable.
-    a, x = with_samples(new, (30, 31), length=45)
+    a, x = with_samples(new, (30,), length=45)
     assert a.note(x) == GUESS and a.card_texts(x)[1] == GUESS
     assert a.card_line(x) == "45 min · guess"
     later(a, a.set_length, x, 0)
@@ -246,7 +248,7 @@ def test_no_note_on_the_running_card(new=Install):
     assert a.card_note(x) is None
     later(a, a.stop_timer)
     assert texts(a, x) == ["1 h", "usually 30 min"]
-    a, x = with_samples(new, (30, 31), length=60)
+    a, x = with_samples(new, (30,), length=60)
     later(a, a.start_timer, x)
     assert texts(a, x) == ["Now · 1 h left"]    # no "guess" either
 
@@ -375,6 +377,7 @@ def test_note_closes_by_itself(new=Install):
             # 8.4: no length and no U (with U the note stays, below).
             later(a, a.set_length, x, 0)
             later(a, a.delete, tid(100))
+            later(a, a.delete, tid(101))
         elif change == "tick":
             later(a, a.tick, x)
         elif change == "delete":
@@ -383,6 +386,7 @@ def test_note_closes_by_itself(new=Install):
             raw(a, x, "title", "")
         else:
             later(a, a.delete, tid(100))
+            later(a, a.delete, tid(101))
             assert a.note(x) == GUESS
         assert a.screen()["note"] is None, change
         # It does not come back by itself.
@@ -574,7 +578,7 @@ class KeyWithU200B(_Key):
 class _Samples(Install):
     """samples and usually again, with places to plant a bug."""
     limit = 3
-    least = 3
+    least = 2
 
     def counts(self, t, task):
         return (t != task and self.visible(t) and self.key(t) == self.key(task)
@@ -675,10 +679,6 @@ class SamplesAllOfThem(_Samples):
 
 class SamplesFour(_Samples):
     limit = 4
-
-
-class TwoSamplesAreEnough(_Samples):
-    least = 2
 
 
 class UsuallyIsTheMean(_Samples):
@@ -1123,7 +1123,6 @@ PLANTED = [
     (SamplesByCreated, test_samples),
     (SamplesAllOfThem, test_samples),
     (SamplesFour, test_samples),
-    (TwoSamplesAreEnough, test_samples),
     (SamplesAllOfThem, test_usually_is_the_middle_sample_rounded),
     (UsuallyIsTheMean, test_usually_is_the_middle_sample_rounded),
     (UsuallyIsTheNewest, test_usually_is_the_middle_sample_rounded),

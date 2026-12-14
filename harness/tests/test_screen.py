@@ -67,7 +67,7 @@ def test_card(new=Install):
     assert card(a, t) == {"task": t, "icon": "task", "title": "Write the report",
                           "ticked": False, "priority": None, "texts": [],
                           "timer": "start", "timer_display": None, "len_undo": None,
-                          "len_undo_stamp": None, "fold": None, "steps": []}
+                          "len_undo_stamp": None, "typed_undo": None, "fold": None, "steps": []}
     # Only a visible task has a card.
     assert a.shown_card(tid(9)) is None
     raw(a, tid(9), "len", 5)
@@ -234,7 +234,7 @@ def test_task_view(new=Install):
                                 "icon": "task"},
                                {"step": s3, "title": field("step 3"), "ticked": False,
                                 "icon": "task"}],
-                     "create_step": field("")}
+                     "create_step": field(""), "typed": None}
     assert shown["card"]["texts"] == [text("1 h"), text("guess", GREY), text("1/3")]
     assert shown["card"]["len_undo"] == "Changed from no length · Undo"
     # The steps are in the order of 4.3.
@@ -331,19 +331,19 @@ def test_the_whole_screen(new=Install):
         "timer": "start", "timer_display": None,
         # 3.2: created with the U of its key, 20 min.
         "len_undo": "Changed from 20 min · Undo",
-        "len_undo_stamp": list(a.entry(report, "len")), "fold": "folded", "steps": []}
+        "len_undo_stamp": list(a.entry(report, "len")), "typed_undo": None, "fold": "folded", "steps": []}
     call_card = {
         "task": call, "icon": "task", "title": "Call the bank", "ticked": False,
         "priority": None, "texts": [text("Now · 29 min over", AMBER)],
         "timer": "stop", "timer_display": "%d:%02d" % (gone_ms // M, gone_ms % M // 1000),
         "len_undo": "Changed from no length · Undo",
-        "len_undo_stamp": list(a.entry(call, "len")), "fold": None, "steps": []}
+        "len_undo_stamp": list(a.entry(call, "len")), "typed_undo": None, "fold": None, "steps": []}
     big_card = {
         "task": big, "icon": "task", "title": "Clear the attic", "ticked": False,
         "priority": None, "texts": [text("6 h 40"), text("guess", GREY)],
         "timer": "start", "timer_display": None,
         "len_undo": "Changed from no length · Undo",
-        "len_undo_stamp": list(a.entry(big, "len")), "fold": None, "steps": []}
+        "len_undo_stamp": list(a.entry(big, "len")), "typed_undo": None, "fold": None, "steps": []}
     expected = {
         "view": "day", "banner": None, "can_edit": True,
         "day": {
@@ -376,7 +376,7 @@ def test_the_whole_screen(new=Install):
                         {"step": sid(2), "title": "draft", "ticked": False, "icon": "task"}]
         dentist = {"task": moved, "icon": "task", "title": "Dentist", "ticked": False,
                    "priority": None, "texts": [], "timer": "start", "timer_display": None,
-                   "len_undo": None, "len_undo_stamp": None, "fold": None, "steps": []}
+                   "len_undo": None, "len_undo_stamp": None, "typed_undo": None, "fold": None, "steps": []}
         return {"days": [
             {"day": MONDAY, "weekday": "Monday", "date": "7 December 2026",
              "line": now["monday"],
@@ -432,7 +432,7 @@ def test_the_whole_screen(new=Install):
                             "icon": "task"},
                            {"step": sid(2), "title": field("draft"), "ticked": False,
                             "icon": "task"}],
-                 "create_step": field("")}
+                 "create_step": field(""), "typed": None}
     # 8.6: Monday is 2 h 20 over; "Use 20 min" takes 1 h 10 off.
     note = {"task": report, "use": "Use 20 min", "keep": "Keep 1 h 30", "minutes": 20,
             "lines": [text("Last three times: 20 min \u00b7 20 min \u00b7 20 min", GREY),
@@ -467,9 +467,11 @@ def test_the_whole_screen(new=Install):
                        for h in ("High", "Medium", "Low", "To-do")]
             + [{"heading": "Done", "create": None, "cards": [
                 {"task": tid(n), "icon": "task", "title": "write report", "ticked": True,
-                 "priority": None, "texts": [text("took 20 min")], "timer": None,
+                 # 3.2: the third is created with the U of the first two.
+                 "priority": None, "texts": [text(("20 min · " if n == 102 else "")
+                                                  + "took 20 min")], "timer": None,
                  "timer_display": None, "len_undo": None, "len_undo_stamp": None,
-                 "fold": None, "steps": []}
+                 "typed_undo": None, "fold": None, "steps": []}
                 for n in (102, 101, 100)]}],
             # 4.5: the report on today has one of its two steps done.
             "suggested": [{"title": "draft", "icon": "code",
@@ -633,8 +635,8 @@ class _Texts(Install):
     def change(self, texts, task):
         raise NotImplementedError
 
-    def card_texts(self, task):
-        texts = super().card_texts(task)
+    def card_texts(self, task, typed=True):
+        texts = super().card_texts(task, typed)
         changed = self.change(texts, task)
         return texts if changed is None else changed
 
