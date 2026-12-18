@@ -1313,6 +1313,28 @@ static float settings_view(ctx *c, float x, float y, float w)
             y += lh + 8;
         }
     }
+    /* 1.15: this device, the other devices with their last change, the
+       conflict copies; drawn like the lines of 1.9 and 1.14. */
+    if (s->this_device != NULL) {
+        y += 16;
+        text(c, (wpw_rect){x, y, w, 28}, WP_DEVICES_HEADING, WPW_F_HEADING, WPW_C_TEXT, 0);
+        y += 38;
+        float th = height(c, WPW_F_BODY, s->this_device, w);
+        text(c, (wpw_rect){x, y, w, th}, s->this_device, WPW_F_BODY, WPW_C_TEXT, WPW_TEXT_WRAP);
+        y += th + 8;
+        for (size_t i = 0; i < s->device_count; i++) {
+            float lh = height(c, WPW_F_BODY, s->devices[i].text, w);
+            text(c, (wpw_rect){x, y, w, lh}, s->devices[i].text, WPW_F_BODY, WPW_C_MUTED,
+                 WPW_TEXT_WRAP);
+            y += lh + 8;
+        }
+        if (s->conflict_copies != NULL) {
+            float ch = height(c, WPW_F_BODY, s->conflict_copies, w);
+            text(c, (wpw_rect){x, y, w, ch}, s->conflict_copies, WPW_F_BODY, WPW_C_MUTED,
+                 WPW_TEXT_WRAP);
+            y += ch + 8;
+        }
+    }
     /* 12.1: export works in "Folder unavailable" mode too (it reads the
        cache), so it is not tied to can_edit. */
     y += 16;

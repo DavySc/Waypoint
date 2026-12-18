@@ -102,9 +102,14 @@ static wp_err readpass_run(wp_store *store, wp_arena *pass, bool *complete)
     if (logs == NULL)
         return WP_ERR_NO_MEMORY;
     size_t log_count = 0;
-    for (size_t i = 0; i < count; i++)
-        if (wp_logname_is_log(names[i]))
+    size_t copies = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (wp_logname_is_log(names[i])) {
             logs[log_count++] = names[i];
+            copies += strlen(names[i]) != WP_LOGNAME_OWN_LEN; /* 1.15: a copy */
+        }
+    }
+    store->conflict_copies = copies;
     wp_logname_sort(logs, log_count, store->install_id);
 
     bool counting = false;

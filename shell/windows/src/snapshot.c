@@ -75,6 +75,7 @@ static void card(cursor *c, wp_card *k)
     }
     k->timer_display = text(c, k->timer_display);
     offer(c, &k->length_undo);
+    offer(c, &k->typed_undo); /* 6.6: "Saved N · Undo" */
     /* 10.7: the steps of an unfolded card. */
     const wp_card_step *steps = k->steps;
     wp_card_step *sdst = array(c, steps, k->step_count, sizeof *steps);
@@ -177,12 +178,27 @@ static void walk(cursor *c, wp_screen *s)
     s->damaged_lines = text(c, s->damaged_lines);
     s->clock_warning = text(c, s->clock_warning);
     s->folder_error = text(c, s->folder_error);
+    /* 1.15: this device, the other devices, the conflict copies. */
+    s->this_device = text(c, s->this_device);
+    const wp_device_line *devs = s->devices;
+    wp_device_line *ddst = array(c, devs, s->device_count, sizeof *devs);
+    for (size_t i = 0; i < s->device_count; i++) {
+        const char *line = text(c, devs[i].text);
+        if (ddst != NULL) {
+            ddst[i].text = line;
+        }
+    }
+    s->devices = ddst;
+    s->conflict_copies = text(c, s->conflict_copies);
     offer(c, &s->delete_undo);
 
     s->task = cards(c, s->task, s->task != NULL ? 1 : 0);
     winput(c, &s->task_title);
     winput(c, &s->task_length);
     winput(c, &s->create_step);
+    /* 6.6: "How long did it take?" (typed_done is copied with the screen). */
+    s->typed_label = text(c, s->typed_label);
+    winput(c, &s->typed_minutes);
     const wp_step *steps = s->steps;
     wp_step *sdst = array(c, steps, s->step_count, sizeof *steps);
     for (size_t i = 0; i < s->step_count; i++) {

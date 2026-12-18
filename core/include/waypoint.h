@@ -234,6 +234,18 @@ wp_status wp_folder_changed(wp_core *core);
    in the mode an attempt. */
 wp_status wp_thirty_seconds_passed(wp_core *core);
 
+/* 1.15: the interface gives the device's name (Windows: the computer name;
+   Android: the device's model name) after each start, after wp_open
+   returned WP_OK.  `name` is UTF-8, NUL-terminated, in the forms
+   wp_field_changed accepts (0.3).  Not a user action: when the name
+   cleaned (0.3, 3.1) is not empty and differs from the effective `name`
+   of this install's device item (2.5a), one edit writes it (1.12, its own
+   clock reading); it fills and empties no undo slot, commits no field,
+   closes nothing and leaves "Cannot use this folder" as it is.  In
+   "Folder unavailable" mode nothing is written (the name is given again
+   at the next start).  WP_INVALID_ARGUMENT for a NULL `name`. */
+wp_status wp_set_device_name(wp_core *core, const char *name);
+
 /* ---- Ids and small values ------------------------------------------------ */
 
 /* The id of a task or step: one letter and 16 hex digits (0.3). */
@@ -762,6 +774,15 @@ typedef struct wp_add_sheet {
     bool can_save;        /* "Save" would write: enabled, and the title cleaned is not empty */
 } wp_add_sheet;
 
+/* 1.15: a line of Settings under the heading WP_DEVICES_HEADING, after
+   wp_screen.this_device: "<name> · last change today", "... yesterday" or
+   "... N days ago". */
+typedef struct wp_device_line {
+    const char *text;
+} wp_device_line;
+
+#define WP_DEVICES_HEADING "Devices"
+
 typedef struct wp_screen {
     wp_view view;
     const char *banner; /* "Folder unavailable" (1.10), or NULL */
@@ -878,6 +899,16 @@ typedef struct wp_screen {
     const char *typed_label;
     wp_input typed_minutes;
     int64_t typed_done;
+
+    /* WP_VIEW_SETTINGS (1.15): under WP_DEVICES_HEADING, "This device:
+       <name>", then a line per other device, by last change descending,
+       then install id; and "1 conflict copy in the folder" or "N conflict
+       copies in the folder", or NULL.  NULL, NULL, 0 and NULL in the other
+       views. */
+    const char *this_device;
+    const wp_device_line *devices;
+    size_t device_count;
+    const char *conflict_copies;
     /* The task view (10.7), when open: the repeat control of 3.13 and
        the rule it shows (as wp_card.repeat). */
     bool task_has_repeat_control;

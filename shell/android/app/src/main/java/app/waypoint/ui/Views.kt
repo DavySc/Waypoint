@@ -506,6 +506,7 @@ private fun TodoRow(card: Card, s: Screen, done: Boolean, from: DragFrom, zone: 
             CardSteps(card, s.canEdit, Modifier.padding(start = 42.dp))
             if (s.noteUse != null && s.noteTask == card.task && s.task == null) NoteButtons(s, inset)
             UndoLine(card.lengthUndo, inset, tag = "undo:${card.task}")
+            UndoLine(card.typedUndo, inset, tag = "typed-undo:${card.task}")
         }
     }
 }
@@ -594,6 +595,7 @@ fun FocusView(s: Screen, t: TaskView?) {
     }
     Gap(16.dp)
     UndoLine(card.lengthUndo, tag = "undo:${card.task}")
+    UndoLine(card.typedUndo, tag = "typed-undo:${card.task}")
     Gap()
     for (step in t.steps) {
         Row(

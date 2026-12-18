@@ -147,6 +147,12 @@ wp_err wp_actions_add_save(const wp_act *a, const wp_addsheet *d, const uint8_t 
 wp_err wp_actions_delete_tasks(const wp_act *a, const wp_id *tasks, size_t n,
                                wp_act_result *result);
 
+/* 1.15: the device's name `text` (a field's content, 0.3 applied) cleaned (3.1); when not
+   empty, one edit writes it to `name` of the item "d" + install id (1.12 step 1 drops an equal
+   value); it fills and empties no undo slot.  Not a user action: the caller commits nothing. */
+wp_err wp_actions_device_name(const wp_act *a, const uint8_t *text, size_t len,
+                              wp_act_result *result);
+
 /* 5.6: a tap on Move for `task` in the panel of `day`.  Acts only if the
    task is offered on `day` at this moment (offers.h with the snapshot,
    a->today and the own run); then place = {day + 1, its part, start null,

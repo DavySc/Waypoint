@@ -71,6 +71,7 @@ struct wp_core {
     long next_id;
     long clock;
     int budget[7];
+    char device_name[TEXT_CAP]; /* 1.15: wp_set_device_name; "" = none given */
     /* Field contents the shell reported. */
     char create_part[WP_DAYS_MAX * WP_PART_COUNT][TEXT_CAP]; /* day * 4 + part */
     char create_todo[WP_PRIO_COUNT][TEXT_CAP];               /* by priority */
@@ -570,6 +571,14 @@ static void build(wp_core *c)
             s->budgets[d] = (wp_input){c->budget_text[d], true};
         }
         s->folder = "C:\\Users\\you\\Waypoint\\logs";
+        /* 1.15: this device, two others, conflict copies. */
+        static const wp_device_line others[2] = {{"Laptop \xc2\xb7 last change yesterday"},
+                                                 {"Pixel 8 \xc2\xb7 last change 12 days ago"}};
+        s->this_device =
+            fmt(c, "This device: %s", c->device_name[0] != '\0' ? c->device_name : "4cd800c7");
+        s->devices = others;
+        s->device_count = 2;
+        s->conflict_copies = "2 conflict copies in the folder";
     }
 
     if (c->moved_task >= 0 && visible(&c->tasks[c->moved_task]) && c->moved_from < 0 &&
@@ -1308,6 +1317,15 @@ wp_status wp_set_step_icon(wp_core *c, wp_id step, const char *icon)
 wp_status wp_move_step(wp_core *c, wp_id step, const wp_id *before)
 {
     (void)c, (void)step, (void)before;
+    return WP_OK;
+}
+
+wp_status wp_set_device_name(wp_core *c, const char *name)
+{
+    if (name == NULL) {
+        return WP_INVALID_ARGUMENT;
+    }
+    snprintf(c->device_name, sizeof c->device_name, "%s", name);
     return WP_OK;
 }
 

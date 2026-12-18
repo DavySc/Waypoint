@@ -85,6 +85,9 @@ object Act {
     const val ADD_DELETE_STEP = 59
     const val ADD_SAVE = 60
     const val ADD_CANCEL = 61
+
+    /** 6.6: Save of "How long did it take?": id = task, stamp.l = typed_done. */
+    const val SAVE_TYPED_MINUTES = 62
 }
 
 /**
@@ -128,11 +131,12 @@ object CoreBridge {
     /** True when an action the user did is not yet in the screen shown. */
     val waiting: Boolean get() = (snapshot?.seq ?: 0L) < lastSent
 
-    /** Loads the library and starts the core thread, once per process. */
-    fun start(dir: String, defaultFolder: String?): Boolean {
+    /** Loads the library and starts the core thread, once per process; the
+     *  core thread gives `deviceName` to the core after each open (1.15). */
+    fun start(dir: String, defaultFolder: String?, deviceName: String? = null): Boolean {
         if (started) return true
         System.loadLibrary("waypoint")
-        started = nativeStart(dir, defaultFolder)
+        started = nativeStart(dir, defaultFolder, deviceName)
         return started
     }
 
@@ -166,7 +170,9 @@ object CoreBridge {
         main.post { pull() }
     }
 
-    @JvmStatic private external fun nativeStart(dir: String, defaultFolder: String?): Boolean
+    @JvmStatic private external fun nativeStart(
+        dir: String, defaultFolder: String?, deviceName: String?,
+    ): Boolean
 
     @JvmStatic private external fun nativePost(
         kind: Int, fieldKind: Int, fieldItem: String?, fieldIndex: Int, id: String?, id2: String?,

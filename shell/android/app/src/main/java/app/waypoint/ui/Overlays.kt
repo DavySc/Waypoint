@@ -57,6 +57,7 @@ import app.waypoint.CoreBridge
 import app.waypoint.Field
 import app.waypoint.FieldKind
 import app.waypoint.Screen
+import app.waypoint.Stamp
 import app.waypoint.TaskView
 import java.time.LocalDate
 
@@ -135,6 +136,32 @@ private fun Menu(open: Boolean, onClose: () -> Unit, tag: String, content: @Comp
                 .testTag(tag)
                 .padding(vertical = 6.dp),
         ) { content() }
+    }
+}
+
+/** 6.6: "How long did it take?", its minutes and Save. */
+@Composable
+private fun TypedMinutes(t: TaskView, id: String, edit: Boolean) {
+    val p = Theme.colours
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Size.cardRadius))
+            .background(p.card)
+            .border(1.dp, p.edge, RoundedCornerShape(Size.cardRadius))
+            .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("typed"),
+    ) {
+        T(t.typedLabel ?: "", Theme.type.body, p.text, Modifier.weight(1f))
+        CoreField(
+            Field(FieldKind.TYPED_MINUTES, item = id), t.typedMinutes, "", Modifier.width(72.dp),
+            number = true, soft = true, style = Theme.type.bodyBold, tag = "field:typed",
+        )
+        Spacer(Modifier.width(8.dp))
+        Button(Labels.SAVE, {
+            CoreBridge.post(Action(Act.SAVE_TYPED_MINUTES, id = id, stamp = Stamp(t.typedDone, 0, "")))
+        }, enabled = edit && t.typedMinutes.content.isNotEmpty(), filled = true, tag = "typed:save")
     }
 }
 
@@ -267,6 +294,7 @@ fun TaskSheet(s: Screen, t: TaskView) {
         }
         if (s.noteUse != null && s.noteTask == id) NoteButtons(s, Modifier.padding(start = 12.dp, top = 8.dp))
         UndoLine(card.lengthUndo, Modifier.padding(start = 12.dp), tag = "undo:${card.task}")
+        UndoLine(card.typedUndo, Modifier.padding(start = 12.dp), tag = "typed-undo:${card.task}")
         Gap(10.dp)
 
         // The settings card.
@@ -349,6 +377,13 @@ fun TaskSheet(s: Screen, t: TaskView) {
             }
         }
         Gap(14.dp)
+
+        // 6.6: a task done today with no timer asks how long it took; Save
+        // writes it as a segment ("Saved N · Undo" on its card).
+        if (t.typedLabel != null) {
+            TypedMinutes(t, id, edit)
+            Gap(14.dp)
+        }
 
         StepsCard(t, edit)
         Gap(16.dp)

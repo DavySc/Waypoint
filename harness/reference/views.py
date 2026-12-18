@@ -65,6 +65,9 @@ named after the draft core API (`wp_tick` is "tick"):
                                     the "+" or the check of a
                                     suggested task                (3.11)
     show_other_suggestions()        the next page of them        (4.5)
+    set_device_name(text)           no control: the device's name, which
+                                    the interface gives after a start
+                                    (1.15)
 
 An action can have had to wait for a read pass or another action (0.1):
 the press then names a control of an earlier screen.  It is carried out
@@ -699,7 +702,19 @@ class Views:
     def press(self, name, *args):
         """One user action: a tap on, or a drop that uses, the control
         `name`.  Returns what the action's rule returns (for
-        "change_folder": see App.change_folder)."""
+        "change_folder": see App.change_folder).
+
+        "set_device_name"(text) is no control: the interface gives the
+        device's name after a start (1.15), which is no user action (no
+        commit of 0.7, no end of "Cannot use this folder")."""
+        if name == "set_device_name":
+            if len(args) != 1 or not isinstance(args[0], str):
+                raise ValueError("wrong arguments for %r: %r" % (name, args))
+            self.refresh()
+            if self.exit is None:
+                self.set_device_name(args[0])
+                self.refresh()
+            return None
         args = self._checked(name, args)
         self.refresh()
         if self.exit is not None:

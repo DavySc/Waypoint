@@ -1,4 +1,4 @@
-// covers: 0.1, 0.7, 2.6, 2.7, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7, 3.12, 3.13, 10.8, 10.9, 10.10, 6.6, 7.5
+// covers: 0.1, 0.7, 1.15, 2.6, 2.7, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7, 3.12, 3.13, 10.8, 10.9, 10.10, 6.6, 7.5
 /* Checks of WO-3.12 (core/src/api_ui.c, and the control tests of api_store.c) on the C fakes of H11:
    every control of waypoint.h, wp_time_passed and wp_screen_now of the real core (wp_open), with
    harness/vectors api_ui.tsv from reference/views.py and reference/storage.py App under the M3
@@ -610,7 +610,17 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
         st = wp_stop_now(core);
     else if (IS("save_minutes_spent"))
         st = wp_save_minutes_spent(core);
-    else if (IS("save_typed_minutes")) /* 6.6 */
+    else if (IS("set_device_name")) { /* 1.15: the name in hex, "-" for none */
+        size_t len = 0;
+        uint8_t *bytes = unhex(n > 0 ? a[0] : "-", &len);
+        char *text = calloc(len + 1, 1);
+        if (!text)
+            vec_die("out of memory");
+        memcpy(text, bytes, len);
+        st = wp_set_device_name(core, text);
+        free(text);
+        free(bytes);
+    } else if (IS("save_typed_minutes")) /* 6.6 */
         st = wp_save_typed_minutes(core, id_of(a[0]), (int64_t)strtoll(a[1], NULL, 10));
     else if (IS("undo")) {
         wp_stamp stamp;
@@ -851,6 +861,18 @@ static void run_seq(vec_file *v, long *events)
             append_bytes(&q.other, &q.other_len, line, n);
             free(line);
             wp_fake_deliver(d, OTHER_LOG, q.other, q.other_len);
+        } else if (strcmp(op, "file") == 0) { /* 1.15: a file of any name in the folder */
+            size_t name_len = 0;
+            uint8_t *name = unhex(vec_str(v, 1), &name_len);
+            char *path = calloc(name_len + 1, 1);
+            if (!path)
+                vec_die("out of memory");
+            memcpy(path, name, name_len);
+            uint8_t *data = unhex(vec_str(v, 2), &n);
+            wp_fake_deliver(d, path, data, n);
+            free(data);
+            free(path);
+            free(name);
         } else if (strcmp(op, "behind") == 0) {
             uint8_t *line = unhex(vec_str(v, 1), &n);
             wp_fake_file *f = own_file(&q);
@@ -1243,6 +1265,7 @@ static void test_invalid_arguments(void)
     BAD(wp_save_typed_minutes(core, seg_no_nul, 0));
     BAD(wp_save_typed_minutes(core, id_of("g0000000000000001"), 0));
     BAD(wp_change_folder(core, NULL));
+    BAD(wp_set_device_name(core, NULL)); /* 1.15 */
     free(b.before.dirty);
 
     /* A good call does refresh: the task view of a task that is gone closes, its title goes, and
@@ -1412,6 +1435,8 @@ static size_t run_all(wp_core *core, wp_status *out)
     R(wp_add_save(core));
     R(wp_add_cancel(core));
     R(wp_time_passed(core));
+    R(wp_set_device_name(core, "Office PC"));
+    R(wp_set_device_name(core, NULL));
 #undef R
     return n;
 }
@@ -3221,6 +3246,43 @@ static void deliver_run(seq *q, const char *task)
 
 /* 10.4, 8.5: a note is not given to the running card; the opened note of a card that becomes the
    running card closes (not while it is a grey note, which stays). */
+/* 1.15: wp_set_device_name when the cache cannot be made (the app ends, nothing is written), and
+   with every allocation failing in turn (WP_NO_MEMORY or the clean status, the core usable). */
+static void test_device_name_api(void)
+{
+    static seq q;
+    api_start5(&q, "settings," DAY4 ",-");
+    load_items(&q);
+    lose_cache(q.core);
+    q.dev.fail_delete_cache = true;
+    size_t own = own_len(&q);
+    vec_check(wp_set_device_name(q.core, "Office PC") == WP_EXIT_NO_LOCAL_DATA &&
+                  own_len(&q) == own,
+              NULL, "1.15", "the name without a cache that cannot be remade");
+    seq_end(&q);
+    bool failed = false;
+    int clean = 0;
+    for (long k = 0; k < 600 && clean < 5; k++) {
+        api_start5(&q, "settings," DAY4 ",-");
+        wp_buf_fail_after(k);
+        wp_status st = wp_set_device_name(q.core, " Office\tPC ");
+        wp_buf_fail_after(-1);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                  "wp_set_device_name: allocation %ld failing: status %d", k, (int)st);
+        if (st == WP_NO_MEMORY) {
+            failed = true;
+            clean = 0;
+            vec_check(wp_folder_changed(q.core) == WP_OK && wp_screen_now(q.core) != NULL, NULL,
+                      "0.1", "wp_set_device_name: the core is not usable after allocation %ld", k);
+        } else {
+            clean++;
+        }
+        seq_end(&q);
+    }
+    vec_check(failed && clean == 5, NULL, "0.1",
+              "wp_set_device_name: no allocation failed, or none went well");
+}
+
 static void test_e4_running_note(void)
 {
     static seq q;
@@ -4732,6 +4794,7 @@ int main(int argc, char **argv)
     test_e4_suggestions();
     test_e4_suggestions_memory();
     test_e4_screen_cache();
+    test_device_name_api();
     test_e4_running_note();
     test_e4_refresh_cache();
     test_tapped_behind();

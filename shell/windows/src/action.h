@@ -83,6 +83,7 @@ typedef enum wpw_action_kind {
     WPW_ACT_ADD_DELETE_STEP, /* n = the draft step's key */
     WPW_ACT_ADD_SAVE,
     WPW_ACT_ADD_CANCEL,
+    WPW_ACT_SAVE_TYPED_MINUTES, /* id = task, stamp.l = typed_done (wp_screen.typed_done) */
     /* Host events, not user actions. */
     WPW_ACT_FOLDER_CHANGED, /* a file in the folder changed (1.8) */
     WPW_ACT_TIME_PASSED,    /* the date, zone or clock changed */

@@ -179,6 +179,8 @@ wp_status wpw_core_apply(wp_core *core, const wpw_action *a)
         return wp_add_save(core);
     case WPW_ACT_ADD_CANCEL:
         return wp_add_cancel(core);
+    case WPW_ACT_SAVE_TYPED_MINUTES:
+        return wp_save_typed_minutes(core, a->id, a->stamp.l);
     case WPW_ACT_PUT_ON_TODAY: /* made a PUT_ON_DAY by the core thread (on_today) */
     case WPW_ACT_EXPORT:       /* carried out by the core thread (export_to) */
         break;
@@ -301,6 +303,16 @@ static bool open_core(state *st)
         st->core = NULL;
         wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_exit(s, wp_exit_message(s), st->seq));
         return false;
+    }
+    if (st->t->device_name[0] != '\0') {
+        /* 1.15: not a user action; out of memory leaves it for the next start. */
+        wp_status n = wp_set_device_name(st->core, st->t->device_name);
+        if (ends(n)) {
+            wp_close(st->core);
+            st->core = NULL;
+            wpw_bridge_put_screen(st->t->bridge, wpw_snapshot_exit(n, wp_exit_message(n), st->seq));
+            return false;
+        }
     }
     st->last_pass = wpw_monotonic_ms();
     read_date(st, st->date);

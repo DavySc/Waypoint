@@ -6,7 +6,9 @@
 #include "fmt.h"
 #include "title.h"
 #include "hlc.h"
+#include "effective.h"
 #include "entries.h"
+#include "json.h"
 #include "labels.h"
 #include "lists.h"
 #include "notes.h"
@@ -566,6 +568,73 @@ static wp_err todo_make(sctx *c, wp_screen *out)
     return suggestions_make(c, out);
 }
 
+/* 1.15: append to c->scratch the effective `name` of the device item of install `id`, or the
+   first 8 characters of the id when it is "".  The value is allowed (a title) or the default
+   "", so it parses as a string. */
+static wp_err device_name_put(sctx *c, const char id[17])
+{
+    uint8_t item[17];
+    item[0] = 'd';
+    memcpy(item + 1, id, 16);
+    const uint8_t *json = NULL;
+    size_t json_len = 0;
+    wp_err e = wp_effective_value(c->in->store->cache, item, sizeof item, (const uint8_t *)"name",
+                                  4, c->arena, &json, &json_len);
+    if (e != WP_ERR_OK)
+        return e;
+    bool valid = false;
+    wp_json_doc doc;
+    e = wp_json_parse(json, json_len, c->arena, &valid, &doc);
+    if (e != WP_ERR_OK)
+        return e;
+    WP_ASSERT(valid && doc.nodes[0].kind == WP_JSON_STRING);
+    const wp_span name = doc.nodes[0].text;
+    return name.len == 0 ? wp_buf_append(&c->scratch, id, 8)
+                         : wp_buf_append(&c->scratch, doc.strings + name.off, name.len);
+}
+
+/* 1.15: "This device: <name>", a line per other device, and the conflict copies. */
+static wp_err devices_make(sctx *c, wp_screen *out)
+{
+    wp_store *store = c->in->store;
+    wp_buf_clear(&c->scratch);
+    wp_err e = wp_buf_append_str(&c->scratch, "This device: ");
+    if (e == WP_ERR_OK)
+        e = device_name_put(c, store->install_id);
+    if (e == WP_ERR_OK)
+        e = scratch_text(c, &out->this_device);
+    wp_buf rows;
+    wp_buf_init(&rows);
+    if (e == WP_ERR_OK)
+        e = wp_entries_devices(store->cache, store->install_id, &rows);
+    const size_t n = rows.len / sizeof(wp_entries_device);
+    wp_device_line *lines = wp_arena_alloc(c->arena, n * sizeof *lines);
+    if (e == WP_ERR_OK && lines == NULL)
+        e = WP_ERR_NO_MEMORY;
+    for (size_t i = 0; e == WP_ERR_OK && i < n; i++) {
+        wp_entries_device row;
+        memcpy(&row, rows.data + i * sizeof row, sizeof row);
+        wp_buf_clear(&c->scratch);
+        e = device_name_put(c, row.d);
+        if (e == WP_ERR_OK)
+            e = wp_buf_append_str(&c->scratch, " \xc2\xb7 ");
+        if (e == WP_ERR_OK)
+            e = wp_fmt_last_change(&c->scratch, row.last, c->in->today_start);
+        if (e == WP_ERR_OK)
+            e = scratch_text(c, &lines[i].text);
+    }
+    wp_buf_free(&rows);
+    if (e != WP_ERR_OK)
+        return e;
+    out->devices = n > 0 ? lines : NULL;
+    out->device_count = n;
+    if (store->conflict_copies == 0)
+        return WP_ERR_OK;
+    wp_buf_clear(&c->scratch);
+    e = wp_fmt_conflicts(&c->scratch, store->conflict_copies);
+    return e == WP_ERR_OK ? scratch_text(c, &out->conflict_copies) : e;
+}
+
 static wp_err settings_make(sctx *c, wp_screen *out)
 {
     wp_store *store = c->in->store;
@@ -602,7 +671,7 @@ static wp_err settings_make(sctx *c, wp_screen *out)
     }
     if (store->folder_error)
         out->folder_error = WP_LABEL_FOLDER_ERROR;
-    return WP_ERR_OK;
+    return devices_make(c, out);
 }
 
 /* 8.5, 8.6: the opened note. */

@@ -342,19 +342,21 @@ static wp_err act_put_string(wp_buf *vals, const uint8_t *s, size_t len)
     return wp_json_write_string(vals, s, len);
 }
 
-/* A task or step edit of one field, value `text` cleaned (3.1); empty: nothing. */
-static wp_err act_set_text(const wp_act *a, const wp_id *item, const uint8_t *text, size_t len,
-                           wp_act_result *result)
+/* An edit of one field `field` of `item`, value `text` cleaned (3.1); empty: nothing. */
+static wp_err act_set_text(const wp_act *a, const wp_id *item, const char *field, act_mode mode,
+                           const uint8_t *text, size_t len, wp_act_result *result)
 {
     wp_buf clean, vals;
     wp_buf_init(&clean);
     wp_buf_init(&vals);
     wp_err e = wp_title_clean(&clean, text, len);
     if (e == WP_ERR_OK) {
-        if (clean.len == 0)
+        if (clean.len == 0) {
             act_nothing(result);
-        else if ((e = act_put_string(&vals, clean.data, clean.len)) == WP_ERR_OK)
-            e = act_one(a, item, "title", &vals, result);
+        } else if ((e = act_put_string(&vals, clean.data, clean.len)) == WP_ERR_OK) {
+            act_write w = {*item, 17, field, {0, vals.len}};
+            e = act_edit(a, &w, 1, &vals, mode, result);
+        }
     }
     wp_buf_free(&clean);
     wp_buf_free(&vals);
@@ -709,7 +711,8 @@ wp_err wp_actions_set_title(const wp_act *a, const wp_id *task, const uint8_t *t
     wp_id item;
     bool ok = false;
     wp_err e = act_content(a, task, &item, result, &ok);
-    return ok ? act_set_text(a, &item, text, len, result) : e;
+    return ok ? act_set_text(a, &item, "title", (act_mode){true, false, false}, text, len, result)
+              : e;
 }
 
 /* 3.3 for a task, 3.8 for a step (D-I-1): `icon` of the item. */
@@ -1189,7 +1192,7 @@ done:
 wp_err wp_actions_rename_step(const wp_act *a, const wp_id *step, const uint8_t *text, size_t len,
                               wp_act_result *result)
 {
-    return act_set_text(a, step, text, len, result);
+    return act_set_text(a, step, "title", (act_mode){true, false, false}, text, len, result);
 }
 
 wp_err wp_actions_set_step_icon(const wp_act *a, const wp_id *step, int icon, wp_act_result *result)
@@ -1402,6 +1405,18 @@ wp_err wp_actions_change_budget(const wp_act *a, int weekday, int64_t minutes,
     }
     wp_buf_free(&vals);
     return e;
+}
+
+wp_err wp_actions_device_name(const wp_act *a, const uint8_t *text, size_t len,
+                              wp_act_result *result)
+{
+    wp_id device;
+    memset(&device, 0, sizeof device);
+    device.text[0] = 'd';
+    memcpy(device.text + 1, a->store->install_id, 16);
+    /* 1.12 step 1 drops a name equal to the raw value, which is the effective one whenever
+       the cleaned name equals that (an empty name is not written). */
+    return act_set_text(a, &device, "name", (act_mode){false, false, false}, text, len, result);
 }
 
 wp_err wp_actions_move_to_next_day(const wp_act *a, const wp_id *task, wp_date day,

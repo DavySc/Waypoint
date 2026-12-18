@@ -1,9 +1,11 @@
 #include <stddef.h>
+#include <string.h>
 
 #include "core.h"
 #include "day.h"
 #include "folderchange.h"
 #include "hlc.h"
+#include "input.h"
 #include "ui.h"
 
 const char *wp_exit_message(wp_status status)
@@ -116,6 +118,31 @@ wp_status wp_thirty_seconds_passed(wp_core *core)
     if (!go)
         return status;
     return api_finish(core, wp_store_thirty_seconds(&core->store));
+}
+
+/* 1.15: not a user action (no wp_ui_action: nothing is committed); "Folder unavailable" mode
+   is left to 1.12 (edits.c makes no edit in it). */
+wp_status wp_set_device_name(wp_core *core, const char *name)
+{
+    wp_store *store = &core->store;
+    if (store->exit != WP_OK)
+        return store->exit;
+    if (!name)
+        return WP_INVALID_ARGUMENT;
+    bool go;
+    wp_status status = wp_ui_begin(core, &go);
+    if (!go)
+        return status;
+    wp_buf text;
+    wp_buf_init(&text);
+    wp_err e = wp_input_clean(&text, (const uint8_t *)name, strlen(name)); /* 0.3 */
+    if (e == WP_ERR_OK) {
+        const wp_act a = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_device_name(&a, text.data, text.len, &result);
+    }
+    wp_buf_free(&text);
+    return api_finish(core, e);
 }
 
 wp_status wp_change_folder_tapped(wp_core *core)

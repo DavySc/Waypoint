@@ -162,7 +162,7 @@ def gen_id(rows):
         b = rng.randbytes(8)
         rows.append(("install", hx(b), b.hex()))
     names = {"t": "task", "s": "step", "g": "segment", "r": "run", "settings": "settings",
-             None: "other"}
+             "d": "device", None: "other"}
     ids = ["settings", "Settings", "settings ", "setting", "", "t", "t0123456789abcdef",
            "T0123456789abcdef", "t0123456789ABCDEF", "t0123456789abcde", "t0123456789abcdef0",
            "x0123456789abcdef", "r0123456789abcdef", "s0123456789abcdef", "g0123456789abcdef",
@@ -177,6 +177,15 @@ def gen_id(rows):
     for h in hexes:
         ok = len(h) == 16 and all(c in "0123456789abcdef" for c in h)
         rows.append(("hex16", hx(h.encode("utf-8")), "1" if ok else "0"))
+    # 2.5a, the device item (docs/PLAN.md D-D; TEST-11: after the phases above).
+    devices = ["d0123456789abcdef", "D0123456789abcdef", "d0123456789ABCDEF", "d0123456789abcde",
+               "d0123456789abcdef0", "dd0123456789abcde", "d0123456789abcdeg", "d",
+               "d0123456789abcdef\x00"]
+    for _ in range(100):
+        devices.append("d" + "".join(rng.choice("0123456789abcdefA")
+                                     for _ in range(rng.choice((15, 16, 16, 16, 17)))))
+    for i in devices:
+        rows.append(("kind", hx(i.encode("utf-8")), names[items.kind_of(i)]))
 
 
 # ---- utf8 (WO-1.03): 1.3 (b), 0.3 --------------------------------------------
@@ -264,6 +273,22 @@ def gen_fmt(rows):
     # jumped): 0.4 has no upper limit (MEM-2).
     for n in (2 ** 31, 2 ** 31 + 1, 2 ** 32 * 60, 2 ** 53 // 60000 + 59, 2 ** 53):
         rows.append(("minutes", str(n), items.minutes_text(n)))
+    # 1.15 (docs/PLAN.md D-D; TEST-11: after the phases above): the conflict copies and the
+    # last change of a device, counted in days back from the start of today.
+    from harness.reference.install import last_change_text
+    for n in (1, 2, 9, 10, 1000, 2 ** 53):
+        rows.append(("conflicts", str(n), "1 conflict copy in the folder" if n == 1
+                     else "%d conflict copies in the folder" % n))
+    day = 86_400_000
+    starts = [0, day, 7 * day + 600 * 60_000, 2 ** 53 - 1, 1_765_065_600_000]
+    for start in starts:
+        ls = [start, start + 1, 2 ** 53 - 1, start - 1, start - day, start - day - 1,
+              start - 2 * day, start - 2 * day - 1, start - 40 * day + 1, 0, 1]
+        ls += [rng.randrange(2 ** 53) for _ in range(40)]
+        for l in ls:
+            if 0 <= l < 2 ** 53:
+                rows.append(("last_change", str(l), str(start),
+                             "last change " + last_change_text(l, start)))
 
 
 # ---- unicode (H3): 0.5 --------------------------------------------------------
@@ -749,6 +774,17 @@ def gen_values(rows):
                 rows.append(("allowed", hx(item.encode()), hx(field.encode()), hx(v), "1" if ok else "0"))
     for s_ in range(1440):
         rows.append(("part", str(s_), str(items.part_of(s_))))
+    # 2.5a, the device item (docs/PLAN.md D-D; TEST-11: after the phases above).
+    item = "d0123456789abcdef"
+    for field in ("name", "title", "budget"):
+        known = field == "name"
+        default = ref_line.value_text(items.default(item, field)) if known else "-"
+        rows.append(("default", hx(item.encode()), hx(field.encode()),
+                     hx(default.encode()) if known else "-"))
+        for v in cand + [b'"Office PC"', b'" Office PC"', b'"Office PC\\t"', b'5', b'null']:
+            ok = known and items.allowed(item, field, ref_parse(v))
+            rows.append(("allowed", hx(item.encode()), hx(field.encode()), hx(v),
+                         "1" if ok else "0"))
 
 
 # ---- key (WO-1.17): 8.1 ---------------------------------------------------------------
@@ -1424,7 +1460,8 @@ def eff_rows(rows, item, field, value, candidates):
 def gen_effective(rows):
     rng = random.Random(208)
     from harness.reference import items as ref_items
-    all_fields = sorted({f for fs in ref_items.FIELDS.values() for f in fs})
+    # The kinds before the device item (2.5a): its phase is the last (TEST-11).
+    all_fields = sorted({f for k, fs in ref_items.FIELDS.items() if k != "d" for f in fs})
     for kind, item in EFF_ITEMS.items():
         own = list(ref_items.FIELDS[kind])
         for field in all_fields + ["zzz", "Title", "title\u0000", ""]:
@@ -1450,6 +1487,19 @@ def gen_effective(rows):
     # is dropped, for it equals the default.
     eff_rows(rows, EFF_ITEMS["t"], "title", None, [b'""', b'"x"'])
     eff_rows(rows, EFF_ITEMS["t"], "title", b'""', [b'""', b'"x"'])
+    # 2.5a, the device item (docs/PLAN.md D-D; TEST-11: after the phases above): its `name`
+    # is a title; any other field is unknown, and a "d" id that is no install id is no item.
+    device = "d0123456789abcdef"
+    for field in ("name", "title", "budget", "zzz"):
+        pool = EFF_VALUES if field == "name" else rng.sample(EFF_VALUES, 5) + [b'""', b'0']
+        for value in [None] + pool:
+            cands = [] if value is None else [value] + EFF_ALT.get(value, [])
+            if field == "name":
+                cands.append(b'""')
+            cands += rng.sample(EFF_VALUES, 3)
+            eff_rows(rows, device, field, value, cands)
+    for item in ("d0123456789ABCDEF", "d0123"):
+        eff_rows(rows, item, "name", b'"a"', [b'"a"', b'""'])
 
 
 # ---- record (WO-3.03): 1.6, 2.1, 2.2, 2.5, 10.6 ---------------------------------------------
@@ -3760,6 +3810,11 @@ class _UiSeq:
         self.other_bytes += line
         self.folder.deliver(self.other, self.other_bytes)
         self.rows.append(("deliver", line.hex()))
+
+    def put(self, name, data):
+        """A file of any name in the folder (1.15: conflict copies, files that are no log)."""
+        self.folder.deliver(name, data)
+        self.rows.append(("file", hx(name.encode("utf-8")), hx(data)))
 
     def behind(self):
         self.k += 1
@@ -6079,7 +6134,88 @@ def gen_api_ui4(rows):
     _a6_scripts(rows, 2100)     # step icons (docs/PLAN.md "Step icons")
     _a7_scripts(rows, 2200)     # glance, next task, usual length (edge batch)
     _a8_scripts(rows, 2300)     # time entered after the fact, later starts (edge batch 2)
-    _a9_scripts(rows, 2400)     # repeating tasks (docs/PLAN.md D-R-14): last (TEST-11)
+    _a9_scripts(rows, 2400)     # devices in Settings, the device's name (docs/PLAN.md D-D)
+    _a10_scripts(rows, 2500)    # repeating tasks (docs/PLAN.md D-R-14): last (TEST-11)
+
+
+def _a9_scripts(rows, number):
+    """The device's name (1.15: cleaned, written when it differs, no user action, not in "Folder
+    unavailable" mode), the other devices in Settings with their names (2.5a, 1.6) and last
+    change counted from the start of today, and the conflict copies of the last pass that listed
+    the folder; docs/PLAN.md "Devices in Settings (sync health)"."""
+    today = "2027-01-15"
+    a1, a2 = M4_IDS[:2]
+    t0 = W3_NOW                                            # 08:00 on today
+    start = t0 - 8 * 3_600_000                             # the start of today
+    day = 86_400_000
+    q = _Api4Seq(rows, number + 1, _m4_lines([(a1, "title", "Walk"), (a2, "title", "Read")]),
+                 None, "settings", today, None)
+    q.stamps = []
+    k = [0]
+
+    def at():
+        return t0 + k[0]
+
+    def name(text):
+        k[0] += 1
+        force = bytes([k[0]]) * 8
+        q.begin(at(), force)
+        q.app.press("set_device_name", text)
+        q.rows.append(("press", "set_device_name", hx(_c_bytes(text)), str(at()), hx(force),
+                       *q.outputs(), q.view_text()))
+
+    def remote(by, l, writes, c=0):
+        q.deliver(ref_line.write_line(l, c, by, writes))
+
+    q.screen(t0)                                           # this device by its id; one other
+    for text in (" Office\tPC\u3000", "Office PC", "", "   ", "e" * 230, "lone\ud800 name",
+                 "\U0001f600 phone"):
+        name(text)
+        q.screen(at())
+    # Other devices: names allowed or not, last changes around the start of today.
+    others = ["%016x" % (n << 56) for n in (0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6)]
+    remote(others[0], start - 1, [("d" + others[0], "name", "Laptop")])
+    remote(others[1], start, [(a1, "prio", 1)])
+    remote(others[2], start - day, [("d" + others[2], "name", " padded ")])
+    remote(others[3], start - day - 1, [("d" + others[3], "name", 5)])
+    remote(others[4], start + 3 * day, [(a2, "prio", 2)])               # in the future
+    remote(others[5], start - 40 * day, [("d" + others[5], "name", "f" * 201)])
+    remote(others[5], start - 2 * day, [(a2, "len", 30)], c=3)
+    remote(others[0], start - 1, [("d" + others[1], "name", "Tablet")], c=1)
+    q.pass_(at())
+    q.screen(at())
+    q.screen(at() + day)                                   # the next day: yesterday, 2 days ago
+    q.time(at() + day)
+    q.screen(at() + day)
+    # Conflict copies and files that are no log.
+    q.put(W3_INSTALL + ".sync-conflict-20270115-1.log", b"")
+    q.put(W3_OTHER + ".from-5-0.log", b"")
+    q.put("notes.txt", b"x")
+    q.put("x.log", b"")
+    q.put(W3_OTHER.upper() + ".log", b"")
+    q.screen(at())                                         # no pass yet: none
+    q.pass_(at())
+    q.screen(at())                                         # 2 conflict copies
+    q.fault("unavail")
+    q.pass_(at())                                          # cannot list: the count stays
+    q.screen(at())
+    name("Unavailable PC")                                 # 1.10: nothing is written
+    q.screen(at())
+    q.fault("unavail")
+    q.thirty(at())
+    q.screen(at())
+    # No user action: a dirty field stays dirty, "Cannot use this folder" stays.
+    q.press("show_view", ["todo"], ["todo"], at() + 1, b"\x40" * 8)
+    q.press("open_task", [a1], [a1], at() + 1, b"\x41" * 8)
+    q.chg(("title", None), "Walk far", None, at() + 2, b"\x42" * 8)
+    q.fault("ferr")
+    name("Desk")
+    q.screen(at() + 3)
+    # 1.12 step 5 fails: the mode (1.10).
+    q.fault("failappend")
+    name("Desk two")
+    q.screen(at() + 4)
+    q.end()
 
 
 def _a8_scripts(rows, number):
@@ -6309,7 +6445,7 @@ def _a7_scripts(rows, number):
 
 
 
-def _a9_scripts(rows, number):
+def _a10_scripts(rows, number):
     """Repeating tasks (2.7, 3.13, 0.1, 1.10; docs/PLAN.md D-R-1 to D-R-12): a task made to
     repeat from its task view, its occurrences on the days shown, what each keeps of its own
     (tick, a step's tick, delete, a move, Move to next day) and what goes to the series (icon,

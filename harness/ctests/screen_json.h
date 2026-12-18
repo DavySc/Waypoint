@@ -29,7 +29,8 @@
  *   "moved"; the top level gains "deleted":undo line|null and "panel":[offer]|null.
  *   {"banner":S|null,"can_edit":B,"day":null|{"date","day","parts":[{"cards","create",
  *   "heading"}],"weekday"},"next_change":N|null,"settings":null|{"budgets":[input],
- *   "clock_warning","damaged","folder","folder_error"},"task":null|{"card","create_step",
+ *   "clock_warning","conflict_copies","damaged","devices":[S],"folder","folder_error",
+ *   "this_device"},"task":null|{"card","create_step",
  *   "has_start_control","length","start","steps":[{"step","ticked","title"}],"title"},
  *   "todo":null|{"create","groups":[{"cards","heading"}]},"view":"day"|"todo"|"settings"}
  *   card {"icon","priority","task","texts":[{"colour","tappable","text"}],"ticked","title"}
@@ -536,12 +537,22 @@ static inline void screen_json(wp_buf *out, const wp_screen *s)
         }
         sj_put(out, "],\"clock_warning\":");
         sj_string(out, s->clock_warning);
+        sj_put(out, ",\"conflict_copies\":");
+        sj_string(out, s->conflict_copies);
         sj_put(out, ",\"damaged\":");
         sj_string(out, s->damaged_lines);
-        sj_put(out, ",\"folder\":");
+        sj_put(out, ",\"devices\":[");
+        for (size_t i = 0; i < s->device_count; i++) {
+            if (i)
+                sj_put(out, ",");
+            sj_string(out, s->devices[i].text);
+        }
+        sj_put(out, "],\"folder\":");
         sj_string(out, s->folder);
         sj_put(out, ",\"folder_error\":");
         sj_string(out, s->folder_error);
+        sj_put(out, ",\"this_device\":");
+        sj_string(out, s->this_device);
         sj_put(out, "}");
     } else {
         sj_put(out, "null");
@@ -833,7 +844,8 @@ static inline const char *screen_unset_mode(const wp_screen *s, int mode)
         for (int i = 0; i < 7; i++)
             if (!sj_zero_input(&s->budgets[i]))
                 return "budgets outside Settings";
-        if (s->folder || s->damaged_lines || s->clock_warning || s->folder_error)
+        if (s->folder || s->damaged_lines || s->clock_warning || s->folder_error ||
+            s->this_device || s->devices || s->device_count || s->conflict_copies)
             return "the Settings lines outside Settings";
     }
     if (s->task) {

@@ -1,4 +1,4 @@
-"""Reference for items and their fields: SPEC.md 0.1-0.5, section 2, 3.1."""
+"""Reference for items and their fields: SPEC.md 0.1-0.5, section 2 (2.5a too), 3.1."""
 
 import calendar
 import functools
@@ -20,7 +20,7 @@ WHITE_SPACE = frozenset(
     + list(range(0x09, 0x0E)) + list(range(0x2000, 0x200B)))
 
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-_KIND = re.compile(r"([tsgr])[0-9a-f]{16}")
+_KIND = re.compile(r"([tsgrd])[0-9a-f]{16}")
 
 
 def is_int(v, low, high):
@@ -194,12 +194,13 @@ FIELDS = {
     "g": {"seg": (_is_seg, None)},
     "r": {"run": (_is_run, None)},
     "settings": {"budget": (_is_budget, [480] * 7)},
+    "d": {"name": (_is_title, "")},                                   # 2.5a
 }
 
 
 @functools.lru_cache(maxsize=65536)
 def kind_of(item):
-    """'t', 's', 'g', 'r', 'settings', or None for an item that is never used."""
+    """'t', 's', 'g', 'r', 'd', 'settings', or None for an item that is never used."""
     if item == "settings":
         return "settings"
     m = _KIND.fullmatch(item)

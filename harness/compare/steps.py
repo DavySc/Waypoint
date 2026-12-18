@@ -26,6 +26,8 @@ REMOTE = "00000000000000ee"             # an install that is only lines
 PINNER = "00000000000000ff"             # its line stops every edit (1.12 step 3)
 REMOTE_LOG = REMOTE + ".log"
 PINNER_LOG = PINNER + ".log"
+NAMER = "00000000000000dc"              # an install that only names itself (1.15)
+NAMER_LOG = NAMER + ".log"
 WHOLE = 1 << 30                         # a tear after more bytes than any append has
 MINUTE = 60_000
 DAY = 86_400_000
@@ -88,6 +90,11 @@ STARTS = (570, 0, 719, 720, 1079, 1080, 1439, 600)
 # Days for 3.6: offsets from the day shown, and three fixed days.
 DAYS = (0, 1, 2, -1, 7, 3, "1970-01-01", "9999-12-31", "2028-02-29")
 LENGTHS = (30, 45, 60, 0, 10, 90, 240, 480, 1440, 20, 11, 29, 14)
+# What an interface gives as the device's name (1.15), cleaned or not (0.3,
+# 3.1), and what another install's lines write as its `name` (2.5a).
+DEVICE_NAMES = ("Office PC", " Pixel 8\t", "", "   ", "DESKTOP-7K2Q", "Office PC",
+                "e" * 230, "tab\there", "lone\ud800 name", "😀 phone", "\u3000", "office pc")
+REMOTE_NAMES = ("Laptop", " padded ", "", 5, None, "f" * 201)
 LASTS = 4                               # steps a fault lasts (Resolver._mend)
 STEP_TEXT = re.compile("[0-9]+/[0-9]+")
 END_OF_TIME = (datetime.date(9999, 12, 31) - datetime.date(1970, 1, 1)).days * DAY
@@ -227,6 +234,9 @@ VOCABULARY = {
     # covers: 0.1, 0.7, 6.6, 7.1, 7.3, 7.5, 8.2, 8.3
     "typed": (3, ("d", 8, "u", 4)),
     "typed_undo": (2, ("d", 8)),
+    # device names and the devices in Settings (docs/PLAN.md D-D)
+    # covers: 0.3, 1.1, 1.10, 1.12, 1.15, 2.5a, 3.1, 10.2
+    "device_name": (3, ("d", 12, 6)),
 }
 
 
@@ -936,6 +946,40 @@ class Resolver:
             yield ("press", d, "open_task", task)
         else:
             yield ("press", d, "untick" if card["ticked"] else "tick", task)
+
+    def _device_name(self, d, n, m):
+        """1.15: the interface gives the device's name after a start (m 0:
+        a restart first), or twice (m 1: the second is the same name); an
+        install that writes nothing else names itself, allowed or not (2.5a,
+        1.6), its line stamped now (m 2) or exactly two days before the
+        start of today (m 3); Settings is shown first (m 4, 5), and for m 5
+        a conflict copy is put in the folder and read, then the folder is
+        unavailable for a read pass and the name is given in that mode."""
+        if m == 0:
+            yield ("restart", d)
+        elif m in (2, 3):
+            value = REMOTE_NAMES[n % len(REMOTE_NAMES)]
+            ahead = 1
+            if m == 3:
+                ahead = self.world.devices[d].clock.today_start() - 2 * DAY - self.now(d)
+            line = self._line(d, [("d" + NAMER, "name", value)], ahead, by=NAMER)
+            yield ("append", d, NAMER_LOG, line)
+            yield ("read_pass", d)
+            return
+        elif m >= 4:
+            yield from self._to_view(d, "settings")
+        own = self.world.install_id(d)
+        if m == 5 and own is not None and self.world.folder(d) is not None:
+            copy = own + ".sync-conflict-20261207-090000-ABCDEFG.log"
+            yield ("append", d, copy, self._line(d, [(self._id("t"), "title", "Copy")], by=own))
+            yield ("read_pass", d)
+            yield ("fault", d, "available", False)
+            yield ("read_pass", d)
+        yield ("press", d, "set_device_name", DEVICE_NAMES[n])
+        if m == 1:
+            yield ("press", d, "set_device_name", DEVICE_NAMES[n])
+        elif m == 5:
+            yield ("fault", d, "available", True)
 
     def _start_next(self, d):
         """10.10: Start on the line of the next task (the glance names it in

@@ -72,6 +72,9 @@ class ScreenCodecTest {
         assertEquals("Changed from 30 min · Undo", run.lengthUndo.text)
         assertEquals(UndoField.LENGTH, run.lengthUndo.field)
         assertEquals(Stamp(1765100000000L, 3, "0123456789abcdef"), run.lengthUndo.stamp)
+        assertEquals("Saved 25 · Undo", run.typedUndo.text)
+        assertEquals("g00000000000000b7", run.typedUndo.task)
+        assertEquals(UndoField.SEGMENT, run.typedUndo.field)
         val job = s.parts[1].cards[1]
         assertNull(job.priority)
         assertEquals(Timer.START, job.timer)
@@ -107,6 +110,9 @@ class ScreenCodecTest {
         assertEquals(Input("45", true), t.length)
         assertTrue(t.hasStartControl)
         assertEquals(540, t.start)
+        assertEquals("How long did it take?", t.typedLabel)
+        assertEquals("25", t.typedMinutes.content)
+        assertEquals(1765100000000L, t.typedDone)
         assertEquals(
             listOf(
                 Step("s00000000000000c1", Input("Warm up", true), true, "run"),
@@ -204,6 +210,13 @@ class ScreenCodecTest {
         assertEquals(45, g.running?.len)
         assertEquals(1765090000000L, g.runStart)
         assertEquals("t00000000000000a2", g.next)
+        // 1.15 (v10)
+        assertEquals("This device: Office PC", s.thisDevice)
+        assertEquals(
+            listOf("Pixel 8 \u00b7 last change today", "\ud83d\ude00 laptop \u00b7 last change 3 days ago"),
+            s.devices,
+        )
+        assertEquals("1 conflict copy in the folder", s.conflictCopies)
     }
 
     @Test

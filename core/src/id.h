@@ -11,7 +11,8 @@ typedef enum wp_kind {
     WP_KIND_STEP,
     WP_KIND_SEGMENT,
     WP_KIND_RUN,
-    WP_KIND_SETTINGS
+    WP_KIND_SETTINGS,
+    WP_KIND_DEVICE /* 2.5a: `d` and an install id */
 } wp_kind;
 
 /* kind letter + 16 lowercase hex digits of the 8 bytes + NUL (0.3). */
