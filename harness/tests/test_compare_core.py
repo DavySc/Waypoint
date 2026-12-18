@@ -68,7 +68,7 @@ def test_structs_are_laid_out_as_the_header_says(tmp_path):
 def test_every_struct_of_the_header_is_mirrored():
     named = set(re.findall(r"^\} (wp_[a-z_]+);", header(), re.MULTILINE))
     enums = {"wp_status", "wp_field_kind", "wp_view", "wp_undo_field", "wp_colour",
-             "wp_timer_control", "wp_fold"}
+             "wp_timer_control", "wp_fold", "wp_repeat"}
     assert named - enums == set(ca.STRUCTS)
     assert "copy" not in dict(ca.WpFolder._fields_)        # HARNESS.md layer 1
     assert "(*copy)" not in header()
@@ -87,6 +87,7 @@ SAMPLE_ARGS = {
     "keep_length": (TASK,), "close_task": (TASK,), "close_note": (TASK,),
     "open_panel": ("2026-12-08",), "set_day_count": (3,), "fold_steps": (TASK,),
     "unfold_steps": (TASK,), "set_step_icon": (STEP, "book"),
+    "tick_step_of": (TASK, STEP), "untick_step_of": (TASK, STEP), "set_repeat": (TASK, "week"),
     "add_suggestion": ("Long run", "Usual on Sundays"),
     "take_back_suggestion": ("Long run", "Usual on Sundays"),
     "show_day": ("2026-12-08",), "open_add": ("2026-12-08", 2), "add_set_icon": ("book",),
@@ -103,7 +104,7 @@ def test_every_event_has_a_function_in_the_header():
     listed = views.__doc__.split("named after the draft core API")[1] \
         .split("An action can have had to wait")[0]
     controls = set(re.findall(r"([a-z_]+)\(", listed))
-    assert len(controls) == 59 and controls == set(ca.PRESSES)
+    assert len(controls) == 62 and controls == set(ca.PRESSES)
     assert views.EDITING <= controls
     app = Device(App).start()
     for name, (function, convert) in ca.PRESSES.items():

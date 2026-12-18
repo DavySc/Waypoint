@@ -35,6 +35,30 @@ wp_status wp_ui_begin(wp_core *core, bool *go)
     return wp_ui_status(core, e);
 }
 
+/* 2.7: the days whose occurrences the screen and the controls look at:
+   the days shown and the day after them (5.3: an offer reads the next
+   day), the days of the glance (10.8, in every view), and in the Month
+   view the days of its grid (10.9). */
+static void wp_ui_window(wp_core *core)
+{
+    wp_items_range ranges[WP_ITEMS_RANGES];
+    wp_date days[WP_DAYS_MAX];
+    size_t n = 0;
+    ranges[n++] = (wp_items_range){core->ui.day, wp_views_days(&core->ui, days) + 1};
+    if (wp_views_in_range(core->today)) /* not before the first refresh */
+        ranges[n++] = (wp_items_range){core->today, 2};
+    if (core->ui.view == WP_VIEW_MONTH) {
+        wp_date grid[42];
+        const size_t places = wp_views_month_grid(core->ui.month, grid);
+        size_t from = 0;
+        while (from < places && !wp_views_in_range(grid[from]))
+            from++;
+        if (from < places)
+            ranges[n++] = (wp_items_range){grid[from], places - from};
+    }
+    wp_items_window(&core->items, ranges, n);
+}
+
 wp_err wp_ui_items(wp_core *core, bool *ok)
 {
     wp_store *store = &core->store;
@@ -42,6 +66,8 @@ wp_err wp_ui_items(wp_core *core, bool *ok)
     wp_err e = wp_store_ensure_cache(store);
     if (e != WP_ERR_OK || store->exit != WP_OK)
         return e;
+    /* 2.7: the occurrences of the days shown and of the day after them. */
+    wp_ui_window(core);
     e = wp_items_get(&core->items, store);
     if (e == WP_ERR_CACHE) {
         store->due = WP_DUE_REBUILD; /* 1.9 */

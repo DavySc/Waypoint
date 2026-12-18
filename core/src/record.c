@@ -84,6 +84,26 @@ static void place_set(wp_place *place, const wp_json_doc *doc, size_t node)
     place->at = int_of(doc, wp_record_member(doc, node, "at"));
 }
 
+/* `repeat` (2.1), allowed: null or {"every", "until"}. */
+static void repeat_set(wp_repeat_rule *rule, const wp_json_doc *doc, size_t node)
+{
+    rule->every = WP_REPEAT_NEVER;
+    rule->has_until = false;
+    rule->until = (wp_date){0, 0, 0};
+    if (doc->nodes[node].kind == WP_JSON_NULL)
+        return;
+    size_t len;
+    const uint8_t *s = node_text(doc, wp_record_member(doc, node, "every"), &len);
+    rule->every = wp_repeat_every_of(s, len);
+    WP_ASSERT(rule->every != WP_REPEAT_NEVER);
+    size_t until = wp_record_member(doc, node, "until");
+    if (doc->nodes[until].kind != WP_JSON_NULL) {
+        s = node_text(doc, until, &len);
+        rule->has_until = wp_day_parse(s, len, &rule->until);
+        WP_ASSERT(rule->has_until);
+    }
+}
+
 void wp_record_task_init(wp_task_rec *task, const char id[18])
 {
     memcpy(task->id.text, id, 18);
@@ -103,11 +123,31 @@ void wp_record_task_init(wp_task_rec *task, const char id[18])
     task->done_at = 0;
     task->kept = 0;
     task->deleted = false;
+    task->repeat.every = WP_REPEAT_NEVER;
+    task->repeat.has_until = false;
+    task->repeat.until = (wp_date){0, 0, 0};
+    task->has_occ = false;
+    memset(&task->occ_task, 0, sizeof task->occ_task);
+    task->occ_day = (wp_date){0, 0, 0};
+    task->own_place = false;
     task->visible = false;
     task->steps_visible = 0;
     task->steps_done = 0;
+    task->occurrence = false;
+    task->unwritten = false;
+    task->series = false;
+    task->series_index = SIZE_MAX;
+    task->rule_day = (wp_date){0, 0, 0};
+    task->repeat_shown = WP_REPEAT_NEVER;
+    task->ticks = NULL;
+    task->tick_count = 0;
     task->key = (const uint8_t *)"";
     task->key_len = 0;
+    memset(&task->own, 0, sizeof task->own);
+    task->own.title = task->title;
+    task->own.icon = task->icon;
+    task->own.place = task->place;
+    task->own.key = task->key;
     task->measured = 0;
     task->timed = false;
     task->samples = NULL;
@@ -176,6 +216,7 @@ wp_err wp_record_task_set(wp_task_rec *task, const uint8_t *field, size_t field_
         task->prio = (int)int_of(doc, node);
     } else if (FIELD_IS("place")) {
         place_set(&task->place, doc, node);
+        task->own_place = true;
     } else if (FIELD_IS("pos")) {
         task->pos = int_of(doc, node);
     } else if (FIELD_IS("len")) {
@@ -187,6 +228,20 @@ wp_err wp_record_task_set(wp_task_rec *task, const uint8_t *field, size_t field_
         task->kept = (int)int_of(doc, node);
     } else if (FIELD_IS("deleted")) {
         task->deleted = bool_of(doc, node);
+    } else if (FIELD_IS("repeat")) {
+        repeat_set(&task->repeat, doc, node);
+    } else if (FIELD_IS("occ")) {
+        task->has_occ = n->kind != WP_JSON_NULL;
+        if (task->has_occ) {
+            size_t len;
+            const uint8_t *s = node_text(doc, wp_record_member(doc, node, "task"), &len);
+            WP_ASSERT(len == 17);
+            memcpy(task->occ_task.text, s, 17);
+            task->occ_task.text[17] = '\0';
+            s = node_text(doc, wp_record_member(doc, node, "day"), &len);
+            const bool parsed = wp_day_parse(s, len, &task->occ_day);
+            WP_ASSERT(parsed);
+        }
     }
     return WP_ERR_OK;
 }

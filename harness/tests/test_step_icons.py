@@ -188,7 +188,7 @@ class StepIconWritesTheTask(Install):
 class StepIconOnTheCardToo(Install):
     def _control(self, name, args):
         if name == "set_step_icon":
-            return self.step_shown(args[0])
+            return self.step_shown(args[0], self.step_task(args[0]))
         return super()._control(name, args)
 
 

@@ -51,6 +51,7 @@ VIEWS = ("day", "todo", "settings", "month")
 COLOURS = ("plain", "amber", "grey")
 TIMERS = (None, "start", "stop")
 FOLDS = (None, "folded", "unfolded")             # wp_fold
+REPEATS = (None, "day", "weekday", "week", "month")   # wp_repeat (3.13)
 UNDO_FIELDS = ("place", "len", "deleted", "seg")
 FIELD_KINDS = ("title", "length", "step_title", "budget", "create_task",
                "create_todo", "create_step", "minutes_spent",
@@ -150,7 +151,8 @@ class WpCard(Structure):
                 ("timer", c_int), ("timer_display", c_char_p),
                 ("length_undo", WpUndoOffer),
                 ("fold", c_int), ("steps", POINTER(WpCardStep)), ("step_count", c_size_t),
-                ("typed_undo", WpUndoOffer)]
+                ("typed_undo", WpUndoOffer),
+                ("repeat", c_int)]
 
 
 class WpGroup(Structure):
@@ -248,7 +250,8 @@ class WpScreen(Structure):
         ("has_next", c_bool), ("next", WpId),
         ("typed_label", c_char_p), ("typed_minutes", WpInput), ("typed_done", c_int64),
         ("this_device", c_char_p), ("devices", POINTER(WpDeviceLine)),
-        ("device_count", c_size_t), ("conflict_copies", c_char_p)]
+        ("device_count", c_size_t), ("conflict_copies", c_char_p),
+        ("task_has_repeat_control", c_bool), ("task_repeat", c_int)]
 
 
 STRUCTS = {"wp_clock": WpClock, "wp_random": WpRandom, "wp_folder": WpFolder,
@@ -505,7 +508,13 @@ def _card(card):
                        "icon": from_c_text(card.steps[i].icon)} for i in range(card.step_count)],
             "typed_undo": None if card.typed_undo.text is None else {  # 6.6, 7.5
                 "item": _id(card.typed_undo.task), "text": from_c_text(card.typed_undo.text),
-                "stamp": _stamp(card.typed_undo.stamp)}}
+                "stamp": _stamp(card.typed_undo.stamp)},
+            "repeat": _repeat(card.repeat)}
+
+
+def _repeat(value):
+    """A wp_repeat as the reference shows it (3.13): None for WP_REPEAT_NEVER."""
+    return REPEATS[value] if 0 <= value < len(REPEATS) else value
 
 
 def _cards(pointer, count):
@@ -590,7 +599,9 @@ def screen_from_c(c):
                        "create_step": _input(c.create_step),
                        "typed": None if c.typed_label is None else {      # 6.6
                            "text": from_c_text(c.typed_label),
-                           "minutes": _input(c.typed_minutes), "done": c.typed_done}}
+                           "minutes": _input(c.typed_minutes), "done": c.typed_done},
+                       "has_repeat_control": bool(c.task_has_repeat_control),
+                       "repeat": _repeat(c.task_repeat)}
     if c.panel_open:
         out["panel_day"] = c.panel_day.text.decode("ascii")
         out["panel"] = [{"task": _id(o.task), "title": from_c_text(o.title),
@@ -675,6 +686,7 @@ def screen_to_c(screen):
         typed = card.get("typed_undo")
         out.typed_undo = c_undo(None, 0) if typed is None else c_undo(
             dict(typed, task=typed["item"]), 3)
+        out.repeat = REPEATS.index(card["repeat"])
         return out
 
     def array(kind, values):
@@ -738,6 +750,8 @@ def screen_to_c(screen):
             c.typed_label = text(task["typed"]["text"])
             c.typed_minutes = c_input(task["typed"]["minutes"])
             c.typed_done = task["typed"]["done"]
+        c.task_has_repeat_control = task["has_repeat_control"]
+        c.task_repeat = REPEATS.index(task["repeat"])
     if screen["panel"] is not None:
         offers = []
         for offer in screen["panel"]:
@@ -862,6 +876,12 @@ PRESSES = {
     "tick_step": ("wp_tick_step", "task"),
     "untick_step": ("wp_untick_step", "task"),
     "delete_step": ("wp_delete_step", "task"),
+    "tick_step_of": ("wp_tick_step_of", lambda task, step: (
+        WpId(task.encode("ascii")), WpId(step.encode("ascii")))),
+    "untick_step_of": ("wp_untick_step_of", lambda task, step: (
+        WpId(task.encode("ascii")), WpId(step.encode("ascii")))),
+    "set_repeat": ("wp_set_repeat", lambda task, every: (
+        WpId(task.encode("ascii")), c_int(REPEATS.index(every)))),
     "set_step_icon": ("wp_set_step_icon", lambda step, icon: (
         WpId(step.encode("ascii")), icon.encode("ascii"))),
     "move_step": ("wp_move_step", lambda step, before: (

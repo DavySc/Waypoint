@@ -242,11 +242,12 @@ M3 = Scope(
           ("glance",), ("day", "next"), ("task", "typed")) + DEVICE_LINES,
     card_drop=("timer", "timer_display", "len_undo", "len_undo_stamp", "typed_undo"),
     # 0.7, 2.1-2.6, 3.1-3.9, 4.1-4.4, 10.2: the rules of M3 (docs/PLAN.md, gate after wave 5)
-    rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 7)]
-    + ["3.%d" % i for i in range(1, 10)] + ["4.%d" % i for i in range(1, 5)],
+    # and 2.7, 3.13 (repeating tasks, docs/PLAN.md D-R-14)
+    rules=["0.7", "10.2"] + ["2.%d" % i for i in range(1, 8)]
+    + ["3.%d" % i for i in range(1, 10)] + ["3.13"] + ["4.%d" % i for i in range(1, 5)],
     plant_files=("test_fields", "test_views", "test_screen", "test_lists", "test_steps",
                  "test_tasks", "test_values", "test_hand_order", "test_card_steps",
-                 "test_step_icons", "test_usual_length"),
+                 "test_step_icons", "test_repeat", "test_usual_length"),
     card_notes=True,
     how_long=True,
 )
@@ -382,10 +383,16 @@ _TIMER = ("differs only in the timer (6.1-6.2, 10.3, 10.4): M4, no timer runs, a
 _TIMER_RULE = ("differs only in the timer rule of 3.4 and 3.5 (ending the own running timer): "
                "D-M3-10 leaves it out of M3, the scope's reference has no timer rule "
                "(`_timer_rule` gives no writes), and no M3 step starts a timer")
-_GLANCE_TICK = ("reachable, rare (not within the first 1000 sequences of the scope's corpus "
-                "since the glance, docs/PLAN.md D-E-4): a step's tick taken on a folded card "
-                "of a day after the next, where the glance does not show the step either; "
-                "the whole comparison and test_card_steps.py find it")
+_SUGGESTED = ("differs only in the suggested tasks of 4.5 (which candidates the To-do list "
+              "offers): they came after M4, their controls are not pressed and the "
+              "suggestions are projected away; the whole comparison finds it")
+_TYPED = ("differs only in time entered after the fact (6.6): M5 (docs/PLAN.md D-L-9); "
+          "the scope's reference has no task untimed today, so its field and Save are "
+          "never shown or taken")
+# test_card_steps.TickOnAFoldedCard, test_views.ANoteOfAnyTaskInTheTaskView,
+# DeleteOnAListedTaskNotShown and DeleteOnlyInTheTaskView were on these lists
+# from PR 77; with repeating tasks the whole comparison misses them too
+# (plants.KNOWN_MISSES), so they are no plants of a scope.
 KNOWN_MISSES = {
     "compare.EnterSavesTheMinutesSpent": _QUESTION,
     "test_fields.EnterInTheMinutesFieldIsNoAction": _QUESTION,
@@ -529,7 +536,7 @@ KNOWN_MISSES = {
     "test_hand_order.PosThenId":
         "reachable, rare (not within the first 1000 sequences of the M3 corpus): two tasks "
         "of one list with the same `pos` (written elsewhere, or kept through 3.3 or 3.7) "
-        "whose old key and id order differ; the M4 scope, the whole comparison and "
+        "whose old key and id order differ; the whole comparison and "
         "test_hand_order.py find it",
     "test_fields.NothingClosesBetweenTheCommitAndTheAction":
         "reachable, rare (not within the first 4000 sequences of the M3 corpus since the "
@@ -540,13 +547,12 @@ KNOWN_MISSES = {
         "reachable, rare (not within the first 1000 sequences of the M3 corpus): an "
         "unfolded card whose last visible step goes and then a new one comes; the whole "
         "comparison and test_card_steps.py find it",
-    # The delete control of a To-do card (10.7, #63) with the steps of PR 57:
-    # the whole comparison finds this one now (sequence 479), so it is a
-    # plant of the scopes too.
-    "test_views.DeleteOnAListedTaskNotShown":
-        "reachable, rare (not within the first 1000 sequences of the M3 corpus): a delete "
-        "pressed for a task of the To-do list while Settings is shown, where the list and "
-        "its delete control are not (10.7); the whole comparison and test_views.py find it",
+    # Repeating tasks (docs/PLAN.md D-R-14): the `len` offer of a series on each card.
+    "test_repeat.LenUndoOnFirstOnly": _UNDO,
+    # Three plants the whole comparison now finds (plants.py), so plants of this scope:
+    "test_fields.SaveWithoutTheCommitBefore": _QUESTION,
+    "test_lists.LenLineForAHiddenTask": _UNDO,
+    "test_lists.LenLineForADeletedTaskOnly": _UNDO,
     "test_views.PanelOfTheFirstDayOnly": _PANEL,
     "test_views.PanelOfAnyDay": _PANEL,
     "test_views.MoveFromTheFirstDay": _PANEL,
@@ -554,15 +560,23 @@ KNOWN_MISSES = {
     "test_views.NoMovedLineOfTheTodoListBesideTheDay": _UNDO,
     "test_screen.LengthTextOnTheRunningCard": _TIMER,
     "test_screen.TaskViewWithoutTheTimer": _TIMER,
+    # Suggested tasks with repeating tasks (docs/PLAN.md D-R-17): the next step
+    # of an occurrence as a candidate.
+    "test_repeat.NextStepByTheSeriesSteps": _SUGGESTED,
+    # Repeating tasks with the timer (docs/PLAN.md D-R-18): no timer runs
+    # before M5.
+    "test_repeat.TimerGoesOnOnTheSeries": _TIMER_RULE,
+    "test_repeat.TimerOnTheSeries": _TIMER,
     # The glance, the next task and the usual length (docs/PLAN.md D-E-11):
     # two plants the whole comparison finds again count under the scopes, the
     # note of a task with no length is M6, and a step's tick on a folded card
     # is now taken from the glance for a task of today or the next day.
-    "test_fields.SaveWithoutTheCommitBefore": _QUESTION,
     "test_usual_length.NoNoteWithoutALength": _NOTE,
     "test_usual_length.GuessWithoutALength": _NOTE,
     "test_usual_length.KeepZeroMinutes": _NOTE,
-    "test_card_steps.TickOnAFoldedCard": _GLANCE_TICK,
+    # Edge batch 2 with repeating tasks (docs/PLAN.md "Repeating tasks", merge
+    # with edge batch 2): 6.6 on an occurrence.
+    "test_repeat.TypedOnTheSeries": _TYPED,
 }
 
 
@@ -577,32 +591,31 @@ _PLAIN = ("differs only in the Python type of a part of the screen (a dict subcl
           "plain data, as screen_from_c gives the core's; the whole comparison finds it")
 M4_KNOWN_MISSES = dict(
     {name: why for name, why in KNOWN_MISSES.items()
-     if why in (_QUESTION, _NOTE, _TIMER, _TIMER_RULE) and name not in _M4_FOUND},
+     if why in (_QUESTION, _NOTE, _TIMER, _TIMER_RULE, _SUGGESTED, _TYPED) and name not in _M4_FOUND},
     **{
         "test_views.OpeningANoteKeepsThePanel": _NOTE,
         "test_screen.TextsAsObjects": _PLAIN,
+        "test_hand_order.PosThenId":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
+            "repeating tasks merged with PR 77 changed it): two tasks of one list with the "
+            "same `pos` whose old key and id order differ; the whole comparison and "
+            "test_hand_order.py find it",
+        # Repeating tasks with the To-do groups (#56) and the notes on the core
+        # (#62) in one corpus (docs/PLAN.md "Repeating tasks", Progress): two
+        # plants the M4 corpus found (sequences 395 and 106) it no longer finds
+        # within 1000.
+        "test_fields.InputTestedBeforeCleaning":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
+            "repeating tasks changed it): input that differs from the field's content "
+            "only by what 0.3 cleans away; the M3 scope, the whole comparison and "
+            "test_fields.py find it",
+        "test_fields.NothingClosesBetweenTheCommitAndTheAction":
+            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
+            "repeating tasks changed it): a commit before Delete that a refresh would have "
+            "followed by closing the task view; the whole comparison and test_fields.py "
+            "find it",
         # Step icons (docs/PLAN.md D-I-5) changed the corpus: two plants the M4
         # corpus found it no longer finds within 1000 sequences.
-        "test_views.MoveFromTheFirstDay":
-            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
-            "step icons changed it): Move to next day from the panel of a day shown other "
-            "than the first; the whole comparison and test_views.py find it",
-        "test_views.DeleteOnTheCard":
-            "reachable, rare (not within the first 1000 sequences of the M4 corpus since "
-            "step icons changed it): Delete pressed for a card of the view whose task view "
-            "is not open (a press that waited while its task view closed); the whole "
-            "comparison and test_views.py find it",
-        "test_views.DeleteOnlyInTheTaskView":
-            "reachable, rare (not within the first 1000 sequences of the M4 corpus; "
-            "sequence 1972 finds it): the delete of a To-do card with no task view open "
-            "(10.7); the whole comparison and the M3 scope find it, and test_views.py",
-        # As under M3: found by the whole comparison since the steps of PR 57
-        # (sequence 479), so a plant of the scope, which its corpus does not find.
-        "test_views.DeleteOnAListedTaskNotShown":
-            "reachable, rare (not within the first 1000 sequences of the M4 corpus): a delete "
-            "pressed for a task of the To-do list while Settings is shown, where the list and "
-            "its delete control are not (10.7); the whole comparison and test_views.py find it",
-        "test_card_steps.TickOnAFoldedCard": _GLANCE_TICK,
     })
 
 
@@ -648,7 +661,6 @@ M5_KNOWN_MISSES = dict(
         # test_hand_order.PosOrdersTasksWithAStart was here; the whole comparison
         # misses it too (plants.KNOWN_MISSES), so it is no plant of the scope.
         # The glance steps (docs/PLAN.md D-E-11) changed the M5 corpus.
-        "test_card_steps.TickOnAFoldedCard": _GLANCE_TICK,
         "test_fields.SaveWithoutTheCommitBefore":
             "reachable, rare (not within the first 1000 sequences of the M5 corpus): Save "
             "of the question of 6.5 while a field of the task view is dirty; the whole "
@@ -656,19 +668,25 @@ M5_KNOWN_MISSES = dict(
         "test_hand_order.PosThenId":
             "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
             "the glance steps changed it): two tasks of one list with the same `pos` whose "
-            "old key and id order differ; the whole comparison and the M4 scope find it",
-        "test_views.DeleteOnTheCard":
+            "old key and id order differ; the whole comparison and test_hand_order.py find it",
+        # Repeating tasks merged with PR 77 (docs/PLAN.md D-R-18) changed the
+        # M5 corpus.
+        "test_repeat.NextStepByTheSeriesSteps": _SUGGESTED,
+        "test_card_steps.FoldForgottenWithoutSteps":
             "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
-            "the glance steps changed it): Delete pressed for a card of the view whose "
-            "task view is not open; the whole comparison and test_views.py find it",
-        "test_views.DeleteOnlyInTheTaskView":
+            "repeating tasks changed it; sequence 751 before): the fold of a card whose "
+            "task has no visible step, kept across days; the whole comparison (sequence 44), "
+            "the M4 scope and test_card_steps.py find it",
+        "test_lists.DeletedLineOnlyWhenTheNewestIsOnOffer":
             "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
-            "the glance steps changed it): the delete of a To-do card with no task view "
-            "open (10.7); the whole comparison and the M3 scope find it",
-        "test_views.DeleteOnAListedTaskNotShown":
-            "reachable, rare (not within the first 1000 sequences of the M5 corpus): a delete "
-            "pressed for a task of the To-do list while Settings is shown, where the list and "
-            "its delete control are not (10.7); the whole comparison and test_views.py find it",
+            "repeating tasks changed it; sequence 17 before): the deleted line of 7.5 when "
+            "an older delete is the one on offer; the whole comparison (sequence 9), the M4 "
+            "scope and test_lists.py find it",
+        "test_views.StartOnACardThatIsNotShown":
+            "reachable, rare (not within the first 1000 sequences of the M5 corpus since "
+            "repeating tasks changed it; sequence 764 before): the timer control pressed for "
+            "a card the view does not show; the whole comparison (sequence 202) and "
+            "test_views.py find it",
     })
 
 

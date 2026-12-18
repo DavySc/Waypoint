@@ -446,6 +446,28 @@ wp_status wp_move_step(wp_core *core, wp_id step, const wp_id *before);
    docs/PLAN.md "Step icons", D-I-2 to D-I-4).  As wp_set_icon for a task:
    `icon` is a name of 10.6; the control offers only those. */
 wp_status wp_set_step_icon(wp_core *core, wp_id step, const char *icon);
+/* 3.8 on an occurrence (2.7; docs/PLAN.md "Repeating tasks", D-R-12):
+   the tick control of `step` on the card or in the task view of `task`.
+   Thursday's and Friday's cards of one series show the same step ids, so
+   the control names its task; wp_tick_step(step) is the control of the
+   open task view when it shows the step, else of the step's own task
+   (for a step of a series that is never shown: it does nothing). */
+wp_status wp_tick_step_of(wp_core *core, wp_id task, wp_id step);
+wp_status wp_untick_step_of(wp_core *core, wp_id task, wp_id step);
+/* 3.13: the repeat control of the open task view of `task` (shown while
+   wp_screen.task_has_repeat_control).  WP_REPEAT_NEVER stops the repeat
+   after this occurrence (on a task that does not repeat: nothing).  A
+   task that becomes a series is replaced by its first occurrence, whose
+   task view is then open.  A value outside the enum is
+   WP_INVALID_ARGUMENT. */
+typedef enum wp_repeat {
+    WP_REPEAT_NEVER = 0,
+    WP_REPEAT_DAY,
+    WP_REPEAT_WEEKDAY,
+    WP_REPEAT_WEEK,
+    WP_REPEAT_MONTH
+} wp_repeat;
+wp_status wp_set_repeat(wp_core *core, wp_id task, wp_repeat repeat);
 /* 3.10.  A tap on "Change" in Settings is a user action of its own
    (it commits a dirty field, 0.7, and ends "Cannot use this folder");
    the shell then shows its folder picker.  A picker the user cancels is
@@ -572,7 +594,9 @@ typedef enum wp_timer_control { WP_TIMER_NONE = 0, WP_TIMER_START, WP_TIMER_STOP
 typedef enum wp_fold { WP_FOLD_NONE = 0, WP_FOLD_FOLDED, WP_FOLD_UNFOLDED } wp_fold;
 
 /* A step on an unfolded card (10.7): its stored title, a tick control
-   (a tap is wp_tick_step, or wp_untick_step when `ticked`) and its icon. */
+   (a tap is wp_tick_step_of(card task, step), or wp_untick_step_of when
+   `ticked`; wp_tick_step(step) does for a task that does not repeat)
+   and its icon. */
 typedef struct wp_card_step {
     wp_id step;
     const char *title;
@@ -601,6 +625,9 @@ typedef struct wp_card {
        WP_UNDO_SEGMENT, `task` the segment's id; `text` NULL when none.
        Not a control of the glance (10.8). */
     wp_undo_offer typed_undo;
+    /* 3.13: the rule of an occurrence's series, WP_REPEAT_NEVER for a
+       task that does not repeat or whose series stops after it. */
+    wp_repeat repeat;
 } wp_card;
 
 /* A group of the To-do list (4.1): "High", "Medium", "Low", "To-do",
@@ -882,6 +909,10 @@ typedef struct wp_screen {
     const wp_device_line *devices;
     size_t device_count;
     const char *conflict_copies;
+    /* The task view (10.7), when open: the repeat control of 3.13 and
+       the rule it shows (as wp_card.repeat). */
+    bool task_has_repeat_control;
+    wp_repeat task_repeat;
 } wp_screen;
 
 /* Everything shown, now (the clock is read at this moment, 0.1), after

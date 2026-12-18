@@ -116,8 +116,9 @@ def test_every_step_and_event_runs():
     controls = set(re.findall(r"([a-z_]+)\(", listed))
     # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
     # set_step_icon: D-I-4; suggestions: 3.11, 4.5; the Month view and the add sheet: D-MA-5;
-    # save_typed_minutes: D-L-4; set_device_name (no control, the name of 1.15): D-D-6
-    assert len(controls) == 59 and OUTSIDE_THE_CORPUS <= controls
+    # tick_step_of, untick_step_of, set_repeat: D-R-12; save_typed_minutes: D-L-4;
+    # set_device_name (no control, the name of 1.15): D-D-6
+    assert len(controls) == 62 and OUTSIDE_THE_CORPUS <= controls
     assert {"press " + name for name in controls - OUTSIDE_THE_CORPUS} <= set(REACHED.events)
     assert not {"press " + name for name in OUTSIDE_THE_CORPUS} & set(REACHED.events)
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
@@ -538,8 +539,8 @@ def test_the_scope_reaches_every_event_of_the_milestone():
     pressed = {name[len("press "):] for name in SCOPED.events if name.startswith("press ")}
     assert pressed == set(PRESSES) - M3.presses - OUTSIDE_THE_CORPUS
     # set_day_count: D-V-1; drop_on_todo, drop_on_day: D-O-6; fold_steps, unfold_steps: D-S-4;
-    # set_step_icon: D-I-4
-    assert len(pressed) == 27
+    # set_step_icon: D-I-4; tick_step_of, untick_step_of, set_repeat: D-R-12
+    assert len(pressed) == 30
     for event in ("field_changed", "field_enter", "read_pass", "thirty", "advance", "jump", "zone",
                   "deliver", "append", "remove", "damage", "restart", "reinstall", "second",
                   "put", "unreadable", "fault_at", "power",
@@ -661,7 +662,9 @@ M4_HINTS = measure.load_hints(M4)
 M4_PLANTS = [(n, cls) for n, cls in EVERY
              if M4.has_plant(n, cls) and n not in plants.KNOWN_MISSES]
 M4_MISSES = scope.M4_KNOWN_MISSES
-M4_REACHED = 400                        # sequences of the M4 corpus the reach tests look at
+# Sequences of the M4 corpus the reach tests look at: 600 since repeating
+# tasks changed the corpus (its first Move on a blue offer is sequence 554).
+M4_REACHED = 600
 M4_LATER_KEYS = ("note", "question", "glance")
 M4_LATER_CARD_KEYS = ("timer", "timer_display")
 

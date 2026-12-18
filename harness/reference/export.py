@@ -49,10 +49,13 @@ class Export:
         visible = [t for t in self.task_ids() if self.visible(t)]
         placed = sorted({self.value(t, "place")["day"] for t in visible
                          if self.value(t, "place") is not None})
+        have = set(visible)
         out = []
         for day in placed:
             for part in self.day_parts(day):
-                out.extend(part)
+                # 12.2: of the occurrences of a day (2.7), those the cache
+                # has an entry for.
+                out.extend(t for t in part if t in have)
         rest = [t for t in visible if self.value(t, "place") is None]
         rest.sort(key=lambda t: (self.value(t, "created"), t.encode()))
         return out + rest
@@ -74,7 +77,7 @@ class Export:
 
     def _step_fields(self, task, step):
         return ("step", step, task, self.value(step, "title"), self.value(step, "icon"),
-                "", "", "", "", "", "", "yes" if self.value(step, "done") else "", "", "")
+                "", "", "", "", "", "", "yes" if self.step_ticked(task, step) else "", "", "")
 
     def export_text(self):
         """12.2: the export text, as a str (the caller encodes it as UTF-8)."""

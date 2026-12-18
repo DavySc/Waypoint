@@ -1,4 +1,4 @@
-// covers: 0.1, 0.7, 1.15, 2.6, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7, 3.12, 10.8, 10.9, 10.10, 6.6, 7.5
+// covers: 0.1, 0.7, 1.15, 2.6, 2.7, 3.11, 4.5, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4.1, 4.2, 4.3, 4.4, 10.1, 10.2, 10.6, 10.7, 3.12, 3.13, 10.8, 10.9, 10.10, 6.6, 7.5
 /* Checks of WO-3.12 (core/src/api_ui.c, and the control tests of api_store.c) on the C fakes of H11:
    every control of waypoint.h, wp_time_passed and wp_screen_now of the real core (wp_open), with
    harness/vectors api_ui.tsv from reference/views.py and reference/storage.py App under the M3
@@ -488,6 +488,16 @@ static wp_day first_day(const wp_core *core)
     return d;
 }
 
+/* 3.13: "~" is Never, else an `every` of 2.1. */
+static wp_repeat repeat_of(const char *s)
+{
+    static const char *every[] = {"day", "weekday", "week", "month"};
+    for (int k = 0; k < 4; k++)
+        if (strcmp(s, every[k]) == 0)
+            return (wp_repeat)(WP_REPEAT_DAY + k);
+    return WP_REPEAT_NEVER;
+}
+
 static int undo_field_of(const char *s)
 {
     return strcmp(s, "place") == 0 ? WP_UNDO_PLACE
@@ -564,11 +574,26 @@ static wp_status do_press(wp_core *core, const char *name, const char *args)
         st = wp_delete_step(core, id_of(a[0]));
     else if (IS("set_step_icon"))
         st = wp_set_step_icon(core, id_of(a[0]), a[1]);
+    else if (IS("tick_step_of"))
+        st = wp_tick_step_of(core, id_of(a[0]), id_of(a[1]));
+    else if (IS("untick_step_of"))
+        st = wp_untick_step_of(core, id_of(a[0]), id_of(a[1]));
+    else if (IS("set_repeat"))
+        st = wp_set_repeat(core, id_of(a[0]), repeat_of(a[1]));
     else if (IS("move_step")) {
         wp_id before = {{0}};
         if (strcmp(a[1], "~") != 0)
             before = id_of(a[1]);
         st = wp_move_step(core, id_of(a[0]), strcmp(a[1], "~") == 0 ? NULL : &before);
+    } else if (IS("drop_on_todo") || IS("drop_on_day")) {
+        const char *b = IS("drop_on_todo") ? a[1] : a[3];
+        wp_id before = {{0}};
+        if (strcmp(b, "~") != 0)
+            before = id_of(b);
+        st = IS("drop_on_todo")
+                 ? wp_drop_on_todo(core, id_of(a[0]), strcmp(b, "~") == 0 ? NULL : &before)
+                 : wp_drop_on_day(core, id_of(a[0]), day_of(a[1]), atoi(a[2]),
+                                  strcmp(b, "~") == 0 ? NULL : &before);
     } else if (IS("change_folder_tapped"))
         st = wp_change_folder_tapped(core);
     else if (IS("change_folder"))
@@ -4363,6 +4388,360 @@ static void test_add_sheet_edges(void)
     seq_end(&q);
 }
 
+/* ---- 2.7, 3.13: the edges of repeating tasks (docs/PLAN.md D-R-14, D-R-18) --------------------- */
+
+#define RS1 "s00000000000000e1"
+#define RS2 "s00000000000000e2"
+#define RS3 "s00000000000000e3"
+#define RS4 "s00000000000000e4"
+
+/* A line of the other writer, applied to the cache as a read pass does. */
+static void rep_apply(seq *q, const char *writes)
+{
+    static int64_t l = 1800001000000; /* after the stamps of the own edits of a test */
+    uint8_t line[2048];
+    size_t n = make_line(line, sizeof line, l++, writes);
+    bool valid = false;
+    vec_check(wp_test_apply_line(q->core, line, n, &valid) == WP_OK && valid, NULL, "2.7",
+              "setup: a line of the other writer: %s", writes);
+}
+
+/* An id that is none (0.1): a text of another length. */
+static wp_id no_id(const char *text)
+{
+    wp_id id;
+    memset(&id, 0, sizeof id);
+    snprintf(id.text, sizeof id.text, "%s", text);
+    return id;
+}
+
+static wp_id occ_of(const char *series, const char *day)
+{
+    wp_id s = id_of(series), out;
+    wp_repeat_occ_id(&s, wp_day_today(atoi(day), atoi(day + 5), atoi(day + 8)), &out);
+    return out;
+}
+
+/* N1 "Report" on today with three steps, Wake (ticked), Dress and Shoes; N2 on the To-do list with
+   the step Draft; the view and task view given. */
+static void rep_start(seq *q, const char *ui)
+{
+    api_device5(q);
+    seq_start(q);
+    rep_apply(q, "[\"" RS1 "\",\"task\",\"" N1 "\"],[\"" RS1 "\",\"title\",\"Wake\"],[\"" RS1
+                 "\",\"pos\",1],[\"" RS1 "\",\"done\",true],[\"" RS2 "\",\"task\",\"" N1
+                 "\"],[\"" RS2 "\",\"title\",\"Dress\"],[\"" RS2 "\",\"pos\",2]");
+    rep_apply(q,
+              "[\"" RS3 "\",\"task\",\"" N1 "\"],[\"" RS3 "\",\"title\",\"Shoes\"],[\"" RS3
+              "\",\"pos\",3],[\"" RS4 "\",\"task\",\"" N2 "\"],[\"" RS4 "\",\"title\",\"Draft\"]");
+    put_ui(q->core, ui);
+    load_items(q);
+}
+
+/* rep_start, then N1 made to repeat every day from its task view (the view is then its first
+   occurrence's). */
+static void rep_series(seq *q, const char *ui)
+{
+    rep_start(q, "day," DAY4 "," N1);
+    vec_check(wp_set_repeat(q->core, id_of(N1), WP_REPEAT_DAY) == WP_OK, NULL, "3.13",
+              "setup: Every day");
+    put_ui(q->core, ui);
+    load_items(q);
+}
+
+typedef struct rep_case {
+    const char *name;
+    const char *ui;
+    bool series;
+    wp_status (*call)(wp_core *);
+} rep_case;
+
+#define FIRST4 occ_of(N1, DAY4)
+CALL(r_repeat_plain, wp_set_repeat(core, id_of(N1), WP_REPEAT_WEEKDAY))
+CALL(r_repeat_never, wp_set_repeat(core, FIRST4, WP_REPEAT_NEVER))
+CALL(r_repeat_week, wp_set_repeat(core, FIRST4, WP_REPEAT_WEEK))
+CALL(r_tick_of, wp_tick_step_of(core, FIRST4, id_of(RS2)))
+CALL(r_untick_of, wp_untick_step_of(core, FIRST4, id_of(RS1)))
+CALL(r_icon_of, wp_set_icon(core, FIRST4, "run"))
+CALL(r_prio_of, wp_set_priority(core, FIRST4, 2))
+CALL(r_start_of, wp_set_start(core, FIRST4, 500))
+CALL(r_part_of, wp_put_on_day(core, FIRST4, day_of(DAY4), 3))
+CALL(r_move_of, wp_put_on_day(core, FIRST4, day_of(TOMORROW4), 2))
+CALL(r_done_of, wp_tick(core, FIRST4))
+CALL(r_icon_plain, wp_set_icon(core, id_of(N1), "run"))
+CALL(r_prio_plain, wp_set_priority(core, id_of(N1), 2))
+CALL(r_tick_plain, wp_tick_step_of(core, id_of(N1), id_of(RS2)))
+
+static const rep_case rep_cases[] = {
+    {"Set the repeat of a task with a ticked step", "day," DAY4 "," N1, false, r_repeat_plain},
+    {"Never on an occurrence", "-", true, r_repeat_never},
+    {"Every week on an occurrence", "-", true, r_repeat_week},
+    {"a step's tick on an occurrence", "-", true, r_tick_of},
+    {"a step's un-tick on an occurrence", "-", true, r_untick_of},
+    {"the icon from an occurrence", "-", true, r_icon_of},
+    {"the priority from an occurrence", "-", true, r_prio_of},
+    {"the start time from an occurrence", "-", true, r_start_of},
+    {"the part from an occurrence", "-", true, r_part_of},
+    {"a step's tick on an occurrence's card of the glance", "settings," DAY4 ",-", true, r_tick_of},
+    {"an occurrence moved to tomorrow", "-", true, r_move_of},
+    {"an occurrence ticked", "-", true, r_done_of},
+    {"the icon of a task", "day," DAY4 "," N1, false, r_icon_plain},
+    {"the priority of a task", "day," DAY4 "," N1, false, r_prio_plain},
+    {"a step's tick of a task", "day," DAY4 "," N1, false, r_tick_plain},
+};
+
+static void rep_setup(seq *q, const rep_case *c)
+{
+    if (!c->series) {
+        rep_start(q, c->ui);
+        return;
+    }
+    char ui[64];
+    wp_id first = FIRST4;
+    snprintf(ui, sizeof ui, "day," DAY4 ",%s", first.text);
+    rep_series(q, strcmp(c->ui, "-") == 0 ? ui : c->ui);
+}
+
+/* 0.1: every allocation failing in turn: the call gives WP_OK or WP_NO_MEMORY, and once it goes
+   well it wrote what the clean run wrote. */
+static void test_repeat_memory(void)
+{
+    static seq q;
+    for (size_t i = 0; i < COUNT(rep_cases); i++) {
+        const rep_case *c = &rep_cases[i];
+        rep_setup(&q, c);
+        const size_t own0 = own_len(&q);
+        wp_status st = c->call(q.core);
+        const size_t clean = own_len(&q);
+        vec_check(st == WP_OK && clean > own0, NULL, "3.13", "%s: status %d, wrote %zu bytes",
+                  c->name, (int)st, clean - own0);
+        seq_end(&q);
+        bool done = false;
+        for (long k = 0; k < 4000 && !done; k++) {
+            rep_setup(&q, c);
+            wp_buf_fail_after(k);
+            st = c->call(q.core);
+            wp_buf_fail_after(-1);
+            vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                      "%s, allocation %ld failing: status %d", c->name, k, (int)st);
+            if (st == WP_OK) {
+                vec_check(own_len(&q) == clean, NULL, "0.1",
+                          "%s, allocation %ld failing, then went well: own log %zu, want %zu",
+                          c->name, k, own_len(&q), clean);
+                done = true;
+            }
+            seq_end(&q);
+        }
+        vec_check(done, NULL, "0.1", "%s: still failing after 4000 allocations", c->name);
+    }
+}
+
+/* 1.9: with the cache unreadable each control ends the action (the cache is rebuilt, nothing is
+   written), whether the snapshot was read before or not. */
+static void test_repeat_cache_read(void)
+{
+    static seq q;
+    for (int loaded = 0; loaded < 3; loaded++) {
+        for (size_t i = 0; i < COUNT(rep_cases); i++) {
+            const rep_case *c = &rep_cases[i];
+            rep_setup(&q, c);
+            const size_t own0 = own_len(&q);
+            if (loaded)
+                spoil_loaded(&q);
+            else
+                spoil_cache(q.core);
+            /* 2: and the cache cannot be deleted: the app ends (1.9). */
+            q.dev.fail_delete_cache = loaded == 2;
+            wp_status st = c->call(q.core);
+            if (loaded == 2)
+                vec_check(st == WP_EXIT_NO_LOCAL_DATA &&
+                              q.core->store.exit == WP_EXIT_NO_LOCAL_DATA && own_len(&q) == own0,
+                          NULL, "1.9", "%s with the cache unreadable and undeletable: status %d",
+                          c->name, (int)st);
+            else
+                vec_check(
+                    st == WP_OK && q.core->store.exit == WP_OK && own_len(&q) == own0, NULL, "1.9",
+                    "%s with the cache unreadable (%s): status %d, own log %zu, was %zu", c->name,
+                    loaded ? "loaded before" : "not loaded", (int)st, own_len(&q), own0);
+            seq_end(&q);
+        }
+    }
+}
+
+/* 1.9 at the read of the running card: a step's tick of a task neither shown nor on the glance
+   reads the own run (10.8), and the cache cannot be read. */
+static void test_repeat_run_read(void)
+{
+    static seq q;
+    rep_start(&q, "settings," DAY4 ",-");
+    const size_t own0 = own_len(&q);
+    spoil_loaded(&q);
+    wp_status st = wp_tick_step_of(q.core, id_of(N2), id_of(RS4));
+    vec_check(st == WP_OK && q.core->store.exit == WP_OK && own_len(&q) == own0, NULL, "1.9",
+              "the tick of a step not shown with the cache unreadable: status %d", (int)st);
+    seq_end(&q);
+    /* And SQLite running out of memory there, each of its allocations in turn. */
+    long clean = 0, failed = 0;
+    for (long k = 0; k < 4000 && clean < 3; k++) {
+        rep_start(&q, "settings," DAY4 ",-");
+        sq_fail_after(k);
+        st = wp_tick_step_of(q.core, id_of(N2), id_of(RS4));
+        const bool fired = sq_countdown < 0;
+        sq_fail_after(-1);
+        vec_check(st == WP_OK || st == WP_NO_MEMORY, NULL, "0.1",
+                  "the tick of a step not shown, SQLite's allocation %ld failing: status %d", k,
+                  (int)st);
+        failed += st == WP_NO_MEMORY;
+        clean = fired ? 0 : clean + 1;
+        seq_end(&q);
+    }
+    vec_check(clean == 3 && failed > 0, NULL, "0.1",
+              "the tick of a step not shown under SQLite's failures: %ld failed", failed);
+}
+
+/* 0.1: the screen with a series in the window, every allocation failing in turn. */
+static void test_repeat_screen_memory(void)
+{
+    static seq q;
+    bool done = false;
+    for (long k = 0; k < 4000 && !done; k++) {
+        rep_series(&q, "todo," DAY4 ",-");
+        wp_buf_fail_after(k);
+        const wp_screen *sc = wp_screen_now(q.core);
+        wp_buf_fail_after(-1);
+        done = sc != NULL;
+        seq_end(&q);
+    }
+    vec_check(done, NULL, "0.1", "the screen with a series still failing after 4000 allocations");
+}
+
+static void test_repeat_edges(void)
+{
+    static seq q;
+    /* 0.1: arguments outside the API's values. */
+    rep_start(&q, "day," DAY4 "," N1);
+    wp_core *core = q.core;
+    size_t own = own_len(&q);
+    vec_check(wp_set_repeat(core, no_id("x"), WP_REPEAT_DAY) == WP_INVALID_ARGUMENT &&
+                  wp_set_repeat(core, id_of(N1), (wp_repeat)9) == WP_INVALID_ARGUMENT &&
+                  wp_tick_step_of(core, no_id("x"), id_of(RS2)) == WP_INVALID_ARGUMENT &&
+                  wp_tick_step_of(core, id_of(N1), no_id("y")) == WP_INVALID_ARGUMENT &&
+                  wp_untick_step_of(core, no_id("x"), id_of(RS1)) == WP_INVALID_ARGUMENT &&
+                  wp_untick_step_of(core, id_of(N1), no_id("y")) == WP_INVALID_ARGUMENT &&
+                  own_len(&q) == own,
+              NULL, "0.1", "a repeat or step control with an argument that is none");
+    /* 3.8: a step that is not there, and a step of another task, have no tick control on N1. */
+    vec_check(wp_tick_step_of(core, id_of(N1), id_of("s00000000000000ee")) == WP_OK &&
+                  wp_tick_step_of(core, id_of(N1), id_of("s0000000000000f0b")) == WP_OK &&
+                  own_len(&q) == own,
+              NULL, "3.8", "the tick of a step not shown on the task's view was made");
+    /* 3.13: on a task of the To-do list there is no repeat control. */
+    put_ui(core, "todo," DAY4 "," N2);
+    vec_check(wp_set_repeat(core, id_of(N2), WP_REPEAT_DAY) == WP_OK && own_len(&q) == own, NULL,
+              "3.13", "Set the repeat of a To-do task wrote");
+    /* After the app has ended, nothing. */
+    seq_end(&q);
+
+    /* D-R-16: an occurrence whose own place is null (a line from elsewhere) is on the To-do list;
+       its task view has the repeat control, which sets the series' rule. */
+    rep_series(&q, "todo," DAY4 ",-");
+    core = q.core;
+    const wp_id second = occ_of(N1, TOMORROW4);
+    {
+        char w[256];
+        snprintf(w, sizeof w,
+                 "[\"%s\",\"occ\",{\"task\":\"" N1 "\",\"day\":\"" TOMORROW4
+                 "\"}],[\"%s\",\"place\",null]",
+                 second.text, second.text);
+        rep_apply(&q, w);
+    }
+    vec_check(wp_open_task(core, second) == WP_OK && core->ui.task_open, NULL, "2.7",
+              "the task view of an occurrence on the To-do list did not open");
+    const wp_screen *sc = wp_screen_now(core);
+    vec_check(sc != NULL && sc->task_has_repeat_control && sc->task_repeat == WP_REPEAT_DAY, NULL,
+              "3.13", "the repeat control of an occurrence on the To-do list");
+    own = own_len(&q);
+    vec_check(wp_set_repeat(core, second, WP_REPEAT_WEEK) == WP_OK && own_len(&q) > own, NULL,
+              "3.13", "the repeat control of an occurrence on the To-do list wrote nothing");
+    /* 12.2: the export has the occurrences the cache has an entry for, not those of the days
+       shown that have none. */
+    /* 4.5: the next step of an occurrence is its first unticked one, Dress before Shoes. */
+    sc = wp_screen_now(core);
+    vec_check(sc != NULL, NULL, "4.5", "no screen with the suggestions");
+    put_ui(core, "day,2027-01-22,-"); /* a rule day of Every week */
+    load_items(&q);
+    size_t len = 0;
+    const char *text = wp_export_text(core, &len);
+    const wp_id third = occ_of(N1, "2027-01-22");
+    const wp_id first = FIRST4;
+    bool has_first = false, has_third = false;
+    for (size_t k = 0; text != NULL && k + 17 <= len; k++) {
+        has_first = has_first || memcmp(text + k, first.text, 17) == 0;
+        has_third = has_third || memcmp(text + k, third.text, 17) == 0;
+    }
+    vec_check(text != NULL && has_first && !has_third, NULL, "12.2",
+              "the export and the occurrences with no entry");
+    seq_end(&q);
+
+    /* 3.6, 3.7: the part of an occurrence that follows its series is the series'; the start time
+       set from it goes when the part changes to another. */
+    {
+        char ui[64];
+        const wp_id series = FIRST4;
+        snprintf(ui, sizeof ui, "day," DAY4 ",%s", series.text);
+        rep_series(&q, ui);
+    }
+    core = q.core;
+    vec_check(wp_put_on_day(core, FIRST4, day_of(DAY4), 1) == WP_OK &&
+                  wp_set_start(core, FIRST4, 500) == WP_OK &&
+                  wp_put_on_day(core, FIRST4, day_of(DAY4), 3) == WP_OK,
+              NULL, "3.6", "setup: the same part, a start, then another part");
+    load_items(&q);
+    {
+        const size_t s = wp_items_task(&core->items, (const uint8_t *)N1, 17);
+        vec_check(s != SIZE_MAX && core->items.tasks[s].place.part == 3 &&
+                      core->items.tasks[s].place.start == -1,
+                  NULL, "3.6", "the series' part and start after a part of the occurrence");
+    }
+    /* 7.5: Undo of the length from an occurrence's card is the series' slot. */
+    {
+        const wp_field f = {WP_FIELD_LENGTH, {{0}}, 0};
+        vec_check(wp_field_changed(core, f, "45", NULL) == WP_OK &&
+                      wp_field_enter(core, f) == WP_OK,
+                  NULL, "3.3", "setup: the length from an occurrence");
+        own = own_len(&q);
+        const wp_id series = id_of(N1);
+        const wp_undo_slot *slot = wp_undo_find(&core->undo, &series, WP_UNDO_LENGTH);
+        vec_check(slot != NULL && wp_undo(core, FIRST4, WP_UNDO_LENGTH, slot->stamp) == WP_OK &&
+                      own_len(&q) > own,
+                  NULL, "7.5", "Undo of the length from an occurrence's card");
+    }
+    seq_end(&q);
+    rep_start(&q, "day," DAY4 "," N1);
+    core = q.core;
+    {
+        const wp_field f = {WP_FIELD_LENGTH, {{0}}, 0};
+        vec_check(wp_field_changed(core, f, "45", NULL) == WP_OK &&
+                      wp_field_enter(core, f) == WP_OK,
+                  NULL, "3.3", "setup: the length of a task");
+        own = own_len(&q);
+        vec_check(undo_slot(core, N1, WP_UNDO_LENGTH) == WP_OK && own_len(&q) > own, NULL, "7.5",
+                  "Undo of the length of a task");
+    }
+    seq_end(&q);
+
+    /* 2.7: the series stops being one (its place null, written elsewhere): its occurrence is no
+       task of a view, and no control acts on it. */
+    rep_series(&q, "day," DAY4 ",-");
+    core = q.core;
+    rep_apply(&q, "[\"" N1 "\",\"place\",null]");
+    own = own_len(&q);
+    vec_check(wp_tick_step_of(core, FIRST4, id_of(RS2)) == WP_OK &&
+                  wp_set_repeat(core, FIRST4, WP_REPEAT_DAY) == WP_OK && own_len(&q) == own,
+              NULL, "2.7", "a control acted on an occurrence of a task that is no series");
+    seq_end(&q);
+}
+
 int main(int argc, char **argv)
 {
     sq_install(); /* SQLite's allocator can fail (test_m5_out_of_memory), its small allocations too */
@@ -4439,6 +4818,11 @@ int main(int argc, char **argv)
     test_empty_id();
     test_screen_out_of_memory();
     test_add_sheet_edges();
+    test_repeat_edges();
+    test_repeat_run_read();
+    test_repeat_screen_memory();
+    test_repeat_cache_read();
+    test_repeat_memory();
     test_session();
     return vec_done("api_ui");
 }

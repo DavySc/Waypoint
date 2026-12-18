@@ -7,6 +7,7 @@
 #include "key.h"
 #include "offers.h"
 #include "ownrun.h"
+#include "repeat.h"
 #include "screen.h"
 #include "timer.h"
 #include "ui.h"
@@ -190,7 +191,7 @@ static const wp_step_rec *ui_open_step(const wp_core *core, const wp_id *step)
     if (t == SIZE_MAX || s == SIZE_MAX)
         return NULL;
     const wp_step_rec *rec = &core->items.steps[s];
-    return rec->visible && rec->task_index == t ? rec : NULL;
+    return rec->visible && rec->task_index == wp_items_step_owner(&core->items, t) ? rec : NULL;
 }
 
 static bool ui_step_shown(const wp_core *core, const wp_id *step)
@@ -198,48 +199,67 @@ static bool ui_step_shown(const wp_core *core, const wp_id *step)
     return ui_open_step(core, step) != NULL;
 }
 
-/* The step is shown with its tick control: in the open task view, or on
-   an unfolded card in the view (10.7; the reference views.py step_shown). */
-static const wp_step_rec *ui_tickable_step(const wp_core *core, const wp_id *step)
+/* The step's tick control on the task at index `t` (10.7; the reference
+   views.py step_shown, step_on_glance): *on is 1 shown and ticked, 0 shown
+   and not ticked, -1 not shown.  Shown in the open task view, on its
+   unfolded card in the view, or on its card of the glance (10.8: every
+   visible step). */
+static wp_err ui_step_on(wp_core *core, size_t t, const wp_id *step, int *on)
 {
-    const wp_step_rec *rec = ui_open_step(core, step);
-    if (rec != NULL)
-        return rec;
-    size_t s = wp_items_step(&core->items, (const uint8_t *)step->text, strlen(step->text));
-    if (s == SIZE_MAX || !core->items.steps[s].visible)
-        return NULL;
-    rec = &core->items.steps[s];
-    const wp_task_rec *t = &core->items.tasks[rec->task_index];
-    return ui_rec_in_view(core, t) && wp_folds_unfolded(&core->folds, &t->id) ? rec : NULL;
-}
-
-/* The tick (`done` false) or un-tick control of a step: in the task view, on an unfolded card in
-   the view, or on a card of the glance (10.8: every visible step). */
-static wp_err ui_step_tick_shown(wp_core *core, const wp_id *step, bool done, bool *shown)
-{
-    const wp_step_rec *rec = ui_tickable_step(core, step);
+    *on = -1;
+    const wp_items *items = &core->items;
+    size_t s = wp_items_step(items, (const uint8_t *)step->text, strlen(step->text));
+    if (t == SIZE_MAX || s == SIZE_MAX || !items->steps[s].visible ||
+        items->steps[s].task_index != wp_items_step_owner(items, t))
+        return WP_ERR_OK;
+    const wp_task_rec *rec = &items->tasks[t];
+    bool shown = ui_open_task_is(core, &rec->id) ||
+                 (ui_rec_in_view(core, rec) && wp_folds_unfolded(&core->folds, &rec->id));
     wp_err e = WP_ERR_OK;
-    if (rec == NULL) {
-        size_t s = wp_items_step(&core->items, (const uint8_t *)step->text, strlen(step->text));
-        if (s != SIZE_MAX && core->items.steps[s].visible) {
-            const wp_id task = core->items.tasks[core->items.steps[s].task_index].id;
-            bool on = false;
-            e = ui_on_glance(core, &task, &on);
-            rec = on ? &core->items.steps[s] : NULL;
-        }
+    if (!shown) {
+        const wp_id task = rec->id;
+        e = ui_on_glance(core, &task, &shown);
     }
-    *shown = rec != NULL && rec->done == done;
+    if (e == WP_ERR_OK && shown)
+        *on = wp_items_step_ticked(&core->items, t, s) ? 1 : 0;
     return e;
 }
 
-static wp_err ui_step_undone(wp_core *core, const wp_id *step, bool *shown)
+/* The task whose tick control wp_tick_step(step) is: the open task view's
+   when it shows the step, else the step's own task; SIZE_MAX for none. */
+static size_t ui_step_task(const wp_core *core, const wp_id *step)
 {
-    return ui_step_tick_shown(core, step, false, shown);
+    const wp_items *items = &core->items;
+    if (ui_open_step(core, step) != NULL)
+        return wp_items_task(items, (const uint8_t *)core->ui.task.text,
+                             strlen(core->ui.task.text));
+    size_t s = wp_items_step(items, (const uint8_t *)step->text, strlen(step->text));
+    return s == SIZE_MAX ? SIZE_MAX : items->steps[s].task_index;
 }
 
-static wp_err ui_step_done(wp_core *core, const wp_id *step, bool *shown)
+/* 3.8, tick or un-tick: the control of `step` on the card or task view of
+   `task` (NULL: wp_tick_step's task). */
+static wp_status ui_tick_step(wp_core *core, const wp_id *task, const wp_id *step, bool valid,
+                              bool done)
 {
-    return ui_step_tick_shown(core, step, true, shown);
+    bool go;
+    wp_status status = ui_start(core, valid, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    size_t t = task == NULL
+                   ? ui_step_task(core, step)
+                   : wp_items_task(&core->items, (const uint8_t *)task->text, strlen(task->text));
+    int on = -1;
+    if (!core->store.unavailable)
+        e = ui_step_on(core, t, step, &on);
+    if (e == WP_ERR_OK && on == (done ? 0 : 1)) {
+        const wp_id of = core->items.tasks[t].id;
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_tick_step_of(&act, &of, step, done, &result);
+    }
+    return ui_leave(core, e);
 }
 
 /* A control of section 3 that names one id: `shown` is its control test, `rule` its rule. */
@@ -598,9 +618,16 @@ wp_status wp_delete_task(wp_core *core, wp_id task)
     return ui_run(core, &task, wp_api_values_task_id(&task), ui_deletable, wp_actions_delete_task);
 }
 
+/* 3.6: an occurrence's task view has no "To-do" control (2.7). */
+static bool ui_todo_control(const wp_core *core, const wp_id *task)
+{
+    const wp_task_rec *t = ui_task(core, task);
+    return ui_card_or_chip(core, task) && !(t != NULL && t->occurrence);
+}
+
 wp_status wp_put_on_todo(wp_core *core, wp_id task)
 {
-    return ui_run(core, &task, wp_api_values_task_id(&task), ui_card_or_chip,
+    return ui_run(core, &task, wp_api_values_task_id(&task), ui_todo_control,
                   wp_actions_put_on_todo);
 }
 
@@ -695,14 +722,58 @@ wp_status wp_clear_start(wp_core *core, wp_id task)
 
 wp_status wp_tick_step(wp_core *core, wp_id step)
 {
-    return ui_run_glance(core, &step, wp_api_values_step_id(&step), ui_step_undone,
-                         wp_actions_tick_step);
+    return ui_tick_step(core, NULL, &step, wp_api_values_step_id(&step), true);
 }
 
 wp_status wp_untick_step(wp_core *core, wp_id step)
 {
-    return ui_run_glance(core, &step, wp_api_values_step_id(&step), ui_step_done,
-                         wp_actions_untick_step);
+    return ui_tick_step(core, NULL, &step, wp_api_values_step_id(&step), false);
+}
+
+wp_status wp_tick_step_of(wp_core *core, wp_id task, wp_id step)
+{
+    return ui_tick_step(core, &task, &step,
+                        wp_api_values_task_id(&task) && wp_api_values_step_id(&step), true);
+}
+
+wp_status wp_untick_step_of(wp_core *core, wp_id task, wp_id step)
+{
+    return ui_tick_step(core, &task, &step,
+                        wp_api_values_task_id(&task) && wp_api_values_step_id(&step), false);
+}
+
+/* 3.13: the repeat control of the open task view (a task on a day, an
+   occurrence).  A task that became a series hands its task view and fold
+   state to its first occurrence. */
+wp_status wp_set_repeat(wp_core *core, wp_id task, wp_repeat repeat)
+{
+    bool go;
+    wp_status status = ui_start(
+        core, wp_api_values_task_id(&task) && (unsigned)repeat <= (unsigned)WP_REPEAT_MONTH, &go);
+    if (!go)
+        return status;
+    wp_err e = WP_ERR_OK;
+    const wp_task_rec *t = ui_open_task_is(core, &task) ? ui_task(core, &task) : NULL;
+    if (!core->store.unavailable && t != NULL && (t->place.on_day || t->occurrence)) {
+        const bool plain = !t->occurrence;
+        const wp_date day = t->place.day;
+        const wp_act act = wp_ui_act(core);
+        wp_act_result result;
+        e = wp_actions_set_repeat(&act, &task, repeat, &result);
+        bool ok = false;
+        if (e == WP_ERR_OK && plain && core->store.exit == WP_OK)
+            e = wp_ui_items(core, &ok);
+        t = ok ? ui_task(core, &task) : NULL;
+        if (t != NULL && t->series) {
+            wp_id first;
+            wp_repeat_occ_id(&task, day, &first);
+            if (wp_folds_unfolded(&core->folds, &task))
+                e = wp_folds_set(&core->folds, &first, true);
+            if (ui_open_task_is(core, &task))
+                core->ui.task = first;
+        }
+    }
+    return ui_leave(core, e);
 }
 
 wp_status wp_delete_step(wp_core *core, wp_id step)
@@ -958,9 +1029,14 @@ wp_status wp_undo(wp_core *core, wp_id task, wp_undo_field field, wp_stamp stamp
                     line.stamp.l == stamp.l && line.stamp.c == stamp.c;
         }
         if (shown) {
+            /* 7.5: the length offer of an occurrence is its series' slot (2.7). */
+            const wp_task_rec *t = field == WP_UNDO_LENGTH ? ui_task(core, &task) : NULL;
+            wp_id slot = task;
+            if (t != NULL && t->occurrence && t->series_index != SIZE_MAX)
+                slot = core->items.tasks[t->series_index].id;
             const wp_act act = wp_ui_act(core);
             wp_act_result result;
-            e = wp_actions_undo(&act, &task, field, &result);
+            e = wp_actions_undo(&act, &slot, field, &result);
         }
     }
     return ui_leave(core, e);

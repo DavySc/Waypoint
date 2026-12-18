@@ -1234,6 +1234,206 @@ start time later than now, or one of a later part, in favour of an
 earlier untimed one (now strictly the order of 4.2)? (3) should a widget
 offer "Undo" of a length it shows (now not a glance control)?
 
+## Repeating tasks
+
+Davy, 2026-12-11: a task can repeat.  His reference (a screenshot of the
+reference app): the task view of "Morning routine" has a row "Repeat"
+with a dropdown showing "Every weekday", beside "Time of day", "Date",
+"Duration" and the sub-tasks; the same task, with its five steps
+unticked, is in the Morning part of Thu 10 and of Fri 11 (one folded,
+one unfolded).  `design/` has no repeat board, so the menu below is the
+reference's set.  SPEC changes: 0.1 (the repeat control, a step's tick
+control of an occurrence), 2.1 (the fields `repeat` and `occ`, a step's
+tick on an occurrence), 2.6 and the new 2.7 (series, occurrences, rule
+days, the occurrence id), 3.3, 3.4, 3.6, 3.7, 3.8 (which item an action
+writes), the new 3.13 (set the repeat), 4.1 (never on the To-do list),
+7.5 (the length offer of a series), 10.7 (the repeat control).  This
+changes the frozen `waypoint.h` (one enum, three functions, a member at
+the end of `wp_card` and two at the end of `wp_screen`); the shells are
+told (below).
+
+The one requirement that shapes everything: two devices must never make
+two tasks of the same day's occurrence, whatever they do offline.  So no
+device ever *creates* an occurrence: occurrences are a function of the
+series (its rule and its first day), and the id of each one is a function
+of the series id and its day.  What a user does to one occurrence is an
+edit of the item with that id, merged per field like any other (1.5).
+
+| # | Decision |
+|---|---|
+| D-R-1 | **The series is a hidden task.**  A task whose effective `repeat` is not null is a **series**.  `repeat` is `null` or `{"every": e, "until": u}`, `e` one of `"day"`, `"weekday"`, `"week"`, `"month"`, `u` null or a day.  A series is never shown itself (2.6: not visible); it holds what all its occurrences share: `title`, `created`, `icon`, `prio`, `len`, `kept`, its steps (with their titles, icons and order), and its `place`, whose `day` is the **first day** and whose `part`, `start` and `at` are the time of day of every occurrence that was not moved.  A series whose `place` is null has no occurrence (changed by D-R-15: such a task is not a series). |
+| D-R-2 | **Rule days.**  The occurrences of a series are on its **rule days** R: the first day F itself, and each day R > F up to `until` (when not null) and 9999-12-31 with: `day` every day; `weekday` Monday to Friday; `week` the weekday of F; `month` the day of the month of F, or the month's last day when the month is shorter (F 31 January: 28/29 February, 31 March, 30 April).  The menu offers Never, Every day, Every weekday, Every week, Every month (the reference's dropdown). |
+| D-R-3 | **The occurrence id.**  The occurrence of series S on rule day R is the task item with id `occ(S, R)` = `t` + the 16 lowercase hex digits of the 64-bit FNV-1a hash (offset basis `cbf29ce484222325`, prime `100000001b3`) of the 27 bytes of S followed by R.  Every install computes the same id, so a tick of Friday's routine on the phone and one on the laptop are two writes to the same `(item, field)`, merged by 1.5: never two tasks.  FNV-1a is not a secure hash; a collision with another task id needs about 2^32 ids in one log (2^-64 for one pair), which the 150-bytes-per-edit logs never reach; a hash collision is listed as a known limit. |
+| D-R-4 | **What an occurrence keeps of its own.**  Its own fields are `occ`, `place`, `pos`, `done`, `deleted`, and one tick per step: the field named by the step id (`s` + 16 hex), `true` or `false`, default `false`.  `title`, `created`, `icon`, `prio`, `len`, `kept`, `repeat` and the steps are read from its series (its own entries for them are kept and never used).  An occurrence that has no allowed `place` entry **follows its series**: its place is `{day: R, part, start, at}` of the series' `place`; it has its own place once an action moved it.  Its `pos` is its own (default 0).  New occurrences start with every step unticked, not done, not moved. |
+| D-R-5 | **`occ` names the occurrence.**  Every edit that writes a field of an occurrence first writes `occ` = `{"task": S, "day": R}` to it (1.12 step 1 drops it once it is there; two devices write the same value).  An item whose `occ` names (S, R) with `occ(S, R)` equal to its own id is that occurrence wherever it was moved; the occurrences that were never written (no entry at all) are found from the rule, on the days asked for.  So a moved, ticked or timed occurrence is found anywhere (6.3, 8.2, 7.5), and the read of a day needs only the series and the entries of that day's ids. |
+| D-R-6 | **Visible (2.6).**  A task that is a series is not visible.  An occurrence (S, R) is visible when S is a series with a title and `deleted` false, R is one of its rule days, and the occurrence's own `deleted` is false.  So stopping or changing the rule hides the occurrences that are no longer on rule days, with their state kept in the cache (they come back if the rule does).  A step is visible when its own title is not empty, it is not deleted, and its task is a visible task or such a series. |
+| D-R-7 | **Which item an action writes ("this one or all").**  The series (all occurrences, past ones included): 3.3 title, icon, priority, length; 8.5 Use and Keep; 3.8 create, rename, icon, delete and move of steps; 3.13 the repeat; and the **time of day** of an occurrence that follows its series: 3.7 (start time) and the task view's day-and-part control when it keeps the occurrence's day (only the part changes).  The occurrence itself (`occ` first): 3.4 tick and un-tick, 3.5 delete, 3.6 every move to another day and every drag (the occurrence then has its own place, and from then on 3.7 and the part control change it alone), 5.6 Move, a step's tick (3.8, into the occurrence's field for that step), the timer (6.1: `run.task` is the occurrence; segments are the occurrence's, so "usually" (8.2) learns from past occurrences, which share the title).  Undo: `place` and `deleted` slots are the occurrence's; the `len` slot is the series' and its offer is shown on the cards of all its occurrences. |
+| D-R-8 | **Never on the To-do list.**  An occurrence always has a day: its task view has no "To-do" control, a drop of its card on the To-do list does nothing (as a drop that had to wait does), and so do 3.6 calls that would put it there.  (Also why a write of `place` to an occurrence is never `null`, so 1.12 step 1 can keep comparing with the default `null`: an occurrence's derived place is not a default.)  The To-do list never shows an occurrence (4.1 lists tasks with place null). |
+| D-R-9 | **Setting the repeat (new 3.13, `wp_set_repeat`).**  A control of the task view, shown for a task on a day (as 3.7) and for every occurrence.  On a plain task T on day D with a rule: one edit writes `T.repeat = {every, until: null}` and makes T's day its first occurrence: `occ` of occ(T, D), its `done` (T's), its `pos` (T's) and a tick for each of T's visible steps that is ticked; the timer rule of 3.4 for T.  T disappears and its first occurrence shows where T was; an open task view of T moves to it (the fold state too).  On an occurrence (S, R): a rule writes `S.repeat = {every: rule, until: null}` (changing the rule or starting a stopped series again); **Never** stops the repeat after this one: `until = R`.  The control shows the rule of the series, or Never when no rule day of the series comes after R; Never on a plain task does nothing.  No Undo (U3: as the hand order). |
+| D-R-10 | **Delete, Move, Undo.**  Delete (3.5) on an occurrence deletes that occurrence only ("Deleted Morning routine · Undo" as for any task); the series goes with Never and Delete.  Move to next day (5.6) moves that occurrence: it is offered as any task (on D, not done, no start, `len` > 0) and lands on D + 1 with its own place, so D + 1 then has it besides its own occurrence.  Undo of a move writes the occurrence's `place` back to its derived place (as an own entry). |
+| D-R-11 | **What shows where.**  The Day view, 3 days and Agenda (14 days) show on each day the visible occurrences whose place is on it, in the order of 4.2 (`at` of a following occurrence is the series' `place.at`), counted in the day's load (5.1) and offered as above.  The To-do list: never.  The panel: as any task.  The timer: on an occurrence, as on any task; a series has no card.  Each card of an occurrence shows its own tick, steps ticked on it (k/n), fold state (per occurrence id, D-S-1), timer and notes.  `wp_card.repeat` names the rule (for a repeat icon on the card), `WP_REPEAT_NEVER` for a task that does not repeat. |
+| D-R-12 | **API.**  `typedef enum wp_repeat { WP_REPEAT_NEVER = 0, WP_REPEAT_DAY, WP_REPEAT_WEEKDAY, WP_REPEAT_WEEK, WP_REPEAT_MONTH } wp_repeat;` `wp_status wp_set_repeat(wp_core *, wp_id task, wp_repeat)` (the open task view's control; a value outside the enum is `WP_INVALID_ARGUMENT`; disabled in "Folder unavailable" mode); `wp_tick_step_of(core, task, step)` and `wp_untick_step_of(core, task, step)`: the tick control of `step` on the card or task view of `task`, needed because Thursday's and Friday's cards show the same step ids (`wp_tick_step(step)` is the control of the open task view when it shows the step, else of the step's own task, so it does nothing on a card of an occurrence).  At the end of `wp_card`: `wp_repeat repeat`; at the end of `wp_screen`: `bool task_has_repeat_control` and `wp_repeat task_repeat`. |
+| D-R-13 | **Determinism.**  Everything is a function of the cache (S1): the rule days of a series, the ids of its occurrences and their own entries.  Two devices that tick one occurrence write the same item; one that stops the repeat while the other ticks a later occurrence: the tick is kept and hidden, and comes back if the repeat is set again.  Two devices that set different rules: 1.5 picks one `repeat` value.  Nothing is materialised in advance, so the logs grow only with what users do. |
+| D-R-14 | **Checks.**  Reference: `items` (fields, `occ_id`, rule days), `install` (series and occurrences in `value`, `visible`, `tasks_on`, the writes of D-R-7), `views` (the repeat control, the step tick of an occurrence), `screen` (`repeat`); `harness/tests/test_repeat.py` with plants.  Core: `repeat.c` (rule days, `occ`), `items.c` (occurrence records: the series fields, derived place, ticks; the following occurrences of the days shown), `actions.c`, `api_ui.c`, `screen.c`.  Vectors: `api_ui4` sequences 2301 and 2302 (D-R-15; 2201 and 2202 before the merge of D-R-18) (`_a7_scripts`: every control on series and occurrences, series edits, the `len` Undo from another occurrence's card, Never, rule changes, Move, lines from elsewhere, "Folder unavailable").  Layer 3: the step `repeat` (Never, the four rules, Never from another occurrence's view, a press that waited while the view closed, a step ticked first and two weeks shown, Every month from a 31st, the card then dropped on the To-do list); `card_step` presses `tick_step_of`/`untick_step_of`; six `odd` rows (rules written elsewhere, values that are none, an occurrence's own lines, an `occ` that is not its own); M3 and M4 scopes take 2.7, 3.13 and test_repeat's plants (`LenUndoOnFirstOnly` is a known miss of M3: Undo is M4); hints measured again from sequence 0. The C core is M4: `wp_set_repeat` has no timer rule there (no timer runs in M4), as its tick has none. |
+| D-R-15 | **A series needs a day (design review, changes D-R-1).**  D-R-1 said "a series whose `place` is null has no occurrence".  That state is reachable by sync alone: the phone sets Every weekday on a task while the laptop, offline, drops the same task on the To-do list; after the merge (1.5, per field) the task has a rule and no day, and it was then shown nowhere, with no control left to bring it back.  So: a task is a series only when its `repeat` is not null **and** its `place` is not null.  With a rule and no day it is a plain To-do task (its own `done` and its steps' `done` apply, no Repeat control, D-R-8/question 6); the rule is kept, and when an action puts it on day D it is a series again with first day D (its task view, if open, closes as for any task that stops being visible).  Nothing is written for this: it is the same function of the cache on every device (S1). |
+| D-R-16 | **Reviewed and kept (sync safety).**  (a) No action creates an occurrence and ids are `occ(S, R)`, so 1.5 merges all devices' edits of one day into one item: checked for tick/tick, convert/convert (same day: same first occurrence; different days: 1.5 picks one `place`, the other first occurrence is off the rule days and hidden), Never/rule change (one `repeat` value wins).  (b) Rule days depend on the series' `repeat` and `place.day` only, never on today, the zone or the window shown.  (c) A series' first day never moves by a control (every move is the occurrence's), so past occurrences keep their ids.  (d) Known limits, accepted: a tick, a timer start or a move written to the plain task by a device that had not yet seen it become a series lands on the series (the tick is hidden, 6.3 rule 2 ends the timer, the move changes the first day); an id that equals `occ(S, R)` only counts as that occurrence, without an `occ` entry, while its day is among the rule days an install computes (lines from elsewhere only: every edit of the app writes `occ` first); an occurrence whose own `place` is null (a line from elsewhere only: no control writes it, D-R-8) is listed on the To-do list by 4.1 and can be put on a day again (vectors, sequence 2202). |
+
+| D-R-17 | **A task that repeats is not suggested (4.5, asked for by the author of the suggested tasks, PR 61: "a key is taken when a visible task with that key has a repeat rule").**  Under D-R-6 the task that has the rule, the series, is never visible, and its occurrence of a day is an item only once an edit named it; so today's unwritten occurrence took no key, and the ticked occurrences of the last weeks, history tasks of 4.5, made "Usual on Mondays" of the routine that is already on Monday.  So, besides the rule of 4.5: a key is **taken** when it is the key (8.1) of the `title` of a series S (a task that is not an occurrence, with a `repeat` and a `place`, D-R-15) whose `title` is not `""` and whose `deleted` is false (the series whose occurrences can be visible, D-R-6), and S **still repeats**: `repeat.until` is null, or `repeat.until` ≥ T, or `place.day` ≥ T (T today).  It does not look at which occurrences are visible: deleting, ticking or moving today's occurrence does not bring the suggestion back, and nothing has to be computed from rule days.  A series stopped with Never on rule day R (`until` = R) takes its key up to and including R; from R + 1 its past days can be suggested again (the user stopped it; a suggestion is how it comes back as a plain task).  `until` written by the app is a rule day not before the first day, so "still repeats" is then exactly "has a rule day ≥ T, or no end"; `place.day` ≥ T covers a line from elsewhere whose `until` is before the first day (the first day is always a rule day).  A task with a rule and no day (D-R-15) is a plain To-do task and takes its key as any task of the list does.  An added task that counts has no day, so it is never a series.  In the `created` test of the next steps (4.5, candidates 1) such a series, still repeating or not, counts as a visible task with its key and `created`: its occurrences are visible tasks with the series' `created` whether or not the cache has an entry for them (2.7), and the core's snapshot holds the unwritten ones of the days shown only, so without this the suggestions would depend on the days shown.  Found with it: the next step of an occurrence (4.5, candidates 1) is read by 4.3, from the occurrence's own ticks of its series' steps; `suggest.py` read the `done` of the series' steps and `suggest.c` found no step of an occurrence at all (both now follow 4.3; a step whose `task` names an occurrence is no step of it).  Reference: `suggest.py` `_taken`, `series_created`, `open_steps`, `repeat.py` `still_repeats`; core: `suggest.c` (an entry of the key table for each such series, with its `created`, taken while it still repeats; `sg_ticked`); `test_repeat.py` `test_a_repeating_task_is_not_suggested` and `test_the_next_step_of_an_occurrence` with the plants `RepeatingTaskSuggested`, `StoppedSeriesKeepsItsKey`, `SeriesForgottenByTheNextSteps` and `NextStepByTheSeriesSteps`; vectors: `api_ui_sug` sequences 220 to 339 (histories with series, with and without an end, and written occurrences; `set_repeat` among the presses) and 340 (scripted). |
+| D-R-18 | **With the timer, the glance, the Month view, the add sheet and the export (the merge with PR 77 and main up to #81).**  The add sheet of main is SPEC 3.12, so Set the repeat is **3.13**.  (a) *Timer.*  Nothing new in the rule book: a timer started on an occurrence writes its `occ` right before the `run` (2.7), `run.task` is the occurrence, so segments, measured minutes (6.4), "took" (10.5) and the samples of "usually" (8.2, by the series' title) are per occurrence (D-R-7); 6.3 rule 2 ends a timer whose occurrence stops being visible (the rule changed, Never).  `wp_set_repeat` on a plain task has the timer rule (3.13; question 5: the timer stops, it does not go on on the first occurrence); the C core now does both (`actions.c` `wp_actions_start_timer`, `wp_actions_set_repeat`).  (b) *Glance (10.8), next task (10.10), Month view (10.9).*  They show "the visible tasks on a day", which by 4.2 include the occurrences of that day, so an occurrence is on the glance, is the next task, and is a chip, on its rule days, with no new rule.  A step's tick on a card of the glance is `wp_tick_step_of(card task, step)` (for an occurrence the only form that names it, D-R-12; `wp_tick_step(step)` keeps doing a plain task's); a chip of an occurrence dragged on the To-do list does nothing (D-R-8).  The snapshot's window (`wp_items_window`) is now up to three ranges of days: the days shown and the day after, today and tomorrow (the glance, in every view), and the Month view's grid.  (c) *Export (12.2, 12.3).*  The visible occurrences of a series are without end, so the export has those the cache has an entry for (an edit named them: the first one always, and each one ticked, timed, moved or changed); a series has no line; the step lines under an occurrence are its series' steps, `task` the occurrence's id, `done` its own tick.  (d) *Add sheet.*  It makes a plain task; a repeat is set in its task view afterwards. (e) *The snapshot kept up to date by change (#76).*  Nothing in the rule book: the snapshot is the core's (docs/PERF.md).  `items.c` keeps the cache's records sorted by id, each with its own values of what an occurrence reads from its series (`wp_task_rec.own`), and after them the window's occurrences that have no entry (`unwritten`), sorted by id; after a patch or a change of the window it works out again which records are series and occurrences, the tail, and each occurrence's fields, key and visibility from its series, and orders again by key (8.1) the records whose key changed with their series.  A window change with no series does nothing.  A lookup by id goes through both runs (`wp_items_task`; `suggest.c` `sg_find`). |
+
+Not decided by the reference and the rule book, so asked (the default
+is what is built):
+
+1. Changing the rule (say from Every day to Every week) re-plans the
+   whole series from its first day, past occurrences included (their
+   ticks are kept and come back if the rule does).  Default: yes.  The
+   alternative, "from this day on", needs a series per rule change.
+2. Editing title, length, steps or the time of day changes every
+   occurrence, past and done ones too.  Default: yes ("all"); there is
+   no "only this one" for them.
+3. Every month on the 29th-31st: the last day of shorter months
+   (default), or skip those months?
+4. Delete on an occurrence deletes only that day's (default); should
+   there be "Delete all" as well (now: Never, then Delete)?
+5. Setting a repeat while a timer runs on the task stops the timer
+   (default, the timer rule); or should it carry on on the first
+   occurrence?
+6. A task on the To-do list gets no Repeat control until it is put on a
+   day (default), and an occurrence cannot be put on the To-do list.
+
+### Merge with PR 77 (for a restarted agent)
+
+`origin/claude/project-thread-79orti` (PR 77: the M5 timer, the glance and
+the next task, main up to #81 with the coverage gate #69, the snapshot
+kept by change #76, the Month view and add sheet #75, the export #74, CI
+trains #78) is merged into this branch; decisions in D-R-18.  Renumbered
+by the merge: Set the repeat is SPEC 3.13; the scripted vectors of
+repeating tasks are `_a8_scripts`, `api_ui4` sequences 2301 and 2302
+(2201 and 2202 are the glance's), and `api_ui_sug` 220 to 339 and 340
+(160 to 219 are the timed suggestions of PR 77); `task_has_repeat_control`
+and `task_repeat` are the last members of `wp_screen`, after PR 77's.
+Steps, in order (tick each here when done):
+
+1. [x] Conflicts resolved, builds, ctest passes; merge committed.  The
+   snapshot (`items.c`) then loaded whole whenever a task had a `repeat`
+   or an `occ`, or the window changed (stage 1).
+2. [x] `items.c` stage 2: occurrences with the patches of #76 (the records
+   of the cache stay sorted in `task_buf`, each with its own values of
+   what an occurrence reads from its series (`wp_task_rec.own`); the
+   occurrences with no entry are a tail after them, rebuilt at each load,
+   patch and window change; a window change reads nothing from the cache;
+   a record whose key changes with its series is ordered again);
+   `items_patch_test.c` with rules, occurrence edits and segments, and
+   windows that change between gets (commit 0065824).  `test_repeat.py`:
+   `test_timer_glance_and_next_task` (an occurrence's timer and measured
+   minutes, Set the repeat stopping a plain task's timer, the glance and
+   the next task) and `test_the_glance_on_rule_days`, with three plants.
+3. [x] Hints measured again for every scope (whole, M3, M4, M5) from
+   sequence 0 (2026-12-14; the hints of the merged corpus all differed);
+   every slow test of `test_compare.py` passes (the known misses judged by
+   the same check, resumably).  Whole: `test_hand_order.PosThenId` and
+   `test_sim_plants.MoveActsWithoutAnOffer` are found again and leave
+   `plants.KNOWN_MISSES` (37 left).  M3 (156): gains the two timer plants
+   of `test_repeat` (`_TIMER_RULE`, `_TIMER`).  M4 (73): gains them and
+   `PosThenId` (now a plant of the scope, not within 1000); loses
+   `test_views.DeleteOnTheCard` (184) and `MoveFromTheFirstDay` (795).  M5
+   (42): gains `test_repeat.NextStepByTheSeriesSteps` (`_SUGGESTED`),
+   `test_card_steps.FoldForgottenWithoutSteps`,
+   `test_lists.DeletedLineOnlyWhenTheNewestIsOnOffer`,
+   `test_views.StartOnACardThatIsNotShown`; loses `DeleteOnTheCard` (37).
+   The scope lists no longer name `TickOnAFoldedCard`,
+   `ANoteOfAnyTaskInTheTaskView`, `DeleteOnAListedTaskNotShown`,
+   `DeleteOnlyInTheTaskView`: the whole comparison misses them, so they are
+   no plants of a scope (two checks of `test_compare.py` failed on it).
+4. [x] Coverage gate: `harness/coverage/local.sh` with 0 gaps (0 without
+   an entry, 0 entries that match nothing).  `uncovered.tsv` against
+   `origin/main`: 35 new reason rows (arena allocations of the snapshot's
+   tail and window, the outcomes that follow from them, and the
+   unreachable ones such as a today outside the clamped range); four
+   `act_edit` rows now name `act_edit_writes`; the stale `order_all` and
+   `sorted_refs` rows are gone.  New checks from the spec in
+   `api_ui_test.c` (test_repeat_*), `actions_test.c`
+   (test_repeat_nothing, read errors), `items_patch_test.c` (allocation
+   sweeps of a patch and of a whole load) and `repeat_test.c`.
+5. [ ] `tools/ci-local`.
+
+### Progress (for a restarted agent)
+
+Commits in this order: PLAN; SPEC; reference + test_repeat; header +
+frozen tokens; core + vectors; shells; layer 3 + hints; the design
+review (D-R-15, D-R-16).  All done.  The shells compile against the new
+header and the Windows stub has the three functions; neither shell
+draws the Repeat row yet (a work order for each: the row of the task
+view from `task_has_repeat_control`/`task_repeat`, `wp_set_repeat`, the
+repeat icon of a card from `wp_card.repeat`, and `wp_tick_step_of` for a
+step's tick on a card).
+
+`KNOWN_MISSES` (CHECK-CHANGE: repeating tasks changed the corpus of the
+comparison).  Whole comparison: off the list, now found:
+`test_lists.LenLineForAHiddenTask`, `test_lists.LenLineForADeletedTaskOnly`,
+`test_sim_plants.UndoWithoutAnOffer`, `test_steps.StepOnAHiddenTaskRefused`,
+`test_tasks.AnyIconWritten`, `test_views.DayCountInEveryView`,
+`test_fields.SaveWithoutTheCommitBefore`; on the list, found late before
+(sequences 469 and 308) and not within 1000 now:
+`test_card_steps.TickOnAFoldedCard`, `test_hand_order.PosThenId` (their
+own test files find them; they leave the M3 and M4 lists with that).
+M3: `test_repeat.LenUndoOnFirstOnly`, the two `LenLine` plants (Undo is
+M4) and `SaveWithoutTheCommitBefore` (the question is M6; M4 too).
+
+After the merge of the steps on cards and the step icons (PR 57, with
+#56 To-do groups and #62 the notes on the core) every scope was measured
+again, every plant from sequence 0.  `items.c` builds the keys (8.1) and
+the measured minutes (6.4) of #62 after the occurrences are resolved, so
+an occurrence has its series' key.  Whole comparison: the known misses
+of both sides, 30, are all still missed and nothing else is; against
+`origin/main` the list gains `test_card_steps.TickOnAFoldedCard`,
+`test_hand_order.PosOrdersTasksWithAStart` and
+`test_usually.LinesSayNoneFree` (the last two from PR 57) and loses the
+seven above with `test_steps.PosCappedTooLow`, `test_steps.PosNotCapped`
+and `test_views.FolderErrorGoneWhenNothingIsInput` (PR 57).  M3: unchanged
+by the merge.  M4 (CHECK-CHANGE): `test_fields.InputTestedBeforeCleaning`
+and `test_fields.NothingClosesBetweenTheCommitAndTheAction`, found
+before at sequences 395 and 106, are not found within 1000 and go on its
+list (the M3 scope or the whole comparison finds each);
+`test_views.MoveFromTheFirstDay` and `test_views.DeleteOnTheCard` are
+found again (795 and 97) and come off.
+
+Commit d41c303 (3.10, `folderchange.c`: a log copied under its own name
+takes that name for the later `.from-` names) is not part of repeating
+tasks: a bug of the folder change that the M3 comparison found once the
+repeat steps changed the corpus.  Kept, with its regression.
+
+SPEC 4.5 (suggested tasks, PR 61) came with the merge of
+`claude/stepicons-1796909405` (PR 57 with `origin/main` up to #65).
+Its 3.11 (add a suggested task) keeps the number, so Set the repeat is
+3.13.  The key of a task that repeats is taken: D-R-17.
+
+After that merge and D-R-17 every scope was measured again, every plant
+from sequence 0 (CHECK-CHANGE).  Whole comparison: five plants go on
+`plants.KNOWN_MISSES`: `test_repeat.RepeatingTaskSuggested`,
+`StoppedSeriesKeepsItsKey` and `SeriesForgottenByTheNextSteps` (D-R-17:
+they need a history of a series; `test_repeat.py` and the vectors of
+`api_ui_sug` find them), and `test_views.DeleteOnAListedTaskNotShown` and
+`test_views.DeleteOnlyInTheTaskView` (#63; found at 479 and 46 on main,
+not within 1000 with the corpus of repeating tasks: no step of the corpus
+presses the delete of a To-do card on purpose, `steps.py` still opens the
+task view first, so main finds them by the odd presses only;
+`test_views.py` finds them).  They leave the lists of the scopes with
+that.  M3: hints unchanged; `test_repeat.NextStepByTheSeriesSteps`
+(D-R-17; the whole comparison finds it at sequence 406) differs only in
+the suggested tasks, which both scopes project away, and goes on the M3
+and M4 lists with the reason `_SUGGESTED`.  M4: `test_views.DeleteOnTheCard`
+is found at sequence 184 (97 before); nothing else moved.  Against
+`claude/stepicons-1796909405` the lists are now: whole 35 (35 there; gains
+`TickOnAFoldedCard`, `PosThenId`, the three of D-R-17 and the two of #63,
+loses the seven above), M3 150 (147; gains `SaveWithoutTheCommitBefore`,
+the two `LenLine` plants, `LenUndoOnFirstOnly`, `NextStepByTheSeriesSteps`;
+loses `PosThenId`, `DeleteOnAListedTaskNotShown`), M4 67 (67; gains
+`InputTestedBeforeCleaning`, `NothingClosesBetweenTheCommitAndTheAction`,
+`SaveWithoutTheCommitBefore`, `NextStepByTheSeriesSteps`; loses
+`DeleteOnAListedTaskNotShown`, `DeleteOnlyInTheTaskView`, `DeleteOnTheCard`,
+`MoveFromTheFirstDay`).
+
 ## Learning beyond the timer (edge batch 2)
 
 SPEC changes (commit f9185d4): 8.2, 8.3 and 8.6 (a "usually" from two

@@ -16,10 +16,13 @@ class Steps:
         """2.6."""
         task = self.value(step, "task")
         return (self.value(step, "title") != "" and not self.value(step, "deleted")
-                and items.kind_of(task) == "t" and self.visible(task))
+                and items.kind_of(task) == "t"
+                and (self.visible(task) or self.live_series(task)))
 
     def steps(self, task):
-        """4.3: the visible steps of a task, in the order shown."""
+        """4.3: the visible steps of a task, in the order shown; of an
+        occurrence, its series' (2.7)."""
+        task = self.series_of(task)
         found = [s for s in self.step_ids()
                  if self.value(s, "task") == task and self.step_visible(s)]
         return sorted(found, key=lambda s: (self.value(s, "pos"), s.encode()))
@@ -37,6 +40,7 @@ class Steps:
             return None
         there = [self.value(s, "pos") for s in self.steps(task)]
         pos = min(1 + max(there), LIMIT - 1) if there else 1
+        task = self.series_of(task)                                     # 2.7
         step = "s" + self.rng.bytes(8).hex()
         self._act(self.now(), [(step, "task", task), (step, "title", title),
                                (step, "pos", pos)])
@@ -59,8 +63,19 @@ class Steps:
     def tick_step(self, step):
         self._act(self.now(), [(step, "done", True)])
 
-    def untick_step(self, step):
-        self._act(self.now(), [(step, "done", False)])
+    def tick_step(self, step, task=None):
+        """3.8, on `task` (by default the step's own): on an occurrence its
+        tick of the step (2.7)."""
+        self._tick_step(step, True, task)
+
+    def untick_step(self, step, task=None):
+        self._tick_step(step, False, task)
+
+    def _tick_step(self, step, done, task):
+        if task is not None and self.occurrence(task) is not None:
+            self._act(self.now(), [(task, step, done)])
+        else:
+            self._act(self.now(), [(step, "done", done)])
 
     def delete_step(self, step):
         self._act(self.now(), [(step, "deleted", True)])

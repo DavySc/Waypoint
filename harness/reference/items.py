@@ -1,5 +1,6 @@
 """Reference for items and their fields: SPEC.md 0.1-0.5, section 2 (2.5a too), 3.1."""
 
+import calendar
 import functools
 import datetime
 import re
@@ -151,6 +152,21 @@ def _is_bool(v):
     return isinstance(v, bool)
 
 
+REPEATS = ("day", "weekday", "week", "month")                       # 2.1, 3.13
+
+
+def _is_repeat(v):
+    return v is None or (isinstance(v, dict) and set(v) == {"every", "until"}
+                         and v["every"] in REPEATS
+                         and (v["until"] is None or to_date(v["until"]) is not None))
+
+
+def _is_occ(v):
+    return v is None or (isinstance(v, dict) and set(v) == {"task", "day"}
+                         and isinstance(v["task"], str) and kind_of(v["task"]) == "t"
+                         and to_date(v["day"]) is not None)
+
+
 # kind -> field -> (allowed, default)
 FIELDS = {
     "t": {
@@ -164,6 +180,8 @@ FIELDS = {
         "done": (lambda v: v is None or is_time(v), None),
         "kept": (lambda v: is_int(v, 0, 1441), 0),
         "deleted": (_is_bool, False),
+        "repeat": (_is_repeat, None),
+        "occ": (_is_occ, None),
     },
     "s": {
         "task": (lambda v: isinstance(v, str), ""),
@@ -189,9 +207,63 @@ def kind_of(item):
     return m.group(1) if m else None
 
 
+# 2.1: a field of a task named by a step id is that step's tick on an
+# occurrence (2.7).
+_TICK = (_is_bool, False)
+
+
+def _field(item, field):
+    kind = kind_of(item)
+    if kind == "t" and kind_of(field) == "s":
+        return _TICK
+    return FIELDS[kind][field]
+
+
 def default(item, field):
-    return FIELDS[kind_of(item)][field][1]
+    return _field(item, field)[1]
 
 
 def allowed(item, field, value):
-    return FIELDS[kind_of(item)][field][0](value)
+    return _field(item, field)[0](value)
+
+
+# ---- repeating tasks (2.7) --------------------------------------------------
+
+_OCC = {}                       # occ_id -> (series, day): the inverse of a pure function
+
+
+def occ_id(series, day):
+    """2.7: occ(S, R), the id of the occurrence of series S on day R."""
+    h = 0xcbf29ce484222325
+    for b in (series + day).encode():
+        h = ((h ^ b) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    task = "t%016x" % h
+    _OCC[task] = (series, day)
+    return task
+
+
+def occ_known(task):
+    """(S, R) for an id that occ_id gave, else None.  The reference knows
+    an occurrence that has no entry by its id once it has computed it (a
+    day asked for, 4.2); the rule book's "it is that occurrence also while
+    the cache has no entry for it"."""
+    return _OCC.get(task)
+
+
+def rule_day(repeat, first, day):
+    """2.7: True when `day` is a rule day of a series with `repeat` and
+    first day `first`."""
+    if day < first or (repeat["until"] is not None and day > repeat["until"]):
+        return False
+    if day == first:
+        return True
+    date, start = to_date(day), to_date(first)
+    every = repeat["every"]
+    if every == "day":
+        return True
+    if every == "weekday":
+        return date.weekday() < 5
+    if every == "week":
+        return date.weekday() == start.weekday()
+    last = calendar.monthrange(date.year, date.month)[1]      # 9999-12 too
+    return date.day == min(start.day, last)

@@ -23,7 +23,8 @@ used is still shown and enabled when its turn comes and still stands for
 the same action on the same item (a tick control that has become an
 un-tick control does not, nor does a fold control (10.7) that has become
 an unfold control; a step's tick control only while that step is still
-shown with it, in the task view or on an unfolded card; an "Undo" control only with the same slot
+shown with it, in the task view or on an unfolded card, of the same task (an
+occurrence, 2.7, has its own); an "Undo" control only with the same slot
 `stamp`, 7.1; a step move only if the step and the step it was dropped
 before, if it was not dropped at the end, are still visible steps of the task;
 a drop of a task at a position (3.6) only if the task it was dropped
@@ -515,6 +516,9 @@ members listed, no more and no fewer, each with an allowed value.
 | `done` | `null` or a time | `null` |
 | `kept` | integer 0–1440; see 8.5 | 0 |
 | `deleted` | `true` or `false` | `false` |
+| `repeat` | `null`, or an object `{"every": e, "until": u}` with `e` one of `"day"`, `"weekday"`, `"week"`, `"month"` and `u` null or a day (2.7) | `null` |
+| `occ` | `null`, or an object `{"task": task id, "day": day}` (2.7) | `null` |
+| a step id (`s` + 16 hex) | `true` or `false`: that step ticked on this occurrence (2.7) | `false` |
 
 `place = null` means the task is on the To-do list. `part`: 0 anytime,
 1 morning, 2 afternoon, 3 evening. `partOf(start)` is 1 for 0–719, 2 for
@@ -558,11 +562,63 @@ integers 0–1440, index 0 = Monday. Default `[480,480,480,480,480,480,480]`.
 characters with no white space at either end (a clean title, 3.1).
 Default `""` (no name). Only the install with that id writes it (1.15).
 
-2.6 A task is **visible** when its `title` is not `""` and `deleted` is
-`false`. A step is visible when its own `title` is not `""`, its `deleted`
-is `false`, and its `task` is the id of a visible task. Everything below
+2.6 A task is **visible** when its `title` is not `""`, `deleted` is
+`false` and it is not a series; an occurrence is visible as 2.7 says. A step is visible when its own `title` is not `""`, its `deleted`
+is `false`, and its `task` is the id of a visible task or of a series
+whose `title` is not `""` and whose `deleted` is `false`. Everything below
 uses visible tasks and steps only, except where a rule says otherwise
 (6.3 rule 1, 7.5). Edits to a deleted task are stored and stay hidden.
+
+2.7 **Repeating tasks.** A task that is not an occurrence (below),
+whose `repeat` is not null and whose `place` is not null is a **series**.
+It is never shown itself; it
+holds what its occurrences share. Its `place.day` is its **first day**
+F. (A task whose `repeat` is not null and whose `place` is null, as
+after two installs set the repeat and put it on the To-do list at the
+same time, is not a series: it is a task of the To-do list like any
+other, and a series again, with the new first day, once an action puts
+it on a day.) Its **rule days**
+are F and every day R after F, up to `until` when that is not null (a day
+after `until` is not a rule day, nor is F when F is after it), on which: `day`: always;
+`weekday`: R is Monday to Friday; `week`: R has the weekday of F;
+`month`: R's day of the month is F's, or R is the last day of a month
+that has fewer days than F's day of the month.
+
+The **occurrence** of series S on rule day R is the task item whose id is
+**occ(S, R)**: `t` followed by the 16 lowercase hex digits of the 64-bit
+FNV-1a hash (offset basis `0xcbf29ce484222325`, prime
+`0x100000001b3`, one byte at a time: xor, then multiply modulo 2^64) of
+the 27 bytes of S (17) followed by R (10). It is that occurrence also
+while the cache has no entry for it. An item whose `occ` is
+`{"task": S, "day": R}` with occ(S, R) equal to its own id is that
+occurrence wherever its place is (so an install finds the occurrences
+of a day from the rule days of each series, and the others by their
+`occ`). An
+occurrence is **visible** when S is a series whose `title` is not `""`
+and whose `deleted` is false, R is one of S's rule days, and the
+occurrence's own `deleted` is false.
+
+Of its own fields an occurrence uses `occ`, `place`, `pos`, `done`,
+`deleted`, and for each step of S the field named by that step's id, its
+**tick** on this occurrence. Its `title`, `created`, `icon`, `prio`,
+`len`, `kept` and `repeat` are those of S, and its steps (4.3) are
+those of S; its own entries for them are kept and never used. An
+occurrence with no allowed `place` entry **follows its series**: its
+place is `{day: R, part, start, at}` with `part`, `start` and `at` of
+S's `place` (1.12 step 1 still compares a write of its `place` with
+`null`). Every edit that writes a field of an occurrence, or starts a
+timer on it (6.1), writes its `occ`, `{"task": S, "day": R}`, right
+before its first write that names the occurrence (or before the `run`
+write); this write is not repeated below.
+
+**This one or all.** On an occurrence, 3.3, 3.8 (other than tick and
+un-tick), 3.13 and 8.5 write S's fields, and 3.6 and 3.7 write S's
+`place` where they say so; every other action writes the occurrence's
+own fields. Two installs that act on the same occurrence write to the
+same item, so there is never a second task for one day of a series.
+The rule days are computed on each device from the cache; no occurrence
+is written ahead. (Known limit: a task id that equals occ(S, R) by chance,
+about 2^-64 for one pair of ids, is taken for that occurrence.)
 
 ## 3. User actions
 
@@ -589,10 +645,12 @@ computed before the edit, `len = U`.
 3.3 **Edit** title (clean it; empty: do nothing), icon, priority, or length
 (integer minutes; values below 0 become 0, above 1440 become 1440): write
 that field. The icon control offers only the icons of 10.6 and the
-priority control only 0–3.
+priority control only 0–3. On an occurrence (2.7) the field written is
+its series'.
 
 3.4 **Tick** a task: write `done = now`; timer rule. **Un-tick**: write
-`done = null`. Segments stay.
+`done = null`. Segments stay. On an occurrence these are its own fields
+(2.7), as for 3.5.
 
 3.5 **Delete** a task: write `deleted = true`; timer rule. No confirmation
 is asked.
@@ -630,6 +688,14 @@ null; in the order of 4.1 or 4.2. Then:
   = 1, 2, 3, … to the tasks of the new hand list from first to last
   (1.12 step 1 drops the unchanged ones).
 
+An occurrence (2.7) is never put on the To-do list: its task view has no
+"To-do" control and a drop of its card on the To-do list does nothing.
+For an occurrence that follows its series, the task view's control with
+the occurrence's own day and another part writes the series' `place`
+instead: `{day, part: p, start, at}` with S's `day` and `at`, and `start`
+as for the new place above (no `pos`); a drag, and any other day, give
+the occurrence its own place as above.
+
 So a task with a start time keeps its place in the order by `start`
 (4.2), and a drop never changes `prio`: dropped before a card of
 another group of the To-do list, or before a task with a start time,
@@ -639,7 +705,8 @@ leave `pos` as it is.
 3.7 **Set a start time** `s` on a task that is on a day: `place` with
 `start = s`, `part = partOf(s)`, `day` and `at` unchanged. **Clear** it:
 `start = null`, everything else unchanged. A task on the To-do list has no
-start-time control.
+start-time control. On an occurrence that follows its series (2.7) the
+`place` written is the series' (its `day` and `at` unchanged).
 
 3.8 **Steps**. Create (clean the title; empty: do nothing): generate an
 id and write `task`, `title`, and `pos` = 1 + the largest `pos` among the
@@ -647,7 +714,10 @@ task's visible steps (at most 2^53 − 1), or 1 if there are none. Edit
 title (clean it; empty: do nothing) or icon: write that field; the
 icon control offers only the icons of 10.6. Tick / un-tick: `done = true /
 false`, from the task view or from the card of the task while the card
-is unfolded (10.7); both are the same action. Delete: `deleted = true`. **Move** a step to a new place in the
+is unfolded (10.7); both are the same action. On an occurrence (2.7) its
+steps are its series', and tick / un-tick write the occurrence's tick of
+that step (the field named by the step id) instead of `done`; a new
+step's `pos` counts the series' steps. Delete: `deleted = true`. **Move** a step to a new place in the
 list of 4.3, given as "before step s" (s another visible step of the
 task) or "at the end": one edit that writes `pos` = 1, 2, 3, … to the task's visible
 steps, in their new order from first to last (1.12 step 1 drops the
@@ -746,6 +816,23 @@ A task made with the add sheet has no Undo (U3, as 3.2), and comes after
 the tasks of its part or To-do group that were put in order by hand (4.1,
 4.2: `pos` 0).
 
+3.13 **Set the repeat**, a control of the task view (10.7) shown for a task
+on a day and for an occurrence. It offers Never, Every day, Every
+weekday, Every week and Every month (`every` `"day"`, `"weekday"`,
+`"week"`, `"month"`). On a task that is not an occurrence, with a rule:
+one edit writes `repeat = {"every": e, "until": null}`, then, for its
+first occurrence X = occ(T, D) (D the task's day): `occ`, `done` = the
+task's `done`, `pos` = the task's `pos`, and `true` to the tick of each
+visible step of the task whose `done` is true; timer rule. The task becomes a
+series; X shows in its place, and the task view of the task, open while
+the control was used, is then X's (its card folded or unfolded as the
+task's was). Never does nothing on such a task. On an
+occurrence of S on rule day R: a rule writes S's `repeat = {"every": e,
+"until": null}`; Never writes S's `repeat = {"every": e, "until": R}`
+with S's `every` (the repeat stops after this one). The control shows,
+for an occurrence, S's `every`, or Never when `until` is not null and is
+not after R; for any other task, Never. No Undo (U3).
+
 ## 4. Lists
 
 
@@ -768,9 +855,13 @@ Inside a part: first tasks with a start time, by `start` ascending, then
 `place.at` ascending, then id; then tasks without one: first those with
 `pos` > 0, by `pos` ascending, then `place.at` ascending, then id; then
 those with `pos` = 0, by `place.at` ascending, then id. Done tasks keep
-their position.
+their position. The tasks on a day include the visible occurrences (2.7)
+whose place is on it: those of the rule day that follow their series,
+and those with an own place on that day.
 
-4.3 Steps of a task: visible steps by `pos` ascending, then id.
+4.3 Steps of a task: visible steps by `pos` ascending, then id. For an
+occurrence (2.7), the steps of its series, each ticked when its tick on
+the occurrence is true (where this book reads a step's `done` for a task).
 
 4.4 A card shows the start time only when `start` is not null, and the
 length only when `len > 0`.
@@ -791,7 +882,16 @@ it. An added task **counts** while it is visible, its `place` is null,
 its `done` is null and the key of its title equals its key in the list. A key
 is **taken** when a visible task with that key that is not an added task
 that counts is on the To-do list (4.1, "Done" included) or has
-`place.day` ≥ `T`.
+`place.day` ≥ `T`. A key is also taken when it is the key of the `title`
+of a series (2.7) whose `title` is not `""` and whose `deleted` is
+false, and of which one of these holds: its `repeat.until` is null, its
+`repeat.until` is ≥ `T`, or its `place.day` is ≥ `T`. (A series is not
+visible, and its occurrence of a day has no entry in the cache until an
+edit names it; so a task that still repeats is not suggested from its
+own past days, whatever was done to the occurrence of today.) In the
+test that leaves a next step out (1 below), a series whose `title` is
+not `""` and whose `deleted` is false counts as a visible task with the
+key of its `title` and its `created`, for its occurrences.
 
 The **candidates** are, in this order, each a title, an icon, a length
 and a reason:
@@ -1073,7 +1173,7 @@ another install's clock was ahead; then the offer can stay up to that
 much longer, at most what 1.14 allows.)
 
 7.5 Where an offer is shown. `len`, only while the task is visible: on
-the task's card, "Changed from N · Undo" (N = `before` as text, 0.4; when
+the task's card (for a series, on the card of each of its visible occurrences), "Changed from N · Undo" (N = `before` as text, 0.4; when
 `before` is 0, "Changed from no length · Undo"). `place`, only while the
 task is visible: a line at the top of the day (or To-do list) the task
 left, "Moved <title> to <weekday of the new day, or 'To-do'> · Undo"; if several are on offer for that day (or for the To-do list), only the one with the greatest slot
@@ -1299,8 +1399,9 @@ except text 5,
 the tick control, the timer control of 10.3, the large timer display, and
 the `len` line of 7.5), except the fold controls and the steps of an
 unfolded card, and in addition controls for 3.3 (title, icon,
-priority, length), 3.6 (the two controls named there), 3.7 (start time,
-only when the task is on a day), 3.5 (delete), and the task's steps (4.3), each with its icon, with the controls of 3.8. Nothing
+priority, length), 3.6 (the two controls named there; no "To-do" control
+for an occurrence), 3.7 (start time,
+only when the task is on a day), 3.13 (repeat), 3.5 (delete), and the task's steps (4.3), each with its icon, with the controls of 3.8. Nothing
 else but an unfolded card shows steps, except the title a suggestion of 4.5 takes from one. A card on the To-do list (4.1) also has a delete
 control (3.5), so a task is handled from the list without opening it. If the task stops being visible while its task view is
 open, the task view closes after that edit or read pass. A tap on a card
@@ -1471,7 +1572,10 @@ header
 `type,id,task,title,icon,priority,day,part,start,length_min,measured_min,done,done_utc,created_utc`
 
 Then one line per visible task (2.6), each directly followed by one line
-per visible step of that task, in the order of 4.3. The tasks are in this
+per visible step of that task, in the order of 4.3. Of the occurrences
+of a series (2.7) the export has those the cache has an entry for (an
+edit named them: ticked, moved, timed and so on); an occurrence no edit
+has named has no line, and a series has none of its own. The tasks are in this
 order: first the tasks with a `place`, by `place.day` ascending, inside a
 day in the order of 4.2; then the tasks with `place = null`, by `created`
 ascending, then id. Each line holds the fourteen fields of 12.3, in the
@@ -1492,7 +1596,10 @@ calendar, with more than four digits after 9999), empty when `done` is null;
 `created_utc` the time `created` the same way (`1970-01-01 00:00:00` for
 0). Of a step line: `type` is `step`; `id` its id; `task` the id of its
 task; `title` its title; `icon` its icon; `done` `yes` when its `done` is
-true, otherwise empty; every other field empty. Decimal numbers are as
+true, otherwise empty; every other field empty. Under an occurrence
+(2.7) the step lines are those of its series' steps (4.3): `task` is the
+occurrence's id, and `done` is `yes` when the step is ticked on that
+occurrence. Decimal numbers are as
 in 0.4 (no sign, no leading zero).
 
 12.4 **Quoting.** A field that contains none of `,`, `"`, CR and LF is

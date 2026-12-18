@@ -171,7 +171,8 @@ static void wp_export_task(wp_export_out *o, const wp_task_rec *t)
     wp_export_line(o, fields);
 }
 
-static void wp_export_step(wp_export_out *o, const wp_task_rec *task, const wp_step_rec *s)
+static void wp_export_step(wp_export_out *o, const wp_task_rec *task, const wp_step_rec *s,
+                           bool ticked)
 {
     const wp_export_span none = wp_export_str("");
     const wp_export_span fields[WP_EXPORT_FIELDS] = {
@@ -186,7 +187,7 @@ static void wp_export_step(wp_export_out *o, const wp_task_rec *task, const wp_s
         none,
         none,
         none,
-        wp_export_str(s->done ? "yes" : ""),
+        wp_export_str(ticked ? "yes" : ""),
         none,
         none,
     };
@@ -266,7 +267,8 @@ wp_err wp_export_build(const wp_items *items, wp_arena *arena, wp_buf *out)
     size_t m = 0;
     for (size_t i = 0; i < n; i++) {
         const wp_task_rec *t = &items->tasks[i];
-        if (!t->visible)
+        /* 12.2: of the occurrences (2.7), those the cache has an entry for. */
+        if (!t->visible || t->unwritten)
             continue;
         const bool placed = t->place.on_day;
         const bool started = placed && t->place.start >= 0;
@@ -288,7 +290,7 @@ wp_err wp_export_build(const wp_items *items, wp_arena *arena, wp_buf *out)
     for (size_t i = 0; i < ns; i++) {
         const wp_step_rec *s = &items->steps[i];
         if (!s->visible)
-            continue; /* a visible step's task is a visible task (2.6) */
+            continue; /* a visible step's task is a visible task or a series (2.6) */
         steps[ms] =
             (wp_export_step_key){.task = s->task_index, .pos = s->pos, .id = s->id.text, .step = i};
         ms++;
@@ -303,17 +305,20 @@ wp_err wp_export_build(const wp_items *items, wp_arena *arena, wp_buf *out)
         const size_t ti = tasks[k].task;
         const wp_task_rec *t = &items->tasks[ti];
         wp_export_task(&o, t);
+        /* 4.3: the steps of an occurrence are its series', ticked by its own ticks. */
+        const size_t owner = wp_items_step_owner(items, ti);
         size_t lo = 0;
         size_t hi = ms;
         while (lo < hi) { /* the first step of this task (steps are sorted by task), or ms */
             const size_t mid = lo + (hi - lo) / 2;
-            if (steps[mid].task < ti)
+            if (steps[mid].task < owner)
                 lo = mid + 1;
             else
                 hi = mid;
         }
-        for (size_t j = lo; j < ms && steps[j].task == ti; j++)
-            wp_export_step(&o, t, &items->steps[steps[j].step]);
+        for (size_t j = lo; j < ms && steps[j].task == owner; j++)
+            wp_export_step(&o, t, &items->steps[steps[j].step],
+                           wp_items_step_ticked(items, ti, steps[j].step));
     }
     return o.err;
 }

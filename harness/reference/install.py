@@ -29,6 +29,7 @@ from harness.reference.suggest import Suggest
 from harness.reference.steps import Steps
 from harness.reference.line import LIMIT, Invalid, equal, parse_line, write_line
 from harness.reference.merge import fold, greatest_lc, next_stamp
+from harness.reference.repeat import Repeat
 from harness.reference.timer import Timer
 from harness.reference.usually import Usually, title_key
 from harness.reference.views import Ui, Views
@@ -48,7 +49,7 @@ def last_change_text(l, start):
 
 
 class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, TaskEdits, Steps,
-              Lists, Export):
+              Lists, Export, Repeat):
     def __init__(self, install_id, clock, rng, private=None):
         self.id = install_id
         self.clock = clock
@@ -137,7 +138,7 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
         return min(1439, max(0, (self.now() - self.today_start()) // 60000))
 
     def value(self, item, field):
-        """The effective value (1.6)."""
+        """The effective value (1.6); of an occurrence as 2.7 says."""
         memo = getattr(self, "_value_memo", None)
         if memo is not None:
             # Inside one screen() (screen.py), where nothing is written.
@@ -148,6 +149,8 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
         return self._value(item, field)
 
     def _value(self, item, field):
+        if items.kind_of(item) == "t" and self.occurrence(item) is not None:
+            return self.occurrence_value(item, field)
         entry = self.cache().get((item, field))
         if entry is not None and items.allowed(item, field, entry[1].value):
             return entry[1].value
@@ -218,6 +221,7 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
         """A user action's edit, filling undo slots as 7.1 says (the edit
         of 3.11 that adds a suggested task fills and empties none)."""
         slots = self._slots()
+        writes = self.with_occ(writes)                                  # 2.7
         before = {(i, f): self.value(i, f) for i, f, _ in writes}
         outcome, stamp, kept = self.edit(now, writes)
         self.last_outcome = outcome
@@ -251,10 +255,14 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
                 and entry[0].stamp == slot[2] and equal(entry[1].value, slot[1]))
 
     def undo(self, task, field):
-        """7.3."""
+        """7.3.  The `len` offer on the card of an occurrence is its
+        series' (7.5)."""
+        if field == "len":
+            task = self.series_of(task)
         if not self.undo_offered(task, field):
             return
-        outcome, _, _ = self.edit(self.now(), [(task, field, self._slots()[task, field][0])])
+        outcome, _, _ = self.edit(self.now(), self.with_occ(
+            [(task, field, self._slots()[task, field][0])]))
         # The slot is emptied also when step 1 dropped the write (7.3); it
         # is kept when 1.12 stopped at step 2 or 3 or failed in step 5 or
         # 6 (section 3 intro).
@@ -272,8 +280,11 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
         return sorted({i for i, _ in self.cache() if items.kind_of(i) == "t"})
 
     def visible(self, task):
-        """2.6."""
-        return self.value(task, "title") != "" and not self.value(task, "deleted")
+        """2.6, 2.7."""
+        if self.occurrence(task) is not None:
+            return self.occurrence_visible(task)
+        return (self.value(task, "title") != "" and not self.value(task, "deleted")
+                and not self.is_series(task))
 
     def own_run(self):
         return self.value("r" + self.id, "run")
@@ -302,7 +313,7 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
 
     def set_length(self, task, minutes):
         """3.3."""
-        self._act(self.now(), [(task, "len", min(max(minutes, 0), 1440))])
+        self._act(self.now(), [(self.series_of(task), "len", min(max(minutes, 0), 1440))])
 
     def tick(self, task):
         """3.4."""
@@ -346,6 +357,19 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
     def _put(self, task, day, part, positioned, before):
         """3.6.  `day` None is the To-do list."""
         place = self.value(task, "place")
+        if day is None and self.occurrence(task) is not None:
+            return                      # 3.6: never on the To-do list
+        if not positioned and self.follows(task) and day == place["day"] \
+                and part != place["part"]:
+            # 3.6: the part of an occurrence that follows its series is
+            # the series'.
+            series = self.series_of(task)
+            own = self.value(series, "place")
+            start = own["start"] if own["start"] is not None \
+                and items.part_of(own["start"]) == part else None
+            self._act(self.now(), [(series, "place", {"day": own["day"], "part": part,
+                                                      "start": start, "at": own["at"]})])
+            return
         if day is None:
             there = place is None
             new = None
@@ -398,6 +422,9 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
         place = self.value(task, "place")
         if place is None:
             return
+        if self.follows(task):
+            task = self.series_of(task)     # 3.7: the series' place
+            place = self.value(task, "place")
         part = place["part"] if start is None else items.part_of(start)
         self._act(self.now(), [(task, "place",
                                 {"day": place["day"], "part": part,
@@ -457,7 +484,7 @@ class Install(Screen, Views, Month, AddSheet, Fields, Usually, Suggest, Timer, T
 
     def tasks_on(self, day):
         out = []
-        for task in self.task_ids():
+        for task in self.task_ids() + self.occurrences_on(day):
             place = self.value(task, "place")
             if self.visible(task) and place is not None and place["day"] == day:
                 out.append(task)

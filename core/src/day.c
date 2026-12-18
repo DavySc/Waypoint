@@ -142,6 +142,11 @@ wp_date wp_day_today(int year, int month, int day)
     return d;
 }
 
+int wp_day_month_length(wp_date d)
+{
+    return days_in_month(d.year, d.month);
+}
+
 int wp_day_weekday(wp_date d)
 {
     int64_t n = day_number(d) + WP_DAY_EPOCH_WEEKDAY;

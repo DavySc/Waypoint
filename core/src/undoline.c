@@ -68,10 +68,12 @@ wp_err wp_undoline_length(const wp_undo_slots *undo, wp_cache *cache, const wp_i
         hide(out);
         return WP_ERR_OK;
     }
-    const wp_undo_slot *slot = wp_undo_find(undo, &task->id, WP_UNDO_LENGTH);
+    /* 7.5: the offer on an occurrence's card is its series' slot (2.7). */
+    const wp_id *of = task->occurrence ? &items->tasks[task->series_index].id : &task->id;
+    const wp_undo_slot *slot = wp_undo_find(undo, of, WP_UNDO_LENGTH);
     bool offered = false;
     if (slot != NULL) {
-        wp_err e = wp_undo_offered(undo, cache, &task->id, WP_UNDO_LENGTH, arena, &offered);
+        wp_err e = wp_undo_offered(undo, cache, of, WP_UNDO_LENGTH, arena, &offered);
         if (e != WP_ERR_OK)
             return e;
     }
@@ -103,6 +105,8 @@ wp_err wp_undoline_length(const wp_undo_slots *undo, wp_cache *cache, const wp_i
         e = wp_buf_append_str(&b, WP_TEXT_SEPARATOR "Undo");
     if (e == WP_ERR_OK)
         e = show(slot, &b, arena, out);
+    if (e == WP_ERR_OK)
+        out->task = task->id; /* the card's task: wp_undo maps it to the slot */
     wp_buf_free(&b);
     return e;
 }

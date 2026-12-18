@@ -5,6 +5,7 @@
 #include "day.h"
 #include "err.h"
 #include "id.h"
+#include "repeat.h"
 #include "stamp.h"
 #include "unicode.h"
 #include "utf8.h"
@@ -26,11 +27,16 @@ typedef enum value_type {
     VT_PART, /* 0..3 */
     VT_PRIO, /* 0..3 */
     VT_BOOL,
-    VT_TRUE,  /* true only (2.3: "typed") */
-    VT_PLACE, /* null or object */
-    VT_SEG,   /* object */
-    VT_RUN,   /* null or object */
-    VT_BUDGET /* array of 7 */
+    VT_TRUE,   /* true only (2.3: "typed") */
+    VT_PLACE,  /* null or object */
+    VT_SEG,    /* object */
+    VT_RUN,    /* null or object */
+    VT_BUDGET, /* array of 7 */
+    VT_REPEAT, /* null or object (2.1, 2.7) */
+    VT_OCC,    /* null or object (2.1, 2.7) */
+    VT_DAY_OR_NULL,
+    VT_EVERY,  /* "day", "weekday", "week", "month" */
+    VT_TASK_ID /* "t" + 16 hex */
 } value_type;
 
 typedef struct member_spec {
@@ -57,12 +63,16 @@ static const member_spec seg_members[] = {{"task", VT_ANY_STRING},
                                           {"end", VT_TIME},
                                           {"typed", VT_TRUE}};
 static const member_spec run_members[] = {{"task", VT_ANY_STRING}, {"start", VT_TIME}};
+static const member_spec repeat_members[] = {{"every", VT_EVERY}, {"until", VT_DAY_OR_NULL}};
+static const member_spec occ_members[] = {{"task", VT_TASK_ID}, {"day", VT_DAY}};
+/* 2.1: a field of a task named by a step id, a step's tick on an occurrence (2.7). */
+static const field_spec tick_field = {"", VT_BOOL, "false"};
 
 static const field_spec task_fields[] = {
-    {"title", VT_TITLE, "\"\""},  {"created", VT_TIME, "0"},         {"icon", VT_ICON, "\"task\""},
-    {"prio", VT_PRIO, "0"},       {"place", VT_PLACE, "null"},       {"pos", VT_TIME, "0"},
-    {"len", VT_MINUTES, "0"},     {"done", VT_TIME_OR_NULL, "null"}, {"kept", VT_MINUTES, "0"},
-    {"deleted", VT_BOOL, "false"}};
+    {"title", VT_TITLE, "\"\""},   {"created", VT_TIME, "0"},         {"icon", VT_ICON, "\"task\""},
+    {"prio", VT_PRIO, "0"},        {"place", VT_PLACE, "null"},       {"pos", VT_TIME, "0"},
+    {"len", VT_MINUTES, "0"},      {"done", VT_TIME_OR_NULL, "null"}, {"kept", VT_MINUTES, "0"},
+    {"deleted", VT_BOOL, "false"}, {"repeat", VT_REPEAT, "null"},     {"occ", VT_OCC, "null"}};
 static const field_spec step_fields[] = {
     {"task", VT_ANY_STRING, "\"\""}, {"title", VT_TITLE, "\"\""}, {"icon", VT_ICON, "\"task\""},
     {"pos", VT_TIME, "0"},           {"done", VT_BOOL, "false"},  {"deleted", VT_BOOL, "false"}};
@@ -91,6 +101,8 @@ static bool name_is(const char *name, const uint8_t *s, size_t len)
 
 static const field_spec *find_field(wp_kind kind, const uint8_t *field, size_t field_len)
 {
+    if (kind == WP_KIND_TASK && wp_id_kind(field, field_len) == WP_KIND_STEP)
+        return &tick_field;
     for (size_t k = 0; k < sizeof(kind_specs) / sizeof(kind_specs[0]); k++) {
         if (kind_specs[k].kind != kind)
             continue;
@@ -294,6 +306,22 @@ static bool value_ok(value_type type, const wp_json_doc *doc, size_t node)
     }
     case VT_BUDGET:
         return budget_ok(doc, node);
+    case VT_REPEAT: {
+        size_t vals[2];
+        return n->kind == WP_JSON_NULL || object_ok(repeat_members, 2, doc, node, vals);
+    }
+    case VT_OCC: {
+        size_t vals[2];
+        return n->kind == WP_JSON_NULL || object_ok(occ_members, 2, doc, node, vals);
+    }
+    case VT_DAY_OR_NULL:
+        return n->kind == WP_JSON_NULL || value_ok(VT_DAY, doc, node);
+    case VT_EVERY:
+        s = string_bytes(doc, node, &len);
+        return s != NULL && wp_repeat_every_of(s, len) != WP_REPEAT_NEVER;
+    case VT_TASK_ID:
+        s = string_bytes(doc, node, &len);
+        return s != NULL && wp_id_kind(s, len) == WP_KIND_TASK;
     }
     return false;
 }

@@ -44,7 +44,8 @@ typedef struct stub_task {
     bool done;
     bool deleted;
     long created;
-    long pos; /* the hand position (3.6); 0: none */
+    long pos;         /* the hand position (3.6); 0: none */
+    wp_repeat repeat; /* 3.13: the stub keeps the rule on the task, no occurrences */
     stub_step steps[MAX_STEPS];
     size_t step_count;
     /* "Usually" (8.2-8.4) as sample data: U (0: none), the last three
@@ -374,6 +375,7 @@ static void make_card(wp_core *c, wp_card *k, const stub_task *t, bool in_view)
     k->title = t->title;
     k->ticked = t->done;
     k->priority = t->prio > 0 ? PRIOS[t->prio] : NULL;
+    k->repeat = t->repeat;
     if (t->start >= 0) {
         k->texts[k->text_count++] =
             (wp_text){fmt(c, "%02d:%02d", t->start / 60, t->start % 60), WP_COLOUR_PLAIN, false};
@@ -599,6 +601,8 @@ static void build(wp_core *c)
         s->create_step = (wp_input){c->create_step, true};
         s->task_has_start_control = t->day >= 0;
         s->task_start = t->start;
+        s->task_has_repeat_control = t->day >= 0;
+        s->task_repeat = t->repeat;
         size_t n = 0;
         for (size_t i = 0; i < t->step_count; i++) {
             if (!t->steps[i].deleted) {
@@ -1261,6 +1265,30 @@ wp_status wp_untick_step(wp_core *c, wp_id step)
     stub_step *s = find_step(c, step);
     if (s != NULL) {
         s->done = false;
+    }
+    return WP_OK;
+}
+
+wp_status wp_tick_step_of(wp_core *c, wp_id task, wp_id step)
+{
+    (void)task;
+    return wp_tick_step(c, step);
+}
+
+wp_status wp_untick_step_of(wp_core *c, wp_id task, wp_id step)
+{
+    (void)task;
+    return wp_untick_step(c, step);
+}
+
+wp_status wp_set_repeat(wp_core *c, wp_id task, wp_repeat repeat)
+{
+    if ((int)repeat < (int)WP_REPEAT_NEVER || (int)repeat > (int)WP_REPEAT_MONTH) {
+        return WP_INVALID_ARGUMENT;
+    }
+    stub_task *t = task_of(c, task);
+    if (t != NULL && t->day >= 0) {
+        t->repeat = repeat;
     }
     return WP_OK;
 }

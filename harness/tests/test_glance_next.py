@@ -423,7 +423,7 @@ class GlanceTickOfAnyTask(Install):
 class GlanceStepTickOnlyUnfolded(Install):
     def _control(self, name, args):
         if name in ("tick_step", "untick_step"):
-            return self.step_shown(args[0]) \
+            return self.step_shown(args[0], self.value(args[0], "task")) \
                 and self.value(args[0], "done") == (name == "untick_step")
         return super()._control(name, args)
 
